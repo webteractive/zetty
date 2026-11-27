@@ -102,6 +102,13 @@ final class RemoteMachinesClient {
         queue.sync { byID.values.contains { $0.state == .online && $0.address == ip } }
     }
 
+    /// The Mac a `zetty remote run` command goes to, matched as `remote
+    /// open` matches and only while online. Safe off main; never call it on
+    /// this client's queue.
+    func commandTarget(matching query: String) -> Result<RemoteRunTarget, RemoteRunRefusal> {
+        queue.sync { RemoteRunPolicy.target(matching: query, in: Array(byID.values), now: Date()) }
+    }
+
     /// A relay's connection to `ip`, dialled through this client's node.
     /// Blocks: for the control socket's queue, never main.
     func dialForRelay(_ ip: String) -> Result<Int32, TailnetError> {
@@ -235,8 +242,9 @@ final class RemoteMachinesClient {
                                      lastSeen: nil, workspace: nil, node: id)
                 machine.state = .refused(RemoteText.displayable(reason))
                 byID[machineKey] = machine
-            case .attached:
-                // Only a terminal connection gets this; a feed never asks.
+            case .attached, .controlResult, .command:
+                // Only a terminal or command connection gets these; a feed
+                // never asks, and a server never sends a command.
                 break
             }
         }

@@ -190,3 +190,29 @@ private let attachRequest = RemoteAttachRequest(pane: "ab12cd34", rows: 30, cols
     let old = try JSONDecoder().decode(RemoteHello.self, from: Data(older.utf8))
     #expect(!old.offers(RemoteFeature.attachMarker))
 }
+
+// MARK: - Commands from another Mac (remote run)
+
+/// A hello marks a command connection; an older hello has no such key.
+@Test func helloCarriesTheCommandFlagAndOlderHellosDecode() throws {
+    let hello = RemoteHello(machine: "mini", zettyVersion: "0.1.65", protocolVersion: 5, command: true)
+    let back = try JSONDecoder().decode(RemoteHello.self, from: JSONEncoder().encode(hello))
+    #expect(back.command == true)
+    let old = #"{"machine":"mini","zettyVersion":"0.1.64","protocolVersion":5}"#
+    #expect(try JSONDecoder().decode(RemoteHello.self, from: Data(old.utf8)).command == nil)
+}
+
+@Test func commandAndResultMessagesRoundTrip() throws {
+    let messages: [RemoteMessage] = [.command(#"{"command":"status"}"#), .controlResult(.pane("ab12cd34")),
+                                     .controlResult(.error("x"))]
+    for message in messages {
+        let frame = try RemoteFrame.encode(message)
+        var decoder = RemoteFrameDecoder()
+        #expect(try decoder.push(frame) == [message])
+    }
+}
+
+@Test func remoteControlIsOffered() {
+    #expect(RemoteFeature.all.contains("remote-control"))
+    #expect(RemoteFeature.remoteControl == "remote-control")
+}

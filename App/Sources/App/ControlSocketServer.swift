@@ -29,6 +29,10 @@ final class ControlSocketServer {
     /// Answers `remote-sign-in` on `remoteQueue`: it waits seconds for
     /// Tailscale's page, which must not hold the serial accept queue.
     var signInResponder: (() -> ControlResponse)?
+    /// Answers `remote-run` (machine, request) on `remoteQueue`: it dials
+    /// another Mac and waits up to two minutes for its answer, which must
+    /// not hold the serial accept queue.
+    var remoteRunner: ((String, ControlRequest) -> ControlResponse)?
     private let queue = DispatchQueue(label: "co.webteractive.zetty.control-socket")
     private let remoteQueue = DispatchQueue(label: "co.webteractive.zetty.control-socket.remote",
                                             qos: .userInitiated, attributes: .concurrent)
@@ -50,6 +54,15 @@ final class ControlSocketServer {
 
     func start() {
         queue.async { [self] in listen() }
+    }
+
+    /// Runs `request` through the same handler as a request from this Mac's
+    /// own socket, on the same serial queue, so remote and local commands
+    /// take turns and each gated one gets its own fresh foreground reading.
+    /// Never waits: `completion` is called on that queue.
+    func perform(_ request: ControlRequest, completion: @escaping (ControlResponse) -> Void) {
+        let handler = handler
+        queue.async { completion(handler(request)) }
     }
 
     /// Called from applicationWillTerminate on main, so it must not wait for
@@ -169,6 +182,10 @@ final class ControlSocketServer {
                 answerSignIn(client: clientFD)
                 return
             }
+            if case .remoteRun(let machine, let inner) = request {
+                answerRemoteRun(machine: machine, request: inner, client: clientFD)
+                return
+            }
             response = handler(request)
         } else {
             response = .error("malformed request")
@@ -209,6 +226,22 @@ extension ControlSocketServer {
         remoteQueue.async {
             defer { close(client) }
             let response = responder?() ?? .error("This Zetty can't sign in to Tailscale")
+            guard let line = try? ControlWire.encodeLine(response) else { return }
+            ControlSocketIO.writeAll(Array(line.utf8), to: client, timeout: Self.exchangeTimeout)
+        }
+    }
+}
+
+extension ControlSocketServer {
+    /// `remote-run`, answered off the accept queue. The CLI waits 120 s; the
+    /// runner gives up 10 s sooner, so its answer always arrives.
+    private func answerRemoteRun(machine: String, request: ControlRequest, client clientFD: Int32) {
+        let client = dup(clientFD)
+        guard client >= 0 else { return }
+        let runner = remoteRunner
+        remoteQueue.async {
+            defer { close(client) }
+            let response = runner?(machine, request) ?? .error("This Zetty can't reach other Macs")
             guard let line = try? ControlWire.encodeLine(response) else { return }
             ControlSocketIO.writeAll(Array(line.utf8), to: client, timeout: Self.exchangeTimeout)
         }

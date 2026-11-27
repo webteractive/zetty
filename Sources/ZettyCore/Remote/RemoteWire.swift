@@ -86,15 +86,21 @@ public struct RemoteHello: Codable, Equatable, Sendable {
     /// Optional and additive, so it needs no protocol bump: an older peer
     /// ignores the key, and one that sends none offers nothing.
     public let features: [String]?
+    /// Set by `remote run`: this connection carries one command (the next
+    /// frame, `RemoteMessage.command`) and its answer, then closes. Not in
+    /// the hello itself, so a verb the server doesn't know still gets an
+    /// answer instead of an undecodable hello.
+    public let command: Bool?
 
     public init(machine: String, zettyVersion: String, protocolVersion: Int, attach: RemoteAttachRequest? = nil,
-                machineID: String? = nil, features: [String]? = nil) {
+                machineID: String? = nil, features: [String]? = nil, command: Bool? = nil) {
         self.machine = machine
         self.zettyVersion = zettyVersion
         self.protocolVersion = protocolVersion
         self.attach = attach
         self.machineID = machineID
         self.features = features
+        self.command = command
     }
 
     public func offers(_ feature: String) -> Bool {
@@ -102,7 +108,7 @@ public struct RemoteHello: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case machine, zettyVersion, protocolVersion, attach, machineID, features
+        case machine, zettyVersion, protocolVersion, attach, machineID, features, command
     }
 
     public init(from decoder: Decoder) throws {
@@ -113,6 +119,7 @@ public struct RemoteHello: Codable, Equatable, Sendable {
         attach = try c.decodeIfPresent(RemoteAttachRequest.self, forKey: .attach)
         machineID = try c.decodeIfPresent(String.self, forKey: .machineID)
         features = try c.decodeIfPresent([String].self, forKey: .features)
+        command = try c.decodeIfPresent(Bool.self, forKey: .command)
     }
 }
 
@@ -124,8 +131,11 @@ public enum RemoteFeature {
     /// Its feed re-sends the latest snapshot after `FeedLiveness.resendInterval`
     /// of quiet, so a viewer can take a silent feed for a dead one.
     public static let feedHeartbeat = "feed-heartbeat"
+    /// It takes `zetty remote run` commands: a hello with `command`, then
+    /// one `RemoteMessage.command`, answered with `controlResult`.
+    public static let remoteControl = "remote-control"
     /// Everything this build offers.
-    public static let all = [attachMarker, feedHeartbeat]
+    public static let all = [attachMarker, feedHeartbeat, remoteControl]
 }
 
 /// Everything that crosses a remote-machines connection.
@@ -136,8 +146,14 @@ public enum RemoteMessage: Codable, Equatable, Sendable {
     case refused(String)
     /// The server accepted an attach. Binary `TerminalFrame`s follow.
     case attached
+    /// `remote run`: one `ControlRequest`'s JSON, sent after a command hello.
+    /// Text, so the serving Mac decodes it itself and can say what it
+    /// doesn't understand (`RemoteCommandDecoding`).
+    case command(String)
+    /// The serving Mac's answer to `command`. The server closes after it.
+    case controlResult(ControlResponse)
 
-    private enum CodingKeys: String, CodingKey { case type, hello, snapshot, reason }
+    private enum CodingKeys: String, CodingKey { case type, hello, snapshot, reason, json, result }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -146,6 +162,8 @@ public enum RemoteMessage: Codable, Equatable, Sendable {
         case "snapshot": self = .snapshot(try c.decode(StatusSnapshot.self, forKey: .snapshot))
         case "refused": self = .refused(try c.decode(String.self, forKey: .reason))
         case "attached": self = .attached
+        case "command": self = .command(try c.decode(String.self, forKey: .json))
+        case "control-result": self = .controlResult(try c.decode(ControlResponse.self, forKey: .result))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c,
                                                    debugDescription: "unknown message type \(other)")
@@ -166,6 +184,12 @@ public enum RemoteMessage: Codable, Equatable, Sendable {
             try c.encode(reason, forKey: .reason)
         case .attached:
             try c.encode("attached", forKey: .type)
+        case .command(let json):
+            try c.encode("command", forKey: .type)
+            try c.encode(json, forKey: .json)
+        case .controlResult(let response):
+            try c.encode("control-result", forKey: .type)
+            try c.encode(response, forKey: .result)
         }
     }
 }

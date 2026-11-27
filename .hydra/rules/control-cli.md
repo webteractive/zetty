@@ -98,6 +98,24 @@ Commands (see `zetty --help` for full grammar and agent notes):
   the tile grid) and refuses a Mac that isn't online or a hibernated
   project. Neither changes a workspace on either Mac, so no busy gate.
   `scripts/remote-e2e.sh` is built on them.
+- `remote run <machine> <verb> [args…]` — any verb on another Mac
+  (`remote-machines.md` → "Commands from another Mac"). `runOnMachine`
+  parses the verb with its own code under a task-local `transport` route and
+  `remoteMachine`: each request is checked by `RemoteRunPolicy.refusal`
+  (refused verbs, explicit targets, relative paths) and made portable, then
+  sent as `remote-run` through `socketRoundTrip(_, timeout: remoteRunTimeout)`
+  (130 s, above `RemoteCommandExchange.worstCase(dial: 3)`, pinned by
+  `theCLIOutwaitsTheWholeExchange`). The app
+  answers it off the accept queue (`remoteRunner` on `remoteQueue`), never in
+  `handleOnMain`. `run`, `zmx`, `attach`, `remote` and `version` are refused
+  in the CLI (they run in this process). Path verbs go through
+  `requestPath`, which leaves `~` for the other Mac and refuses relative
+  paths there. `remote run mini <verb> --help` prints the verb's own help:
+  `asksForHelp` only looks before the verb for `remote run`.
+  **A field added to an existing request must default to false, nil or
+  empty** (or be encoded only when set): an older Mac's strict decode
+  (`RemoteCommandDecoding`) lets an unknown key through only while it is
+  unset, and would refuse every `remote run` of that verb otherwise.
 - `focus (--pane|--cwd)` · `close (--pane|--cwd) [--tab]` · `reload` ·
   `quit [--kill-sessions]` (no dialog; the flag kills every preserved
   session first — full shutdown).

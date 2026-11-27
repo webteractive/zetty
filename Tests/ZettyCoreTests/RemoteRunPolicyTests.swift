@@ -1,0 +1,117 @@
+import Foundation
+import Testing
+@testable import ZettyCore
+
+/// What `zetty remote run` may send, and what the serving Mac runs. Nobody on
+/// the asking Mac knows what is focused or active on the other one, so a
+/// remote command names its pane or project.
+
+@Test func focusedAndShortTargetsAreRefused() {
+    #expect(RemoteRunPolicy.refusal(.close(target: .focused, wholeTab: false), machine: "mini")?
+        .hasPrefix("name the pane on mini") == true)
+    #expect(RemoteRunPolicy.refusal(.send(target: .pane("ab12"), text: "x", enter: true, keys: []), machine: "mini")?
+        .contains("full 8-character") == true)
+    #expect(RemoteRunPolicy.refusal(.tileAttach(target: .focused, slot: nil, view: nil), machine: "mini") != nil)
+    #expect(RemoteRunPolicy.refusal(.capture(target: .cwd("work"), lines: nil), machine: "mini") != nil)
+    #expect(RemoteRunPolicy.refusal(.newTab(project: nil, focus: false, account: nil), machine: "mini")
+            == "name the project on mini with --project")
+    #expect(RemoteRunPolicy.refusal(.cloneProject(project: nil, name: nil, focus: false), machine: "mini") != nil)
+    #expect(RemoteRunPolicy.refusal(.close(target: .pane("ab12cd34"), wholeTab: false, force: true), machine: "mini") == nil)
+    #expect(RemoteRunPolicy.refusal(.capture(target: .cwd("~/work"), lines: nil), machine: "mini") == nil)
+    #expect(RemoteRunPolicy.refusal(.quit(killSessions: true, simulateRestart: false, force: true), machine: "mini") == nil)
+}
+
+@Test func anUppercaseOrNonHexIdIsRefused() {
+    #expect(RemoteRunPolicy.refusal(.focus(target: .pane("AB12CD34")), machine: "mini") != nil)
+    #expect(RemoteRunPolicy.refusal(.focus(target: .pane("ab12cd3z")), machine: "mini") != nil)
+}
+
+@Test func policyRefusesHopAndInternalRequests() {
+    let refused: [ControlRequest] = [
+        .remoteRun(machine: "x", request: .status), .accountRunning(surface: "s", account: "a"),
+        .remoteConnect(address: "100.1.2.3"), .remoteSignIn, .remoteList, .remoteClose,
+        .remoteOpen(machine: "x", project: "p"),
+        .hibernateProject(name: "p", asker: "ab12cd34"),
+        .handoffAgent(target: .pane("ab12cd34"), asking: true),
+    ]
+    for request in refused { #expect(RemoteRunPolicy.refusal(request, machine: "mini") != nil) }
+    #expect(RemoteRunPolicy.refusal(.hibernateProject(name: "p"), machine: "mini") == nil)
+}
+
+@Test func relativePathsAreRefused() {
+    #expect(RemoteRunPolicy.refusal(.addProject(path: "x", name: nil, space: nil, focus: false), machine: "mini")
+            == "a relative path means nothing on mini; give an absolute path or ~/…")
+    #expect(RemoteRunPolicy.refusal(.viewFile(path: "a/b.txt", line: nil, column: nil), machine: "mini") != nil)
+    #expect(RemoteRunPolicy.refusal(.newProject(path: "/srv/new", name: nil, gitInit: false, focus: false), machine: "mini") == nil)
+}
+
+@Test func portableRewritesThisMacsHome() {
+    let request = ControlRequest.addProject(path: "/Users/glen/Code/api", name: nil, space: nil, focus: false)
+    #expect(RemoteRunPolicy.portable(request, localHome: "/Users/glen")
+            == .addProject(path: "~/Code/api", name: nil, space: nil, focus: false))
+    #expect(RemoteRunPolicy.portable(.capture(target: .cwd("/Users/glen"), lines: nil), localHome: "/Users/glen")
+            == .capture(target: .cwd("~"), lines: nil))
+    #expect(RemoteRunPolicy.portable(.viewFile(path: "/Users/glenn/x", line: nil, column: nil), localHome: "/Users/glen")
+            == .viewFile(path: "/Users/glenn/x", line: nil, column: nil))
+    #expect(RemoteRunPolicy.portable(.status, localHome: "/Users/glen") == .status)
+}
+
+@Test func prepareExpandsTildeAgainstTheServingHome() throws {
+    let prepared = try RemoteRunPolicy.prepare(.addProject(path: "~/Code/api", name: nil, space: nil, focus: false),
+                                               home: "/Users/inggo", machine: "mini").get()
+    #expect(prepared == .addProject(path: "/Users/inggo/Code/api", name: nil, space: nil, focus: false))
+    #expect(try RemoteRunPolicy.prepare(.capture(target: .cwd("~"), lines: 5), home: "/Users/inggo", machine: "mini").get()
+            == .capture(target: .cwd("/Users/inggo"), lines: 5))
+    #expect(throws: RemoteRunRefusal.self) {
+        try RemoteRunPolicy.prepare(.addProject(path: "x", name: nil, space: nil, focus: false),
+                                    home: "/h", machine: "mini").get()
+    }
+}
+
+@Test func verbIsTheWireCommand() {
+    #expect(RemoteRunPolicy.verb(of: .hibernateProject(name: "p")) == "hibernate")
+    #expect(RemoteRunPolicy.verb(of: .close(target: .pane("ab12cd34"), wholeTab: false)) == "close")
+}
+
+// MARK: - Which Mac
+
+@Test func commandTargetMatchesByIdThenNameAndNeedsItOnline() throws {
+    var mini = RemoteMachine(stableID: "m-1", name: "Mac mini", state: .online, lastSeen: nil, workspace: nil)
+    mini.address = "100.1.2.3"
+    let laptop = RemoteMachine(stableID: "l-2", name: "Laptop", state: .offline, lastSeen: nil, workspace: nil)
+    let machines = [mini, laptop]
+    #expect(try RemoteRunPolicy.target(matching: "mac MINI", in: machines, now: Date()).get()
+            == RemoteRunTarget(name: "Mac mini", address: "100.1.2.3"))
+    #expect(try RemoteRunPolicy.target(matching: "m-1", in: machines, now: Date()).get().name == "Mac mini")
+    #expect(RemoteRunPolicy.target(matching: "laptop", in: machines, now: Date())
+            == .failure(RemoteRunRefusal(message: "Laptop isn't online (offline)")))
+    #expect(RemoteRunPolicy.target(matching: "studio", in: machines, now: Date())
+            == .failure(RemoteRunRefusal(message: "no other Mac named 'studio' — known: Laptop, Mac mini")))
+    #expect(RemoteRunPolicy.target(matching: "studio", in: [], now: Date())
+            == .failure(RemoteRunRefusal(message: "no other Mac named 'studio'")))
+}
+
+/// A path the serving Mac expanded is tidied as the local CLI tidies its
+/// own, so a project added remotely matches the same folder added there.
+@Test func prepareTidiesThePathItExpanded() throws {
+    #expect(try RemoteRunPolicy.prepare(.addProject(path: "~/a/../b/./c", name: nil, space: nil, focus: false),
+                                        home: "/Users/inggo", machine: "mini").get()
+            == .addProject(path: "/Users/inggo/b/c", name: nil, space: nil, focus: false))
+    #expect(try RemoteRunPolicy.prepare(.capture(target: .cwd("/srv/x/../y"), lines: nil),
+                                        home: "/h", machine: "mini").get()
+            == .capture(target: .cwd("/srv/y"), lines: nil))
+}
+
+/// Tile edits name their view (and slot) remotely: nothing here knows which
+/// view is active or which tile is focused there.
+@Test func tileEditsNameTheirViewAndSlot() {
+    #expect(RemoteRunPolicy.refusal(.tileDetach(slot: 1, collapse: false, view: nil), machine: "mini")
+            == "name the tile view on mini with --view")
+    #expect(RemoteRunPolicy.refusal(.tileDetach(slot: nil, collapse: false, view: "grid"), machine: "mini")
+            == "name the tile on mini with --slot")
+    #expect(RemoteRunPolicy.refusal(.tileSplit(slot: nil, vertical: false, view: "grid"), machine: "mini") != nil)
+    #expect(RemoteRunPolicy.refusal(.tileAttach(target: .pane("ab12cd34"), slot: nil, view: nil), machine: "mini")
+            == "name the tile view on mini with --view")
+    #expect(RemoteRunPolicy.refusal(.tileAttach(target: .pane("ab12cd34"), slot: nil, view: "grid"), machine: "mini") == nil)
+    #expect(RemoteRunPolicy.refusal(.tileSplit(slot: 2, vertical: true, view: "grid"), machine: "mini") == nil)
+}

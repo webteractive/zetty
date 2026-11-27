@@ -332,3 +332,12 @@ private let panes: [StatusSnapshot.Pane] = [
     #expect(lines(handoff: "ready").contains { $0.contains("‹handoff: ready›") })
     #expect(!lines(handoff: nil).contains { $0.contains("handoff") })
 }
+
+/// `remote run` wraps a request for another Mac; this Mac's socket answers
+/// it, so it never reads a foreground for it.
+@Test func remoteRunRoundTripsNested() throws {
+    let request = ControlRequest.remoteRun(machine: "mini",
+        request: .close(target: .pane("ab12cd34"), wholeTab: false, force: true))
+    #expect(try ControlWire.decodeRequest(ControlWire.encodeLine(request)) == request)
+    #expect(!request.refusesBusyPanes && !request.takesForegroundReading)
+}

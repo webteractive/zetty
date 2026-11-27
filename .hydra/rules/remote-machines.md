@@ -360,6 +360,77 @@ the Settings status line.
   navigation, and divider drags stay in this view (`onRatioChange` isn't
   wired).
 
+## Commands from another Mac (phase 3)
+
+`zetty remote run <machine> <verb> [args…]` runs any `zetty` verb on another
+Mac's Zetty (spec: `docs/superpowers/specs/2026-11-27-remote-run-design.md`).
+
+- **A third connection kind.** The asking app dials the Mac's current
+  address through its node (`runRemoteCommand`, on the control socket's
+  `remoteQueue`), reads the server's hello, and sends nothing unless it
+  offers `remote-control` (`RemoteFeature.remoteControl`; no protocol bump).
+  Then its own hello with `command: true`, then one `RemoteMessage.command`
+  frame holding the request's JSON, and it waits for `controlResult`. The
+  request is NOT in the hello: an unknown verb would make the whole hello
+  undecodable, and the server closes on that without answering.
+  `RemoteCommandExchange` (ZettyCore) is this side, and its outcomes keep
+  "did not run" (`notRun`) apart from "may still have run" (`mayHaveRun`:
+  sent, then the link dropped, or no answer in 110 s; the two are worded
+  apart). The CLI waits 130 s, longer than this side's worst case (dial 3 s,
+  hello 5 s, send 5 s, answer 110 s), so this side's wording always reaches
+  it. **The server sends `refused` after a command only when it ran
+  nothing** (it couldn't read it, the policy refused it, or it takes no
+  commands), and `controlResult` for anything it ran: that is what lets the
+  asker say "did not run". `RemoteCommandOutcome.response` names the Mac on
+  a handler's error only; refusals and transport errors already name it.
+- **Strict decode on the serving Mac** (`RemoteCommandDecoding`). The Macs
+  update separately, and `ControlRequest` decoding is lenient (unknown keys
+  ignored, an unknown `wake` word read as the default), so an older Mac would
+  run a different command, silently. The request is decoded, encoded again,
+  and every key the sender sent must come back with the same value, nested
+  objects included; otherwise it answers "doesn't understand `<key>`; update
+  it" and runs nothing. It names the flag a person typed
+  (`RemoteCommandDecoding.flag(forKey:)`: `wholeTab` is `--tab`, a new key
+  `dryRun` reads `--dry-run`), and tells the asking Mac to update itself
+  when its Zetty (from its hello) is the older one. Keys only in the re-encoding are defaults an older
+  sender left out, and a key the server doesn't know is let through while
+  it is unset (false, null, empty; not 0), so a new field must default to
+  one of those (`control-cli.md`). `ControlRequestSamples` (tests) holds one
+  of every case with every field set, and every one must pass.
+- **A `quit` sent to another Mac** usually loses its answer: the Mac closes
+  the link as it goes. A close before the deadline after a sent `quit` is
+  read as success.
+- **The policy** (`RemoteRunPolicy`, checked in the CLI and again on the
+  serving Mac, two `switch`es with no `default`): everything runs behind
+  `zetty-serve`, `quit` and `--force` included (Glen, 2026-11-27), with the
+  busy gate read fresh there. Refused: hops and internal requests
+  (`remote-*`, `account-running`) and `--self` (`asker`/`asking`). Remotely a
+  pane verb needs `--pane` with the full 8-hex id or a `--cwd` path, and
+  `new-tab`/`clone` need `--project`, and `tiles attach|detach|split` need
+  `--view` (`detach`/`split` also `--slot`): nobody here knows what is
+  focused or active there, and a short prefix could match another pane.
+- **Paths are the serving Mac's.** The CLI leaves `~` alone, writes a path
+  under this Mac's home as `~/…` (the shell expanded it), and refuses
+  relative paths and `~other`. `prepare` expands `~` against the serving
+  Mac's own home and tidies the result (`..`, `.`) as the local CLI does,
+  so a project added remotely matches the same folder added there.
+- **Same handler, same queue.** The server hands the prepared request to
+  `ControlSocketServer.perform`, which runs the socket's own handler on its
+  serial queue, so remote and local commands take turns and each gated one
+  takes its own foreground reading. `RemoteServer` reaches the socket through
+  `controlSocketForRemote` (a `LockedBox`), never the main-only property.
+- **One line of log per command**: `server: <peer> ran <verb>: ok|error`.
+  Never the arguments: `send` text and paths can be private. No notification
+  (Glen, 2026-11-27): agents run many commands.
+- An answer over 8 MiB becomes an error suggesting `--lines`.
+- **Anti-goal: it grants nothing Serve didn't.** With Serve on, an admitted
+  peer can already attach to any pane and type, which is full control of the
+  user's account there; `remote run` is convenience over that. If Serve ever
+  gains a view-only mode, `remote-control` must be off in it.
+- `remote-e2e.sh` checks it from the peer: a tab opened, `send` and
+  `capture`, a busy close refused and forced, a `~` path landing under this
+  Mac's home, refusals that change nothing, and the final quit.
+
 ## Which Macs are listed
 
 A Mac becomes a sidebar group only once it has answered a hello
@@ -408,13 +479,17 @@ through `setNeedsChromeRefresh`, since a feed can tick as fast as a title.
   with no Zetty to dial for it says so, and that **a client through the peer
   Mac's own Tailscale device is refused** ("isn't a Zetty"): the container /
   VM / second-account case. Leaving the view and opening it again must keep
-  the same relay pids; they must end once this Mac's copy quits, and that copy
-  must leave the peer's sidebar (it signs out as it quits). Wrong-protocol and
+  the same relay pids. Then the peer drives this Mac's copy with `remote run`
+  (Commands from another Mac), ending with a `quit` from the peer; the relay
+  pids must end once that copy quits, and it must leave the peer's sidebar
+  (it signs out as it quits). Wrong-protocol and
   impostor stand-ins are gone: a stand-in would now have to be a Zetty device
   on Glen's account. `RemoteText` and admission are unit-tested. Last run
-  2026-11-10, Mac mini → laptop over a DERP relay: 22/22, 0 failed, with the
-  first relay attempt connecting (before `FDPassing.handOver` it failed once
-  over that slow link, so the size check failed).
+  2026-11-27, Mac mini → laptop: 29/29, 0 failed. Run it with the laptop's
+  Tailscale address as `--peer` (`<user>@<its 100.x address>`): its sshd
+  refused the test key over the LAN that day. On 2026-11-10, over a DERP
+  relay, the first relay attempt failed once before `FDPassing.handOver`
+  (the size check then failed); it connects first time now.
 - **The peer's copy is started as a bare binary over SSH, with nohup.**
   `open -n` can't start it: `LSMultipleInstancesProhibited` makes Launch
   Services hand the launch to the installed app (and drop `--env`). Started

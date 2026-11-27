@@ -192,6 +192,10 @@ public enum ControlCLI {
       zetty remote close                     back to this Mac's project
       zetty remote sign-in [--json]          a Tailscale sign-in page for this Mac,
                                               with a QR code to scan on a phone
+      zetty remote run <machine> <verb> [args …]
+                                          run a zetty command on that Mac (its
+                                              paths; name panes by full id or
+                                              --cwd, tabs by --project)
 
       zetty --version | -v | version        print the version and build commit
 
@@ -267,6 +271,62 @@ public enum ControlCLI {
 
     /// Where help text goes for the current task; nil means stdout.
     @TaskLocal public static var helpOutput: (@Sendable (String) -> Void)?
+
+    /// The other Mac a `remote run` verb is parsed for; nil for this Mac.
+    /// Its paths are that Mac's, so `requestPath` doesn't resolve them here.
+    @TaskLocal static var remoteMachine: String?
+
+    /// How long `remote run` waits for this Mac's app: longer than the app
+    /// can take (`RemoteCommandExchange.worstCase`), so its "may still have
+    /// run there" arrives rather than a generic timeout.
+    static let remoteRunTimeout: TimeInterval = 130
+
+    /// Verbs that run in this process rather than in the app, so they can't
+    /// go to another Mac.
+    private static let thisMacOnly: Set<String> = ["run", "zmx", "attach", "remote",
+                                                   "version", "--version", "-v"]
+
+    /// `zetty remote run <machine> <verb> [args …]`: the verb parsed by its
+    /// own code, each request it makes checked by `RemoteRunPolicy`, its
+    /// paths made portable, and sent wrapped as `remoteRun`. A refusal is
+    /// printed like any error and sends nothing.
+    private static func runOnMachine(_ machine: String, _ verbArguments: [String]) -> Int32 {
+        let verb = verbArguments[0]
+        if thisMacOnly.contains(verb) {
+            let more = ["version", "--version", "-v"].contains(verb)
+                ? "; zetty remote list shows each Mac's version" : ""
+            return failure("\(verb) runs on this Mac only; it can't go to \(machine)\(more)")
+        }
+        let outer = transport
+        let home = NSHomeDirectory()
+        let route: @Sendable (ControlRequest) -> ControlResponse = { request in
+            if let reason = RemoteRunPolicy.refusal(request, machine: machine) { return .error(reason) }
+            let wrapped = ControlRequest.remoteRun(
+                machine: machine, request: RemoteRunPolicy.portable(request, localHome: home))
+            return outer?(wrapped) ?? socketRoundTrip(wrapped, timeout: remoteRunTimeout)
+        }
+        return $remoteMachine.withValue(machine) {
+            $transport.withValue(route) { run(verbArguments) }
+        }
+    }
+
+    /// A path argument as the request carries it. For this Mac: absolute,
+    /// resolved against the CLI's own folder (not the app's). For another
+    /// Mac (`remoteMachine`): `~` stays for that Mac to expand, an absolute
+    /// path is only tidied, and a relative one is refused, since this
+    /// folder means nothing there.
+    static func requestPath(_ raw: String) -> Result<String, RemoteRunRefusal> {
+        if let machine = remoteMachine {
+            if raw == "~" || raw.hasPrefix("~/") { return .success(raw) }
+            guard raw.hasPrefix("/") else {
+                return .failure(RemoteRunRefusal(
+                    message: "a relative path means nothing on \(machine); give an absolute path or ~/…"))
+            }
+            return .success(URL(fileURLWithPath: raw).standardizedFileURL.path)
+        }
+        let expanded = (raw as NSString).expandingTildeInPath
+        return .success(URL(fileURLWithPath: expanded).standardizedFileURL.path)
+    }
 
     public static func run(_ arguments: [String]) -> Int32 {
         var arguments = arguments
@@ -389,6 +449,9 @@ public enum ControlCLI {
     private static func asksForHelp(_ verb: String, _ arguments: [String]) -> Bool {
         let isHelp: (String) -> Bool = { $0 == "--help" || $0 == "-h" }
         if verb == "run" || verb == "zmx" { return arguments.first.map(isHelp) ?? false }
+        // `remote run <machine> <verb> --help` is that verb's help, printed
+        // by the inner run; only a flag before the verb asks for remote's.
+        if verb == "remote", arguments.first == "run" { return arguments.prefix(3).contains(where: isHelp) }
         return arguments.contains(where: isHelp)
     }
 
@@ -854,6 +917,7 @@ public enum ControlCLI {
                zetty remote open <machine> <project>
                zetty remote close
                zetty remote sign-in [--json]
+               zetty remote run <machine> <verb> [args …]
 
         Other Macs (zetty-remote-machines), from the command line.
 
@@ -875,9 +939,20 @@ public enum ControlCLI {
                 Anyone who opens the page can sign this Mac in to their own
                 Tailscale account, so don't share it. --json gives state, url,
                 account and device.
+        run     run a zetty command on that Mac, as if typed there: the same
+                verbs, flags and output (zetty remote run mini status). Needs
+                Serve on that Mac. Paths are that Mac's: give them absolute or
+                as ~/… (a relative path is refused). Name the pane with
+                --pane <full 8-character id> or --cwd, new-tab or clone with
+                --project, and tiles attach/detach/split with --view (detach
+                and split also --slot), since nothing here knows what is
+                focused there. run, zmx, attach, remote and version work on this Mac
+                only. Destructive verbs refuse busy panes there unless
+                --force, and quit can't be undone from here. Waits up to two
+                minutes for the answer.
 
-        Changes nothing on either Mac's workspace: open and close only change
-        what this window shows.
+        list, open, close and sign-in change nothing on either Mac's
+        workspace; run does whatever its verb does, on that Mac.
         """,
         "zmx": """
         usage: zetty zmx <args …>
@@ -1084,11 +1159,15 @@ public enum ControlCLI {
                        zetty remote open <machine> <project>
                        zetty remote close
                        zetty remote sign-in [--json]
+                       zetty remote run <machine> <verb> [args …]
 
                 """.utf8))
             return 2
         }
         switch arguments.first {
+        case "run":
+            guard arguments.count >= 3 else { return usage() }
+            return runOnMachine(arguments[1], Array(arguments.dropFirst(2)))
         case "list":
             let flags = Array(arguments.dropFirst())
             guard flags.allSatisfy({ $0 == "--json" }) else { return usage() }
@@ -1321,9 +1400,11 @@ public enum ControlCLI {
         guard let token = FilePathToken.parse(raw) else {
             return failure("not a usable path: \(raw)")
         }
-        // Resolve here: relative paths are relative to the CLI's cwd, not the app's.
-        let expanded = (token.path as NSString).expandingTildeInPath
-        let absolute = URL(fileURLWithPath: expanded).standardizedFileURL.path
+        let absolute: String
+        switch requestPath(token.path) {
+        case .success(let path): absolute = path
+        case .failure(let refusal): return failure(refusal.message)
+        }
         return expectOK(.viewFile(path: absolute, line: token.line, column: token.column),
                         success: nil)
     }
@@ -1356,9 +1437,11 @@ public enum ControlCLI {
         guard !raw.isEmpty else {
             return failure("add-project needs a directory path")
         }
-        // Resolve here: relative paths are relative to the CLI's cwd, not the app's.
-        let expanded = (raw as NSString).expandingTildeInPath
-        let absolute = URL(fileURLWithPath: expanded).standardizedFileURL.path
+        let absolute: String
+        switch requestPath(raw) {
+        case .success(let path): absolute = path
+        case .failure(let refusal): return failure(refusal.message)
+        }
         return expectPane(.addProject(path: absolute, name: name, space: space, focus: focus))
     }
 
@@ -1469,9 +1552,11 @@ public enum ControlCLI {
         guard !raw.isEmpty else {
             return failure("new-project needs a directory path to create")
         }
-        // Resolve here: relative paths are relative to the CLI's cwd, not the app's.
-        let expanded = (raw as NSString).expandingTildeInPath
-        let absolute = URL(fileURLWithPath: expanded).standardizedFileURL.path
+        let absolute: String
+        switch requestPath(raw) {
+        case .success(let path): absolute = path
+        case .failure(let refusal): return failure(refusal.message)
+        }
         return expectPane(.newProject(path: absolute, name: name, gitInit: gitInit, focus: focus))
     }
 
@@ -2076,6 +2161,13 @@ public enum ControlCLI {
     /// Internal, not private: the `zetty attach` relay asks the app to sign.
     static func roundTrip(_ request: ControlRequest) -> ControlResponse {
         if let transport { return transport(request) }
+        return socketRoundTrip(request, timeout: 30)
+    }
+
+    /// `roundTrip` over the real socket, waiting up to `timeout` for each
+    /// direction: 30 s locally, longer for `remote run`, whose answer crosses
+    /// the network and may come from a slow verb on the other Mac.
+    static func socketRoundTrip(_ request: ControlRequest, timeout: TimeInterval) -> ControlResponse {
         guard let out = try? ControlWire.encodeLine(request) else { return .error("cannot encode request") }
         let path = (NSHomeDirectory() as NSString).appendingPathComponent(".zetty/zetty.sock")
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -2086,9 +2178,9 @@ public enum ControlCLI {
         // a script forever if the app is wedged — fail with an error instead.
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        var timeout = timeval(tv_sec: 30, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var socketTimeout = timeval(tv_sec: __darwin_time_t(timeout), tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &socketTimeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &socketTimeout, socklen_t(MemoryLayout<timeval>.size))
 
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -2112,9 +2204,9 @@ public enum ControlCLI {
 
         // Read even when the write failed: an app that answered early (with
         // an error) and closed still left that answer to explain why.
-        let sent = ControlSocketIO.writeAll(Array(out.utf8), to: fd, timeout: 30)
+        let sent = ControlSocketIO.writeAll(Array(out.utf8), to: fd, timeout: timeout)
         // No size cap: a `capture` or `status --json` reply can be large.
-        guard let line = ControlSocketIO.readLine(from: fd, timeout: 30, limit: .max) else {
+        guard let line = ControlSocketIO.readLine(from: fd, timeout: timeout, limit: .max) else {
             return .error(sent
                 ? "no response from zetty (timed out or connection closed)"
                 : "cannot send request to zetty (timed out or connection closed)")

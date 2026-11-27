@@ -53,6 +53,10 @@ final class RemoteServer {
     /// Who "ip:port" is, from the node. Blocks, so it never runs on `queue`.
     private let whois: (String) -> TailscaleNode?
     private let terminalHost: RemoteTerminalHosting?
+    /// Runs a `zetty remote run` command as this Mac's own control socket
+    /// would, and calls back with its answer (on any queue). Nil: commands
+    /// are answered "isn't set up to take commands".
+    private let controlHost: ((ControlRequest, @escaping (ControlResponse) -> Void) -> Void)?
     private let queue = DispatchQueue(label: "co.webteractive.zetty.remote-server")
     /// `whois` asks the node and can take a while, so it never runs on `queue`.
     private let whoisQueue = DispatchQueue(label: "co.webteractive.zetty.remote-server.whois",
@@ -87,11 +91,13 @@ final class RemoteServer {
 
     /// With no `terminalHost`, every attach is refused.
     init(machineName: String, zettyVersion: String, machineID: String, terminalHost: RemoteTerminalHosting? = nil,
+         controlHost: ((ControlRequest, @escaping (ControlResponse) -> Void) -> Void)? = nil,
          whois: @escaping (String) -> TailscaleNode?) {
         self.machineName = machineName
         self.zettyVersion = zettyVersion
         self.machineID = machineID
         self.terminalHost = terminalHost
+        self.controlHost = controlHost
         self.whois = whois
     }
 
@@ -195,6 +201,7 @@ final class RemoteServer {
             }
             return
         }
+        connection.peerName = peer?.hostName ?? ip
         let hello = RemoteHello(machine: machineName, zettyVersion: zettyVersion,
                                 protocolVersion: RemoteProtocol.version, machineID: machineID,
                                 features: RemoteFeature.all)
@@ -237,6 +244,11 @@ final class RemoteServer {
         case .attaching:
             // A relay waits for `attached` before it sends anything.
             if !bytes.isEmpty { connection.close() }
+        case .awaitingCommand:
+            takeCommand(bytes, on: connection)
+        case .commanding:
+            // One command per connection; the asker sends nothing more.
+            if !bytes.isEmpty { connection.close() }
         case .awaitingHello:
             // One message only: a relay's hello may be all there is for now,
             // and nothing after it is JSON once it is attached.
@@ -256,6 +268,11 @@ final class RemoteServer {
                 beginAttach(request, on: connection)
                 return
             }
+            if theirs.command == true {
+                connection.peerVersion = theirs.zettyVersion
+                beginCommand(on: connection)
+                return
+            }
             connection.phase = .streaming
             if let latestFrame { send(latestFrame, on: connection) }
             // Whatever followed the hello is checked like any later bytes.
@@ -263,6 +280,82 @@ final class RemoteServer {
         default:
             do { _ = try connection.decoder.push(bytes) } catch { connection.close() }
         }
+    }
+
+    // MARK: - Command connections (zetty remote run)
+
+    /// A command hello: the command itself is the next frame, within the
+    /// hello timeout. It may already be buffered behind the hello.
+    private func beginCommand(on connection: Connection) {
+        guard controlHost != nil else {
+            Self.logCommand(peer: connection.peerName, verb: nil, response: .error("not set up"))
+            refuse(connection, "\(machineName) isn't set up to take commands")
+            return
+        }
+        connection.phase = .awaitingCommand
+        queue.asyncAfter(deadline: .now() + RemoteProtocol.helloTimeout) { [weak connection] in
+            guard let connection, connection.phase == .awaitingCommand else { return }
+            connection.close()
+        }
+        takeCommand(Data(), on: connection)
+    }
+
+    /// Reads the command strictly (`RemoteCommandDecoding`), applies
+    /// `RemoteRunPolicy` against this Mac's home, and runs it through the
+    /// control socket's own handler. Anything refused is answered and runs
+    /// nothing.
+    private func takeCommand(_ bytes: Data, on connection: Connection) {
+        let messages: [RemoteMessage]
+        do { messages = try connection.decoder.push(bytes, stopAfter: 1) } catch { connection.close(); return }
+        guard let message = messages.first else { return }
+        guard case .command(let json) = message, let controlHost else { connection.close(); return }
+        connection.phase = .commanding
+        let request: ControlRequest
+        switch RemoteCommandDecoding.decode(json, machine: machineName, zettyVersion: zettyVersion,
+                                            askerVersion: connection.peerVersion)
+            .flatMap({ RemoteRunPolicy.prepare($0, home: NSHomeDirectory(), machine: self.machineName) }) {
+        case .success(let prepared): request = prepared
+        case .failure(let refusal):
+            // `refused`, not a result: nothing ran, and the asker says so
+            // (RemoteCommandExchange's contract with this server).
+            Self.logCommand(peer: connection.peerName, verb: nil, response: .error(refusal.message))
+            refuse(connection, refusal.message)
+            return
+        }
+        let verb = RemoteRunPolicy.verb(of: request)
+        let peer = connection.peerName
+        controlHost(request) { [weak self, weak connection] response in
+            // Logged before anything else: the command ran even when the
+            // peer has gone (its timeout, a drop, a quit), and this line is
+            // the only record this Mac keeps of it.
+            Self.logCommand(peer: peer, verb: verb, response: response)
+            self?.queue.async {
+                guard let self, let connection else { return }
+                self.answer(response, on: connection)
+            }
+        }
+    }
+
+    /// The verb and outcome only: a command's arguments can be private.
+    private static func logCommand(peer: String, verb: String?, response: ControlResponse) {
+        var outcome = "ok"
+        if case .error = response { outcome = "error" }
+        ZettyLog.remote.log("server: \(peer) ran \(verb ?? "a refused command"): \(outcome)")
+    }
+
+    /// Sends the command's answer and closes once it is written.
+    private func answer(_ response: ControlResponse, on connection: Connection) {
+        guard connection.phase != .closed else { return }
+        guard var frame = try? RemoteFrame.encode(.controlResult(response)) else { connection.close(); return }
+        if frame.count > RemoteProtocol.maxFrameBytes + 4 {
+            let megabytes = (Double(frame.count) / 1_048_576 * 10).rounded() / 10
+            let tooLarge = ControlResponse.error("the answer from \(machineName) is too large to send "
+                                                 + "(\(megabytes) MB); for capture, pass --lines")
+            guard let small = try? RemoteFrame.encode(.controlResult(tooLarge)) else { connection.close(); return }
+            frame = small
+        }
+        connection.closeAfterFlush = true
+        connection.enqueue(frame)
     }
 
     // MARK: - Terminal connections
@@ -433,7 +526,14 @@ final class RemoteServer {
 // MARK: - Connection
 
 private final class Connection {
-    enum Phase { case admitting, awaitingHello, streaming, mismatched, attaching, terminal, closed }
+    enum Phase {
+        case admitting, awaitingHello, streaming, mismatched, attaching, terminal
+        /// `remote run`: hello received, waiting for the command frame.
+        case awaitingCommand
+        /// `remote run`: the command is running; only its answer goes out.
+        case commanding
+        case closed
+    }
 
     let fd: Int32
     var phase = Phase.admitting
@@ -453,6 +553,10 @@ private final class Connection {
     var onFlushed: (() -> Void)?
     /// Close once everything queued has been written (a refusal).
     var closeAfterFlush = false
+    /// The peer's Tailscale host name (or address), for the log.
+    var peerName = ""
+    /// A command connection's asking Zetty version, from its hello.
+    var peerVersion: String?
     var onReadable: (() -> Void)?
     var onClosed: (() -> Void)?
 

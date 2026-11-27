@@ -2229,8 +2229,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if remoteServer == nil {
             let host = RemoteTerminalHost(viewController: tvc, machineName: thisMachineName)
+            let socketBox = controlSocketForRemote
             let server = RemoteServer(machineName: thisMachineName, zettyVersion: zettyVersion, machineID: machineID,
-                                      terminalHost: host, whois: { [tailnet] in tailnet.whois($0) })
+                                      terminalHost: host,
+                                      controlHost: { request, done in
+                                          guard let socket = socketBox.value else {
+                                              // Before the socket starts, or after it stops.
+                                              return done(.error("Zetty isn't ready for commands yet (starting or quitting); try again"))
+                                          }
+                                          socket.perform(request, completion: done)
+                                      },
+                                      whois: { [tailnet] in tailnet.whois($0) })
             remoteServer = server
             tvc.onSnapshotChanged = { [weak server] in server?.publish($0) }
             tvc.remoteSizeHandoff.onLocalTakeover = { [weak server] in server?.localTookSize(session: $0) }
@@ -2262,9 +2271,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// `zetty remote run`: `request` run on another Mac, dialled through the
+    /// node like a relay (`relayClient`, never the main-only `tailnet`).
+    /// Off main, on the control socket's remote queue.
+    private func runRemoteCommand(machine query: String, request: ControlRequest,
+                                  hello: RemoteHello) -> ControlResponse {
+        guard let client = relayClient.value else {
+            return .error("Other Macs is off in this Zetty: turn on zetty-remote-machines")
+        }
+        let target: RemoteRunTarget
+        switch client.commandTarget(matching: query) {
+        case .success(let found): target = found
+        case .failure(let refusal): return .error(refusal.message)
+        }
+        let fd: Int32
+        switch client.dialForRelay(target.address) {
+        case .success(let dialled): fd = dialled
+        case .failure(let error):
+            ZettyLog.remote.log("run: dialling \(target.name) failed: \(error.message)")
+            return .error("can't reach \(target.name) (\(error.message)); the command did not run")
+        }
+        defer { Darwin.close(fd) }
+        RemoteProtocol.configureLink(fd)
+        return RemoteCommandExchange.run(fd: fd, hello: hello, request: request, machineName: target.name)
+            .response(machineName: target.name)
+    }
+
     // MARK: - Control socket (Zetty CLI)
 
-    private var controlSocketServer: ControlSocketServer?
+    private var controlSocketServer: ControlSocketServer? {
+        didSet { controlSocketForRemote.value = controlSocketServer }
+    }
+    /// The control socket for `RemoteServer`'s queue, which runs another
+    /// Mac's `remote run` command through it (never the main-only property).
+    private let controlSocketForRemote = LockedBox<ControlSocketServer>()
 
     /// Hosts `~/.zetty/zetty.sock` for the `zetty` CLI: status snapshot,
     /// input injection (`send`), and config reload.
@@ -2530,6 +2570,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         server.signInResponder = { [weak self] in
             self?.remoteSignInResponse() ?? .error("Zetty is shutting down")
         }
+        // Read on main now: the runner runs off main.
+        let hello = RemoteHello(machine: thisMachineName, zettyVersion: zettyVersion,
+                                protocolVersion: RemoteProtocol.version, machineID: machineID,
+                                features: RemoteFeature.all, command: true)
+        server.remoteRunner = { [weak self] machine, request in
+            self?.runRemoteCommand(machine: machine, request: request, hello: hello)
+                ?? .error("Zetty is shutting down")
+        }
         server.start()
         controlSocketServer = server
     }
@@ -2573,7 +2621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .remoteClose:
             tvc.leaveRemoteProject()
             return .ok
-        case .remoteConnect, .remoteSignIn:
+        case .remoteConnect, .remoteSignIn, .remoteRun:
             return .error("answered by the control socket itself")
         case .tiles(let on, let profile):
             // A fast verb: plain view-state mutation through handleOnMain,

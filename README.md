@@ -369,8 +369,9 @@ Click one of another Mac's projects to open it in this window: its tabs and
 splits take the place of yours, and you type in its panes as if you sat at
 that Mac. The tab and pane you pick are yours alone, so that Mac's own screen
 doesn't move. That Mac needs **Preserve sessions** on (`preserve-sessions`).
-For now you can't add, close or rearrange tabs and panes from here; those
-keys beep. A project you leave stays connected for 30 minutes, so coming back
+You can't add, close or rearrange its tabs and panes with the keys here (they
+beep), but you can from the command line: `zetty remote run mini <command>`
+runs any `zetty` command on that Mac, as if typed there. A project you leave stays connected for 30 minutes, so coming back
 shows it at once, as it is now. A pane fits whichever Mac you're using: opening it here gives it
 this window's size, and moving the pointer over it, clicking into it or typing
 on the other Mac takes the size back there. Each time, the pane redraws cleanly, so it never shows text
@@ -498,6 +499,7 @@ zetty attach mini:1a2b3c4d               # another Mac's pane in this terminal
 zetty remote list                        # your other Macs, their state and projects
 zetty remote open mini api               # show another Mac's project here (remote close: back)
 zetty remote sign-in                     # sign this Mac in to Tailscale from a phone (QR code)
+zetty remote run mini new-tab --project api   # any zetty command, on another Mac
 zetty reload                             # same as ⇧⌘,
 zetty quit --kill-sessions               # quit and end preserved sessions
 ```
@@ -514,6 +516,11 @@ zetty quit --kill-sessions               # quit and end preserved sessions
 - **Destructive commands never wait on a dialog.** `close`, `remove-project`,
   `hibernate`, `scratch-clear` and `quit --kill-sessions` refuse busy panes with an error naming them; pass
   `--force` to go ahead. For `hibernate`, an idle Claude that will hand off is not busy.
+- **On another Mac** (`zetty remote run <machine> …`), paths are that Mac's
+  (absolute or `~/…`), panes are named by their full id or `--cwd`,
+  `new-tab` and `clone` need `--project`, and `tiles attach|detach|split`
+  need `--view` (`detach` and `split` also `--slot`), since nothing here
+  knows what is focused there. That Mac needs **Let other Macs connect** on.
 - **`zetty <command> --help`** shows usage and does nothing else. Run
   `zetty --help` for every command.
 

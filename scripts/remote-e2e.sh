@@ -414,8 +414,52 @@ else
     fail "the peer opens this Mac's project: $(peer_iz remote open "$LOCAL_ID" e2e-work 2>&1)"
 fi
 
+echo "== commands from the peer"
+# zetty remote run: the peer's CLI runs verbs on this Mac's copy, through
+# the peer's app and its node. Paths are this Mac's; panes are named in full.
+rr() { peer_iz remote run "$LOCAL_ID" "$@"; }
+P4=$(rr new-tab --project e2e-work 2>/dev/null)
+if [[ "$P4" =~ ^[0-9a-f]{8}$ ]] && iz status --json | grep -q "$P4"; then
+    pass "a tab opened from the peer is here ($P4)"
+else
+    fail "a tab opened from the peer is here (got: $P4 $(rr new-tab --project e2e-work 2>&1))"
+fi
+rr send --pane "$P4" --enter 'echo remote-run-$((6 * 7))' >/dev/null 2>&1
+captured() { rr capture --pane "$P4" 2>/dev/null | grep -q remote-run-42; }
+t=$(wait_for 10 captured) && pass "send and capture from the peer (${t}s)" \
+    || fail "send and capture from the peer ($(rr capture --pane "$P4" 2>&1 | tail -2))"
+rr send --pane "$P4" --enter 'sleep 900' >/dev/null 2>&1
+sleep 1.5
+if rr close --pane "$P4" >/dev/null 2>&1; then
+    fail "a busy pane is refused without --force"
+else
+    pass "a busy pane is refused without --force"
+fi
+pane_gone() { ! iz status --json | grep -q "$P4"; }
+rr close --pane "$P4" --force >/dev/null 2>&1
+t=$(wait_for 5 pane_gone) && pass "--force closes it (${t}s)" || fail "--force closes it"
+mkdir -p "$ROOT/zre-rr"
+# Quoted by hand: bash 3.2's printf %q (peer_iz) leaves a leading ~ bare, and
+# the peer's shell would expand it to the peer's home before Zetty saw it.
+rr_tilde() { peer "CFFIXED_USER_HOME=$ROOT ZMX_DIR=$ROOT/zmx $TEST_BIN remote run $LOCAL_ID add-project '~/zre-rr' --name rr"; }
+rr_tilde >/dev/null 2>&1
+iz status | grep -q "$ROOT/zre-rr" && pass "a ~ path lands under this Mac's home" \
+    || fail "a ~ path lands under this Mac's home ($(rr_tilde 2>&1))"
+before=$(iz status --json | md5)
+if ! rr close >/dev/null 2>&1 && ! rr add-project ./x >/dev/null 2>&1 \
+   && [ "$(iz status --json | md5)" = "$before" ]; then
+    pass "a command with no pane or a relative path is refused and changes nothing"
+else
+    fail "a command with no pane or a relative path is refused and changes nothing"
+fi
+
 echo "== this Mac goes"
-iz quit --kill-sessions --force >/dev/null 2>&1
+# Quit from the peer. Its answer may race the exit, so the check is the copy
+# being gone; a quit that didn't reach it falls back to this Mac's own CLI.
+rr quit --kill-sessions --force >/dev/null 2>&1
+app_gone() { ! pgrep -f "^$TEST_BIN\$" >/dev/null; }
+t=$(wait_for 10 app_gone) && pass "the peer quits this Mac's copy (${t}s)" \
+    || { fail "the peer quits this Mac's copy"; iz quit --kill-sessions --force >/dev/null 2>&1; }
 t=$(wait_for 20 peer_state_is "$LOCAL_ID" offline) && log "the peer saw this Mac go (${t}s)"
 t=$(wait_for 5 peer_relays_are 0) && pass "panes kept out of view end once this Mac goes (${t}s)" \
     || fail "panes kept out of view end once this Mac goes (have $(peer_relays))"

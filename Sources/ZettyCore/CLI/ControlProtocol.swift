@@ -244,6 +244,10 @@ public enum ControlRequest: Equatable, Sendable {
     /// and its QR code, or why there's nothing to sign in. Response
     /// `.signIn`, or `.error` while Other Macs is off, connecting or failed.
     case remoteSignIn
+    /// `zetty remote run <machine> <verb> …`: `request` for another Mac.
+    /// This Mac's control socket answers it off its accept queue by sending
+    /// `request` over the tailnet; the wrapper itself never crosses it.
+    indirect case remoteRun(machine: String, request: ControlRequest)
 }
 
 extension ControlRequest {
@@ -273,7 +277,7 @@ extension ControlRequest {
 
 extension ControlRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address
+        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request
     }
 
     public init(from decoder: Decoder) throws {
@@ -309,6 +313,9 @@ extension ControlRequest: Codable {
         case "remote-sign-in": self = .remoteSignIn
         case "remote-connect":
             self = .remoteConnect(address: try container.decode(String.self, forKey: .address))
+        case "remote-run":
+            self = .remoteRun(machine: try container.decode(String.self, forKey: .machine),
+                              request: try container.decode(ControlRequest.self, forKey: .request))
         // decodeIfPresent for the same reason `hibernated` and `live` use it:
         // an older standalone binary must not throw on a newer app's payload.
         case "tiles":
@@ -500,6 +507,10 @@ extension ControlRequest: Codable {
         case .remoteConnect(let address):
             try container.encode("remote-connect", forKey: .command)
             try container.encode(address, forKey: .address)
+        case .remoteRun(let machine, let request):
+            try container.encode("remote-run", forKey: .command)
+            try container.encode(machine, forKey: .machine)
+            try container.encode(request, forKey: .request)
         case .tiles(let on, let profile):
             try container.encode("tiles", forKey: .command)
             try container.encodeIfPresent(on, forKey: .on)
