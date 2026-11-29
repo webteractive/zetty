@@ -515,6 +515,13 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   stored scope. It is bound to the tab it was turned on in and reads as off
   anywhere else, so no keystroke is swallowed after a tab change. Zoomed,
   it still reaches the whole tab.
+  - Every way in reaches that switch: View → Broadcast Input → Tab or Off,
+    the status bar chip, ⇧⌘B and the cycle binding (the last three toggle
+    it on and off). `setBroadcast` checks for a remote project first.
+  - The chip and ⇧⌘B used to set the hidden local project's scope, so the
+    remote tab got nothing, and the local project was left broadcasting.
+    Found on the laptop; checked with agent-desktop: both panes of the tab
+    receive the text, then only the focused one once toggled off.
 - **Still guarded** (`unavailableWhileRemote`): remove project, scratch, file
   tree, resize, broadcast's wider scopes, rename and reorder, handoff, and
   the agent chooser (a remote new tab or split opens a plain shell).

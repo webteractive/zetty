@@ -457,8 +457,10 @@ for project in json.load(sys.stdin).get("projects", []):
             sys.exit(0 if tab.get("isActive") and project.get("isActive") else 1)
 sys.exit(1)' "$1"
 }
-rr close --pane "$PB" >/dev/null 2>&1
-rr close --pane "$PA" --tab >/dev/null 2>&1
+# --force: a pane this new may still be starting its shell, which reads as
+# busy; what's checked here is the selection, not the busy gate.
+rr close --pane "$PB" --force >/dev/null 2>&1
+rr close --pane "$PA" --tab --force >/dev/null 2>&1
 sleep 0.5
 if [[ "$PA$PB$PB2$PC" =~ ^[0-9a-f]{32}$ ]] && ! iz status --json | grep -q "$PB" \
    && ! iz status --json | grep -q "$PA" && selected_tab_has "$PC"; then

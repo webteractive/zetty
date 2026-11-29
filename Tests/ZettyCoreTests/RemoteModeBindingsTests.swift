@@ -6,7 +6,7 @@ import Testing
 /// mode, the wider broadcast scopes).
 @Test func stillUnavailableRemotely() {
     let local: [BindingCommand] = [.renameTab, .toggleFileTree, .toggleTileMode, .enterCopyMode, .paste,
-                                   .broadcastAgentsToggle, .broadcastCycle, .copyYank]
+                                   .broadcastAgentsToggle, .copyYank]
     for command in local {
         #expect(RemoteModeBindings.effect(of: command) == .unavailable, "\(command)")
     }
@@ -22,6 +22,8 @@ import Testing
     #expect(RemoteModeBindings.effect(of: .breakPane) == .edit(.breakPane))
     #expect(RemoteModeBindings.effect(of: .zoomPane) == .zoom)
     #expect(RemoteModeBindings.effect(of: .broadcastToggle) == .broadcastTab)
+    // Another Mac's project has only the Tab scope, so cycling is on/off.
+    #expect(RemoteModeBindings.effect(of: .broadcastCycle) == .broadcastTab)
 }
 
 @Test func navigationMapsToTheRemoteView() {

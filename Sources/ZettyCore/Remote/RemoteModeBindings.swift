@@ -41,7 +41,8 @@ public enum RemoteModeBindings {
         case .splitHorizontal: return .edit(.splitHorizontal)
         case .breakPane: return .edit(.breakPane)
         case .zoomPane: return .zoom
-        case .broadcastToggle: return .broadcastTab
+        // Only the Tab scope reaches another Mac's panes, so cycling is on/off.
+        case .broadcastToggle, .broadcastCycle: return .broadcastTab
         // Rename (no verb yet), file tree, the wider broadcast scopes, tiles,
         // copy mode and the prefix paste. ⌘V still pastes through the
         // terminal view itself.

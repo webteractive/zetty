@@ -2496,8 +2496,7 @@ final class TerminalViewController: NSViewController {
         case .zoom:
             zoomPane(nil)
         case .broadcastTab:
-            shownRemoteProject.map { $0.setBroadcasting(!$0.isBroadcasting) }
-            refreshStatusBar()
+            cycleBroadcast()
         case .focus, .cycleFocus, .nextTab, .previousTab, .selectTab:
             shownRemoteProject?.perform(effect)
             refreshTabBar()
@@ -2514,7 +2513,7 @@ final class TerminalViewController: NSViewController {
 
     /// Menu commands that can't reach another Mac's project: this Mac's own
     /// (remove, scratch, file tree), with no verb yet (resize), or broadcast
-    /// scopes past the shown tab. Greyed out while one shows, and their key
+    /// scopes past the shown tab (Cycle Broadcast toggles the Tab scope). Greyed out while one shows, and their key
     /// equivalents beep instead of falling through to the terminal (see
     /// `KeyInterceptor`). The edits that do reach it are checked per Mac by
     /// `isUnavailableWhileRemote` (phase 4).
@@ -2522,7 +2521,6 @@ final class TerminalViewController: NSViewController {
         #selector(removeProject(_:)), #selector(newScratchTerminal(_:)), #selector(toggleFileTree(_:)),
         #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),
         #selector(resizePaneUp(_:)), #selector(resizePaneDown(_:)),
-        #selector(broadcastCycle(_:)),
         #selector(broadcastProject(_:)), #selector(broadcastAgents(_:)), #selector(broadcastWorkspace(_:)),
     ]
 

@@ -107,6 +107,18 @@ extension TerminalViewController {
     /// Set the active project's broadcast scope (menu / palette / live toggle).
     /// Persisted per-project by AppDelegate; updates the chip.
     func setBroadcast(_ scope: BroadcastScope) {
+        // Another Mac's project has its own Tab-only switch (phase 4). The
+        // hidden local project's stored scope never changes from here: the
+        // chip once set it, and typing on the remote tab went nowhere.
+        if let remote = shownRemoteProject {
+            switch scope {
+            case .off: remote.setBroadcasting(false)
+            case .currentTab: remote.setBroadcasting(true)
+            default: NSSound.beep(); return
+            }
+            refreshStatusBar()
+            return
+        }
         onSetBroadcastScope?(workspace.activeProject, scope)
         refreshStatusBar()
     }
@@ -117,22 +129,17 @@ extension TerminalViewController {
     }
 
     /// Advance one step: Off → Tab → Project → Agents → Workspace → Off.
-    func cycleBroadcast() { setBroadcast(broadcastScope.next) }
+    func cycleBroadcast() {
+        if let remote = shownRemoteProject { return setBroadcast(remote.isBroadcasting ? .off : .currentTab) }
+        setBroadcast(broadcastScope.next)
+    }
 
     /// Menu/shortcut entry point for the cycle (⇧⌘B), mirroring Cycle
     /// Appearance / Cycle Color Scheme.
     @objc func broadcastCycle(_ sender: Any?) { cycleBroadcast() }
 
-    @objc func broadcastOff(_ sender: Any?) {
-        if let remote = shownRemoteProject { remote.setBroadcasting(false); return }
-        setBroadcast(.off)
-    }
-    @objc func broadcastTab(_ sender: Any?) {
-        // Another Mac's project: its own Tab-only switch, never the hidden
-        // local project's scope (phase 4).
-        if let remote = shownRemoteProject { remote.setBroadcasting(true); return }
-        setBroadcast(.currentTab)
-    }
+    @objc func broadcastOff(_ sender: Any?) { setBroadcast(.off) }
+    @objc func broadcastTab(_ sender: Any?) { setBroadcast(.currentTab) }
     @objc func broadcastProject(_ sender: Any?) { setBroadcast(.project) }
     @objc func broadcastAgents(_ sender: Any?) { setBroadcast(.agents) }
     @objc func broadcastWorkspace(_ sender: Any?) { setBroadcast(.workspace) }
