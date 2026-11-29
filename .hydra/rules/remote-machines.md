@@ -369,6 +369,18 @@ the Settings status line.
 `zetty remote run <machine> <verb> [args…]` runs any `zetty` verb on another
 Mac's Zetty (spec: `docs/superpowers/specs/2026-11-27-remote-run-design.md`).
 
+- **Which Mac** (`RemoteRunPolicy.target`): its stable id, else its name
+  ignoring case, and only while online. A name more than one Mac carries is
+  refused with their ids: two of one person's MacBook Pros share the default
+  name, and the first match came from dictionary order, so a `quit` or
+  `close --force` could land on either (pre-release sweep of
+  v0.1.64..58a3a58). Window edits pass the id and never hit this. A protocol
+  mismatch names the Mac on the older protocol as the one to update.
+- **Wake in the background** (`wake --background`, window edits) rebuilds the
+  serving Mac's panes only when the woken project is on screen (the grid, or
+  the active project): a rebuild drops copy mode and the path hover, which a
+  wake from another Mac must not do to the person at that Mac.
+
 - **A third connection kind.** The asking app dials the Mac's current
   address through its node (`runRemoteCommand`, on the control socket's
   `remoteQueue`), reads the server's hello, and sends nothing unless it
@@ -401,9 +413,12 @@ Mac's Zetty (spec: `docs/superpowers/specs/2026-11-27-remote-run-design.md`).
   it is unset (false, null, empty; not 0), so a new field must default to
   one of those (`control-cli.md`). `ControlRequestSamples` (tests) holds one
   of every case with every field set, and every one must pass.
-- **A `quit` sent to another Mac** usually loses its answer: the Mac closes
-  the link as it goes. A close before the deadline after a sent `quit` is
-  read as success.
+- **A `quit` sent to another Mac** is answered like any command: the
+  handler answers before the app terminates, and that answer reaches the
+  server's queue before `RemoteServer.stop` closes the connections. A link
+  that drops after a sent `quit` is "may have run", never success: it can be
+  Serve switched off before the quit ran. (Until 2026-11-29 a close was read
+  as success; the e2e now checks the peer is told its quit worked.)
 - **The policy** (`RemoteRunPolicy`, checked in the CLI and again on the
   serving Mac, two `switch`es with no `default`): everything runs behind
   `zetty-serve`, `quit` and `--force` included (Glen, 2026-11-27), with the
@@ -442,11 +457,14 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
 
 - **Mapping** (`RemoteViewEdit`, tested through `RemoteRunPolicy`):
   - close pane/tab → `close` (`--tab`)
-  - ⌘T and + → `new-tab`
+  - ⌘T → `new-tab`
   - ⌘D/⇧⌘D → `split`
   - ⌥⌘T → `break-pane`
   - ⟳ → `restart-agent`
   - the row menu and the placeholder → `hibernate` and `wake`
+  - Not the tab bar: it is read-only for any remote project
+    (`refreshTabBar`), so it shows no `+`, no ×, and no working Rename.
+    Editing from it waits with renaming and reordering.
 
   Every request has `focus: false`, so that Mac's window never moves. The
   viewer moves its own view state only. No new verb. One wire addition:
@@ -460,9 +478,14 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   those three are off for both, with the hint "two projects on <Mac> are
   named <name>": `new-tab` would pick the first silently.
 - **Sending.** `TerminalViewController.performRemoteEdit` goes through
-  `RemoteEditSender`: one serial queue per Mac, so a close then a new tab
-  arrive in order. The queue runs `AppDelegate.runRemoteCommand` (the
-  control socket's own path) off main, and the answer hops back with `async`.
+  `RemoteEditSender` (ZettyCore, tested): one serial queue per Mac, so a
+  close then a new tab arrive in order. The queue runs
+  `AppDelegate.runRemoteCommand` (the control socket's own path) off main,
+  and the answer hops back with `async`. An edit whose link dropped holds
+  every later one to that Mac until its answer times out (about two
+  minutes), so `send` returns how many are ahead, and an edit still waiting
+  after 3 s shows "Waiting for <Mac> to answer an earlier change; this one
+  follows" (pre-release sweep of v0.1.64..58a3a58).
 - **Pending until the snapshot** (`RemoteEditTracker`, per
   `machineStableID/projectID`).
   - A mark lasts until that Mac's snapshot shows the result, not just until
@@ -515,6 +538,11 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   stored scope. It is bound to the tab it was turned on in and reads as off
   anywhere else, so no keystroke is swallowed after a tab change. Zoomed,
   it still reaches the whole tab.
+  - The tab is known by its first pane at the time
+    (`RemoteBroadcastBinding`), never its position: bound by index, a tab
+    closed or opened before it on that Mac moved every keystroke, Enter
+    included, to whichever tab took the index (pre-release sweep of
+    v0.1.64..58a3a58). It ends when that pane leaves the project.
   - Every way in reaches that switch: View → Broadcast Input → Tab or Off,
     the status bar chip, ⇧⌘B and the cycle binding (the last three toggle
     it on and off). `setBroadcast` checks for a remote project first.

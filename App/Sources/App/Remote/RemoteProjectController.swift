@@ -226,6 +226,11 @@ final class RemoteProjectController {
 
         tabTitles = project.tabs.map(\.title)
         selectedTabIndex = state.tab
+        // Broadcast ends with its tab, so it never comes back on in a tab
+        // that later takes that tab's place.
+        if let binding = broadcastBinding, binding.project == key, !binding.isAlive(in: project) {
+            broadcastBinding = nil
+        }
 
         // Every pane of the project keeps its relay while the project shows,
         // so switching back to a tab doesn't replay its scrollback.
@@ -675,12 +680,20 @@ final class RemoteProjectController {
     /// Typing goes to every pane of the shown tab (the Tab scope), through
     /// each pane's relay. Bound to the tab it was turned on in: on any other
     /// tab or project it reads as off, so no keystroke is swallowed there.
-    var isBroadcasting: Bool { broadcastTab != nil && broadcastTab == shownTabKey }
-    private var broadcastTab: String?
-    private var shownTabKey: String? { stateKey.map { "\($0)#\(selectedTabIndex)" } }
+    /// The tab itself, never its position (`RemoteBroadcastBinding`).
+    var isBroadcasting: Bool {
+        guard let binding = broadcastBinding, let key = stateKey else { return false }
+        return binding.covers(project: key, tab: shownTab)
+    }
+    private var broadcastBinding: RemoteBroadcastBinding?
 
     func setBroadcasting(_ on: Bool) {
-        broadcastTab = on ? shownTabKey : nil
+        guard on, let key = stateKey, let tab = shownTab else {
+            broadcastBinding = nil
+            onChange?()
+            return
+        }
+        broadcastBinding = RemoteBroadcastBinding(project: key, tab: tab)
         onChange?()
     }
 

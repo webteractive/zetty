@@ -178,11 +178,19 @@ public struct RemoteRunTarget: Equatable, Sendable {
 
 extension RemoteRunPolicy {
     /// `query` among `machines`, by stable id, then by name ignoring case
-    /// (as `remote open` matches), refused unless it is online now.
+    /// (as `remote open` matches), refused unless it is online now, and
+    /// refused when that name is more than one Mac's.
     public static func target(matching query: String, in machines: [RemoteMachine],
                               now: Date) -> Result<RemoteRunTarget, RemoteRunRefusal> {
-        guard let machine = machines.first(where: { $0.stableID == query })
-            ?? machines.first(where: { $0.name.caseInsensitiveCompare(query) == .orderedSame }) else {
+        let named = machines.filter { $0.name.caseInsensitiveCompare(query) == .orderedSame }
+        if !machines.contains(where: { $0.stableID == query }), named.count > 1 {
+            // Two Macs of one user often share a default name: never pick one.
+            let ids = named.map(\.stableID).sorted().joined(separator: ", ")
+            return .failure(RemoteRunRefusal(
+                message: "\(named.count == 2 ? "two" : "\(named.count)") other Macs are named '\(query)'; "
+                    + "name one by its id: \(ids)"))
+        }
+        guard let machine = machines.first(where: { $0.stableID == query }) ?? named.first else {
             let known = machines.map(\.name).sorted().joined(separator: ", ")
             return .failure(RemoteRunRefusal(
                 message: "no other Mac named '\(query)'" + (known.isEmpty ? "" : " — known: \(known)")))

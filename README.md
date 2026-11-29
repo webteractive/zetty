@@ -371,8 +371,8 @@ Click one of another Mac's projects to open it in this window: its tabs and
 splits take the place of yours, and you type in its panes as if you sat at
 that Mac. The tab and pane you pick are yours alone, so that Mac's own screen
 doesn't move. That Mac needs **Preserve sessions** on (`preserve-sessions`).
-New tab, close, split and break (⌘T, ⌘W, ⇧⌘W, ⌘D, ⇧⌘D, ⌥⌘T, the tab bar and
-the pane buttons) work on that Mac, as does an agent pane's ⟳; the window
+New tab, close, split and break (⌘T, ⌘W, ⇧⌘W, ⌘D, ⇧⌘D, ⌥⌘T and the pane
+buttons) work on that Mac, as does an agent pane's ⟳; the window
 changes once that Mac shows the result, and a busy pane asks first, as here.
 New tabs and splits there open a plain shell. Zoom, scroll to bottom and Tab
 broadcast act on this window only. That Mac's hibernated projects are listed

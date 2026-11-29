@@ -39,7 +39,10 @@ public enum RemoteCommandExchange {
 
     /// The server's side of the contract: after reading a command it sends
     /// `refused` only for a command it ran nothing of (it couldn't read it,
-    /// or the policy refused it), and `controlResult` for anything it ran.
+    /// or the policy refused it), and `controlResult` for anything it ran,
+    /// `quit` included: its answer is queued before the app stops serving,
+    /// so a drop is never taken as the quit working (it may be Serve
+    /// switched off before the command ran).
     public static func run(fd: Int32, hello: RemoteHello, request: ControlRequest, machineName name: String,
                            helloTimeout: TimeInterval = RemoteProtocol.helloTimeout,
                            answerTimeout: TimeInterval = RemoteCommandExchange.answerTimeout) -> RemoteCommandOutcome {
@@ -49,7 +52,9 @@ public enum RemoteCommandExchange {
             return .notRun(reason)
         case .message(.hello(let theirs)):
             guard theirs.protocolVersion == RemoteProtocol.version else {
-                return .notRun("\(name) needs an update to take commands from this Mac")
+                return .notRun(theirs.protocolVersion > RemoteProtocol.version
+                    ? "this Mac needs an update to send commands to \(name)"
+                    : "\(name) needs an update to take commands from this Mac")
             }
             guard theirs.offers(RemoteFeature.remoteControl) else {
                 return .notRun("\(name) runs Zetty \(theirs.zettyVersion), which can't take commands "
@@ -72,10 +77,6 @@ public enum RemoteCommandExchange {
             return .answered(response)
         case .message(.refused(let reason)):
             return .notRun(reason)
-        case .closed where request.isQuit:
-            // A Mac told to quit closes the link as it goes, often before
-            // its answer is written: the close is the quit working.
-            return .answered(.ok)
         case .timedOut:
             return .mayHaveRun("no answer from \(name) in \(Int(answerTimeout)) s; the command may still have "
                                + "run there \(check)")
@@ -113,12 +114,5 @@ public enum RemoteCommandExchange {
             guard let messages = try? decoder.push(Data(chunk[0..<count]), stopAfter: 1) else { return .closed }
             if let message = messages.first { return .message(message) }
         }
-    }
-}
-
-private extension ControlRequest {
-    var isQuit: Bool {
-        if case .quit = self { return true }
-        return false
     }
 }

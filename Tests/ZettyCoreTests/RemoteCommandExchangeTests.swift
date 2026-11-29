@@ -90,6 +90,11 @@ private func serverHello(features: [String] = RemoteFeature.all, version: Int = 
     #expect(outcome == .notRun("mini needs an update to take commands from this Mac"))
 }
 
+@Test func aNewerProtocolThereMeansThisMacNeedsTheUpdate() {
+    let (outcome, _) = exchange { fd, _ in write(serverHello(version: RemoteProtocol.version + 1), to: fd) }
+    #expect(outcome == .notRun("this Mac needs an update to send commands to mini"))
+}
+
 @Test func refusedBeforeHelloIsNotRun() {
     let (outcome, _) = exchange { fd, _ in write(.refused("WebteractiveGlen isn't a Zetty"), to: fd) }
     #expect(outcome == .notRun("WebteractiveGlen isn't a Zetty"))
@@ -131,13 +136,25 @@ private func serverHello(features: [String] = RemoteFeature.all, version: Int = 
             + "(check with zetty remote run mini status)")
 }
 
-/// A Mac told to quit closes the link as it goes, often before its answer
-/// leaves: that close is the quit working, not "may have run".
-@Test func aQuitThatClosesTheLinkSucceeded() {
+/// A serving Mac answers a quit before it goes (the answer is queued before
+/// it stops serving), so a link that drops instead is not the quit working:
+/// Serve may have been switched off, or the Mac gone, before the quit ran.
+@Test func aQuitWhoseLinkDropsMayNotHaveRun() {
     let (outcome, _) = exchange(.quit(killSessions: false, simulateRestart: false, force: true)) { fd, seen in
         write(serverHello(), to: fd)
         read(2, from: fd, into: seen)
         shutdown(fd, SHUT_RDWR)
+    }
+    guard case .mayHaveRun(let message) = outcome else { Issue.record("\(outcome)"); return }
+    #expect(message == "the link to mini dropped after the command was sent; it may still have run there "
+            + "(check with zetty remote run mini status)")
+}
+
+@Test func aQuitThatIsAnsweredSucceeded() {
+    let (outcome, _) = exchange(.quit(killSessions: false, simulateRestart: false, force: true)) { fd, seen in
+        write(serverHello(), to: fd)
+        read(2, from: fd, into: seen)
+        write(.controlResult(.ok), to: fd)
     }
     #expect(outcome == .answered(.ok))
 }

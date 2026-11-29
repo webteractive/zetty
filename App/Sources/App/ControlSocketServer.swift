@@ -233,8 +233,9 @@ extension ControlSocketServer {
 }
 
 extension ControlSocketServer {
-    /// `remote-run`, answered off the accept queue. The CLI waits 120 s; the
-    /// runner gives up 10 s sooner, so its answer always arrives.
+    /// `remote-run`, answered off the accept queue. The CLI waits longer
+    /// (`ControlCLI.remoteRunTimeout`) than the runner can take
+    /// (`RemoteCommandExchange.worstCase`), so its answer always arrives.
     private func answerRemoteRun(machine: String, request: ControlRequest, client clientFD: Int32) {
         let client = dup(clientFD)
         guard client >= 0 else { return }

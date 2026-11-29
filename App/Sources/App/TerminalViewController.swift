@@ -9157,7 +9157,12 @@ final class TerminalViewController: NSViewController {
         project.lastUsedAt = Date()
         project.keptAwake = keeps
         refreshSidebar()
-        rebuildSurfaceNodeView()
+        // Outside the grid the woken project isn't on screen: a rebuild would
+        // only drop copy mode and the path hover there, which a wake from
+        // another Mac (`wake --background`) must never do.
+        if tileMode || project === workspace.activeProject {
+            rebuildSurfaceNodeView()
+        }
         if tileMode { enqueueMissingTileSurfaces() }
         onWorkspaceDidChange?()
     }

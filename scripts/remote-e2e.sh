@@ -499,9 +499,14 @@ if [ "$KEEP" = 1 ]; then
     echo "== this Mac goes: skipped (--keep)"
 else
     echo "== this Mac goes"
-    # Quit from the peer. Its answer may race the exit, so the check is the copy
-    # being gone; a quit that didn't reach it falls back to this Mac's own CLI.
-    rr quit --kill-sessions --force >/dev/null 2>&1
+    # Quit from the peer. This Mac answers before it goes (the answer is
+    # queued before it stops serving), so the peer is told it worked; a
+    # quit that didn't reach it falls back to this Mac's own CLI.
+    if out=$(rr quit --kill-sessions --force 2>&1); then
+        pass "the peer is told its quit worked"
+    else
+        fail "the peer is told its quit worked (got: $out)"
+    fi
     app_gone() { ! pgrep -f "^$TEST_BIN\$" >/dev/null; }
     t=$(wait_for 10 app_gone) && pass "the peer quits this Mac's copy (${t}s)" \
         || { fail "the peer quits this Mac's copy"; iz quit --kill-sessions --force >/dev/null 2>&1; }

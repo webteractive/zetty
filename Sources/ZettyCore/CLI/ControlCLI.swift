@@ -941,8 +941,9 @@ public enum ControlCLI {
                 account and device.
         run     run a zetty command on that Mac, as if typed there: the same
                 verbs, flags and output (zetty remote run mini status). Needs
-                Serve on that Mac. Paths are that Mac's: give them absolute or
-                as ~/… (a relative path is refused). Name the pane with
+                Serve on that Mac. A name two Macs share is refused: give the
+                id from `remote list --json`. Paths are that Mac's: give them
+                absolute or as ~/… (a relative path is refused). Name the pane with
                 --pane <full 8-character id> or --cwd, new-tab or clone with
                 --project, and tiles attach/detach/split with --view (detach
                 and split also --slot), since nothing here knows what is

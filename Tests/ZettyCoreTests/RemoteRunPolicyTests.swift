@@ -91,7 +91,20 @@ import Testing
             == .failure(RemoteRunRefusal(message: "no other Mac named 'studio'")))
 }
 
-/// A path the serving Mac expanded is tidied as the local CLI tidies its
+@Test func aNameTwoMacsShareIsRefusedWithTheirIds() throws {
+    // Two MacBook Pros of one user both default to "Glen's MacBook Pro"; a
+    // name match must never pick one of them in dictionary order.
+    var one = RemoteMachine(stableID: "a-1", name: "MacBook Pro", state: .online, lastSeen: nil, workspace: nil)
+    one.address = "100.1.2.3"
+    var two = RemoteMachine(stableID: "b-2", name: "macbook pro", state: .online, lastSeen: nil, workspace: nil)
+    two.address = "100.1.2.4"
+    #expect(RemoteRunPolicy.target(matching: "MacBook Pro", in: [two, one], now: Date())
+            == .failure(RemoteRunRefusal(
+                message: "two other Macs are named 'MacBook Pro'; name one by its id: a-1, b-2")))
+    // Its id still reaches it.
+    #expect(try RemoteRunPolicy.target(matching: "b-2", in: [two, one], now: Date()).get().address == "100.1.2.4")
+}
+
 /// own, so a project added remotely matches the same folder added there.
 @Test func prepareTidiesThePathItExpanded() throws {
     #expect(try RemoteRunPolicy.prepare(.addProject(path: "~/a/../b/./c", name: nil, space: nil, focus: false),

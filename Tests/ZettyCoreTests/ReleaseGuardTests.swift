@@ -104,3 +104,27 @@ private func codeLines(_ text: String) -> [String] {
         #expect(offending.isEmpty, "\(file) reads OSC 7 into the pane's folder: \(offending)")
     }
 }
+
+@Test func noTailnetAddressInPublishedDocsOrScripts() {
+    // The repository is public. A rule file named a Mac's SSH login and
+    // Tailscale address (100.64.0.0/10) as the e2e peer (pre-release security
+    // review of v0.1.64..58a3a58). Say "the other Mac's Tailscale address"
+    // instead; the address itself stays on the machine that uses it.
+    let pattern = try! NSRegularExpression(
+        pattern: #"\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.\d{1,3}\.\d{1,3}\b"#)
+    // docs/superpowers/ is gitignored: working plans that never publish.
+    var files = sources(under: [".hydra", "docs", "scripts"], extensions: ["md", "sh", "txt"])
+        .filter { !$0.path.hasPrefix("docs/superpowers/") }
+    for name in ["README.md", "DEVELOPMENT.md", "DESIGN.md", "CLAUDE.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md"] {
+        if let text = try? String(contentsOf: repo.appendingPathComponent(name), encoding: .utf8) {
+            files.append((name, text))
+        }
+    }
+    #expect(files.count > 5, "the docs weren't found")
+    for (path, text) in files {
+        for line in text.split(separator: "\n").map(String.init)
+        where pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+            Issue.record("\(path) names a tailnet address: \(line.trimmingCharacters(in: .whitespaces))")
+        }
+    }
+}
