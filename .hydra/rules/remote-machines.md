@@ -560,6 +560,16 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
     - zoom with the ZOOM chip, and the Wake placeholder
   - It found the three bugs fixed with it: split focus, break follow and
     the moving wake.
+  - **By hand, on 6c09013 (2026-11-29)**, Glen checked from the laptop on
+    the mini what agent-desktop can't reach, and all passed:
+    - Broadcast Tab, with its chip
+    - Hibernate from a row's menu
+    - a fast double ⌘W
+    - ⟳ on an agent pane
+    - pulling the network mid-command
+
+    Broadcast first failed there: the chip and ⇧⌘B set the hidden local
+    project's scope. Fixed in 6c09013.
 
 ## Which Macs are listed
 
