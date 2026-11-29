@@ -18,7 +18,8 @@
 # --app      the build to test (default: the Debug product in DerivedData).
 # --no-build skip the build (scripts/build.sh).
 # --keep     leave both test apps running for a look (tear down by running
-#            again, or quit them with their own CLI).
+#            again, or quit them with their own CLI). The final "this Mac goes"
+#            step is skipped, so this Mac's copy stays up too.
 #
 # Needs: ZETTY_E2E_TAILSCALE_AUTH_KEY in the environment (a reusable,
 # ephemeral, pre-approved, untagged auth key: DEVELOPMENT.md), SSH to the
@@ -490,21 +491,28 @@ else
     fail "a command with no pane or a relative path is refused and changes nothing"
 fi
 
-echo "== this Mac goes"
-# Quit from the peer. Its answer may race the exit, so the check is the copy
-# being gone; a quit that didn't reach it falls back to this Mac's own CLI.
-rr quit --kill-sessions --force >/dev/null 2>&1
-app_gone() { ! pgrep -f "^$TEST_BIN\$" >/dev/null; }
-t=$(wait_for 10 app_gone) && pass "the peer quits this Mac's copy (${t}s)" \
-    || { fail "the peer quits this Mac's copy"; iz quit --kill-sessions --force >/dev/null 2>&1; }
-t=$(wait_for 20 peer_state_is "$LOCAL_ID" offline) && log "the peer saw this Mac go (${t}s)"
-t=$(wait_for 5 peer_relays_are 0) && pass "panes kept out of view end once this Mac goes (${t}s)" \
-    || fail "panes kept out of view end once this Mac goes (have $(peer_relays))"
-# Its ephemeral device signed out as it quit, so it leaves the tailnet and
-# the peer's sidebar.
-peer_gone() { [ "$(peer_iz remote list --json | report lists "$LOCAL_ID")" = no ]; }
-t=$(wait_for 40 peer_gone) && pass "a copy that quit leaves the peer's sidebar (${t}s)" \
-    || fail "a copy that quit leaves the peer's sidebar (still $(peer_iz remote list --json | report machine-state "$LOCAL_ID"))"
+if [ "$KEEP" = 1 ]; then
+    # --keep leaves both copies up, so the last section (which quits this
+    # one) is skipped.
+    echo "== this Mac goes: skipped (--keep)"
+else
+    echo "== this Mac goes"
+    # Quit from the peer. Its answer may race the exit, so the check is the copy
+    # being gone; a quit that didn't reach it falls back to this Mac's own CLI.
+    rr quit --kill-sessions --force >/dev/null 2>&1
+    app_gone() { ! pgrep -f "^$TEST_BIN\$" >/dev/null; }
+    t=$(wait_for 10 app_gone) && pass "the peer quits this Mac's copy (${t}s)" \
+        || { fail "the peer quits this Mac's copy"; iz quit --kill-sessions --force >/dev/null 2>&1; }
+    t=$(wait_for 20 peer_state_is "$LOCAL_ID" offline) && log "the peer saw this Mac go (${t}s)"
+    t=$(wait_for 5 peer_relays_are 0) && pass "panes kept out of view end once this Mac goes (${t}s)" \
+        || fail "panes kept out of view end once this Mac goes (have $(peer_relays))"
+    # Its ephemeral device signed out as it quit, so it leaves the tailnet and
+    # the peer's sidebar.
+    peer_gone() { [ "$(peer_iz remote list --json | report lists "$LOCAL_ID")" = no ]; }
+    t=$(wait_for 40 peer_gone) && pass "a copy that quit leaves the peer's sidebar (${t}s)" \
+        || fail "a copy that quit leaves the peer's sidebar (still $(peer_iz remote list --json | report machine-state "$LOCAL_ID"))"
+
+fi
 
 echo "== $FAILS failed"
 echo "Not covered here: the sidebar's look."

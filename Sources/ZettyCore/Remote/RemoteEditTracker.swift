@@ -27,6 +27,9 @@ public struct RemoteEditTracker: Sendable {
         case gone(Set<String>)
         /// The pane the answer names appears; the viewer follows it.
         case appears
+        /// The pane is in a tab without any of these, its old tab's other
+        /// panes: a break keeps the pane's id, so it already "appeared".
+        case moves(String, from: Set<String>)
         case hibernated(Bool)
         /// Nothing visible changes: the answer is the result.
         case answer
@@ -43,6 +46,7 @@ public struct RemoteEditTracker: Sendable {
     /// at once, so the snapshot holding a new pane often beats the answer
     /// naming it, and no further snapshot need follow for a while.
     private var lastPanes: Set<String> = []
+    private var lastProject: StatusSnapshot.Project?
 
     public init() {}
 
@@ -83,8 +87,11 @@ public struct RemoteEditTracker: Sendable {
         case .closeTab(let pane):
             let tab = project?.tabs.first { $0.panes.contains { $0.id == pane } }
             expectation = .gone(Set(tab?.panes.map(\.id) ?? [pane]))
-        case .newTab, .split, .breakPane:
+        case .newTab, .split:
             expectation = .appears
+        case .breakPane(let pane):
+            let tab = project?.tabs.first { $0.panes.contains { $0.id == pane } }
+            expectation = .moves(pane, from: Set(tab?.panes.map(\.id) ?? []).subtracting([pane]))
         case .restartAgent:
             expectation = .answer
         case .hibernate:
@@ -99,6 +106,12 @@ public struct RemoteEditTracker: Sendable {
     /// Returns a pane to follow at once, when the last snapshot already
     /// showed the one this answer names.
     @discardableResult
+    private static func moved(_ pane: String, awayFrom siblings: Set<String>,
+                              in project: StatusSnapshot.Project?) -> Bool {
+        guard let tab = project?.tabs.first(where: { $0.panes.contains { $0.id == pane } }) else { return false }
+        return Set(tab.panes.map(\.id)).isDisjoint(with: siblings)
+    }
+
     private static func pane(of action: RemoteViewAction) -> String? {
         switch action {
         case .closePane(let pane), .closeTab(let pane), .split(let pane, _), .breakPane(let pane),
@@ -121,6 +134,13 @@ public struct RemoteEditTracker: Sendable {
             }
             entry.follow = id
         }
+        if case .moves(let pane, let siblings) = entry.expectation {
+            if Self.moved(pane, awayFrom: siblings, in: lastProject) {
+                entries[mark] = nil
+                return pane
+            }
+            entry.follow = pane
+        }
         entries[mark] = entry
         return nil
     }
@@ -131,6 +151,7 @@ public struct RemoteEditTracker: Sendable {
     public mutating func saw(_ project: StatusSnapshot.Project?, now: Date) -> String? {
         let panes = Set(project?.tabs.flatMap(\.panes).map(\.id) ?? [])
         lastPanes = panes
+        lastProject = project
         var followed: String?
         for (mark, entry) in entries {
             switch entry.expectation {
@@ -140,6 +161,11 @@ public struct RemoteEditTracker: Sendable {
                 if let id = entry.follow, panes.contains(id) {
                     entries[mark] = nil
                     followed = id
+                }
+            case .moves(let pane, let siblings):
+                if entry.answeredAt != nil, Self.moved(pane, awayFrom: siblings, in: project) {
+                    entries[mark] = nil
+                    followed = pane
                 }
             case .hibernated(let asleep):
                 guard let project, project.hibernated == asleep else { break }

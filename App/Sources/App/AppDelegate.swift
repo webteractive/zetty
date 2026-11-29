@@ -2717,8 +2717,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .success(nil): return .ok
             case .failure(let error): return .error(error.localizedDescription)
             }
-        case .wakeProject(let name, let handoffs):
-            if let message = tvc.wakeProjectNamed(name, handoffs: handoffs) { return .error(message) }
+        case .wakeProject(let name, let handoffs, let background):
+            if let message = tvc.wakeProjectNamed(name, handoffs: handoffs, movesView: !background) {
+                return .error(message)
+            }
             return .ok
         case .newProject(let path, let name, let gitInit, let focus):
             switch tvc.newProject(path: path, name: name, gitInit: gitInit, focus: focus) {

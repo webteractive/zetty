@@ -119,6 +119,10 @@ Commands (see `zetty --help` for full grammar and agent notes):
 - `focus (--pane|--cwd)` · `close (--pane|--cwd) [--tab]` · `reload` ·
   `quit [--kill-sessions]` (no dialog; the flag kills every preserved
   session first — full shutdown).
+- **`wake` has `background`** (wire only; no CLI flag): wake without selecting
+  the project, so another Mac's window can wake one here without moving this
+  screen (remote-machines.md, phase 4). It is encoded only when true, and
+  the plain CLI `wake` still switches to what it woke.
 - **`close` never moves the window.** A pane or tab anywhere but on screen
   closes in the model (`TabList.closeTab(at:)`, or the tab's own `PaneTree`),
   so the selected project, tab and keyboard focus stay put; only the tab on

@@ -50,7 +50,8 @@ public enum RemoteViewEdit {
         case .breakPane(let pane): return .breakPane(target: .pane(pane), focus: false)
         case .restartAgent(let pane): return .restartAgent(target: .pane(pane), force: force)
         case .hibernate: return .hibernateProject(name: project, force: force, handoff: true)
-        case .wake: return .wakeProject(name: project)
+        // Woken without selecting it there: that Mac's screen never moves.
+        case .wake: return .wakeProject(name: project, background: true)
         }
     }
 

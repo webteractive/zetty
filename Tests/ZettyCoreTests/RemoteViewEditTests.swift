@@ -39,7 +39,8 @@ private let every: [RemoteViewAction] = [
             == .restartAgent(target: .pane("ab12cd34"), force: true))
     #expect(RemoteViewEdit.request(.hibernate, project: "api", force: false)
             == .hibernateProject(name: "api", force: false, handoff: true))
-    #expect(RemoteViewEdit.request(.wake, project: "api", force: false) == .wakeProject(name: "api"))
+    #expect(RemoteViewEdit.request(.wake, project: "api", force: false)
+            == .wakeProject(name: "api", background: true))
 }
 
 @Test func everyRequestPassesThePolicy() {
@@ -108,4 +109,17 @@ private let every: [RemoteViewAction] = [
     #expect(RemoteViewEdit.unavailableReason(.wake, machine: away, project: "api") == "mini isn't online")
     #expect(RemoteViewEdit.unavailableReason(.closePane(pane: "ab12cd34"), machine: away, project: "api")
             == "mini isn't online")
+}
+
+/// A wake from another Mac's window wakes the project without selecting it
+/// there: that Mac's screen never moves. A plain wake sends no such key, so
+/// it stays exactly what older Macs read.
+@Test func aWindowWakeRunsInTheBackground() throws {
+    let background = ControlRequest.wakeProject(name: "api", background: true)
+    let json = String(decoding: try JSONEncoder().encode(background), as: UTF8.self)
+    #expect(json.contains("\"background\":true"))
+    #expect(try ControlWire.decodeRequest(json) == background)
+    let plain = String(decoding: try JSONEncoder().encode(ControlRequest.wakeProject(name: "api")), as: UTF8.self)
+    #expect(!plain.contains("background"))
+    #expect(try ControlWire.decodeRequest(plain) == .wakeProject(name: "api"))
 }

@@ -138,7 +138,11 @@ public enum ControlRequest: Equatable, Sendable {
     /// `handoffs`: how the panes that left one come back, all of them alike
     /// (`--fresh`, `--shell`), with the whole layout put back. The
     /// hibernated project's own screen wakes it as one pane instead.
-    case wakeProject(name: String, handoffs: HandoffWake.Choice = .resume)
+    ///
+    /// `background`: wake it without selecting it, so the screen doesn't
+    /// move. Another Mac's window sends it (phase 4); encoded only when set,
+    /// so a plain wake reads the same on every build.
+    case wakeProject(name: String, handoffs: HandoffWake.Choice = .resume, background: Bool = false)
     /// Create a Space (a user-defined sidebar section). `colorID` is a curated
     /// palette id and `glyph` an SF Symbol; both optional. Errors when the name
     /// is blank or already taken (case-insensitively). Response `.ok`.
@@ -277,7 +281,7 @@ extension ControlRequest {
 
 extension ControlRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request
+        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background
     }
 
     public init(from decoder: Decoder) throws {
@@ -417,7 +421,8 @@ extension ControlRequest: Codable {
                                      asker: try container.decodeIfPresent(String.self, forKey: .asker))
         case "wake":
             self = .wakeProject(name: try container.decode(String.self, forKey: .project),
-                                handoffs: try decodeWake())
+                                handoffs: try decodeWake(),
+                                background: try container.decodeIfPresent(Bool.self, forKey: .background) ?? false)
         case "new-project":
             self = .newProject(
                 path: try container.decode(String.self, forKey: .path),
@@ -618,10 +623,11 @@ extension ControlRequest: Codable {
             try container.encode(force, forKey: .force)
             try container.encode(handoff, forKey: .handoff)
             try container.encodeIfPresent(asker, forKey: .asker)
-        case .wakeProject(let name, let handoffs):
+        case .wakeProject(let name, let handoffs, let background):
             try container.encode("wake", forKey: .command)
             try container.encode(name, forKey: .project)
             try container.encode(handoffs.rawValue, forKey: .wake)
+            if background { try container.encode(true, forKey: .background) }
         case .newProject(let path, let name, let gitInit, let focus):
             try container.encode("new-project", forKey: .command)
             try container.encode(path, forKey: .path)

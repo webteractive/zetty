@@ -449,7 +449,10 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   - the row menu and the placeholder → `hibernate` and `wake`
 
   Every request has `focus: false`, so that Mac's window never moves. The
-  viewer moves its own view state only. No new verb, no wire change.
+  viewer moves its own view state only. No new verb. One wire addition:
+  `wake` gained `background` (encoded only when true), because the serving
+  Mac's wake always selected the project it woke. A pre-776335b Mac refuses
+  it ("update it") rather than moving its screen.
 - **Projects by name, panes by full id.** That Mac finds projects for
   `new-tab`, `hibernate` and `wake` by name only (`openNewTab(inProject:)`,
   `hibernateProjectNamed`, `wakeProjectNamed`); an id would answer "no
@@ -474,9 +477,16 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
     one waits for its answer, which always comes, as an error at worst.
   - Pending panes (and a pending tab's panes) dim to 0.5. Project-level
     edits show nothing in flight.
-- **Follow the result.** A new tab, split or break answers `.pane(id)`; the
-  first snapshot holding that pane selects its tab and focuses it in this
-  window. A snapshot that beat the answer is no loss: the next one follows.
+- **Follow the result.** A new tab, split or break answers `.pane(id)`. The
+  window then selects that pane's tab and focuses it, once a snapshot shows
+  it, whether that snapshot came before the answer or after.
+  - A break keeps the pane's id, so it is followed once it sits in a tab
+    without its old siblings (`moves`), not when it merely exists.
+  - A pane already drawn by an earlier snapshot is focused directly
+    (`setFocus`). A render alone would see an unchanged view and keep the
+    old focus.
+  - Both were found by driving the window with agent-desktop (Testing,
+    below).
 - **"Do it anyway?"** `BusyPaneGate.forceOffer(in:)` reads three refusals
   back, with or without the `"<machine>: "` prefix:
   - the busy list (`refusal`)
@@ -512,8 +522,37 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   matters here: each remote close used to jump the serving Mac's screen.
 - **Testing.** The mapping, parser, tracker and bindings are unit-tested.
   `remote-e2e.sh` covers the serving side ("close elsewhere leaves the
-  selected tab"). The window paths need a person: the agent can't see the
-  test window (TCC) or safely send it keys.
+  selected tab").
+- **Driving the window: agent-desktop** (Vercel Labs, npm `agent-desktop`,
+  installed under `~/.hermes/node/bin`). It reads and drives the test copy
+  through accessibility, without screenshots. Claude Code's own computer use
+  isn't available on a Team plan.
+  1. Run `remote-e2e.sh --keep` to leave both test copies up. Before
+     2026-11-29, `--keep` still quit this Mac's copy.
+  2. Run `iz remote open <peer test id> <project>`.
+  3. Drive the copy:
+     - Target it by its window id (`list-windows`, matched on the test
+       copy's pid), never by app name: your installed Zetty has the same
+       name.
+     - Send keys with `press … --window-id <id> --headed`. It refuses unless
+       it can confirm that exact window has focus.
+     - Read sheets with `snapshot --surface sheet`. Look with `screenshot
+       --window-id`.
+     - Hide the test copy's sidebar (⌘B) before `find`: on your tailnet it
+       lists your real Macs' projects, and the AX search times out on them.
+  4. Check results against the peer's `status` and `iz remote list`. They,
+     not the screen, are the truth.
+  - **It can't reach:** the menu bar (it is matched by app name, so a click
+    could land in the installed app), sidebar row menus (AX reads of that
+    outline don't complete), and fast double presses (about a second per
+    headed key).
+  - **Walk of 2026-11-29**, passed:
+    - ⌘T (twice), ⌘D and ⇧⌘D, ⌥⌘T, ⌘W
+    - the busy sheet: Cancel, then Close
+    - ⇧⌘W, and the only-tab refusal notice
+    - zoom with the ZOOM chip, and the Wake placeholder
+  - It found the three bugs fixed with it: split focus, break follow and
+    the moving wake.
 
 ## Which Macs are listed
 

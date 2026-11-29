@@ -496,7 +496,6 @@ final class RemoteProjectController {
         // need follow soon: the answer then follows the pane itself.
         if let followed = trackers[key]?.answered(mark, response, now: Date()) {
             follow(followed, key: key)
-            if key == stateKey { render() }
         }
         applyPending()
     }
@@ -508,6 +507,14 @@ final class RemoteProjectController {
         guard let project = machine.workspace?.projects.first(where: { ($0.id ?? $0.name) == projectID }),
               let tab = project.tabs.firstIndex(where: { $0.panes.contains { $0.id == pane } }) else { return }
         viewerStates[key] = ViewerState(tab: tab, pane: pane)
+        guard key == stateKey else { return }
+        // The snapshot that brought the pane may have drawn it already: the
+        // view is then unchanged, so a render alone would keep the old focus.
+        if shown?.tab == tab, let surface = tree?.surfaces.first(where: { paneBySurface[$0.id]?.id == pane }) {
+            setFocus(surface.id, moveResponder: true)
+        } else {
+            render()
+        }
     }
 
     /// Feeds each pending project of that Mac its new snapshot. A pane an

@@ -9216,7 +9216,10 @@ final class TerminalViewController: NSViewController {
     }
 
     /// Wake the named project (CLI, case-insensitive). Returns an error or nil.
-    func wakeProjectNamed(_ name: String, handoffs: HandoffWake.Choice = .resume) -> String? {
+    /// `movesView` false wakes it without selecting it (another Mac's window
+    /// asking, phase 4): this Mac's screen stays where it is.
+    func wakeProjectNamed(_ name: String, handoffs: HandoffWake.Choice = .resume,
+                          movesView: Bool = true) -> String? {
         let matches = workspace.projects.filter { $0.name.lowercased() == name.lowercased() }
         guard let project = matches.first else { return "no project named \"\(name)\"" }
         guard matches.count == 1 else { return "\(matches.count) projects named \"\(name)\" — use the sidebar" }
@@ -9226,6 +9229,12 @@ final class TerminalViewController: NSViewController {
             return nil
         }
         guard project.isHibernated else { return "project \"\(project.name)\" is not hibernated" }
+        guard movesView else {
+            let panes = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
+            handoffWakeChoices.merge(Dictionary(uniqueKeysWithValues: panes.map { ($0, handoffs) })) { _, new in new }
+            wakeProject(project, movesView: false)
+            return nil
+        }
         wakeProject(project, choosing: handoffs)
         return nil
     }

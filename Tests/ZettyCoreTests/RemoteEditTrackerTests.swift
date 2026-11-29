@@ -161,3 +161,29 @@ private func project(_ tabs: [[String]], hibernated: Bool = false) -> StatusSnap
     #expect(!inside)
     #expect(elsewhere)
 }
+
+/// A broken-out pane keeps its id, so "it appeared" would be true before the
+/// break. It is followed once it sits in a tab of its own.
+@Test func breakFollowsThePaneToItsNewTab() {
+    var tracker = RemoteEditTracker()
+    let before = project([["aaaaaaaa", "bbbbbbbb"]])
+    _ = tracker.begin(.breakPane(pane: "bbbbbbbb"), mark: .pane("bbbbbbbb"), project: before, now: t0)
+    let unchanged = tracker.saw(before, now: t0)
+    #expect(unchanged == nil)
+    let early = tracker.answered(.pane("bbbbbbbb"), .pane("bbbbbbbb"), now: t0)
+    #expect(early == nil)
+    #expect(tracker.pending == [.pane("bbbbbbbb")])
+    let moved = tracker.saw(project([["aaaaaaaa"], ["bbbbbbbb"]]), now: t0)
+    #expect(moved == "bbbbbbbb")
+    #expect(tracker.pending.isEmpty)
+}
+
+@Test func breakFollowsWhenTheSnapshotCameFirst() {
+    var tracker = RemoteEditTracker()
+    let before = project([["aaaaaaaa", "bbbbbbbb"]])
+    _ = tracker.begin(.breakPane(pane: "bbbbbbbb"), mark: .pane("bbbbbbbb"), project: before, now: t0)
+    let early = tracker.saw(project([["aaaaaaaa"], ["bbbbbbbb"]]), now: t0)
+    #expect(early == nil)
+    let followed = tracker.answered(.pane("bbbbbbbb"), .pane("bbbbbbbb"), now: t0)
+    #expect(followed == "bbbbbbbb")
+}
