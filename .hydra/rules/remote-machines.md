@@ -23,8 +23,9 @@ Phase 2 ("Type"): clicking a remote project opens it in the window.
 `RemoteProjectController` draws its tabs and splits, and each pane runs a
 `zetty attach <address>:<pane>` relay to that Mac. The viewer's tab and pane
 are its own, kept in memory per `machineStableID/projectID`, and nothing on
-the serving Mac moves. Editing the workspace from here (new tabs, splits,
-closing, renaming, reordering) is not part of phase 2.
+the serving Mac moves. Editing the workspace from here came in phase 4
+("Editing from the window", below); renaming, reordering and resizing are
+still not there.
 
 ## Anti-goals: break one and the feature is wrong even if it "works"
 
@@ -53,7 +54,10 @@ closing, renaming, reordering) is not part of phase 2.
   keys go through `RemoteModeBindings`. Actions the palette reaches directly
   (`closeTab`, `removeProject`, the splits, break pane, `closePane`, `newTab`)
   guard themselves, and the palette builds a remote list
-  (`RemoteModeBindings.paletteEntries`). A palette that still listed this
+  (`RemoteModeBindings.paletteEntries`). Since phase 4, the edits that reach
+  that Mac route to `performRemoteEdit` at that same guard instead of
+  beeping, and `isUnavailableWhileRemote` decides their menu items and
+  chords per Mac. They still never fall through to the local actions. A palette that still listed this
   Mac's tabs let ⌘K → Go to Tab, then ⌘W, close a hidden local tab in the
   isolated test app (2026-11-04).
 - **A remote pane never runs anything but its relay.** A surface with no
@@ -431,6 +435,86 @@ Mac's Zetty (spec: `docs/superpowers/specs/2026-11-27-remote-run-design.md`).
   `capture`, a busy close refused and forced, a `~` path landing under this
   Mac's home, refusals that change nothing, and the final quit.
 
+## Editing from the window (phase 4)
+
+While another Mac's project shows, the window's own controls send phase 3's
+requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-editing-design.md`.
+
+- **Mapping** (`RemoteViewEdit`, tested through `RemoteRunPolicy`):
+  - close pane/tab → `close` (`--tab`)
+  - ⌘T and + → `new-tab`
+  - ⌘D/⇧⌘D → `split`
+  - ⌥⌘T → `break-pane`
+  - ⟳ → `restart-agent`
+  - the row menu and the placeholder → `hibernate` and `wake`
+
+  Every request has `focus: false`, so that Mac's window never moves. The
+  viewer moves its own view state only. No new verb, no wire change.
+- **Projects by name, panes by full id.** That Mac finds projects for
+  `new-tab`, `hibernate` and `wake` by name only (`openNewTab(inProject:)`,
+  `hibernateProjectNamed`, `wakeProjectNamed`); an id would answer "no
+  project named". When two of its projects share a name (ignoring case),
+  those three are off for both, with the hint "two projects on <Mac> are
+  named <name>": `new-tab` would pick the first silently.
+- **Sending.** `TerminalViewController.performRemoteEdit` goes through
+  `RemoteEditSender`: one serial queue per Mac, so a close then a new tab
+  arrive in order. The queue runs `AppDelegate.runRemoteCommand` (the
+  control socket's own path) off main, and the answer hops back with `async`.
+- **Pending until the snapshot** (`RemoteEditTracker`, per
+  `machineStableID/projectID`).
+  - A mark lasts until that Mac's snapshot shows the result, not just until
+    the answer: the answer lands about a second earlier, and a target that
+    still looked present invited a second ⌘W at the same id.
+  - A press on a pending mark beeps and sends nothing, and so does one on
+    a pane whose whole tab is closing (it would only answer "not found").
+    Each new tab gets a mark of its own (`Mark.newTab(n)`): there is nothing
+    a second ⌘T could hit again, so ⌘T twice opens two, as it does locally.
+  - An error clears the mark at once.
+  - Once answered, a mark gives up after `followWait` (5 s). An unanswered
+    one waits for its answer, which always comes, as an error at worst.
+  - Pending panes (and a pending tab's panes) dim to 0.5. Project-level
+    edits show nothing in flight.
+- **Follow the result.** A new tab, split or break answers `.pane(id)`; the
+  first snapshot holding that pane selects its tab and focuses it in this
+  window. A snapshot that beat the answer is no loss: the next one follows.
+- **"Do it anyway?"** `BusyPaneGate.forceOffer(in:)` reads three refusals
+  back, with or without the `"<machine>: "` prefix:
+  - the busy list (`refusal`)
+  - `agentMidTurn(pane:)`
+  - `unreadable`
+
+  Each gets a window sheet (never `runModal`), and confirming sends again
+  with `force`, to the target captured at the press (`RemoteEditTarget`),
+  never to whatever shows by then. The Mac's name is stripped exactly, so one
+  holding ": " still reads. The wording and the reader change together;
+  their tests are in `RemoteForceOfferTests`. Any other error is a non-modal notice parented
+  onto the focused remote terminal (Metal draws over siblings), gone after
+  6 s and in the window-floor probe. One that comes back after the window
+  left the remote view shows on the local pane on screen instead.
+- **Older Macs.** `RemoteMachine.takesCommands` comes from the feed hello's
+  `remote-control`. An offline Mac's edits are off too ("<Mac> isn't
+  online"), checked first. Without `remote-control` every edit stays off: menu items are disabled,
+  their chords beep (`isUnavailableWhileRemote`), and the palette and ⟳ hide.
+  The hint reads "update <Mac> to change its projects from here".
+- **Its hibernated projects are listed**, dimmed, after its awake ones. A
+  row's menu offers Hibernate Project or Wake Project, and a shown
+  hibernated project is a placeholder with **Wake**.
+- **This window only**: zoom (`ViewerState.zoomed`), scroll to bottom, and
+  broadcast with the Tab scope through the tab's relays. That last is its own
+  switch on `RemoteProjectController`, never the hidden local project's
+  stored scope. It is bound to the tab it was turned on in and reads as off
+  anywhere else, so no keystroke is swallowed after a tab change. Zoomed,
+  it still reaches the whole tab.
+- **Still guarded** (`unavailableWhileRemote`): remove project, scratch, file
+  tree, resize, broadcast's wider scopes, rename and reorder, handoff, and
+  the agent chooser (a remote new tab or split opens a plain shell).
+- **That Mac's `close` never moves its window** (control-cli.md). This
+  matters here: each remote close used to jump the serving Mac's screen.
+- **Testing.** The mapping, parser, tracker and bindings are unit-tested.
+  `remote-e2e.sh` covers the serving side ("close elsewhere leaves the
+  selected tab"). The window paths need a person: the agent can't see the
+  test window (TCC) or safely send it keys.
+
 ## Which Macs are listed
 
 A Mac becomes a sidebar group only once it has answered a hello
@@ -485,7 +569,7 @@ through `setNeedsChromeRefresh`, since a feed can tick as fast as a title.
   (it signs out as it quits). Wrong-protocol and
   impostor stand-ins are gone: a stand-in would now have to be a Zetty device
   on Glen's account. `RemoteText` and admission are unit-tested. Last run
-  2026-11-27, Mac mini → laptop: 29/29, 0 failed. Run it with the laptop's
+  2026-11-29, Mac mini → laptop: 30/30, 0 failed. Run it with the laptop's
   Tailscale address as `--peer` (`<user>@<its 100.x address>`): its sshd
   refused the test key over the LAN that day. On 2026-11-10, over a DERP
   relay, the first relay attempt failed once before `FDPassing.handOver`

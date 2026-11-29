@@ -438,6 +438,35 @@ fi
 pane_gone() { ! iz status --json | grep -q "$P4"; }
 rr close --pane "$P4" --force >/dev/null 2>&1
 t=$(wait_for 5 pane_gone) && pass "--force closes it (${t}s)" || fail "--force closes it"
+# A close from elsewhere must not move this Mac's window (phase 4). Tabs A,
+# B (split in two) and C; with C selected, closing one of B's panes, then
+# all of tab A before it, leaves C selected.
+PA=$(rr new-tab --project e2e-work 2>/dev/null)
+PB=$(rr new-tab --project e2e-work 2>/dev/null)
+PB2=$(rr split --pane "$PB" 2>/dev/null)
+PC=$(rr new-tab --project e2e-work 2>/dev/null)
+rr focus --pane "$PC" >/dev/null 2>&1
+selected_tab_has() {
+    iz status --json | python3 -c '
+import json, sys
+pane = sys.argv[1]
+for project in json.load(sys.stdin).get("projects", []):
+    for tab in project.get("tabs", []):
+        if any(p.get("id") == pane for p in tab.get("panes", [])):
+            sys.exit(0 if tab.get("isActive") and project.get("isActive") else 1)
+sys.exit(1)' "$1"
+}
+rr close --pane "$PB" >/dev/null 2>&1
+rr close --pane "$PA" --tab >/dev/null 2>&1
+sleep 0.5
+if [[ "$PA$PB$PB2$PC" =~ ^[0-9a-f]{32}$ ]] && ! iz status --json | grep -q "$PB" \
+   && ! iz status --json | grep -q "$PA" && selected_tab_has "$PC"; then
+    pass "close elsewhere leaves the selected tab"
+else
+    fail "close elsewhere leaves the selected tab ($PA $PB $PB2 $PC: $(iz status | head -14 | tr '\n' ' '))"
+fi
+rr close --pane "$PB2" --tab >/dev/null 2>&1
+rr close --pane "$PC" >/dev/null 2>&1
 mkdir -p "$ROOT/zre-rr"
 # Quoted by hand: bash 3.2's printf %q (peer_iz) leaves a leading ~ bare, and
 # the peer's shell would expand it to the peer's home before Zetty saw it.
@@ -445,9 +474,17 @@ rr_tilde() { peer "CFFIXED_USER_HOME=$ROOT ZMX_DIR=$ROOT/zmx $TEST_BIN remote ru
 rr_tilde >/dev/null 2>&1
 iz status | grep -q "$ROOT/zre-rr" && pass "a ~ path lands under this Mac's home" \
     || fail "a ~ path lands under this Mac's home ($(rr_tilde 2>&1))"
-before=$(iz status --json | md5)
+# The workspace's shape, not every byte: a pane that just started (the rr
+# project above) is still changing its title and directory.
+shape() {
+    iz status --json | python3 -c '
+import json, sys
+for project in json.load(sys.stdin).get("projects", []):
+    print(project.get("name"), [[p.get("id") for p in tab.get("panes", [])] for tab in project.get("tabs", [])])'
+}
+before=$(shape)
 if ! rr close >/dev/null 2>&1 && ! rr add-project ./x >/dev/null 2>&1 \
-   && [ "$(iz status --json | md5)" = "$before" ]; then
+   && [ "$(shape)" = "$before" ]; then
     pass "a command with no pane or a relative path is refused and changes nothing"
 else
     fail "a command with no pane or a relative path is refused and changes nothing"

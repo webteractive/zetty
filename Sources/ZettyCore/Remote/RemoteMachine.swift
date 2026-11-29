@@ -28,6 +28,14 @@ public struct RemoteMachine: Codable, Equatable, Sendable {
     /// The address this Mac last dialled it on (its first IPv4), which a
     /// remote pane's relay connects to. Nil until it has been reached.
     public var address: String?
+    /// Whether its Zetty takes commands from this Mac (its hello offers
+    /// `remote-control`), so the window may edit its projects. Saved
+    /// machines from before the field read as false until the next hello.
+    public var takesCommands: Bool {
+        get { offersCommands ?? false }
+        set { offersCommands = newValue }
+    }
+    private var offersCommands: Bool?
 
     public init(stableID: String, name: String, state: State, lastSeen: Date?, workspace: StatusSnapshot?,
                 address: String? = nil, node: String? = nil) {

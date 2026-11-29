@@ -119,6 +119,15 @@ Commands (see `zetty --help` for full grammar and agent notes):
 - `focus (--pane|--cwd)` · `close (--pane|--cwd) [--tab]` · `reload` ·
   `quit [--kill-sessions]` (no dialog; the flag kills every preserved
   session first — full shutdown).
+- **`close` never moves the window.** A pane or tab anywhere but on screen
+  closes in the model (`TabList.closeTab(at:)`, or the tab's own `PaneTree`),
+  so the selected project, tab and keyboard focus stay put; only the tab on
+  screen closes through the GUI path, whose neighbour then shows. It once
+  selected the target first, which jumped the window: harmless from this
+  Mac's shell, wrong when another Mac edits this one from its window
+  (remote-machines.md, phase 4). The model path frees surfaces through
+  `pruneRegistry()`, since no rebuild runs. `remote-e2e.sh` checks it
+  ("close elsewhere leaves the selected tab").
 
 ### A socket request never waits on a dialog
 

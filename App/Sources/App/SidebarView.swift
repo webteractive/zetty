@@ -161,6 +161,12 @@ final class SidebarView: NSView {
     /// A project of another Mac was clicked: its machine's stable id and the
     /// project's id from `SidebarMachine.projectIDs`.
     var onSelectRemoteProject: ((_ machineID: String, _ projectID: String) -> Void)?
+    /// Hibernate or Wake from another Mac's project row (phase 4). The
+    /// controller shows the project, then sends the edit.
+    var onRemoteProjectAction: ((_ machineID: String, _ projectID: String, _ action: RemoteViewAction) -> Void)?
+    /// Why a remote row's Hibernate or Wake can't be offered now, nil when it
+    /// can (the item is disabled with this as its tooltip).
+    var remoteProjectActionUnavailable: ((_ machineID: String, _ projectID: String, _ action: RemoteViewAction) -> String?)?
 
     /// Called when a tab child row is drag-reordered within its project:
     /// (projectIndex, fromTab, toTab).
@@ -1023,10 +1029,45 @@ final class SidebarView: NSView {
 // MARK: - NSMenuDelegate (project row context menu)
 
 extension SidebarView: NSMenuDelegate {
+    /// A remote row's menu item payload.
+    private final class RemoteRowAction: NSObject {
+        let machineID: String
+        let projectID: String
+        let action: RemoteViewAction
+        init(machineID: String, projectID: String, action: RemoteViewAction) {
+            self.machineID = machineID
+            self.projectID = projectID
+            self.action = action
+        }
+    }
+
+    @objc private func remoteProjectActionClicked(_ sender: NSMenuItem) {
+        guard let row = sender.representedObject as? RemoteRowAction else { return }
+        onRemoteProjectAction?(row.machineID, row.projectID, row.action)
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let row = outlineView.clickedRow
         guard row >= 0, let obj = outlineView.item(atRow: row) as? OutlineItem else { return }
+
+        if case .remoteProject(let machineID, let index) = obj.kind,
+           let machine = machines.first(where: { $0.id == machineID }),
+           machine.projects.indices.contains(index), machine.projectIDs.indices.contains(index) {
+            let projectID = machine.projectIDs[index]
+            let asleep = machine.projects[index].isHibernated
+            let action: RemoteViewAction = asleep ? .wake : .hibernate
+            let item = NSMenuItem(title: asleep ? "Wake Project" : "Hibernate Project",
+                                  action: #selector(remoteProjectActionClicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = RemoteRowAction(machineID: machineID, projectID: projectID, action: action)
+            if let reason = remoteProjectActionUnavailable?(machineID, projectID, action) {
+                item.isEnabled = false
+                item.toolTip = reason
+            }
+            menu.addItem(item)
+            return
+        }
 
         if case .header(.space(let id)) = obj.kind, spaces.contains(where: { $0.id == id }) {
             // Collapse lives here as well as on the chevron: a Space header is
@@ -1700,8 +1741,9 @@ extension SidebarView: NSOutlineViewDelegate {
                 agentStatus: machine.online ? project.status : nil,
                 projectColor: project.projectColor,
                 customGlyph: project.customGlyph,
-                // An offline Mac's rows are its last known state: dimmed.
-                isHibernated: !machine.online
+                // An offline Mac's rows are its last known state: dimmed, as
+                // are its hibernated projects (phase 4 lists them, to wake).
+                isHibernated: !machine.online || project.isHibernated
             )
             return cellView
 

@@ -66,4 +66,81 @@ public enum BusyPaneGate {
         return "\(busy.count) busy \(one ? "pane" : "panes"): \(list)"
             + " — pass --force to close \(one ? "it" : "them") anyway"
     }
+
+    /// The answer when a restart would interrupt an agent mid-turn.
+    public static func agentMidTurn(pane: String) -> String {
+        "the agent in pane \(pane) is running a turn — pass --force to restart it anyway"
+    }
+
+    /// What a refusal from another Mac offers if forced, read back from the
+    /// wording above (`refusal`, `agentMidTurn`, `unreadable`), with or
+    /// without the `"<machine>: "` that `RemoteCommandOutcome` puts in front.
+    /// Nil for anything else. The wording and this reader change together.
+    /// `machineName`, when known, is stripped exactly, so a name that holds
+    /// ": " itself still reads.
+    public static func forceOffer(in message: String, machineName: String? = nil) -> RemoteForceOffer? {
+        if let offer = offer(exactly: message) { return offer }
+        if let machineName, message.hasPrefix(machineName + ": ") {
+            return offer(exactly: String(message.dropFirst(machineName.count + 2)))
+        }
+        guard let colon = message.range(of: ": ") else { return nil }
+        return offer(exactly: String(message[colon.upperBound...]))
+    }
+
+    private static func offer(exactly text: String) -> RemoteForceOffer? {
+        if text == unreadable { return .unreadable }
+        let midTurn = (prefix: "the agent in pane ", suffix: " is running a turn — pass --force to restart it anyway")
+        if text.hasPrefix(midTurn.prefix), text.hasSuffix(midTurn.suffix) {
+            let pane = String(text.dropFirst(midTurn.prefix.count).dropLast(midTurn.suffix.count))
+            return isShortID(pane) ? .agentMidTurn(pane: pane) : nil
+        }
+        return busyList(in: text).map(RemoteForceOffer.busy)
+    }
+
+    /// `N busy pane[s]: id (command), … — pass --force to close it/them anyway`.
+    private static func busyList(in text: String) -> [BusyPane]? {
+        guard let head = text.range(of: " busy "), let count = Int(text[..<head.lowerBound]), count > 0 else { return nil }
+        let one = count == 1
+        let lead = " busy \(one ? "pane" : "panes"): "
+        let tail = " — pass --force to close \(one ? "it" : "them") anyway"
+        let afterCount = text[head.lowerBound...]
+        guard afterCount.hasPrefix(lead), text.hasSuffix(tail) else { return nil }
+        let list = String(afterCount.dropFirst(lead.count).dropLast(tail.count))
+        // Items are "id (command)" joined by ", "; a command may itself hold
+        // ", " or parentheses, so split only where the next item's id begins.
+        var items: [String] = []
+        var current = ""
+        var rest = Substring(list)
+        while !rest.isEmpty {
+            if rest.hasPrefix(", "), !current.isEmpty, startsItem(rest.dropFirst(2)) {
+                items.append(current); current = ""; rest = rest.dropFirst(2); continue
+            }
+            current.append(rest.removeFirst())
+        }
+        if !current.isEmpty { items.append(current) }
+        let panes = items.compactMap { item -> BusyPane? in
+            guard startsItem(Substring(item)), item.hasSuffix(")") else { return nil }
+            let id = String(item.prefix(8))
+            return BusyPane(pane: id, command: String(item.dropFirst(10).dropLast()))
+        }
+        return panes.count == items.count && panes.count == count ? panes : nil
+    }
+
+    private static func startsItem(_ text: Substring) -> Bool {
+        text.count >= 10 && isShortID(String(text.prefix(8))) && text.dropFirst(8).hasPrefix(" (")
+    }
+
+    private static func isShortID(_ text: String) -> Bool {
+        text.count == 8 && text.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+    }
+}
+
+/// A refusal that would go ahead if forced, offered back as "do it anyway?".
+public enum RemoteForceOffer: Equatable, Sendable {
+    /// Busy panes would close: each pane and what runs in it.
+    case busy([BusyPaneGate.BusyPane])
+    /// A restart would interrupt the agent in that pane mid-turn.
+    case agentMidTurn(pane: String)
+    /// That Mac couldn't tell what is running.
+    case unreadable
 }

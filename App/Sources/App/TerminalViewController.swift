@@ -154,7 +154,11 @@ final class TerminalViewController: NSViewController {
     var broadcastScopeProvider: ((ProjectRuntime) -> BroadcastScope)?
     var onSetBroadcastScope: ((ProjectRuntime, BroadcastScope) -> Void)?
     var broadcastScope: BroadcastScope { broadcastScopeProvider?(workspace.activeProject) ?? .off }
-    var isBroadcasting: Bool { broadcastScope.isActive && !isShowingRemoteProject }
+    /// Another Mac's project broadcasts on its own Tab-only switch (phase 4).
+    var isBroadcasting: Bool {
+        if let remote = shownRemoteProject { return remote.isBroadcasting }
+        return broadcastScope.isActive
+    }
 
     /// The pinned libghostty-spm version (no runtime version API is exposed).
     /// Keep in sync with `Project.swift`'s package requirement.
@@ -1207,6 +1211,20 @@ final class TerminalViewController: NSViewController {
             self.showRemoteProject(machineID: machineID, projectID: projectID)
             self.closeSidebarDrawer()
         }
+        sidebar.onRemoteProjectAction = { [weak self] machineID, projectID, action in
+            guard let self else { return }
+            self.leaveTileModeForSidebarClick()
+            guard self.showRemoteProject(machineID: machineID, projectID: projectID) else { return }
+            self.closeSidebarDrawer()
+            self.performRemoteEdit(action)
+        }
+        sidebar.remoteProjectActionUnavailable = { [weak self] machineID, projectID, action in
+            guard let machine = self?.remoteMachines.first(where: { $0.stableID == machineID }) else {
+                return "that Mac isn't listed any more"
+            }
+            let name = machine.workspace?.projects.first { ($0.id ?? $0.name) == projectID }?.name ?? projectID
+            return RemoteViewEdit.unavailableReason(action, machine: machine, project: name)
+        }
 
         sidebar.onMoveTab = { [weak self] projectIndex, from, to in
             guard let self, self.workspace.projects.indices.contains(projectIndex) else { return }
@@ -1469,7 +1487,8 @@ final class TerminalViewController: NSViewController {
             return trees.indices.contains(index) ? trees[index].manualTitle : nil
         }
         tabBar.onCloseTab = { [weak self] index in
-            guard let self, !self.isShowingRemoteProject else { return }
+            guard let self else { return }
+            if self.isShowingRemoteProject { return self.closeRemoteTab(at: index) }
             self.tileMode ? self.closeTileView(at: index) : self.closeTab(atIndex: index)
         }
         tabBar.onToggleSidebar = { [weak self] in
@@ -1727,6 +1746,7 @@ final class TerminalViewController: NSViewController {
     /// are handled; background/unspawned panes silently no-op. Not broadcasting
     /// → nothing happens.
     func broadcast(_ text: String) {
+        if let remote = shownRemoteProject { return remote.broadcast(text) }
         guard broadcastScope.isActive else { return }
         let all = workspace.projects.flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces } }
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -2318,13 +2338,21 @@ final class TerminalViewController: NSViewController {
 
     /// The user's other Macs (`zetty-remote-machines`), as the client last
     /// reported them. Empty while the feature is off.
-    private var remoteMachines: [RemoteMachine] = []
+    private(set) var remoteMachines: [RemoteMachine] = []
 
     // MARK: - Another Mac's project
 
     /// Built on first use; it keeps the viewer's remembered tabs and focus
     /// for the app's life, and recently left projects' panes connected.
     private var remoteProject: RemoteProjectController?
+    /// Runs one request on another Mac (by stable id) through the control
+    /// socket's remote path, blocking; set by `AppDelegate`. Only
+    /// `remoteEditSender` calls it, off main (phase 4).
+    var remoteCommandRunner: RemoteEditSender.Runner?
+    let remoteEditSender = RemoteEditSender()
+    /// The remote view an edit's answer belongs to, shown or not: the
+    /// answer may come back after the window left it.
+    var remoteProjectForAnswers: RemoteProjectController? { remoteProject }
 
     /// Moves a pane shown on two Macs to the size of this screen when the
     /// user comes to it here (`RemoteSizeHandoff`).
@@ -2350,7 +2378,7 @@ final class TerminalViewController: NSViewController {
 
     /// The controller while one of another Mac's projects is in the window
     /// (never in tile mode, which spans this Mac's projects only).
-    private var shownRemoteProject: RemoteProjectController? {
+    var shownRemoteProject: RemoteProjectController? {
         guard !tileMode, let remoteProject, remoteProject.projectID != nil else { return nil }
         return remoteProject
     }
@@ -2370,6 +2398,8 @@ final class TerminalViewController: NSViewController {
                 zettyExecutable: Bundle.main.executablePath ?? "/Applications/zetty.app/Contents/MacOS/zetty",
                 terminalConfiguration: ghosttyConfiguration)
             made.onChange = { [weak self] in self?.setNeedsChromeRefresh(tabBar: true) }
+            made.onEdit = { [weak self] in self?.performRemoteEdit($0) }
+            made.onScrollToBottom = { [weak made] in made?.scrollToBottom() }
             remoteProject = made
             return made
         }()
@@ -2450,16 +2480,31 @@ final class TerminalViewController: NSViewController {
             zetty: "v\(Self.buildStamp)",
             ghostty: "libghostty \(Self.libghosttyVersion)"
         )
-        statusBar.setZoomed(false)
-        statusBar.setBroadcasting(.off)
+        // Zoom and Tab broadcast here are this window's own (phase 4); a
+        // broadcast to another Mac's panes must show, as it does locally.
+        statusBar.setZoomed(remote.isZoomed)
+        statusBar.setBroadcasting(remote.isBroadcasting ? .currentTab : .off)
         statusBar.setAccount(nil, hasAccounts: false, limit: nil)
         statusBar.updateGit(GitStatus(branch: "", ahead: 0, behind: 0, changes: 0, isRepo: false))
     }
 
     /// A prefix binding's effect on the remote view (focus or tab moves).
     func performRemote(_ effect: RemoteModeBindings.Effect) {
-        shownRemoteProject?.perform(effect)
-        refreshTabBar()
+        switch effect {
+        case .edit(let command):
+            performRemote(command: command)
+        case .zoom:
+            zoomPane(nil)
+        case .broadcastTab:
+            shownRemoteProject.map { $0.setBroadcasting(!$0.isBroadcasting) }
+            refreshStatusBar()
+        case .focus, .cycleFocus, .nextTab, .previousTab, .selectTab:
+            shownRemoteProject?.perform(effect)
+            refreshTabBar()
+            refreshStatusBar()
+        case .passThrough, .unavailable:
+            break
+        }
     }
 
     /// The literal prefix (prefix pressed twice) goes to the remote pane.
@@ -2467,17 +2512,17 @@ final class TerminalViewController: NSViewController {
         shownRemoteProject?.sendText(text)
     }
 
-    /// Menu commands that change this Mac's panes, tabs or projects. Greyed
-    /// out while another Mac's project shows, and their key equivalents beep
-    /// instead of falling through to the terminal (see `KeyInterceptor`).
+    /// Menu commands that can't reach another Mac's project: this Mac's own
+    /// (remove, scratch, file tree), with no verb yet (resize), or broadcast
+    /// scopes past the shown tab. Greyed out while one shows, and their key
+    /// equivalents beep instead of falling through to the terminal (see
+    /// `KeyInterceptor`). The edits that do reach it are checked per Mac by
+    /// `isUnavailableWhileRemote` (phase 4).
     static let unavailableWhileRemote: Set<Selector> = [
-        #selector(newTab(_:)), #selector(closeTab(_:)), #selector(closePane(_:)),
-        #selector(splitVertical(_:)), #selector(splitHorizontal(_:)),
-        #selector(breakPaneIntoTab(_:)), #selector(zoomPane(_:)), #selector(scrollToBottom(_:)),
         #selector(removeProject(_:)), #selector(newScratchTerminal(_:)), #selector(toggleFileTree(_:)),
         #selector(resizePaneLeft(_:)), #selector(resizePaneRight(_:)),
         #selector(resizePaneUp(_:)), #selector(resizePaneDown(_:)),
-        #selector(broadcastCycle(_:)), #selector(broadcastOff(_:)), #selector(broadcastTab(_:)),
+        #selector(broadcastCycle(_:)),
         #selector(broadcastProject(_:)), #selector(broadcastAgents(_:)), #selector(broadcastWorkspace(_:)),
     ]
 
@@ -2497,7 +2542,7 @@ final class TerminalViewController: NSViewController {
         }
         func search(_ menu: NSMenu) -> Bool {
             menu.items.contains { item in
-                if let action = item.action, Self.unavailableWhileRemote.contains(action), matches(item) { return true }
+                if let action = item.action, isUnavailableWhileRemote(action), matches(item) { return true }
                 return item.submenu.map(search) ?? false
             }
         }
@@ -2910,7 +2955,7 @@ final class TerminalViewController: NSViewController {
         case .started: return nil
         case .refused(let message): return message
         case .declined:
-            return "the agent in pane \(pane.id) is running a turn — pass --force to restart it anyway"
+            return BusyPaneGate.agentMidTurn(pane: pane.id)
         }
     }
 
@@ -4005,6 +4050,17 @@ final class TerminalViewController: NSViewController {
                          self.setTileMode(false)
                      })
 
+        // Another Mac's notice (phase 4) rides on the focused remote pane, so
+        // it is measured only while one shows; with none it no-ops as open.
+        probeOverlay("remote notice", window: window, target: target,
+                     open: {
+                         self.shownRemoteProject?.showNotice(
+                             "the link to that Mac dropped after the command was sent; it may still have run "
+                             + "there (check with zetty remote run that-mac status)")
+                     },
+                     isOpen: { self.shownRemoteProject?.isShowingNotice ?? true },
+                     close: { self.shownRemoteProject?.hideNotice() })
+
         probeSessionRows()
         probeFileViewer(window: window, target: target, original: original)
     }
@@ -4407,7 +4463,8 @@ final class TerminalViewController: NSViewController {
     /// Another Mac's project replaces the pane, tab and account verbs, which
     /// would act on the hidden local project, with its own navigation.
     private func remoteCommands(_ remote: RemoteProjectController) -> [PaletteCommand] {
-        RemoteModeBindings.paletteEntries(tabTitles: remote.tabTitles, selectedTab: remote.selectedTabIndex)
+        RemoteModeBindings.paletteEntries(tabTitles: remote.tabTitles, selectedTab: remote.selectedTabIndex,
+                                          canEdit: remote.machine?.takesCommands ?? false)
             .map { entry in
                 PaletteCommand(glyph: entry.glyph, label: entry.label, kbd: entry.kbd) { [weak self] in
                     self?.performRemote(entry.effect)
@@ -5321,11 +5378,10 @@ final class TerminalViewController: NSViewController {
     }
 
     /// Closes the targeted pane (CLI `close`): the pane collapses into its
-    /// split; a tab's last pane — or `wholeTab` — closes the tab. Selects the
-    /// owning project/tab first so the standard close paths (and their zmx
-    /// session cleanup) apply, then restores the user's prior selection —
-    /// an agent closing a background pane must not yank the visible view to
-    /// another project. Returns an error message, or nil on success.
+    /// split; a tab's last pane — or `wholeTab` — closes the tab. Nothing
+    /// selected moves: only the tab on screen closes through the GUI path;
+    /// one anywhere else closes in the model (control-cli.md). Returns an
+    /// error message, or nil on success.
     func closePane(target: PaneSelector, wholeTab: Bool, force: Bool) -> String? {
         do {
             let pane = try target.resolve(in: statusSnapshot().panes)
@@ -5336,34 +5392,37 @@ final class TerminalViewController: NSViewController {
             let tabSurfaces = tab.layout.surfaces.map(\.id)
             let closing = wholeTab || tabSurfaces.count == 1 ? tabSurfaces : [location.surfaceID]
             if let refusal = cliRefusal(closing: closing, force: force) { return refusal }
-            // Identity, not index: closing never removes a project, but the
-            // sidebar is sorted, so resolve back by id when restoring.
-            let previousProjectID = workspace.activeProject.id
-            let cameFromOtherProject = location.projectIndex != workspace.activeIndex
-            defer {
-                if cameFromOtherProject,
-                   let back = workspace.projects.firstIndex(where: { $0.id == previousProjectID }),
-                   back != workspace.activeIndex {
-                    selectProject(at: back)
-                }
-            }
-            if cameFromOtherProject {
-                selectProject(at: location.projectIndex)
-            }
-            let tabList = workspace.activeTabList
-            if tabList.activeIndex != location.tabIndex {
-                tabList.select(index: location.tabIndex)
-            }
-            let isLastPaneInTab = tabList.activeTree.layout.surfaces.count == 1
-            if wholeTab || isLastPaneInTab {
-                guard tabList.trees.count > 1 else {
-                    return "cannot close the project's only tab"
-                }
+            let tabList = workspace.projects[location.projectIndex].tabList
+            let closesTab = wholeTab || tabSurfaces.count == 1
+            if closesTab, tabList.trees.count < 2 { return "cannot close the project's only tab" }
+            // Only the tab on screen closes through the GUI's own path. One
+            // anywhere else closes in the model, and nothing selected moves:
+            // not the project, not the tab, not keyboard focus. Selecting the
+            // target first (as this once did) jumped the window to it, which
+            // another Mac editing this one from its window must never do.
+            let onScreen = location.projectIndex == workspace.activeIndex
+                && tabList.activeIndex == location.tabIndex
+            if onScreen, closesTab {
                 closeTab(atIndex: location.tabIndex, confirmIfBusy: false)
-            } else {
+            } else if onScreen {
                 closePane(surfaceID: location.surfaceID, confirmIfBusy: false)
                 // Same reasoning as closeTab: prune misses never-spawned panes.
                 onSurfacesClosed?([location.surfaceID])
+            } else if closesTab {
+                tabList.closeTab(at: location.tabIndex)
+                onSurfacesClosed?(tabSurfaces)
+                // Nothing on screen changed, so no rebuild runs: free what the
+                // layout no longer keeps through the teardown-safe prune.
+                pruneRegistry()
+            } else {
+                var tree = tabList.trees[location.tabIndex]
+                let keep = tree.focusedSurfaceID
+                tree.focus(location.surfaceID)
+                tree.closeFocused()
+                if let keep, keep != location.surfaceID { tree.focus(keep) }
+                tabList.replaceTree(at: location.tabIndex, with: tree)
+                onSurfacesClosed?([location.surfaceID])
+                pruneRegistry()
             }
             refreshTabBar()
             refreshSidebar()
@@ -7891,23 +7950,26 @@ final class TerminalViewController: NSViewController {
         setNeedsChromeRefresh(sidebar: true)
     }
 
-    /// One sidebar group per other Mac: its summary and its awake projects.
+    /// One sidebar group per other Mac: its summary and its projects, awake
+    /// first, then hibernated ones (dimmed, so they can be woken; phase 4).
     private func sidebarMachines() -> [SidebarMachine] {
         let now = Date()
         return remoteMachines.map { machine in
-            let projects = (machine.workspace?.projects ?? []).filter { !$0.hibernated }.map { project in
+            let all = machine.workspace?.projects ?? []
+            let ordered = all.filter { !$0.hibernated } + all.filter(\.hibernated)
+            let projects = ordered.map { project in
                 let statuses = project.tabs.flatMap(\.panes).compactMap { $0.agentStatus.flatMap(AgentStatus.init(rawValue:)) }
                 return SidebarProject(
                     name: project.name,
                     tabTitles: [], tabStatuses: [], tabIcons: [], icon: nil,
                     status: statuses.max { Self.severity($0) < Self.severity($1) },
                     projectColor: Self.remoteProjectColor(id: project.id ?? project.name),
-                    customGlyph: nil, isHibernated: false, isWritingHandoffs: false, handoffFailed: false,
+                    customGlyph: nil, isHibernated: project.hibernated, isWritingHandoffs: false, handoffFailed: false,
                     isScratch: false, isHome: false, isClone: false, cloneSourceIndex: nil,
                     isPendingClone: false, spaceID: nil, spaceName: nil,
                     accountColor: nil, accountName: nil, tabAccountColors: [])
             }
-            let ids = (machine.workspace?.projects ?? []).filter { !$0.hibernated }.map { $0.id ?? $0.name }
+            let ids = ordered.map { $0.id ?? $0.name }
             return SidebarMachine(id: machine.stableID, name: machine.name,
                                   summary: RemoteMachineSummary.text(for: machine, now: now),
                                   online: machine.state == .online, projects: projects, projectIDs: ids)
@@ -8545,7 +8607,7 @@ final class TerminalViewController: NSViewController {
 
     /// Open a new tab and focus its single fresh pane.  Key equivalent: ⌘T.
     @objc func newTab(_ sender: Any?) {
-        guard !isShowingRemoteProject else { NSSound.beep(); return }
+        if isShowingRemoteProject { return performRemote(command: .newTab) }
         chooseAgentThenSpawn { [weak self] command, accountID in
             self?.performNewTab(startupCommand: command, accountID: accountID)
         }
@@ -8553,7 +8615,7 @@ final class TerminalViewController: NSViewController {
 
     /// Close the active tab.  No-op if it is the only tab.  Key equivalent: ⇧⌘W.
     @objc func closeTab(_ sender: Any?) {
-        guard !isShowingRemoteProject else { NSSound.beep(); return }
+        if isShowingRemoteProject { return closeRemoteTab(at: shownRemoteProject?.selectedTabIndex ?? 0) }
         // ⇧⌘W closes the tile VIEW while the grid is up — the strip is showing
         // views, so that is what "tab" means there.
         if tileMode { closeTileView(at: activeTileViewIndex); return }
@@ -9876,6 +9938,7 @@ final class TerminalViewController: NSViewController {
     /// own `scroll_to_bottom` — the same action copy mode calls on exit — so the
     /// viewport rejoins the tail exactly as it does there.
     @objc func scrollToBottom(_ sender: Any?) {
+        if let remote = shownRemoteProject { return remote.scrollToBottom() }
         guard let id = paneTree.focusedSurfaceID else { return }
         scrollToBottom(surfaceID: id)
     }
@@ -10015,9 +10078,12 @@ final class TerminalViewController: NSViewController {
 
 extension TerminalViewController: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if isShowingRemoteProject, let action = menuItem.action,
-           Self.unavailableWhileRemote.contains(action) {
-            return false
+        // Another Mac's project answers for itself before any check below,
+        // which reads the hidden local workspace: a wired edit greyed by the
+        // local tab would let its chord fall through to the remote terminal.
+        if isShowingRemoteProject, let action = menuItem.action {
+            if isUnavailableWhileRemote(action) { return false }
+            if isRemoteEditSelector(action) { return true }
         }
         if menuItem.action == #selector(removeProject(_:)) {
             return workspace.projects.count > 1

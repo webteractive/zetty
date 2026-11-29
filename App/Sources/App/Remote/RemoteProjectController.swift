@@ -36,6 +36,8 @@ final class RemoteProjectController {
     private struct ViewerState {
         var tab: Int
         var pane: String?
+        /// The pane zoomed in this window only, never sent (phase 4).
+        var zoomed: String? = nil
     }
     private var viewerStates: [String: ViewerState] = [:]
 
@@ -47,9 +49,14 @@ final class RemoteProjectController {
         let tab: Int
         let layout: PaneLayout?
         let panes: [String]
+        let zoomed: String?
+        /// That Mac takes commands, so the pane buttons edit it (phase 4).
+        let editable: Bool
     }
     private var shown: Shown?
     private var tree: Layout?
+    /// The shown tab's whole layout, which `tree` is not while zoomed.
+    private var fullTree: Layout?
     private var nodeView: SurfaceNodeView?
     private var placeholder: NSView?
 
@@ -76,6 +83,18 @@ final class RemoteProjectController {
 
     private(set) var tabTitles: [String] = []
     private(set) var selectedTabIndex = 0
+
+    /// Set by the view controller, which owns the sending: an edit made from
+    /// a pane's own buttons or menu (phase 4).
+    var onEdit: ((RemoteViewAction) -> Void)?
+    /// Set by the view controller: a pane's scroll-to-bottom button.
+    var onScrollToBottom: (() -> Void)?
+    /// Pending edits per `machineStableID/projectID`, each kept until that
+    /// Mac's snapshot shows the result (`RemoteEditTracker`).
+    private var trackers: [String: RemoteEditTracker] = [:]
+    private var expiryTimer: Timer?
+    private weak var notice: NSView?
+    private var noticeTimer: Timer?
 
     init(zettyExecutable: String, terminalConfiguration: TerminalConfiguration?) {
         self.zettyExecutable = zettyExecutable
@@ -151,7 +170,9 @@ final class RemoteProjectController {
     func update(_ machine: RemoteMachine) {
         guard machine.stableID == self.machine?.stableID, machine != self.machine else { return }
         self.machine = machine
+        noteSnapshot(of: machine)
         render()
+        applyPending()
     }
 
     /// Leaves the view. Its panes stay connected out of view while
@@ -185,7 +206,13 @@ final class RemoteProjectController {
         }
         let project = machine.workspace?.projects.first { ($0.id ?? $0.name) == projectID }
         if let project { projectName = project.name }
-        guard let project, !project.hibernated, !project.tabs.isEmpty else {
+        if let project, project.hibernated {
+            // Listed since phase 4, so it can be woken from here.
+            let reason = RemoteViewEdit.unavailableReason(.wake, machine: machine, project: project.name)
+            showPlaceholder("\(project.name) is hibernated on \(machine.name)", wake: .init(unavailable: reason))
+            return
+        }
+        guard let project, !project.tabs.isEmpty else {
             showPlaceholder("\(projectName ?? "That project") isn't open on \(machine.name) any more")
             return
         }
@@ -212,8 +239,14 @@ final class RemoteProjectController {
         }
         release(registry.liveIDs.subtracting(keep).subtracting(keptIDs))
 
+        // A zoomed pane that left the tab unzooms.
+        if let zoomed = state.zoomed, !tab.panes.contains(where: { $0.id == zoomed }) {
+            state.zoomed = nil
+            viewerStates[key] = state
+        }
         let next = Shown(machine: machine.stableID, project: projectID, tab: state.tab,
-                         layout: tab.layout, panes: tab.panes.map(\.id))
+                         layout: tab.layout, panes: tab.panes.map(\.id), zoomed: state.zoomed,
+                         editable: machine.takesCommands)
         if next != shown || nodeView == nil {
             rebuild(tab: tab, state: state, shown: next)
         } else {
@@ -229,32 +262,49 @@ final class RemoteProjectController {
             showPlaceholder("\(projectName ?? "That project") isn't open on \(machine?.name ?? "that Mac") any more")
             return
         }
-        let layout = Layout(root: root)
+        let full = Layout(root: root)
+        let zoomedSurface = state.zoomed.flatMap { pane in
+            full.surfaces.first { $0.id == ids.id(machine: machine.stableID, pane: pane) }
+        }
+        let layout = zoomedSurface.map { Layout(root: .leaf($0)) } ?? full
+        let shownRoot = zoomedSurface.map { SurfaceNode.leaf($0) } ?? root
         let surfaces = layout.surfaces.map(\.id)
         let remembered = state.pane.map { ids.id(machine: machine.stableID, pane: $0) }
         let theirs = tab.panes.first(where: \.isFocused).map { ids.id(machine: machine.stableID, pane: $0.id) }
         focusedSurfaceID = [remembered, theirs].compactMap { $0 }.first(where: surfaces.contains) ?? surfaces.first
 
         clearContent()
-        let node = SurfaceNodeView(node: root, registry: registry, focusedSurfaceID: focusedSurfaceID,
-                                   showsClose: false)
+        let node = SurfaceNodeView(node: shownRoot, registry: registry, focusedSurfaceID: focusedSurfaceID,
+                                   showsClose: next.editable && tab.panes.count > 1,
+                                   paneActions: next.editable ? paneActionWiring() : nil)
         pin(node)
         nodeView = node
         tree = layout
+        fullTree = full
         shown = next
         rememberFocus()
         onChange?()
         focusTerminal()
+        applyPending()
     }
 
-    private func showPlaceholder(_ message: String) {
+    /// A hibernated project's Wake button; `unavailable` disables it with
+    /// that hint as its tooltip.
+    struct WakeButton: Equatable {
+        let unavailable: String?
+    }
+    private var placeholderWake: WakeButton?
+    private lazy var wakeAction = ButtonAction { [weak self] in self?.onEdit?(.wake) }
+
+    private func showPlaceholder(_ message: String, wake: WakeButton? = nil) {
         if let label = placeholder?.subviews.compactMap({ $0 as? NSTextField }).first,
-           label.stringValue == message {
+           label.stringValue == message, placeholderWake == wake {
             return
         }
         releaseAll()
         tabTitles = []
-        let placeholder = Self.makePlaceholder(message)
+        placeholderWake = wake
+        let placeholder = Self.makePlaceholder(message, wake: wake, target: wakeAction)
         pin(placeholder)
         self.placeholder = placeholder
         onChange?()
@@ -265,8 +315,10 @@ final class RemoteProjectController {
         nodeView = nil
         placeholder?.removeFromSuperview()
         placeholder = nil
+        placeholderWake = nil
         shown = nil
         tree = nil
+        fullTree = nil
     }
 
     private func pin(_ content: NSView) {
@@ -280,8 +332,10 @@ final class RemoteProjectController {
         ])
     }
 
-    /// Centred like the hibernation placeholder, from `ZTheme` only.
-    private static func makePlaceholder(_ message: String) -> NSView {
+    /// Centred like the hibernation placeholder, from `ZTheme` only. A
+    /// hibernated project gets a Wake button under the message.
+    private static func makePlaceholder(_ message: String, wake: WakeButton?,
+                                        target: ButtonAction) -> NSView {
         let box = NSView()
         let label = NSTextField(wrappingLabelWithString: message)
         label.font = ZTheme.chromeFont(size: 14, weight: .semibold)
@@ -295,8 +349,22 @@ final class RemoteProjectController {
             label.leadingAnchor.constraint(greaterThanOrEqualTo: box.leadingAnchor, constant: 24),
             label.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -24),
         ])
+        if let wake {
+            let button = NSButton(title: "Wake", target: target, action: #selector(ButtonAction.fire))
+            button.bezelStyle = .rounded
+            button.font = ZTheme.chromeFont(size: 13, weight: .medium)
+            button.isEnabled = wake.unavailable == nil
+            button.toolTip = wake.unavailable
+            button.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+                button.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 12),
+            ])
+        }
         return box
     }
+
 
     // MARK: - Focus and navigation
 
@@ -352,6 +420,7 @@ final class RemoteProjectController {
         guard let key = stateKey, tabTitles.indices.contains(index), index != selectedTabIndex else { return }
         viewerStates[key]?.tab = index
         viewerStates[key]?.pane = nil
+        viewerStates[key]?.zoomed = nil
         render()
     }
 
@@ -375,6 +444,9 @@ final class RemoteProjectController {
             selectTab(at: number - 1)
         case .passThrough, .unavailable:
             break
+        // Handled by the view controller, which owns the sending (phase 4).
+        case .edit, .zoom, .broadcastTab:
+            break
         }
     }
 
@@ -382,6 +454,233 @@ final class RemoteProjectController {
     func sendText(_ text: String) {
         guard let id = focusedSurfaceID, let surface = tree?.surfaces.first(where: { $0.id == id }) else { return }
         registry.sendText(text, to: surface)
+    }
+
+    // MARK: - Editing that Mac's project (phase 4)
+
+    /// The shown project as that Mac's last snapshot has it, hibernated or not.
+    var shownProject: StatusSnapshot.Project? {
+        guard let machine, let projectID else { return nil }
+        return machine.workspace?.projects.first { ($0.id ?? $0.name) == projectID }
+    }
+
+    /// The tab this window shows of it.
+    var shownTab: StatusSnapshot.Tab? {
+        guard let tabs = shownProject?.tabs, tabs.indices.contains(selectedTabIndex) else { return nil }
+        return tabs[selectedTabIndex]
+    }
+
+    /// The shown project as an edit's target, captured when the edit is made.
+    var shownTarget: RemoteEditTarget? {
+        guard let machine, let projectID, let project = shownProject else { return nil }
+        return RemoteEditTarget(machineID: machine.stableID, machineName: machine.name,
+                                projectKey: projectID, projectName: project.name)
+    }
+
+    /// Marks the edit pending in that project (`key`, as `RemoteEditTarget`
+    /// names it); nil when that mark is already pending (the caller beeps and
+    /// sends nothing). The key and mark come back with the answer, which may
+    /// arrive after the view moved on.
+    func beginEdit(_ action: RemoteViewAction, key: String,
+                   project: StatusSnapshot.Project) -> (key: String, mark: RemoteEditTracker.Mark)? {
+        var tracker = trackers[key] ?? RemoteEditTracker()
+        let mark = tracker.mark(for: action, in: project)
+        guard tracker.begin(action, mark: mark, project: project, now: Date()) else { return nil }
+        trackers[key] = tracker
+        applyPending()
+        return (key, mark)
+    }
+
+    func editAnswered(key: String, mark: RemoteEditTracker.Mark, response: ControlResponse) {
+        // The snapshot holding a new pane often beats its answer, and none
+        // need follow soon: the answer then follows the pane itself.
+        if let followed = trackers[key]?.answered(mark, response, now: Date()) {
+            follow(followed, key: key)
+            if key == stateKey { render() }
+        }
+        applyPending()
+    }
+
+    /// Makes `pane` this window's selected tab and focused pane in that project.
+    private func follow(_ pane: String, key: String) {
+        guard let machine, key.hasPrefix(machine.stableID + "/") else { return }
+        let projectID = String(key.dropFirst(machine.stableID.count + 1))
+        guard let project = machine.workspace?.projects.first(where: { ($0.id ?? $0.name) == projectID }),
+              let tab = project.tabs.firstIndex(where: { $0.panes.contains { $0.id == pane } }) else { return }
+        viewerStates[key] = ViewerState(tab: tab, pane: pane)
+    }
+
+    /// Feeds each pending project of that Mac its new snapshot. A pane an
+    /// edit created (new tab, split, break) becomes this window's selected
+    /// tab and focused pane once the snapshot has it.
+    private func noteSnapshot(of machine: RemoteMachine) {
+        let prefix = machine.stableID + "/"
+        for key in trackers.keys where key.hasPrefix(prefix) {
+            let projectID = String(key.dropFirst(prefix.count))
+            let project = machine.workspace?.projects.first { ($0.id ?? $0.name) == projectID }
+            guard let followed = trackers[key]?.saw(project, now: Date()), let project,
+                  let tab = project.tabs.firstIndex(where: { $0.panes.contains { $0.id == followed } }) else { continue }
+            viewerStates[key] = ViewerState(tab: tab, pane: followed)
+        }
+    }
+
+    /// Dims what is pending in the shown tab, and keeps the expiry ticking
+    /// while anything anywhere is pending.
+    private func applyPending() {
+        let pending = stateKey.flatMap { trackers[$0]?.pending } ?? []
+        let tabPending = shownTab?.panes.first.map { pending.contains(.tab($0.id)) } ?? false
+        for leaf in nodeView?.leafContainers() ?? [] {
+            let pane = paneBySurface[leaf.surfaceID]?.id
+            let dim = tabPending || pane.map { pending.contains(.pane($0)) } ?? false
+            leaf.alphaValue = dim ? Self.pendingAlpha : 1
+        }
+        let any = trackers.values.contains { !$0.pending.isEmpty }
+        if any, expiryTimer == nil {
+            expiryTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.expireEdits() }
+            }
+        } else if !any {
+            expiryTimer?.invalidate()
+            expiryTimer = nil
+        }
+    }
+
+    private static let pendingAlpha: CGFloat = 0.5
+
+    private func expireEdits() {
+        let now = Date()
+        for key in trackers.keys { trackers[key]?.expire(now: now) }
+        trackers = trackers.filter { !$0.value.pending.isEmpty }
+        applyPending()
+    }
+
+    /// One line at the foot of the focused pane, gone after a few seconds:
+    /// why an edit didn't happen. Never a modal. Parented onto the terminal
+    /// view, as the restart cover is, because a Metal-backed surface draws
+    /// over a view that is merely beside it.
+    /// `host` puts it elsewhere: an answer that comes back after the window
+    /// left this view shows on what the window shows now, never lost.
+    func showNotice(_ text: String, on host: NSView? = nil) {
+        hideNotice()
+        let host = host ?? focusedTerminalView ?? view
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 8
+        box.layer?.backgroundColor = ZTheme.current.bg3Color.cgColor
+        box.layer?.borderColor = ZTheme.current.borderColor.cgColor
+        box.layer?.borderWidth = 1
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = ZTheme.chromeFont(size: 12, weight: .medium)
+        label.textColor = ZTheme.current.fgColor
+        label.maximumNumberOfLines = 3
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        // Never a floor for the window (chrome-layout.md): the label gives way
+        // to any width, and nothing here is wider than the pane allows.
+        label.setContentCompressionResistancePriority(.init(249), for: .horizontal)
+        label.setContentHuggingPriority(.init(249), for: .horizontal)
+        box.addSubview(label)
+        host.addSubview(box)
+        let preferred = box.widthAnchor.constraint(equalToConstant: 520)
+        preferred.priority = .init(250)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 8),
+            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            label.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+            box.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            box.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -16),
+            box.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -32),
+            preferred,
+        ])
+        notice = box
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: Self.noticeDuration, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hideNotice() }
+        }
+    }
+
+    private static let noticeDuration: TimeInterval = 6
+
+    var isShowingNotice: Bool { notice != nil }
+
+    func hideNotice() {
+        noticeTimer?.invalidate()
+        noticeTimer = nil
+        notice?.removeFromSuperview()
+        notice = nil
+    }
+
+    /// The pane buttons and menu, sending to that Mac. What only makes sense
+    /// on this Mac (accounts, tile views, handoff, hibernate from a pane,
+    /// opening the folder) stays off.
+    private func paneActionWiring() -> PaneActionWiring {
+        let pane: (UUID) -> String? = { [weak self] in self?.paneBySurface[$0]?.id }
+        let edit: (RemoteViewAction) -> Void = { [weak self] in self?.onEdit?($0) }
+        return PaneActionWiring(
+            onClose: { id in pane(id).map { edit(.closePane(pane: $0)) } },
+            onBreak: { id in pane(id).map { edit(.breakPane(pane: $0)) } },
+            onSplit: { id, direction in pane(id).map { edit(.split(pane: $0, vertical: direction == .vertical)) } },
+            onScrollToBottom: { [weak self] id in
+                guard let self else { return }
+                if id != self.focusedSurfaceID { self.setFocus(id, moveResponder: true) }
+                self.onScrollToBottom?()
+            },
+            accountMenu: { _ in [] },
+            onSetAccount: { _, _ in },
+            tileViewMenu: { [] },
+            onAddToTileView: { _, _ in },
+            canRefreshAgent: { [weak self] id in
+                guard let self, self.machine?.takesCommands == true,
+                      let tool = self.paneBySurface[id]?.tool?.lowercased() else { return false }
+                return tool == "claude" || tool == "codex"
+            },
+            onRefreshAgent: { id in pane(id).map { edit(.restartAgent(pane: $0)) } },
+            canHandOffAgent: { _ in false },
+            handoffMenu: { _ in [] },
+            onHandOff: { _, _ in },
+            onOpen: { _, _ in },
+            canHibernate: { _ in false },
+            onHibernate: { _ in })
+    }
+
+    // MARK: - This window's view only (phase 4)
+
+    /// Zooms the focused pane in this window, or unzooms it; that Mac's
+    /// layout never changes. False when there is nothing to zoom.
+    @discardableResult
+    func toggleZoom() -> Bool {
+        guard let key = stateKey, let pane = focusedPane?.id, (shownTab?.panes.count ?? 0) > 1 else { return false }
+        let current = viewerStates[key]?.zoomed
+        viewerStates[key]?.zoomed = current == pane ? nil : pane
+        render()
+        return true
+    }
+
+    var isZoomed: Bool { stateKey.flatMap { viewerStates[$0]?.zoomed } != nil }
+
+    /// The focused pane's terminal scrolls to its newest line, here only.
+    func scrollToBottom() {
+        guard let id = focusedSurfaceID, let view = registry.appTerminalView(for: id) else { return }
+        view.performBindingAction("scroll_to_bottom")
+    }
+
+    /// Typing goes to every pane of the shown tab (the Tab scope), through
+    /// each pane's relay. Bound to the tab it was turned on in: on any other
+    /// tab or project it reads as off, so no keystroke is swallowed there.
+    var isBroadcasting: Bool { broadcastTab != nil && broadcastTab == shownTabKey }
+    private var broadcastTab: String?
+    private var shownTabKey: String? { stateKey.map { "\($0)#\(selectedTabIndex)" } }
+
+    func setBroadcasting(_ on: Bool) {
+        broadcastTab = on ? shownTabKey : nil
+        onChange?()
+    }
+
+    /// Sends `text` to every pane of the shown tab, zoomed or not.
+    func broadcast(_ text: String) {
+        guard isBroadcasting else { return }
+        for surface in fullTree?.surfaces ?? tree?.surfaces ?? [] { _ = registry.sendText(text, to: surface) }
     }
 
     // MARK: - Theme and configuration
@@ -487,4 +786,11 @@ final class RemoteProjectController {
             render()
         }
     }
+}
+
+/// An `NSButton` target for a controller that isn't an `NSObject`.
+final class ButtonAction: NSObject {
+    private let run: () -> Void
+    init(_ run: @escaping () -> Void) { self.run = run }
+    @objc func fire() { run() }
 }

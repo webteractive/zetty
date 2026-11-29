@@ -1,9 +1,10 @@
 import Foundation
 
-/// What a key binding does while another Mac's project is showing. Phase 2
-/// opens panes but changes nothing on that Mac, so only navigation of this
-/// Mac's own view works; everything that would edit a workspace is
-/// unavailable, and must never reach the hidden local project instead.
+/// What a key binding does while another Mac's project is showing.
+/// Navigation, zoom and the Tab broadcast act on this window's view of it;
+/// the structural keys edit that Mac's project through `zetty remote run`'s
+/// path (phase 4). Everything else is unavailable, and must never reach the
+/// hidden local project instead.
 public enum RemoteModeBindings {
     public enum Effect: Equatable, Sendable {
         case focus(FocusDirection)
@@ -11,6 +12,12 @@ public enum RemoteModeBindings {
         case nextTab
         case previousTab
         case selectTab(Int)
+        /// Sent to that Mac as an edit of its project.
+        case edit(RemoteViewCommand)
+        /// Zoom the focused pane in this window's view only.
+        case zoom
+        /// Toggle broadcast across the shown remote tab's panes.
+        case broadcastTab
         /// Prefix housekeeping, handled as usual.
         case passThrough
         /// Beep and do nothing.
@@ -28,8 +35,16 @@ public enum RemoteModeBindings {
         case .previousTab: return .previousTab
         case .selectTab(let index): return .selectTab(index)
         case .cancelPrefix, .sendPrefixLiteral: return .passThrough
-        // Structural edits, file tree, broadcast, tiles, zoom, copy mode and
-        // the prefix paste. ⌘V still pastes through the terminal view itself.
+        case .closePane: return .edit(.closePane)
+        case .newTab: return .edit(.newTab)
+        case .splitVertical: return .edit(.splitVertical)
+        case .splitHorizontal: return .edit(.splitHorizontal)
+        case .breakPane: return .edit(.breakPane)
+        case .zoomPane: return .zoom
+        case .broadcastToggle: return .broadcastTab
+        // Rename (no verb yet), file tree, the wider broadcast scopes, tiles,
+        // copy mode and the prefix paste. ⌘V still pastes through the
+        // terminal view itself.
         default: return .unavailable
         }
     }
@@ -46,7 +61,9 @@ public enum RemoteModeBindings {
     /// another Mac's project shows: the same navigation the prefix keys do,
     /// with "Go to Tab" naming that project's tabs. The local verbs would
     /// act on the hidden local project instead.
-    public static func paletteEntries(tabTitles: [String], selectedTab: Int) -> [PaletteEntry] {
+    /// `canEdit` adds the edits that go to that Mac, when it takes commands.
+    public static func paletteEntries(tabTitles: [String], selectedTab: Int,
+                                      canEdit: Bool = false) -> [PaletteEntry] {
         var entries = [
             PaletteEntry(glyph: "→", label: "Next Tab", kbd: "⌘}", effect: .nextTab),
             PaletteEntry(glyph: "←", label: "Previous Tab", kbd: "⌘{", effect: .previousTab),
@@ -60,6 +77,18 @@ public enum RemoteModeBindings {
             PaletteEntry(glyph: "↑", label: "Focus Pane Up", kbd: "⌃B k", effect: .focus(.up)),
             PaletteEntry(glyph: "↓", label: "Focus Pane Down", kbd: "⌃B j", effect: .focus(.down)),
             PaletteEntry(glyph: "↺", label: "Cycle Pane Focus", kbd: "⌃B o", effect: .cycleFocus),
-        ]
+            PaletteEntry(glyph: "⤢", label: "Zoom Pane", kbd: "⌃B z", effect: .zoom),
+        ] + (canEdit ? [
+            PaletteEntry(glyph: "+", label: "New Tab", kbd: "⌘T", effect: .edit(.newTab)),
+            PaletteEntry(glyph: "▮", label: "Split Right", kbd: "⌘D", effect: .edit(.splitVertical)),
+            PaletteEntry(glyph: "▬", label: "Split Down", kbd: "⇧⌘D", effect: .edit(.splitHorizontal)),
+            PaletteEntry(glyph: "×", label: "Close Pane", kbd: "⌘W", effect: .edit(.closePane)),
+            PaletteEntry(glyph: "↗", label: "Break Pane into Tab", kbd: "⌥⌘T", effect: .edit(.breakPane)),
+        ] : [])
     }
+}
+
+/// A structural key pressed on another Mac's project (`Effect.edit`).
+public enum RemoteViewCommand: Equatable, Sendable {
+    case closePane, newTab, splitVertical, splitHorizontal, breakPane
 }

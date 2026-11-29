@@ -21,7 +21,8 @@ Ghostty terminal, with a Swift AppKit app around it.
 - **Sessions that survive** — with `preserve-sessions`, panes keep running
   across quits and come back with their scrollback, even after a restart.
 - **Other Macs** — over Tailscale, built in, see the projects and agents on
-  your other Macs in the same sidebar and type in their panes.
+  your other Macs in the same sidebar, type in their panes, and open, split
+  and close their tabs and panes from this window.
 - **Scriptable** — a `zetty` CLI to inspect, drive and reshape the workspace,
   usable by the agents running inside it.
 
@@ -345,7 +346,8 @@ changes back instead.)
 ### Other Macs
 
 Run Zetty on more than one Mac and each can show the others in its sidebar,
-under **This Mac**: every awake project with its agent dots, and a header like
+under **This Mac**: every project with its agent dots (hibernated ones
+dimmed), and a header like
 `Mac mini · 2 · 1 needs you`. A Mac that is off or away stays listed, dimmed,
 with its last known projects. Turn on **Let other Macs connect** on the Mac to
 watch and **Show other Macs in the sidebar** on the one you sit at, in Settings
@@ -369,9 +371,16 @@ Click one of another Mac's projects to open it in this window: its tabs and
 splits take the place of yours, and you type in its panes as if you sat at
 that Mac. The tab and pane you pick are yours alone, so that Mac's own screen
 doesn't move. That Mac needs **Preserve sessions** on (`preserve-sessions`).
-You can't add, close or rearrange its tabs and panes with the keys here (they
-beep), but you can from the command line: `zetty remote run mini <command>`
-runs any `zetty` command on that Mac, as if typed there. A project you leave stays connected for 30 minutes, so coming back
+New tab, close, split and break (⌘T, ⌘W, ⇧⌘W, ⌘D, ⇧⌘D, ⌥⌘T, the tab bar and
+the pane buttons) work on that Mac, as does an agent pane's ⟳; the window
+changes once that Mac shows the result, and a busy pane asks first, as here.
+New tabs and splits there open a plain shell. Zoom, scroll to bottom and Tab
+broadcast act on this window only. That Mac's hibernated projects are listed
+dimmed: right-click a row to hibernate or wake it, or click one and press
+**Wake**. Renaming, reordering and resizing aren't there yet, and a Mac on
+an older Zetty keeps these off until it updates. From the command line,
+`zetty remote run mini <command>` runs any `zetty` command on that Mac, as if
+typed there. A project you leave stays connected for 30 minutes, so coming back
 shows it at once, as it is now. A pane fits whichever Mac you're using: opening it here gives it
 this window's size, and moving the pointer over it, clicking into it or typing
 on the other Mac takes the size back there. Each time, the pane redraws cleanly, so it never shows text

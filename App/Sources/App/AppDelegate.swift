@@ -2578,6 +2578,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.runRemoteCommand(machine: machine, request: request, hello: hello)
                 ?? .error("Zetty is shutting down")
         }
+        // The window's edits of another Mac's project go the same way
+        // (phase 4), one at a time per Mac on `RemoteEditSender`'s queues.
+        terminalViewController?.remoteCommandRunner = { [weak self] machine, request in
+            self?.runRemoteCommand(machine: machine, request: request, hello: hello)
+                ?? .error("Zetty is shutting down")
+        }
         server.start()
         controlSocketServer = server
     }
