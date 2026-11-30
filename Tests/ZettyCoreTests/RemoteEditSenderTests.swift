@@ -10,8 +10,8 @@ import Testing
 
 @Test func anEditToAMacWithNothingPendingHasNothingAhead() {
     let sender = RemoteEditSender()
-    let ahead = sender.send(.status, to: "mac-a", runner: { _, _ in .ok }, done: { _ in })
-    #expect(ahead == 0)
+    let ticket = sender.send(.status, to: "mac-a", runner: { _, _ in .ok }, done: { _ in })
+    #expect(ticket.ahead == 0)
 }
 
 @Test func anEditBehindAnUnansweredOneIsToldItWaits() {
@@ -29,9 +29,10 @@ import Testing
     let second = sender.send(.status, to: "mac-a", runner: { _, _ in finished.signal(); return .ok }, done: { _ in })
     // Another Mac has its own queue, so nothing waits ahead of it.
     let elsewhere = sender.send(.status, to: "mac-b", runner: { _, _ in .ok }, done: { _ in })
-    #expect(first == 0)
-    #expect(second == 1)
-    #expect(elsewhere == 0)
+    #expect(first.ahead == 0)
+    #expect(second.ahead == 1)
+    #expect(second.isWaiting)
+    #expect(elsewhere.ahead == 0)
 
     release.signal()
     finished.wait()
@@ -43,4 +44,29 @@ import Testing
         after = sender.pending(for: "mac-a")
     }
     #expect(after == 0)
+}
+
+/// Once the edits ahead are answered, this one is on its way: a slow dial or
+/// answer of its own is not "waiting for an earlier change" (bug sweep of
+/// f01adb5), so the window's notice must not blame one already answered.
+@Test func anEditIsNoLongerWaitingOnceItsOwnTurnComes() {
+    let sender = RemoteEditSender()
+    let releaseFirst = DispatchSemaphore(value: 0)
+    let firstStarted = DispatchSemaphore(value: 0)
+    let secondStarted = DispatchSemaphore(value: 0)
+    let releaseSecond = DispatchSemaphore(value: 0)
+    _ = sender.send(.status, to: "mac-a", runner: { _, _ in
+        firstStarted.signal(); releaseFirst.wait(); return .ok
+    }, done: { _ in })
+    firstStarted.wait()
+    let second = sender.send(.status, to: "mac-a", runner: { _, _ in
+        secondStarted.signal(); releaseSecond.wait(); return .ok
+    }, done: { _ in })
+    #expect(second.isWaiting)
+
+    releaseFirst.signal()
+    secondStarted.wait()
+    // Its own exchange is under way and unanswered: nothing holds it back.
+    #expect(!second.isWaiting)
+    releaseSecond.signal()
 }

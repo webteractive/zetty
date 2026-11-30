@@ -24,6 +24,27 @@ private func sources(under folders: [String], extensions: Set<String>) -> [(path
     return found
 }
 
+/// Every file git tracks with one of `extensions`: what the public
+/// repository publishes. Empty if git can't list them (the caller checks).
+private func trackedFiles(extensions: Set<String>) -> [(path: String, text: String)] {
+    let git = Process()
+    git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    git.arguments = ["-C", repo.path, "ls-files", "-z"]
+    let out = Pipe()
+    git.standardOutput = out
+    git.standardError = FileHandle.nullDevice
+    guard (try? git.run()) != nil else { return [] }
+    let listing = out.fileHandleForReading.readDataToEndOfFile()
+    git.waitUntilExit()
+    guard git.terminationStatus == 0 else { return [] }
+    return listing.split(separator: 0).compactMap { raw in
+        let path = String(decoding: raw, as: UTF8.self)
+        guard extensions.contains((path as NSString).pathExtension),
+              let text = try? String(contentsOf: repo.appendingPathComponent(path), encoding: .utf8) else { return nil }
+        return (path, text)
+    }
+}
+
 /// Code lines only: a mention in a comment is not a call.
 private func codeLines(_ text: String) -> [String] {
     text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).filter {
@@ -112,15 +133,15 @@ private func codeLines(_ text: String) -> [String] {
     // instead; the address itself stays on the machine that uses it.
     let pattern = try! NSRegularExpression(
         pattern: #"\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.\d{1,3}\.\d{1,3}\b"#)
-    // docs/superpowers/ is gitignored: working plans that never publish.
-    var files = sources(under: [".hydra", "docs", "scripts"], extensions: ["md", "sh", "txt"])
-        .filter { !$0.path.hasPrefix("docs/superpowers/") }
-    for name in ["README.md", "DEVELOPMENT.md", "DESIGN.md", "CLAUDE.md", "AGENTS.md", "THIRD_PARTY_NOTICES.md"] {
-        if let text = try? String(contentsOf: repo.appendingPathComponent(name), encoding: .utf8) {
-            files.append((name, text))
-        }
-    }
+    // What git tracks is what publishes; an untracked working plan doesn't.
+    let files = trackedFiles(extensions: ["md", "sh", "txt"])
     #expect(files.count > 5, "the docs weren't found")
+    // Every published text file, not a list of folders that misses new ones
+    // (bug sweep of f01adb5: these three were tracked and never read).
+    let scanned = Set(files.map(\.path))
+    for published in ["CONTRIBUTING.md", ".agents/MEMORY.md", ".claude/skills/verify/SKILL.md"] {
+        #expect(scanned.contains(published), "\(published) is published but not scanned")
+    }
     for (path, text) in files {
         for line in text.split(separator: "\n").map(String.init)
         where pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {

@@ -58,9 +58,7 @@ extension TerminalViewController {
         }
         let request = RemoteViewEdit.request(action, project: project.name, force: force)
         let names = (machine: machine.name, project: project.name)
-        let answered = AnswerFlag()
-        let ahead = remoteEditSender.send(request, to: machine.stableID, runner: runner) { [weak self] response in
-            answered.isSet = true
+        let ticket = remoteEditSender.send(request, to: machine.stableID, runner: runner) { [weak self] response in
             guard let self, let remote = self.remoteProjectForAnswers else { return }
             remote.editAnswered(key: begun.key, mark: begun.mark, response: response)
             guard case .error(let message) = response else { return }
@@ -72,11 +70,11 @@ extension TerminalViewController {
         }
         // A dropped link holds this one back until that answer times out;
         // a quick second press answered within a moment says nothing.
-        if ahead > 0 {
-            let earlier = ahead == 1 ? "an earlier change" : "\(ahead) earlier changes"
+        if ticket.ahead > 0 {
+            let earlier = ticket.ahead == 1 ? "an earlier change" : "\(ticket.ahead) earlier changes"
             let notice = "Waiting for \(machine.name) to answer \(earlier); this one follows"
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.remoteWaitNoticeDelay) { [weak self] in
-                guard !answered.isSet else { return }
+                guard ticket.isWaiting else { return }
                 MainActor.assumeIsolated { self?.remoteNotice(notice) }
             }
         }
@@ -179,9 +177,4 @@ extension TerminalViewController {
               let project = remote.shownProject else { return true }
         return RemoteViewEdit.unavailableReason(action, machine: machine, project: project.name) != nil
     }
-}
-
-/// Set on main once an edit's answer came back.
-private final class AnswerFlag: @unchecked Sendable {
-    var isSet = false
 }

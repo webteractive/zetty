@@ -151,7 +151,9 @@ without the record (`--review <file>`).
 
 `swift test` (which release.sh runs) also carries source guards
 (`ReleaseGuardTests`) for bug classes that shipped once: process-environment
-changes after the first pane, and listing zmx with `--short`. Add a guard
+changes after the first pane, listing zmx with `--short`, and a tailnet
+address (the 100.64/10 range) in any tracked `.md`, `.sh` or `.txt` file (it
+reads `git ls-files`, so a new folder is covered). Add a guard
 there when a bug class can be caught by reading the source.
 
 ## Release notes

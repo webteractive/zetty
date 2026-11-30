@@ -16,23 +16,26 @@ public final class RemoteEditSender: @unchecked Sendable {
 
     public init() {}
 
-    /// Returns how many earlier edits to that Mac are still ahead of this
-    /// one: one whose link dropped holds the rest back until its answer
-    /// times out, and the window says so rather than only dimming.
+    /// The returned ticket says how many earlier edits to that Mac were
+    /// still ahead of this one, and whether it is still held back by them:
+    /// one whose link dropped holds the rest back until its answer times
+    /// out, and the window says so rather than only dimming.
     @discardableResult
     public func send(_ request: ControlRequest, to machineID: String, runner: @escaping Runner,
-                     done: @escaping @MainActor (ControlResponse) -> Void) -> Int {
-        let (queue, ahead) = lock.withLock { () -> (DispatchQueue, Int) in
+                     done: @escaping @MainActor (ControlResponse) -> Void) -> RemoteEditTicket {
+        let (queue, ticket) = lock.withLock { () -> (DispatchQueue, RemoteEditTicket) in
             let ahead = inFlight[machineID, default: 0]
             inFlight[machineID] = ahead + 1
-            return (serialQueue(for: machineID), ahead)
+            return (serialQueue(for: machineID), RemoteEditTicket(ahead: ahead))
         }
         queue.async { [self] in
+            // Its turn: from here a slow answer is its own, not an earlier one's.
+            ticket.endWait()
             let response = runner(machineID, request)
             lock.withLock { inFlight[machineID] = max(0, inFlight[machineID, default: 1] - 1) }
             DispatchQueue.main.async { MainActor.assumeIsolated { done(response) } }
         }
-        return ahead
+        return ticket
     }
 
     /// Edits to that Mac sent and not yet answered.
@@ -47,4 +50,20 @@ public final class RemoteEditSender: @unchecked Sendable {
         queues[machineID] = queue
         return queue
     }
+}
+
+/// One edit handed to `RemoteEditSender.send`.
+public final class RemoteEditTicket: @unchecked Sendable {
+    /// Earlier edits to that Mac not yet answered when this one was sent.
+    public let ahead: Int
+    private let lock = NSLock()
+    private var waiting = true
+
+    init(ahead: Int) { self.ahead = ahead }
+
+    /// Whether earlier edits still hold this one back: false once its own
+    /// exchange with that Mac starts.
+    public var isWaiting: Bool { lock.withLock { waiting } }
+
+    func endWait() { lock.withLock { waiting = false } }
 }

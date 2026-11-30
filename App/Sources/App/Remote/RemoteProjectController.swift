@@ -226,10 +226,10 @@ final class RemoteProjectController {
 
         tabTitles = project.tabs.map(\.title)
         selectedTabIndex = state.tab
-        // Broadcast ends with its tab, so it never comes back on in a tab
-        // that later takes that tab's place.
-        if let binding = broadcastBinding, binding.project == key, !binding.isAlive(in: project) {
-            broadcastBinding = nil
+        // Broadcast follows its tab's panes and ends with that tab, so it
+        // never comes back on in a tab that later takes that tab's place.
+        if let binding = broadcastBinding, binding.project == key {
+            broadcastBinding = binding.following(project)
         }
 
         // Every pane of the project keeps its relay while the project shows,

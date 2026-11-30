@@ -41,13 +41,51 @@ private func tab(_ ids: [String]) -> StatusSnapshot.Tab {
     let binding = RemoteBroadcastBinding(project: "mac/api", tab: tab(["aaaa0001"]))
     let after = StatusSnapshot.Project(name: "api", isActive: false, hibernated: false, id: "api",
                                        tabs: [tab(["bbbb0001"])])
-    #expect(binding?.isAlive(in: after) == false)
-    #expect(binding?.isAlive(in: nil) == false)
+    #expect(binding?.following(after) == nil)
+    #expect(binding?.following(nil) == nil)
     let still = StatusSnapshot.Project(name: "api", isActive: false, hibernated: false, id: "api",
                                        tabs: [tab(["bbbb0001"]), tab(["aaaa0001"])])
-    #expect(binding?.isAlive(in: still) == true)
+    #expect(binding?.following(still) != nil)
 }
 
 @Test func anEmptyTabCannotBeBroadcastTo() {
     #expect(RemoteBroadcastBinding(project: "mac/api", tab: tab([])) == nil)
+}
+
+private func project(_ tabs: [[String]]) -> StatusSnapshot.Project {
+    .init(name: "api", isActive: false, hibernated: false, id: "api", tabs: tabs.map(tab))
+}
+
+/// Breaking a tab's first pane out to a tab of its own leaves broadcast in
+/// the tab it was turned on in; it does not go with that pane (bug sweep of
+/// f01adb5).
+@Test func broadcastStaysInItsTabWhenItsFirstPaneIsBrokenOut() {
+    let binding = RemoteBroadcastBinding(project: "mac/api", tab: tab(["aaaa0001", "aaaa0002", "aaaa0003"]))
+    let followed = binding?.following(project([["aaaa0002", "aaaa0003"], ["aaaa0001"]]))
+    #expect(followed?.covers(project: "mac/api", tab: tab(["aaaa0002", "aaaa0003"])) == true)
+    #expect(followed?.covers(project: "mac/api", tab: tab(["aaaa0001"])) == false)
+}
+
+/// Closing the tab's first pane is not closing the tab.
+@Test func broadcastOutlivesItsFirstPane() {
+    let binding = RemoteBroadcastBinding(project: "mac/api", tab: tab(["aaaa0001", "aaaa0002"]))
+    let followed = binding?.following(project([["aaaa0002"]]))
+    #expect(followed?.covers(project: "mac/api", tab: tab(["aaaa0002"])) == true)
+}
+
+/// A pane split in later belongs to the tab, so it keeps broadcast there
+/// once every pane the tab started with has closed.
+@Test func broadcastFollowsPanesTheTabGainsLater() {
+    let binding = RemoteBroadcastBinding(project: "mac/api", tab: tab(["aaaa0001"]))
+    let grown = binding?.following(project([["aaaa0001", "cccc0001"]]))
+    let followed = grown?.following(project([["cccc0001"]]))
+    #expect(followed?.covers(project: "mac/api", tab: tab(["cccc0001"])) == true)
+}
+
+/// A two-pane tab broken in two leaves two one-pane tabs and nothing to
+/// tell which was the tab: broadcast ends rather than guess (a one-pane tab
+/// has nothing to broadcast to anyway).
+@Test func broadcastEndsWhenItsTabSplitsIntoEqualHalves() {
+    let binding = RemoteBroadcastBinding(project: "mac/api", tab: tab(["aaaa0001", "aaaa0002"]))
+    #expect(binding?.following(project([["aaaa0002"], ["aaaa0001"]])) == nil)
 }

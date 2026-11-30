@@ -483,9 +483,12 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   `AppDelegate.runRemoteCommand` (the control socket's own path) off main,
   and the answer hops back with `async`. An edit whose link dropped holds
   every later one to that Mac until its answer times out (about two
-  minutes), so `send` returns how many are ahead, and an edit still waiting
-  after 3 s shows "Waiting for <Mac> to answer an earlier change; this one
-  follows" (pre-release sweep of v0.1.64..58a3a58).
+  minutes), so `send` returns a `RemoteEditTicket`: how many were ahead,
+  and whether they still hold it back. An edit still held back after 3 s
+  shows "Waiting for <Mac> to answer an earlier change; this one follows"
+  (pre-release sweep of v0.1.64..58a3a58). The wait ends when its own
+  exchange starts, not when it is answered: a slow dial of its own once
+  the earlier one was answered blamed that earlier one (sweep of f01adb5).
 - **Pending until the snapshot** (`RemoteEditTracker`, per
   `machineStableID/projectID`).
   - A mark lasts until that Mac's snapshot shows the result, not just until
@@ -538,11 +541,16 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   stored scope. It is bound to the tab it was turned on in and reads as off
   anywhere else, so no keystroke is swallowed after a tab change. Zoomed,
   it still reaches the whole tab.
-  - The tab is known by its first pane at the time
-    (`RemoteBroadcastBinding`), never its position: bound by index, a tab
-    closed or opened before it on that Mac moved every keystroke, Enter
-    included, to whichever tab took the index (pre-release sweep of
-    v0.1.64..58a3a58). It ends when that pane leaves the project.
+  - The tab is known by its panes (`RemoteBroadcastBinding`), never its
+    position: bound by index, a tab closed or opened before it on that Mac
+    moved every keystroke, Enter included, to whichever tab took the index
+    (pre-release sweep of v0.1.64..58a3a58). Each snapshot moves the
+    binding to the tab holding most of its panes, taking that tab's panes
+    now, so splits join and closes leave. Bound to its first pane alone,
+    breaking that pane out took broadcast to the new one-pane tab and off
+    the tab it was turned on in (sweep of f01adb5). It ends when no tab
+    holds any of its panes, or two hold as many (a two-pane tab broken in
+    two, where either half could be it).
   - Every way in reaches that switch: View → Broadcast Input → Tab or Off,
     the status bar chip, ⇧⌘B and the cycle binding (the last three toggle
     it on and off). `setBroadcast` checks for a remote project first.
