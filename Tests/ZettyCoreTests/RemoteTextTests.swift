@@ -8,6 +8,6 @@ import Testing
     #expect(RemoteText.displayable(osc52) == "]52;c;… don't match: click Paste")
     #expect(RemoteText.displayable("a\u{9B}31mb\u{7F}c\nd\re\tf") == "a31mbcdef")  // the CSI byte goes, its now-inert parameters stay
     #expect(RemoteText.displayable("Mac\u{202E}inim") == "Macinim")
-    #expect(RemoteText.displayable("Inggo’s Mac mini · 2") == "Inggo’s Mac mini · 2")
+    #expect(RemoteText.displayable("Sam’s Mac mini · 2") == "Sam’s Mac mini · 2")
     #expect(RemoteText.displayable(String(repeating: "word ", count: 100)).count == 301)
 }

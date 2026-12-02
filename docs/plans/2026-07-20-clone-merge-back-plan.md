@@ -280,7 +280,7 @@ static func updateFromSource(cloneRoot: String, sourceRoot: String) -> UpdateOut
 
 - [ ] **Step 3: Verify headlessly with a git integration script**
 
-Save and run `/private/tmp/claude-502/-Users-glenbangkila-AI-zetty/c1e1f3d7-066b-409e-955b-f16c4b8eca29/scratchpad/update-it.sh`:
+Save and run `<scratchpad>/update-it.sh`:
 
 ```bash
 #!/bin/sh

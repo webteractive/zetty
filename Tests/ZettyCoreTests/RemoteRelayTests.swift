@@ -4,7 +4,7 @@ import Testing
 
 @Test func targetSplitsOnTheLastColon() {
     #expect(RemoteAttachTarget.parse("100.1.2.3:ab12cd34") == RemoteAttachTarget(host: "100.1.2.3", pane: "ab12cd34"))
-    #expect(RemoteAttachTarget.parse("inggos-mac-mini:ab1") == RemoteAttachTarget(host: "inggos-mac-mini", pane: "ab1"))
+    #expect(RemoteAttachTarget.parse("office-mac-mini:ab1") == RemoteAttachTarget(host: "office-mac-mini", pane: "ab1"))
     for bad in ["host:", "host:XYZ", "nocolon", ":ab12", "host:ab12cd34e"] {
         #expect(RemoteAttachTarget.parse(bad) == nil, "\(bad) should not parse")
     }

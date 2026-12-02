@@ -1145,7 +1145,7 @@ public enum ControlCLI {
     /// app, since a surface command can't quote a name with spaces).
     private static func runAttach(_ arguments: [String]) -> Int32 {
         guard arguments.count == 1, let target = RemoteAttachTarget.parse(arguments[0]) else {
-            FileHandle.standardError.write(Data("zetty attach: expected <machine>:<pane>, e.g. inggos-mac-mini:ab12cd34\n".utf8))
+            FileHandle.standardError.write(Data("zetty attach: expected <machine>:<pane>, e.g. office-mac-mini:ab12cd34\n".utf8))
             return 64
         }
         let name = ProcessInfo.processInfo.environment["ZETTY_REMOTE_MACHINE"].flatMap { $0.isEmpty ? nil : $0 }

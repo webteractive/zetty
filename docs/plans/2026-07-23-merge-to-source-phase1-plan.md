@@ -215,7 +215,7 @@ xcodebuild -project zetty.xcodeproj -scheme zetty -destination 'platform=macOS' 
 ```
 Expected: BUILD SUCCEEDED.
 
-- [ ] **Step 3: Headless verification script** — save to `/private/tmp/claude-502/-Users-glenbangkila-AI-zetty/c1e1f3d7-066b-409e-955b-f16c4b8eca29/scratchpad/mergeback-it.sh` and run with `/bin/sh`. It exercises the exact git sequence `mergeUpdates`/`pushBranch` use:
+- [ ] **Step 3: Headless verification script** — save to `<scratchpad>/mergeback-it.sh` and run with `/bin/sh`. It exercises the exact git sequence `mergeUpdates`/`pushBranch` use:
 
 ```bash
 #!/bin/sh

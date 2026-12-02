@@ -3,7 +3,7 @@ import Testing
 @testable import ZettyCore
 
 @Test func defaultNameIsZettyAndTheMacsNameDNSSafe() {
-    #expect(ZettyDeviceName.defaultName(hostName: "Inggo’s Mac mini") == "zetty-inggos-mac-mini")
+    #expect(ZettyDeviceName.defaultName(hostName: "Sam’s Mac mini") == "zetty-sams-mac-mini")
     #expect(ZettyDeviceName.defaultName(hostName: "") == "zetty-mac")
     #expect(ZettyDeviceName.defaultName(hostName: "---") == "zetty-mac")
     #expect(ZettyDeviceName.defaultName(hostName: String(repeating: "a", count: 200)).count <= 63)

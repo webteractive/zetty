@@ -58,10 +58,10 @@ import Testing
 
 @Test func prepareExpandsTildeAgainstTheServingHome() throws {
     let prepared = try RemoteRunPolicy.prepare(.addProject(path: "~/Code/api", name: nil, space: nil, focus: false),
-                                               home: "/Users/inggo", machine: "mini").get()
-    #expect(prepared == .addProject(path: "/Users/inggo/Code/api", name: nil, space: nil, focus: false))
-    #expect(try RemoteRunPolicy.prepare(.capture(target: .cwd("~"), lines: 5), home: "/Users/inggo", machine: "mini").get()
-            == .capture(target: .cwd("/Users/inggo"), lines: 5))
+                                               home: "/Users/me", machine: "mini").get()
+    #expect(prepared == .addProject(path: "/Users/me/Code/api", name: nil, space: nil, focus: false))
+    #expect(try RemoteRunPolicy.prepare(.capture(target: .cwd("~"), lines: 5), home: "/Users/me", machine: "mini").get()
+            == .capture(target: .cwd("/Users/me"), lines: 5))
     #expect(throws: RemoteRunRefusal.self) {
         try RemoteRunPolicy.prepare(.addProject(path: "x", name: nil, space: nil, focus: false),
                                     home: "/h", machine: "mini").get()
@@ -108,8 +108,8 @@ import Testing
 /// own, so a project added remotely matches the same folder added there.
 @Test func prepareTidiesThePathItExpanded() throws {
     #expect(try RemoteRunPolicy.prepare(.addProject(path: "~/a/../b/./c", name: nil, space: nil, focus: false),
-                                        home: "/Users/inggo", machine: "mini").get()
-            == .addProject(path: "/Users/inggo/b/c", name: nil, space: nil, focus: false))
+                                        home: "/Users/me", machine: "mini").get()
+            == .addProject(path: "/Users/me/b/c", name: nil, space: nil, focus: false))
     #expect(try RemoteRunPolicy.prepare(.capture(target: .cwd("/srv/x/../y"), lines: nil),
                                         home: "/h", machine: "mini").get()
             == .capture(target: .cwd("/srv/y"), lines: nil))
