@@ -144,7 +144,8 @@ raised `confirmClosingBusyPanes`, and the CLI froze for everyone.
 
 - **Destructive verbs refuse busy panes instead.** `close`, `remove-project`,
   `hibernate` (and `--space`), `scratch-clear`, and `quit` when it ends sessions
-  (`--kill-sessions`, `--simulate-restart`, any scratch, or a project that does
+  (`--kill-sessions`, `--simulate-restart`, `--simulate-power-loss`, any
+  scratch, or a project that does
   not preserve sessions) answer with `BusyPaneGate.refusal` — "N busy panes:
   <id> (<command>), … — pass --force to close them anyway" — through
   `TerminalViewController.cliRefusal(closing:force:)`. Busy means what the

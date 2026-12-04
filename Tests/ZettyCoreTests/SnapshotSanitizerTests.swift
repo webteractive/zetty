@@ -67,3 +67,36 @@ private func body(_ s: String) -> String {
     #expect(out.prefix(3) == Data([0xFF, 0xFE, 0x41]))
     #expect(out.count == 3 + SnapshotSanitizer.resetTrailer.utf8.count)
 }
+
+/// Setting the scroll margins (`ESC [ r`) also homes the cursor. With the
+/// trailer's margin reset bare, the divider printed after a replay landed on
+/// row 1 and the shell's first prompt (which clears to the end of the screen)
+/// wiped every replayed row below it: recovered panes looked empty.
+@Test func resetTrailerLeavesTheCursorWhereTheReplayEnded() {
+    let trailer = SnapshotSanitizer.resetTrailer
+    let save = "\u{1B}7", reset = "\u{1B}[r", restore = "\u{1B}8"
+    #expect(trailer.contains(save + reset + restore))
+    #expect(trailer.components(separatedBy: reset).count - 1 == 1)   // no bare margin reset elsewhere
+}
+
+/// `zmx history --vt` writes scrollback and screen as plain lines, then ONE
+/// absolute cursor position for where the cursor sat on the old screen.
+/// Replayed into a fresh session that position counts from the wrong top
+/// (every scrollback line shifts it), so the divider and the new prompt
+/// landed rows up, over the replay. The closing position is dropped: the
+/// cursor stays where the replayed text ends.
+@Test func dropsTheClosingCursorPositionZmxAppends() {
+    let captured = "A\r\nB\(esc)[0m \(esc)[2;3H\(esc)[0m\(esc)]7;file://h/x\(esc)\\"
+    #expect(body(captured) == "A\r\nB\(esc)[0m \(esc)[0m\(esc)]7;file://h/x\(esc)\\")
+}
+
+@Test func keepsACursorPositionThatTextFollows() {
+    let captured = "\(esc)[5;1HX"
+    #expect(body(captured) == captured)
+}
+
+/// The divider printed after a replay starts on a row of its own, not after
+/// the old prompt.
+@Test func resetTrailerEndsOnAFreshLine() {
+    #expect(SnapshotSanitizer.resetTrailer.hasSuffix("\r\n"))
+}

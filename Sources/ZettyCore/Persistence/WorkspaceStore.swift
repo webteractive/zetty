@@ -19,6 +19,6 @@ public struct WorkspaceStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(workspace)
-        try data.write(to: fileURL, options: .atomic)
+        try DurableFile.write(data, to: fileURL)
     }
 }

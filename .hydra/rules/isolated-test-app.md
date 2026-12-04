@@ -25,6 +25,12 @@ verify, and its `/z-open` test left his editor in front. Installing to
 The test app has its own home (`CFFIXED_USER_HOME`: workspace, config,
 control socket, mods, handoffs) and its own `zmx` socket directory
 (`ZMX_DIR`), so it cannot list, reattach or kill a real session.
+**It does NOT have its own preferences**: `cfprefsd` ignores
+`CFFIXED_USER_HOME`, so anything the test copy stores in `UserDefaults`
+(a dismissed offer such as `ZettyLoginItemOfferDeclined`)
+lands in the real app's `co.webteractive.zetty` domain. Note what a check
+writes there and `defaults delete co.webteractive.zetty <key>` it afterwards
+(2026-12-04).
 `DEVELOPMENT.md` → "An isolated test instance" has the background; this is
 the recipe that was run end to end on 2026-10-15.
 

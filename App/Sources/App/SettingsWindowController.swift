@@ -690,10 +690,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         addFullWidth(switchRow("Restore scrollback on relaunch", control: restoreScrollbackSwitch), to: stack)
         restartRecoverySwitch.target = self
         restartRecoverySwitch.action = #selector(restartRecoveryToggled(_:))
-        addFullWidth(switchRow("Recover after a macOS restart", control: restartRecoverySwitch), to: stack)
+        addFullWidth(switchRow("Recover after a restart or power loss", control: restartRecoverySwitch), to: stack)
         stack.addArrangedSubview(caption(
             "Both need preserved sessions. Recovery replays each pane's last screen after a "
-            + "restart, shutdown or logout, and resumes the Claude or Codex session it was running."
+            + "restart, shutdown, logout or power cut, and resumes the Claude or Codex session it "
+            + "was running. After a power cut, Zetty needs Launch at login to come back by itself."
         ))
 
         stack.addArrangedSubview(spacer())

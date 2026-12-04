@@ -45,9 +45,15 @@ public enum SessionPersistence {
     /// would create a missing one.
     ///
     /// Two sources, chosen by the optional third argument: a restart-recovery
-    /// snapshot file (the session is known dead — the file is printed, deleted,
-    /// and followed by `restoreDivider`), otherwise `zmx history --vt` for the
-    /// live session. `unset ZMX_SESSION` covers the inherited-session hazard
+    /// snapshot file (the session is known dead), otherwise `zmx history --vt`
+    /// for the live session. A snapshot printed here alone came back blank:
+    /// the attach creates a brand-new session, whose first draw clears the
+    /// screen. So with the session shell in play (`ZETTY_SESSION_SHELL` set)
+    /// the file is printed once, for scrollback, and handed to the new
+    /// session as `ZETTY_RESTORE_SNAPSHOT`; `sessionShellContents` replays it
+    /// inside the session, prints `restoreDivider` and deletes it. Without the
+    /// session shell the file is printed, deleted and followed by the divider
+    /// here, as before. `unset ZMX_SESSION` covers the inherited-session hazard
     /// (see `attachCommand`) for both zmx invocations. A missing session (new
     /// pane) prints nothing — stderr is suppressed — and attach creates it as
     /// before.
@@ -59,14 +65,19 @@ public enum SessionPersistence {
     export \(noDetachKey)
     if [ -n "$3" ] && [ -f "$3" ]; then
       cat "$3"
-      rm -f "$3"
-      printf '\\033[2m\(restoreDivider)\\033[0m\\n'
+      if [ -n "$ZETTY_SESSION_SHELL" ]; then
+        export ZETTY_RESTORE_SNAPSHOT="$3"
+      else
+        rm -f "$3"
+        printf '\\033[2m\(restoreDivider)\\033[0m\\n'
+      fi
     else
       "$1" history "$2" --vt 2>/dev/null
     fi
     while :; do
       "$1" attach "$2"
       status=$?
+      unset ZETTY_RESTORE_SNAPSHOT
       [ "$status" = \(128 + repaintSignal) ] || exit "$status"
       stty sane 2>/dev/null
       if replay=\(fetchReplay); then
@@ -100,11 +111,23 @@ public enum SessionPersistence {
     /// login shell (`-zsh`, as zmx itself starts it). The daemon's command
     /// line is unchanged, so `ZmxDaemons` still finds it. An attach to a
     /// session that exists starts no shell and never runs this.
+    ///
+    /// A recovery snapshot handed over by `restoreScriptContents` as
+    /// `ZETTY_RESTORE_SNAPSHOT` is replayed here, inside the new session, then
+    /// deleted and followed by `restoreDivider`, so the session's history
+    /// (and `zetty capture`) holds it too. The variable is dropped before the
+    /// real shell starts.
     public static let sessionShellContents = """
     #!/bin/sh
     # Zetty session shell (generated; do not edit — rewritten on launch).
     # zmx runs it as a new session's $SHELL; it starts the real login shell.
     unset ZMX_NO_DETACH_KEY
+    if [ -n "$ZETTY_RESTORE_SNAPSHOT" ] && [ -f "$ZETTY_RESTORE_SNAPSHOT" ]; then
+      cat "$ZETTY_RESTORE_SNAPSHOT"
+      rm -f "$ZETTY_RESTORE_SNAPSHOT"
+      printf '\\033[2m\(restoreDivider)\\033[0m\\n'
+    fi
+    unset ZETTY_RESTORE_SNAPSHOT
     SHELL=${ZETTY_SESSION_SHELL:-/bin/zsh}
     export SHELL
     unset ZETTY_SESSION_SHELL

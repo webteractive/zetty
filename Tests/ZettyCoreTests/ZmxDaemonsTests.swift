@@ -153,3 +153,17 @@ import Testing
     #expect(ZmxVersion.storeVersion(ofExecutable: "/Users/me/.zetty/zmx-other/1.0.1/zmx", store: store) == nil)
     #expect(ZmxVersion.storeVersion(ofExecutable: "/Users/me/.zetty/zmx/.hidden/zmx", store: store) == nil)
 }
+
+@Test func launchScanKeepsOnlyDaemonsWithASocketInOurFolder() {
+    let ps = """
+        9     1     9 Ss   ??    0:00.01  1200 /x/zmx attach zetty-aaaaaaaa
+       20     1    20 Ss   ??    0:00.01  1200 /x/zmx attach zetty-bbbbbbbb
+    """
+    // zetty-bbbbbbbb belongs to another socket folder (the test app's).
+    #expect(ZmxDaemons.launchScan(psOutput: ps, socketNames: ["zetty-aaaaaaaa", "zetty-cccccccc"])
+            == ["zetty-aaaaaaaa"])
+}
+
+@Test func launchScanWithNoDaemonsIsCompleteAndEmpty() {
+    #expect(ZmxDaemons.launchScan(psOutput: "", socketNames: []) == [])
+}

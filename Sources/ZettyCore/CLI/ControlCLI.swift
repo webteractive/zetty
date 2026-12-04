@@ -175,13 +175,16 @@ public enum ControlCLI {
                                               --focus switches to it. Prints its
                                               pane id
       zetty scratch-clear [--force]         close and clear all scratch terminals
-      zetty quit [--kill-sessions | --simulate-restart] [--force]
+      zetty quit [--kill-sessions | --simulate-restart | --simulate-power-loss] [--force]
                                             quit the app (no confirmation dialog);
                                               --kill-sessions also kills every
                                               preserved zmx session (full shutdown);
                                               --simulate-restart runs the restart-
                                               recovery snapshot first, then kills
-                                              sessions like a real restart (testing aid)
+                                              sessions like a real restart (testing aid);
+                                              --simulate-power-loss writes the recovery
+                                              checkpoint, then kills sessions and quits
+                                              as a power cut would (testing aid)
       zetty attach <machine>:<pane>          show another Mac's pane in this terminal
                                               (Zetty runs it in each pane of another
                                               Mac's project)
@@ -430,11 +433,18 @@ public enum ControlCLI {
             guard let flags = parseFlags(arguments, allowed: ["--force"]) else { return 2 }
             return expectOK(.scratchClear(force: flags.contains("--force")), success: "cleared")
         case "quit":
-            guard let flags = parseFlags(arguments, allowed: ["--kill-sessions", "--simulate-restart", "--force"])
+            guard let flags = parseFlags(
+                arguments, allowed: ["--kill-sessions", "--simulate-restart", "--simulate-power-loss", "--force"])
             else { return 2 }
+            let modes = ["--kill-sessions", "--simulate-restart", "--simulate-power-loss"].filter(flags.contains)
+            guard modes.count <= 1 else {
+                _ = failure("choose one of \(modes.joined(separator: ", "))")
+                return 2
+            }
             return expectOK(.quit(killSessions: flags.contains("--kill-sessions"),
                                   simulateRestart: flags.contains("--simulate-restart"),
-                                  force: flags.contains("--force")),
+                                  force: flags.contains("--force"),
+                                  simulatePowerLoss: flags.contains("--simulate-power-loss")),
                             success: nil)
         default:
             return failure("unknown command \"\(command)\"\n\n\(usage)")
@@ -869,20 +879,25 @@ public enum ControlCLI {
         DESTRUCTIVE: kills whatever is running in all scratch terminals.
         """,
         "quit": """
-        usage: zetty quit [--kill-sessions | --simulate-restart] [--force]
+        usage: zetty quit [--kill-sessions | --simulate-restart | --simulate-power-loss] [--force]
 
         Quit the zetty app. No confirmation dialog. Preserved sessions keep
         running and reattach on the next launch unless a flag says otherwise.
-        When the quit would END sessions — either flag, or preserve-sessions
-        off — busy panes are refused with an error naming them unless --force.
+        When the quit would END sessions — any flag below but --force, or
+        preserve-sessions off — busy panes are refused with an error naming them unless --force.
 
           --kill-sessions      also kill every preserved zmx session (full shutdown)
           --simulate-restart   run the restart-recovery snapshot, then kill the
                                sessions as a real restart would (testing aid)
+          --simulate-power-loss
+                               write the recovery checkpoint (when
+                               zetty-restart-recovery is on), then kill the
+                               sessions and quit with no restart snapshot, as a
+                               power cut would (testing aid)
           --force              quit even when that ends busy panes
 
-        DESTRUCTIVE: closes the app every pane lives in; with either flag, every
-        running process in every pane is killed.
+        DESTRUCTIVE: closes the app every pane lives in; with any of the three
+        session flags, every running process in every pane is killed.
         """,
         "accounts": """
         usage: zetty accounts [--probe] [--json]

@@ -205,3 +205,30 @@ import Testing
     #expect(try ControlWire.decodeRequest(#"{"command":"hibernate","project":"a"}"#)
         == .hibernateProject(name: "a", asker: nil))
 }
+
+// MARK: - quit --simulate-power-loss
+
+@Test func simulatePowerLossReachesTheRequest() {
+    let (_, recorder) = runIsolated(["quit", "--simulate-power-loss"])
+    #expect(recorder.requests == [.quit(killSessions: false, simulateRestart: false, force: false,
+                                        simulatePowerLoss: true)])
+}
+
+@Test func simulatePowerLossRoundTripsAndDefaultsOff() throws {
+    let request = ControlRequest.quit(killSessions: false, simulateRestart: false, force: true, simulatePowerLoss: true)
+    let data = try JSONEncoder().encode(request)
+    #expect(try JSONDecoder().decode(ControlRequest.self, from: data) == request)
+    let old = Data(#"{"command":"quit","killSessions":false,"simulateRestart":false}"#.utf8)
+    #expect(try JSONDecoder().decode(ControlRequest.self, from: old)
+        == .quit(killSessions: false, simulateRestart: false, force: false, simulatePowerLoss: false))
+}
+
+@Test func simulatePowerLossAndSimulateRestartAreExclusive() {
+    let (exit, recorder) = runIsolated(["quit", "--simulate-power-loss", "--simulate-restart"])
+    #expect(exit == 2)
+    #expect(recorder.requests.isEmpty)
+}
+
+@Test func simulatePowerLossIsGatedOnBusyPanes() {
+    #expect(ControlRequest.quit(killSessions: false, simulateRestart: false, simulatePowerLoss: true).refusesBusyPanes)
+}

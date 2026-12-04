@@ -33,6 +33,16 @@ public enum AgentSessionStore {
         })
     }
 
+    /// The working directories a harness may have recorded for a pane in
+    /// `cwd`: that path as Zetty knows it, then its `physical` form (symlinks
+    /// resolved, `PhysicalPath`) when that differs. A harness records
+    /// getcwd(3), the physical path, so a project opened as `/tmp/w` has its
+    /// Claude transcripts filed under `/private/tmp/w`'s slug.
+    public static func recordedCwdCandidates(forPaneCwd cwd: String, physical: String?) -> [String] {
+        guard let physical, physical != cwd else { return [cwd] }
+        return [cwd, physical]
+    }
+
     /// The session id a transcript file name carries (`<uuid>.jsonl`), or nil
     /// when the name isn't a transcript or the id isn't shell-safe.
     public static func sessionID(fromTranscriptFileName name: String) -> String? {

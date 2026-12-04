@@ -5,6 +5,9 @@ paths:
     - "App/Sources/App/ZmxRunner.swift"
     - "App/Sources/App/ScrollbackRestore.swift"
     - "App/Sources/App/RestartRecoveryRunner.swift"
+    - "App/Sources/App/RecoveryCheckpointWriter.swift"
+    - "App/Sources/App/RecoveryTally.swift"
+    - "Sources/ZettyCore/Persistence/DurableFile.swift"
     - "App/Sources/App/AgentSessionLookup.swift"
     - "App/Sources/App/ZmxBinaries.swift"
     - "scripts/zmx.pin"
@@ -15,6 +18,7 @@ commands:
 triggers:
     - "changing preserve-sessions or zmx session handling"
     - "restart recovery or resuming agents after a power-off"
+    - "power-loss recovery or the rolling recovery checkpoint"
     - "a preserved pane reattaches wrong, loses scrollback, or launches a plain shell"
     - "changing scratch panes or how sessions are reaped"
     - "bumping or changing the bundled zmx"
@@ -99,6 +103,19 @@ triggers:
     relied on for quote grouping; the script's `unset ZMX_SESSION` covers the
     strip for both zmx calls. Script write failure falls back to the bare
     attach (session preserved, replay lost).
+  - **A recovery snapshot is replayed INSIDE the new session**, not before
+    it. The attach creates a brand-new session (the old one died), and its
+    first draw clears the screen (`ESC[0m ESC[2J ESC[H`), so a snapshot the
+    wrapper printed came back blank on every restart recovery, for shell panes
+    especially (Claude hid it by reprinting its conversation on `--resume`).
+    With the session shell in play (`ZETTY_SESSION_SHELL` set) the wrapper
+    prints the file once, for scrollback, and exports
+    `ZETTY_RESTORE_SNAPSHOT`; `session-shell.sh` cats it, deletes it, prints
+    `restoreDivider` and unsets the variable before the real shell starts, so
+    the replay also lands in the session's own history and `zetty capture`.
+    Without the session shell the wrapper keeps the old print/delete/divider.
+    An attach to a session that already exists runs no session shell, and the
+    file is left for the sweep (2026-12-04).
   - **Scratch panes ARE preserved, and that is a deadlock fix, not a feature.**
     Without a session a scratch pane's pty child is the shell with its agent
     under it; closing such a pane while that agent is still writing wedges the
@@ -124,8 +141,9 @@ triggers:
     one (`SurfaceRegistry.title` returns nil for the empty initial title so
     the fallback engages).
 
-  - **Restart recovery** (`zetty-restart-recovery`, default true; spec
-    `docs/superpowers/specs/2026-09-04-restart-recovery-design.md`). A
+  - **Restart recovery** (`zetty-restart-recovery`, default true; the
+    original spec was never committed, the power-loss half is
+    `docs/superpowers/specs/2026-12-02-power-loss-recovery-design.md`). A
     restart/shutdown/logout kills zmx too, so `applicationShouldTerminate`
     classifies the quit from the Apple Event's `kAEQuitReason` (pure
     `QuitReason`; ⌘Q/`zetty quit`/`NSApp.terminate` carry no reason → ordinary)
@@ -134,7 +152,7 @@ triggers:
     with a restart reason too; on 2026-11-13 it ran restart recovery on both
     Macs (the log now says "quit: event from <sender>"),
     returns `.terminateLater`, captures `zmx history --vt` per preserved pane
-    within `RestartRecovery.shutdownBudget` (5s, atomic per-file writes — a late
+    within `RestartRecovery.shutdownBudget` (5s, durable per-file writes — a late
     finisher leaves a whole unreferenced file the next launch sweeps, never a
     partial one), writes `~/.zetty/restart-recovery.json`, and ALWAYS replies
     true — never cancel a shutdown. **The manifest is the only signal that
@@ -194,6 +212,138 @@ triggers:
     back. The sanitizer strips every DEC private mode set/reset and any scroll
     region, keeps text/SGR/cursor motion, and appends a reset trailer
     (margins, attributes, cursor, mouse off).
+    Two cursor traps, both of which blanked the replay (2026-12-04): **the
+    margin reset `ESC[r` homes the cursor**, so the divider landed on row 1
+    and the shell's first prompt (`ESC[J`) wiped everything below; the
+    trailer wraps it in `ESC7`…`ESC8` and ends with CRLF so the divider gets a
+    row of its own. And **`zmx history --vt` ends with one absolute cursor
+    position for the old screen**, counted from that screen's top; replayed
+    below the scrollback it points rows too high, over the replay. The
+    sanitizer drops the LAST `CSI…H`/`…f` when nothing visible follows it
+    (only escapes and whitespace); one that text follows is kept. A
+    full-screen program's screen still replays as plain lines, not its old
+    layout.
+  - **Power-loss recovery: the rolling checkpoint** (spec
+    `docs/superpowers/specs/2026-12-02-power-loss-recovery-design.md`). A
+    power cut, panic or forced logout never sends the quit, so no manifest
+    exists. While Zetty runs, `RecoveryCheckpointWriter` (App) keeps
+    `~/.zetty/recovery-checkpoint.json` current: the same
+    `RestartRecovery.Manifest` (built by `RecoveryTally`, shared with
+    `performPowerOffRecovery`) plus `bootSession` (`kern.bootsessionuuid`,
+    `BootSession`). Records every 60 s and, debounced 2 s, on a new hook
+    session or a layout change; captures with the first pass (60 s in) and
+    then every 300 s, serially at utility
+    QoS, to `~/.zetty/snapshots/<session>.ckpt.vt`, rewritten only when the
+    sanitized bytes changed (`SnapshotDeduper`). Candidates are awake,
+    non-scratch panes (captures only where the project preserves sessions);
+    an entry with neither a session nor a snapshot is skipped, so a pane in a
+    project not yet visited this run (no session yet) is not in it. A pane
+    whose project does not preserve sessions is marked `unpreserved`: it has
+    no zmx session, so `decide` leaves it out of the "sessions died" test
+    (counting it read every ordinary ⌘Q as sessions dying and resumed its
+    agent on each relaunch); it still recovers after a reboot. No timed pass
+    runs until the first 60 s tick (plus 2 s per queued resume): a pass at
+    launch would replace the last run's checkpoint before the probe and hooks
+    see any agent. That first pass captures; until 2026-12-04 the first
+    capture waited for the 300 s tick, so for five minutes after every launch
+    a power cut brought agents back with no screens. **Session lookups that
+    find nothing back off** (`LookupBackoff`: 60 s, doubling, at most 15 min,
+    timed from the pass's start so a one-interval wait lands on the next
+    pass); a new agent, directory or login for the pane is looked up at
+    once. Each Codex lookup can read up to 250 rollouts, and a pane can miss
+    for good. While it runs, every file
+    mutation is on one serial queue, so `discard()` beats a pass already
+    under way; main only waits on that queue briefly, because `stop()`
+    advances a `CheckpointGeneration` that a pass checks before each capture
+    and before writing, and each capture is bounded by
+    `RecoveryCheckpoint.captureTimeout` (5 s). Without both, one hung
+    `zmx history` stalled every later pass and froze ⌘Q, Shut Down and the
+    Settings switch behind it (final review, 2026-12-04).
+  - **Deciding at launch** (`RecoveryCheckpoint.decide`, pure;
+    `applyLaunchRecovery`). A clean-restart manifest wins and deletes the
+    checkpoint. Otherwise the checkpoint is applied through
+    `applyRecoveryManifest`, then deleted (and written back, below), when its
+    `bootSession` differs from
+    the current one (`uncleanReboot`), or on the same boot when NONE of the
+    sessions it names exist and `ZmxBinaries.launchScan` was complete
+    (`sessionsDied`; one live session or an incomplete scan is an ordinary
+    launch). The scan's verdict is `ZmxDaemons.launchScan` (pure, tested
+    end to end into `decide`): nil when `ps` failed, the helper did not run,
+    or the socket folder could not be listed (a missing folder is an empty,
+    complete scan). **Staleness**: a checkpoint `workspace.json` outran by more than
+    `stalenessMargin` (300 s) is ignored and deleted (`stale`); age alone is
+    not the test, since ⌘Q, days away, then a reboot must still recover. A
+    torn or missing file reads as no checkpoint. Log lines: `recovery:
+    clean-restart manifest`, `unclean reboot (checkpoint written …)`,
+    `sessions died without a reboot (…)`, `checkpoint ignored, workspace
+    changed Ns after it`, `ordinary launch[, N waiting screen(s) kept]`.
+    **An ordinary launch carries the checkpoint over**
+    (`RecoveryCheckpoint.carriedOver`): the writer gets it as
+    `.previous`, keeps the snapshot paths whose files still exist, and writes
+    it back `restamped` at once, so a `workspace.json` save in the first
+    minute no longer makes it read as stale, and the last run's screens stay
+    in it until the first capture. Screens a recovery left for panes that
+    never came up (a project not opened before the next ⌘Q) are replayed
+    too: `RecoveryCheckpoint.pendingReplays` picks the recovery-named
+    `<session>.vt` of preserved panes with no live session (none when the
+    scan was incomplete) into `recoverySnapshotPaths`. Before 2026-12-04 that
+    relaunch dropped them. **Orphaned temp files** from a durable write cut
+    off by the power (`.<target>.<UUID>.tmp`) are removed at launch in
+    `~/.zetty`, its snapshots folder and the app-support folder, when over
+    60 s old (`DurableFile.removeOrphanedTemps`). After a checkpoint recovery with
+    Launch at login off, a one-time prompt offers **Turn On** / **Not Now**
+    (`ZettyLoginItemOfferDeclined` remembers Not Now). It is a window of its
+    own (`FloatingPrompt`), never a sheet: AppKit refuses
+    `NSApp.terminate` while a sheet is up, so the first build's sheet made
+    `zetty quit`, SIGTERM and a restart do nothing until someone answered it
+    — and this offer appears at launch with nobody at the Mac. Quitting with
+    it open records no answer. If Turn On fails, a second `FloatingPrompt`
+    says so with the error and an **Open Login Items** button (it used to
+    be logged only); the Settings switch shows its own inline error.
+  - **After any recovery the applied manifest goes back on disk.**
+    `applyRecoveryManifest` first renames each `.ckpt.vt` it will replay to
+    `<session>.vt` (`RestartRecoveryRunner.prepareForReplay`), so the
+    writer's captures can neither replace nor delete a replay still waiting
+    for its pane, and a later hibernate/wake finds the file gone and replays
+    `zmx history` as usual. The writer then gets that manifest
+    (`start(initialDelay:inherited: .recovered(…))`), keeps its snapshot paths, and writes
+    it back `restamped` under the current boot once the delay ends (2 s per
+    resume, at least `recoveredWriteBackDelay`, 5 s, so the visible panes'
+    sessions are up and a crash takes the ordinary path). Deleting it on
+    apply left a second power cut in the first ~minute after a recovery with
+    nothing to recover — brownouts do that (final review, 2026-12-04). A
+    pane with no capture yet keeps its old path, so an unvisited project's
+    pending replay survives another outage too, and an ordinary relaunch
+    (above).
+  - **Which quits keep or drop it.** An ordinary quit writes one last
+    records-only pass synchronously (`writeFinalRecords`, cached lookups, no
+    capture): after ⌘Q the sessions live on and a reboot before the next
+    launch must still find their agents. A quit that ends sessions on purpose
+    (Shut Down Zetty, `--kill-sessions`) calls `discard()`, deleting the
+    checkpoint and its captures, so a reboot can't bring that work back.
+    Turning `zetty-restart-recovery` off deletes it too.
+  - **Durable writes** (`DurableFile`, ZettyCore): temp file in the same
+    directory, created 0600, `F_FULLFSYNC` (fsync where refused), rename.
+    `Data.write(.atomic)` never flushes, so after a power cut a file can come
+    back empty or old. The checkpoint, its captures, the restart manifest's
+    snapshots and `workspace.json` all go through it. Snapshots are
+    owner-only because scrollback can hold anything a pane printed. A write
+    cut off before its rename leaves its temp file, swept at the next launch
+    (above).
+  - **Test path**: `zetty quit --simulate-power-loss` writes the final
+    records, kills every zmx session and quits with no manifest; the next
+    launch takes `sessionsDied`. The boot-change trigger is covered only by
+    the pure tests and a real power pull. The first capture comes 60 s after
+    the writer starts (`checkpoint: captured N pane(s)`), so wait a minute
+    before simulating if the replay is what you are checking. **Symlinked
+    project paths**: a project opened as `/tmp/w` has its pane cwd as
+    `/tmp/w`, but Claude records getcwd(3)'s `/private/tmp/w` and files
+    transcripts under that slug, and Codex records it in each rollout, so
+    `AgentSessionLookup` looks under both (`recordedCwdCandidates`,
+    `PhysicalPath` = `realpath`, since `URL.resolvingSymlinksInPath` strips
+    `/private`). Before 2026-12-04 such a pane got no session from the
+    lookup. Checked end to end in the test copy: Claude in `/tmp/zti/wc`
+    was found (`session store: 1 of 1`) after two backed-off misses.
   - **Recovery panes are spawned eagerly but STAGGERED**
     (`spawnPanesAwaitingResume`, `resumeSpawnInterval` 2s). A pane has no pty
     until its tab is shown and the resume rides on that spawn, so a project's

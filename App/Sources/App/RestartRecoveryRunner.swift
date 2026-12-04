@@ -24,6 +24,103 @@ enum RestartRecoveryRunner {
         snapshotsDirectory.appendingPathComponent(RestartRecovery.snapshotFileName(for: surfaceID)).path
     }
 
+    /// `~/.zetty/recovery-checkpoint.json` — the rolling checkpoint the running
+    /// app keeps current (`RecoveryCheckpointWriter`), read at launch.
+    static var checkpointURL: URL { zettyDirectory.appendingPathComponent("recovery-checkpoint.json") }
+
+    /// `~/.zetty/snapshots/<session>.ckpt.vt` — the checkpoint's capture.
+    static func checkpointSnapshotPath(for surfaceID: UUID) -> String {
+        snapshotsDirectory.appendingPathComponent(RestartRecovery.checkpointSnapshotFileName(for: surfaceID)).path
+    }
+
+    /// The checkpoint, without deleting it. nil when absent or unreadable (a
+    /// file torn by the power cut reads as no checkpoint).
+    static func readCheckpoint() -> RestartRecovery.Manifest? {
+        guard let data = try? Data(contentsOf: checkpointURL) else { return nil }
+        guard let manifest = RestartRecovery.Manifest.decode(data) else {
+            ZettyLog.lifecycle.error("checkpoint: unreadable or unsupported version; ignored")
+            return nil
+        }
+        return manifest
+    }
+
+    @discardableResult
+    static func writeCheckpoint(_ manifest: RestartRecovery.Manifest) -> Bool {
+        guard let data = manifest.encoded() else { return false }
+        do {
+            try FileManager.default.createDirectory(at: zettyDirectory, withIntermediateDirectories: true)
+            try DurableFile.write(data, to: checkpointURL)
+            return true
+        } catch {
+            ZettyLog.lifecycle.error("checkpoint: write failed: \(error)")
+            return false
+        }
+    }
+
+    static func deleteCheckpoint() {
+        try? FileManager.default.removeItem(at: checkpointURL)
+    }
+
+    /// Deletes every checkpoint capture (`*.ckpt.vt`) whose pane is not in
+    /// `keeping` — all of them when `keeping` is empty.
+    static func deleteCheckpointSnapshots(except keeping: Set<UUID>) {
+        let keep = Set(keeping.map(RestartRecovery.checkpointSnapshotFileName(for:)))
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: snapshotsDirectory.path) else {
+            return
+        }
+        for name in names where name.hasSuffix(".ckpt.vt") && !keep.contains(name) {
+            try? FileManager.default.removeItem(at: snapshotsDirectory.appendingPathComponent(name))
+        }
+    }
+
+    /// Renames a checkpoint capture an applied entry names to its recovery
+    /// name (`RecoveryCheckpoint.recoveryFileName`), so the writer's next
+    /// capture can neither replace nor delete it before its pane replays it,
+    /// and the replay (which deletes the file) leaves nothing the writer
+    /// thinks it still has. Any other entry, or a failed move, is returned
+    /// as it was.
+    static func prepareForReplay(_ entry: RestartRecovery.Entry) -> RestartRecovery.Entry {
+        guard let path = entry.snapshot else { return entry }
+        let source = URL(fileURLWithPath: path)
+        guard let name = RecoveryCheckpoint.recoveryFileName(forCheckpointFile: source.lastPathComponent),
+              FileManager.default.fileExists(atPath: path) else { return entry }
+        let destination = source.deletingLastPathComponent().appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: destination)
+        do {
+            try FileManager.default.moveItem(at: source, to: destination)
+            return entry.replacingSnapshot(destination.path)
+        } catch {
+            ZettyLog.lifecycle.error("snapshot: \(name) rename for replay failed: \(error)")
+            return entry
+        }
+    }
+
+    /// One pane's `zmx history --vt`, sanitized for replay (see
+    /// `SnapshotSanitizer`). nil when the session has no history, or when it
+    /// took longer than `timeout`. Blocking.
+    static func sanitizedHistory(for surfaceID: UUID, zmxPath: String, timeout: TimeInterval? = nil) -> Data? {
+        let session = SessionPersistence.sessionName(for: surfaceID)
+        guard let data = ZmxRunner.historyVT(session: session, zmxPath: zmxPath, timeout: timeout),
+              !data.isEmpty else {
+            return nil
+        }
+        // Replaying the raw stream would re-apply the dead agent's terminal
+        // modes (alt screen, mouse reporting) into a fresh shell.
+        return SnapshotSanitizer.sanitized(snapshot: data)
+    }
+
+    /// Durable write of one snapshot file (whole file or nothing, flushed).
+    static func writeSnapshot(_ data: Data, to path: String) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: snapshotsDirectory, withIntermediateDirectories: true)
+            try DurableFile.write(data, to: URL(fileURLWithPath: path))
+            return true
+        } catch {
+            ZettyLog.lifecycle.error("snapshot: \((path as NSString).lastPathComponent) write failed: \(error)")
+            return false
+        }
+    }
+
     /// Captures `zmx history --vt` for each surface's session, concurrently,
     /// and returns the snapshot paths written within `budget`.
     ///
@@ -43,26 +140,16 @@ enum RestartRecoveryRunner {
             DispatchQueue.global(qos: .userInitiated).async {
                 defer { group.leave() }
                 let session = SessionPersistence.sessionName(for: id)
-                guard let data = ZmxRunner.historyVT(session: session, zmxPath: zmxPath), !data.isEmpty else {
+                guard let safe = sanitizedHistory(for: id, zmxPath: zmxPath) else {
                     ZettyLog.lifecycle.log("snapshot: \(session) skipped (no history)")
                     return
                 }
                 let path = snapshotPath(for: id)
-                // Replaying the raw stream would re-apply the dead agent's
-                // terminal modes (alt screen, mouse reporting) into a fresh
-                // shell — see SnapshotSanitizer.
-                let safe = SnapshotSanitizer.sanitized(snapshot: data)
-                do {
-                    try safe.write(to: URL(fileURLWithPath: path), options: .atomic)
-                } catch {
-                    ZettyLog.lifecycle.error("snapshot: \(session) write failed: \(error.localizedDescription)")
-                    return
-                }
+                guard writeSnapshot(safe, to: path) else { return }
                 lock.lock()
                 written[id] = path
                 lock.unlock()
-                ZettyLog.lifecycle.log(
-                    "snapshot: \(session) \(data.count) bytes → \(safe.count) sanitized")
+                ZettyLog.lifecycle.log("snapshot: \(session) \(safe.count) bytes sanitized")
             }
         }
         if group.wait(timeout: .now() + budget) == .timedOut {
@@ -73,13 +160,13 @@ enum RestartRecoveryRunner {
         return written
     }
 
-    /// Atomic write (temp file + rename via `.atomic`). False on failure — the
+    /// Durable write (`DurableFile`: flushed temp file, then rename). False on failure — the
     /// caller logs and quits anyway; the next launch is then an ordinary one.
     static func write(_ manifest: RestartRecovery.Manifest) -> Bool {
         guard let data = manifest.encoded() else { return false }
         do {
             try FileManager.default.createDirectory(at: zettyDirectory, withIntermediateDirectories: true)
-            try data.write(to: manifestURL, options: .atomic)
+            try DurableFile.write(data, to: manifestURL)
             ZettyLog.lifecycle.log("manifest: written with \(manifest.entries.count) entries")
             return true
         } catch {
@@ -102,6 +189,15 @@ enum RestartRecoveryRunner {
         ZettyLog.lifecycle.log(
             "manifest: consumed, \(manifest.entries.count) entries, written \(manifest.writtenAt)")
         return manifest
+    }
+
+    /// Removes the temp files an interrupted durable write left (see
+    /// `DurableFile.removeOrphanedTemps`) in `~/.zetty`, its snapshots
+    /// directory, and `others`.
+    static func removeOrphanedTemps(alsoIn others: [URL]) {
+        let removed = ([zettyDirectory, snapshotsDirectory] + others)
+            .reduce(0) { $0 + DurableFile.removeOrphanedTemps(in: $1) }
+        if removed > 0 { ZettyLog.lifecycle.log("durable writes: removed \(removed) orphaned temp file(s)") }
     }
 
     /// Deletes every file in the snapshots directory not in `keeping` —

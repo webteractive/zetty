@@ -195,6 +195,7 @@ private func turnsDetachKeyOffBeforeAttaching(_ script: String) -> Bool {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = [scriptURL.path, stubURL.path, "zetty-test1234", snapshotURL.path]
+    process.environment = ["PATH": "/usr/bin:/bin"]   // no session shell: the wrapper replays it alone
     let stdout = Pipe()
     process.standardOutput = stdout
     try process.run()
@@ -357,4 +358,101 @@ private func runRepaint(alive: Bool) throws -> (calls: String, printed: String, 
                                                    restoreScriptPath: "/Users/g/.zetty/scrollback-restore.sh",
                                                    sessionShell: shell)
     #expect(restore == "/usr/bin/env ZETTY_SESSION_SHELL=/bin/bash SHELL=/Users/g/.zetty/session-shell.sh /bin/sh /Users/g/.zetty/scrollback-restore.sh /z/zmx zetty-abcdef01")
+}
+
+// MARK: - Restart snapshots replay inside the new session
+
+/// A restart snapshot printed only by the wrapper was wiped the moment the
+/// first attach drew the brand-new session (`ESC[2J ESC[H` over an empty
+/// screen): every recovered pane came back blank. With the session shell in
+/// play the wrapper prints it once for the surface's scrollback and hands the
+/// file to the new session, whose shell prints it again, so zmx's own screen
+/// (what the attach draws, and what history and capture read) holds it.
+@Test func restoreScriptHandsTheSnapshotToTheNewSessionWhenTheSessionShellIsInPlay() throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("zetty-restore-handoff-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let scriptURL = dir.appendingPathComponent("scrollback-restore.sh")
+    try SessionPersistence.restoreScriptContents.write(to: scriptURL, atomically: true, encoding: .utf8)
+    let logURL = dir.appendingPathComponent("calls.log")
+    let stubURL = dir.appendingPathComponent("zmx")
+    try """
+    #!/bin/sh
+    echo "$1 $2 snapshot=$ZETTY_RESTORE_SNAPSHOT" >> "\(logURL.path)"
+    """.write(to: stubURL, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stubURL.path)
+    let snapshotURL = dir.appendingPathComponent("zetty-test1234.vt")
+    try "REPLAYED SCREEN\n".write(to: snapshotURL, atomically: true, encoding: .utf8)
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [scriptURL.path, stubURL.path, "zetty-test1234", snapshotURL.path]
+    process.environment = ["ZETTY_SESSION_SHELL": "/bin/sh", "PATH": "/usr/bin:/bin"]
+    let stdout = Pipe()
+    process.standardOutput = stdout
+    try process.run()
+    let output = String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    process.waitUntilExit()
+
+    #expect(output == "REPLAYED SCREEN\n")                         // once, for the scrollback; no divider yet
+    #expect(try String(contentsOf: logURL, encoding: .utf8)
+            == "attach zetty-test1234 snapshot=\(snapshotURL.path)\n")
+    #expect(FileManager.default.fileExists(atPath: snapshotURL.path))  // the session shell consumes it
+}
+
+@Test func theSessionShellReplaysAHandedSnapshotThenDeletesIt() throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("zetty-session-shell-snap-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let wrapper = dir.appendingPathComponent(SessionPersistence.sessionShellName)
+    try SessionPersistence.sessionShellContents.write(to: wrapper, atomically: true, encoding: .utf8)
+    let snapshotURL = dir.appendingPathComponent("zetty-test1234.ckpt.vt")
+    try "REPLAYED SCREEN\n".write(to: snapshotURL, atomically: true, encoding: .utf8)
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [wrapper.path]
+    process.environment = ["ZETTY_SESSION_SHELL": "/bin/sh", "ZETTY_RESTORE_SNAPSHOT": snapshotURL.path,
+                           "SHELL": wrapper.path, "PATH": "/usr/bin:/bin"]
+    let input = Pipe(), output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    try process.run()
+    input.fileHandleForWriting.write(Data("echo ENV-START; env; exit\n".utf8))
+    try input.fileHandleForWriting.close()
+    let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+
+    #expect(text.hasPrefix("REPLAYED SCREEN\n"))
+    #expect(text.contains(SessionPersistence.restoreDivider))
+    #expect(!FileManager.default.fileExists(atPath: snapshotURL.path))
+    #expect(!text.contains("ZETTY_RESTORE_SNAPSHOT"))               // never leaks into the real shell
+}
+
+@Test func theSessionShellPrintsNoDividerWithoutASnapshot() throws {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("zetty-session-shell-nosnap-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let wrapper = dir.appendingPathComponent(SessionPersistence.sessionShellName)
+    try SessionPersistence.sessionShellContents.write(to: wrapper, atomically: true, encoding: .utf8)
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [wrapper.path]
+    process.environment = ["ZETTY_SESSION_SHELL": "/bin/sh",
+                           "ZETTY_RESTORE_SNAPSHOT": dir.appendingPathComponent("gone.vt").path,
+                           "SHELL": wrapper.path, "PATH": "/usr/bin:/bin"]
+    let input = Pipe(), output = Pipe()
+    process.standardInput = input
+    process.standardOutput = output
+    try process.run()
+    input.fileHandleForWriting.write(Data("echo READY; exit\n".utf8))
+    try input.fileHandleForWriting.close()
+    let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+
+    #expect(text == "READY\n")
 }

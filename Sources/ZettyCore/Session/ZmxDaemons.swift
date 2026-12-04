@@ -25,6 +25,16 @@ public struct ZmxDaemon: Equatable, Sendable {
 /// version: `zmx list` run by another version reports the session only as
 /// unreachable.
 public enum ZmxDaemons {
+    /// The launch's session scan: the daemons in `psOutput` whose socket is
+    /// in this app's folder (`socketNames`, that folder's listing). nil when
+    /// either input is missing, meaning `ps` failed, or the folder is unknown
+    /// or could not be listed. Such a scan finds no daemons, and
+    /// `RecoveryCheckpoint.decide` must never read that as "every session died".
+    public static func launchScan(psOutput: String?, socketNames: Set<String>?) -> Set<String>? {
+        guard let psOutput, let socketNames else { return nil }
+        return Set(daemons(psOutput: psOutput).keys).intersection(socketNames)
+    }
+
     /// Daemons keyed by session name, Zetty's sessions only. A daemon is the
     /// row whose parent is launchd and whose argv is a `zmx` executable,
     /// `attach`, then (after any options) the session name: zmx forks it from

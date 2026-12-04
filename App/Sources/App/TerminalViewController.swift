@@ -3540,6 +3540,7 @@ final class TerminalViewController: NSViewController {
         let notify = !replay
         var dotsChanged = false
         var accepted = false
+        var sessionReported = false
 
         func apply(_ event: AgentEvent, to surface: Surface, in project: ProjectRuntime) {
             let report = event.report()
@@ -3558,6 +3559,11 @@ final class TerminalViewController: NSViewController {
                let surface = project.tabList.trees
                    .flatMap({ $0.layout.surfaces })
                    .first(where: { $0.id == surfaceID }) {
+                // A new session id (start, /clear, --resume) is what the
+                // recovery checkpoint must not miss; read before applying.
+                if notify, let id = event.report().session?.id, agentState(for: surfaceID).session?.id != id {
+                    sessionReported = true
+                }
                 apply(event, to: surface, in: project)
                 // Live events only: the startup replay describes sessions that
                 // may be long gone, and the override it would set is persisted.
@@ -3583,7 +3589,12 @@ final class TerminalViewController: NSViewController {
         }
         if dotsChanged { setNeedsChromeRefresh(tabBar: true, sidebar: true) }
         if accepted { attentionChanged() }
+        if sessionReported { onAgentSessionReported?() }
     }
+
+    /// Called once per live batch of hook events in which some pane reported a
+    /// session id it hadn't before. The recovery checkpoint refreshes on it.
+    var onAgentSessionReported: (() -> Void)?
 
     /// Fires the needs-you and finished callbacks a board result asks for.
     /// True when the pane's shown status moved (the dots need a refresh).

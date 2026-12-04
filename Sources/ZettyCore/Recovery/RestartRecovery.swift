@@ -22,6 +22,13 @@ public enum RestartRecovery {
         SessionPersistence.sessionName(for: surfaceID) + ".vt"
     }
 
+    /// `<zmx session name>.ckpt.vt` — the rolling checkpoint's capture. A name
+    /// of its own, so a checkpoint pass can never overwrite the shutdown
+    /// snapshot a recovered pane is about to replay.
+    public static func checkpointSnapshotFileName(for surfaceID: UUID) -> String {
+        SessionPersistence.sessionName(for: surfaceID) + ".ckpt.vt"
+    }
+
     /// One pane's recoverable state. Everything but `surface` is optional so a
     /// manifest from a newer build never throws on an older one.
     public struct Entry: Codable, Equatable, Sendable {
@@ -34,19 +41,33 @@ public enum RestartRecovery {
         /// login — which, after `zetty run`, is not the account the pane was
         /// spawned with. See `pinnedLogin(for:spawnedAccountID:accounts:home:)`.
         public let agentAccount: String?
+        /// True when the pane's project did not preserve sessions, so it ran
+        /// with no zmx session to outlive the app: its absence at launch says
+        /// nothing (`RecoveryCheckpoint.decide`). nil for a preserved pane and
+        /// in files from builds before it.
+        public let unpreserved: Bool?
 
         public init(surface: UUID, snapshot: String?, agent: AgentKind?,
-                    agentSession: String?, agentCwd: String?, agentAccount: String? = nil) {
+                    agentSession: String?, agentCwd: String?, agentAccount: String? = nil,
+                    unpreserved: Bool? = nil) {
             self.surface = surface
             self.snapshot = snapshot
             self.agent = agent
             self.agentSession = agentSession
             self.agentCwd = agentCwd
             self.agentAccount = agentAccount
+            self.unpreserved = unpreserved
+        }
+
+        /// This entry with its snapshot at `path` (a recovery renames the
+        /// checkpoint capture before replaying it).
+        public func replacingSnapshot(_ path: String?) -> Entry {
+            Entry(surface: surface, snapshot: path, agent: agent, agentSession: agentSession,
+                  agentCwd: agentCwd, agentAccount: agentAccount, unpreserved: unpreserved)
         }
 
         private enum CodingKeys: String, CodingKey {
-            case surface, snapshot, agent, agentSession, agentCwd, agentAccount
+            case surface, snapshot, agent, agentSession, agentCwd, agentAccount, unpreserved
         }
 
         public init(from decoder: Decoder) throws {
@@ -59,6 +80,7 @@ public enum RestartRecovery {
             agentSession = try c.decodeIfPresent(String.self, forKey: .agentSession)
             agentCwd = try c.decodeIfPresent(String.self, forKey: .agentCwd)
             agentAccount = try c.decodeIfPresent(String.self, forKey: .agentAccount)
+            unpreserved = try c.decodeIfPresent(Bool.self, forKey: .unpreserved)
         }
     }
 
@@ -66,11 +88,16 @@ public enum RestartRecovery {
         public let version: Int
         public let writtenAt: Date
         public let entries: [Entry]
+        /// `kern.bootsessionuuid` when this was written. Optional, so a file
+        /// from a build before it still decodes (version stays 1). See
+        /// `RecoveryCheckpoint.decide`.
+        public let bootSession: String?
 
-        public init(version: Int, writtenAt: Date, entries: [Entry]) {
+        public init(version: Int, writtenAt: Date, entries: [Entry], bootSession: String? = nil) {
             self.version = version
             self.writtenAt = writtenAt
             self.entries = entries
+            self.bootSession = bootSession
         }
 
         /// The tally. `surfaces` are the panes considered (session owners); a
@@ -83,7 +110,9 @@ public enum RestartRecovery {
             snapshots: [UUID: String],
             agentStates: [UUID: AgentState],
             agentAccounts: [UUID: String] = [:],
-            now: Date
+            now: Date,
+            bootSession: String? = nil,
+            unpreserved: Set<UUID> = []
         ) -> Manifest {
             let entries: [Entry] = surfaces.compactMap { id in
                 let snapshot = snapshots[id]
@@ -96,9 +125,18 @@ public enum RestartRecovery {
                     agent: session == nil ? nil : state?.kind,
                     agentSession: session?.id,
                     agentCwd: session?.cwd,
-                    agentAccount: session == nil ? nil : agentAccounts[id])
+                    agentAccount: session == nil ? nil : agentAccounts[id],
+                    unpreserved: unpreserved.contains(id) ? true : nil)
             }
-            return Manifest(version: currentVersion, writtenAt: now, entries: entries)
+            return Manifest(version: currentVersion, writtenAt: now, entries: entries, bootSession: bootSession)
+        }
+
+        /// The same entries, written again at `now` under `bootSession`: after
+        /// a recovery the applied checkpoint goes back on disk under the new
+        /// boot, so another outage before the writer's first pass still finds
+        /// it, while a crash in this boot sees its sessions alive.
+        public func restamped(now: Date, bootSession: String?) -> Manifest {
+            Manifest(version: version, writtenAt: now, entries: entries, bootSession: bootSession)
         }
 
         private static var encoder: JSONEncoder {

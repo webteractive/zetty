@@ -19,7 +19,8 @@ Ghostty terminal, with a Swift AppKit app around it.
 - **tmux-style keys** — a `Ctrl+B` prefix layer, vi copy mode, zoom and
   broadcast input, alongside native ⌘ shortcuts.
 - **Sessions that survive** — with `preserve-sessions`, panes keep running
-  across quits and come back with their scrollback, even after a restart.
+  across quits and come back with their scrollback, even after a restart or
+  a power cut.
 - **Other Macs** — over Tailscale, built in, see the projects and agents on
   your other Macs in the same sidebar, type in their panes, and open, split
   and close their tabs and panes from this window.
@@ -244,10 +245,15 @@ keeps it off until you turn it on:
 - **Quitting keeps them running** — relaunching reattaches every pane with its
   programs and full scrollback intact.
 - **Closing a pane ends its session.**
-- **Restarts are recovered** — on a macOS restart or shutdown Zetty snapshots
-  each pane's screen and, on relaunch, replays it and resumes the Claude Code or
-  Codex conversation it was running (`zetty-restart-recovery`). Turn on **Launch
-  at login** in the same settings to make that automatic.
+- **Restarts and power cuts are recovered** — on a macOS restart or shutdown
+  Zetty snapshots each pane's screen and, on relaunch, replays it and resumes
+  the Claude Code or Codex conversation it was running
+  (`zetty-restart-recovery`). For a power cut, a crash of the Mac or anything
+  else that ends every session without asking, Zetty keeps a checkpoint while it
+  runs: agents are at most a minute out of date, screens about five minutes
+  (screens from the first minute after launch on).
+  Turn on **Launch at login** in the same settings so Zetty comes back by
+  itself; after a recovery Zetty offers to turn it on if it is off.
 
 ### AI agents
 
@@ -434,7 +440,7 @@ they couldn't use.
 | `sidebar-position` | `left` | Side of the window for the sidebar |
 | `preserve-sessions` | `true` | Keep panes alive across quit/relaunch (zmx ships inside Zetty) |
 | `restore-scrollback` | `true` | Replay preserved panes' scrollback on relaunch |
-| `zetty-restart-recovery` | `true` | Recover panes and agent conversations after a macOS restart |
+| `zetty-restart-recovery` | `true` | Recover panes and agent conversations after a macOS restart or a power cut |
 | `hibernate-after` | `off` | Hibernate a project after it has been idle this long (e.g. `60m`, `2h`) |
 | `zetty-hibernate-handoffs` | `true` | Hibernating has each Claude or Codex pane leave a handoff, and waking starts a fresh agent from it (needs `preserve-sessions`) |
 | `check-updates` | `true` | Notify when a newer release is available |
@@ -511,6 +517,7 @@ zetty remote sign-in                     # sign this Mac in to Tailscale from a 
 zetty remote run mini new-tab --project api   # any zetty command, on another Mac
 zetty reload                             # same as ⇧⌘,
 zetty quit --kill-sessions               # quit and end preserved sessions
+zetty quit --simulate-power-loss         # testing aid: end every session as a power cut would
 ```
 
 - **Background by default.** `new-tab`, `split`, `break` and `scratch` don't move

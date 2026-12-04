@@ -178,9 +178,13 @@ public enum ControlRequest: Equatable, Sendable {
     /// manifest, then every session killed as a real restart would — so
     /// restart recovery can be verified without rebooting.
     ///
-    /// `force`: when the quit would end sessions (either flag, or
+    /// `force`: when the quit would end sessions (any of the three flags, or
     /// preserve-sessions off) and panes are busy, it is refused unless set.
-    case quit(killSessions: Bool, simulateRestart: Bool, force: Bool = false)
+    ///
+    /// `simulatePowerLoss`: write the rolling recovery checkpoint, then kill
+    /// every session and quit WITHOUT the restart manifest — what a power cut
+    /// leaves behind — so power-loss recovery can be verified without one.
+    case quit(killSessions: Bool, simulateRestart: Bool, force: Bool = false, simulatePowerLoss: Bool = false)
     /// Split the targeted pane (vertical = side by side). Background by default —
     /// the split appears but keyboard focus stays on the current pane; `focus`
     /// moves focus to the new pane. Response `.pane` with the new pane's short id.
@@ -262,7 +266,7 @@ extension ControlRequest {
         switch self {
         case .close(_, _, let force), .removeProject(_, _, _, let force),
              .hibernateProject(_, let force, _, _), .hibernateSpace(_, let force, _),
-             .scratchClear(let force), .quit(_, _, let force):
+             .scratchClear(let force), .quit(_, _, let force, _):
             return !force
         default:
             return false
@@ -281,7 +285,7 @@ extension ControlRequest {
 
 extension ControlRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background
+        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background
     }
 
     public init(from decoder: Decoder) throws {
@@ -440,7 +444,8 @@ extension ControlRequest: Codable {
             self = .quit(
                 killSessions: try container.decodeIfPresent(Bool.self, forKey: .killSessions) ?? false,
                 simulateRestart: try container.decodeIfPresent(Bool.self, forKey: .simulateRestart) ?? false,
-                force: try decodeForce())
+                force: try decodeForce(),
+                simulatePowerLoss: try container.decodeIfPresent(Bool.self, forKey: .simulatePowerLoss) ?? false)
         case "split":
             self = .split(
                 target: try container.decodeIfPresent(PaneSelector.self, forKey: .target) ?? .focused,
@@ -639,11 +644,12 @@ extension ControlRequest: Codable {
             try container.encode(target, forKey: .target)
             try container.encode(wholeTab, forKey: .wholeTab)
             try container.encode(force, forKey: .force)
-        case .quit(let killSessions, let simulateRestart, let force):
+        case .quit(let killSessions, let simulateRestart, let force, let simulatePowerLoss):
             try container.encode("quit", forKey: .command)
             try container.encode(killSessions, forKey: .killSessions)
             try container.encode(simulateRestart, forKey: .simulateRestart)
             try container.encode(force, forKey: .force)
+            try container.encode(simulatePowerLoss, forKey: .simulatePowerLoss)
         case .split(let target, let vertical, let focus, let account):
             try container.encode("split", forKey: .command)
             try container.encode(target, forKey: .target)

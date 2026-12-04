@@ -60,7 +60,15 @@ enum AgentSessionLookup {
             // How many ids each directory actually needs, so the scan can stop
             // as soon as every pane is covered instead of reading to its limit.
             let needed = codexByCwd.mapValues(\.count)
-            let idsByCwd = codexSessionIDs(root: root, needed: needed)
+            // A rollout records the physical path; map it back to the pane's.
+            var paneCwd: [String: String] = [:]
+            for cwd in codexByCwd.keys {
+                for recorded in AgentSessionStore.recordedCwdCandidates(
+                    forPaneCwd: cwd, physical: PhysicalPath.resolve(cwd)) where paneCwd[recorded] == nil {
+                    paneCwd[recorded] = cwd
+                }
+            }
+            let idsByCwd = codexSessionIDs(root: root, needed: needed, paneCwd: paneCwd)
             for (cwd, panes) in codexByCwd {
                 for (surface, id) in AgentSessionStore.assign(
                     panes: panes.map(\.surface), candidates: idsByCwd[cwd] ?? [], excluding: claimed) {
@@ -80,15 +88,21 @@ enum AgentSessionLookup {
     /// that directory by the `cwd` inside the transcript — so a change to
     /// Claude's undocumented slug rule yields no fallback rather than a wrong
     /// resume.
+    ///
+    /// A symlinked `cwd` (`/tmp/w`) is also looked for under its physical
+    /// path (`/private/tmp/w`), which is what Claude records and files by.
     private static func claudeSessionIDs(forCwd cwd: String, root: URL, limit: Int) -> [String] {
-        let slug = AgentSessionStore.claudeProjectSlug(forCwd: cwd)
-        let directory = root.appendingPathComponent("projects/\(slug)", isDirectory: true)
+        let accepted = AgentSessionStore.recordedCwdCandidates(
+            forPaneCwd: cwd, physical: PhysicalPath.resolve(cwd))
+        let directories = Set(accepted.map(AgentSessionStore.claudeProjectSlug(forCwd:))).map {
+            root.appendingPathComponent("projects/\($0)", isDirectory: true)
+        }
         var found: [String] = []
-        for url in newestFirst(in: directory) {
+        for url in newestFirst(in: directories) {
             guard let id = AgentSessionStore.sessionID(fromTranscriptFileName: url.lastPathComponent) else {
                 continue
             }
-            guard recordedCwd(inTranscript: url) == cwd else { continue }
+            guard let recorded = recordedCwd(inTranscript: url), accepted.contains(recorded) else { continue }
             found.append(id)
             if found.count >= limit { break }
         }
@@ -115,7 +129,10 @@ enum AgentSessionLookup {
     /// Newest-first session ids per requested directory, from Codex's rollout
     /// store. One pass, newest file first, stopping as soon as every directory
     /// in `needed` has that many ids — or the scan limit is reached.
-    private static func codexSessionIDs(root: URL, needed: [String: Int]) -> [String: [String]] {
+    /// `paneCwd` maps each directory a rollout may record to the pane
+    /// directory it stands for (see `recordedCwdCandidates`).
+    private static func codexSessionIDs(root: URL, needed: [String: Int],
+                                        paneCwd: [String: String]) -> [String: [String]] {
         let root = root.appendingPathComponent("sessions", isDirectory: true)
         // Rollout names start with an ISO timestamp, and the tree is
         // <yyyy>/<mm>/<dd>, so a reverse lexicographic sort of the full paths
@@ -137,11 +154,12 @@ enum AgentSessionLookup {
             opened += 1
             guard let line = firstLine(of: url),
                   let rollout = AgentSessionStore.codexRollout(fromFirstLine: line),
-                  let want = needed[rollout.cwd] else { continue }
-            var ids = result[rollout.cwd] ?? []
+                  let cwd = paneCwd[rollout.cwd],
+                  let want = needed[cwd] else { continue }
+            var ids = result[cwd] ?? []
             guard ids.count < want, !ids.contains(rollout.id) else { continue }
             ids.append(rollout.id)
-            result[rollout.cwd] = ids
+            result[cwd] = ids
         }
         return result
     }
@@ -168,12 +186,14 @@ enum AgentSessionLookup {
             .appendingPathComponent(defaultName, isDirectory: true)
     }
 
-    /// Directory contents ordered newest modification first; empty when the
-    /// directory is missing.
-    private static func newestFirst(in directory: URL) -> [URL] {
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]) else { return [] }
+    /// The directories' contents together, newest modification first; a
+    /// missing directory contributes nothing.
+    private static func newestFirst(in directories: [URL]) -> [URL] {
+        let urls = directories.flatMap { directory in
+            (try? FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles])) ?? []
+        }
         return urls.sorted { a, b in
             let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate

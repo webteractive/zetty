@@ -76,3 +76,33 @@ private let p3 = UUID(uuidString: "5F0C2A1E-0000-4000-8000-000000000003")!
     #expect(AgentSessionStore.assign(panes: [p1], candidates: []).isEmpty)
     #expect(AgentSessionStore.assign(panes: [p1], candidates: ["a"], excluding: ["a"]).isEmpty)
 }
+
+// MARK: - Symlinked working directories
+
+@Test func aSymlinkedCwdAlsoMatchesItsPhysicalPath() {
+    // A project opened as /tmp/w: the pane says /tmp/w, while Claude records
+    // getcwd(3)'s /private/tmp/w (and files it under that path's slug).
+    #expect(AgentSessionStore.recordedCwdCandidates(forPaneCwd: "/tmp/w", physical: "/private/tmp/w")
+            == ["/tmp/w", "/private/tmp/w"])
+    #expect(AgentSessionStore.recordedCwdCandidates(forPaneCwd: "/p", physical: "/p") == ["/p"])
+    #expect(AgentSessionStore.recordedCwdCandidates(forPaneCwd: "/p", physical: nil) == ["/p"])
+}
+
+@Test func physicalPathResolvesSymlinksWithoutStrippingPrivate() throws {
+    let base = FileManager.default.temporaryDirectory
+        .appendingPathComponent("physical-\(UUID().uuidString)", isDirectory: true)
+    let real = base.appendingPathComponent("real", isDirectory: true)
+    let link = base.appendingPathComponent("link")
+    try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+    let resolved = try #require(PhysicalPath.resolve(link.path))
+    #expect(resolved.hasSuffix("/real"))
+    #expect(resolved == PhysicalPath.resolve(real.path))
+    #if os(macOS)
+    // The temporary directory lives under /var, itself a link to /private/var;
+    // Foundation's resolvingSymlinksInPath would hand back the /var form.
+    #expect(resolved.hasPrefix("/private/"))
+    #endif
+    #expect(PhysicalPath.resolve(base.appendingPathComponent("missing").path) == nil)
+}

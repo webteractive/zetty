@@ -24,6 +24,7 @@ enum ZmxBinaries {
     nonisolated(unsafe) private static var sessionBinaries: [String: String] = [:]
     nonisolated(unsafe) private static var unreachableSessions: Set<String> = []
     nonisolated(unsafe) private static var unreachableDaemonPIDs: [String: Int32] = [:]
+    nonisolated(unsafe) private static var scannedSessions: Set<String>?
 
     /// `~/.zetty/zmx`. `NSHomeDirectory()` honors `CFFIXED_USER_HOME`, so the
     /// isolated test app keeps its copies under its own home.
@@ -71,6 +72,15 @@ enum ZmxBinaries {
         return unreachableSessions.contains(session)
     }
 
+    /// Every live session of this app's socket folder that `prepare()` found
+    /// (reachable or not), or nil when that scan was incomplete — a failed
+    /// `ps` or helper `version` finds no daemons, which must never read as
+    /// "every session is gone" (`RecoveryCheckpoint.decide`).
+    static var launchScan: Set<String>? {
+        lock.lock(); defer { lock.unlock() }
+        return scannedSessions
+    }
+
     /// Sessions that are alive but that no zmx here can reach.
     static var unreachable: Set<String> {
         lock.lock(); defer { lock.unlock() }
@@ -107,7 +117,8 @@ enum ZmxBinaries {
         // zmx socket folder's daemons (the isolated test app's, the real
         // app's when this is the test app). A session is ours when its
         // socket is in our folder.
-        let ours = Set((try? fm.contentsOfDirectory(atPath: socketDirectory ?? "")) ?? [])
+        let socketNames = listSocketNames(socketDirectory)
+        let ours = socketNames ?? []
         for (session, daemon) in ZmxDaemons.daemons(psOutput: ps) where ours.contains(session) {
             daemonPIDs[session] = daemon.pid
             // The kernel's answer only: argv[0] is not evidence. After a
@@ -150,7 +161,9 @@ enum ZmxBinaries {
         // Only after a complete look: a failed `ps` or helper `version` finds
         // no daemons, and pruning then would delete the very copies old
         // sessions run from once Homebrew has cleaned up their originals.
-        if version != nil, socketDirectory != nil, psOutput != nil {
+        let scan = ZmxDaemons.launchScan(psOutput: psOutput, socketNames: socketNames)
+        let scanComplete = version != nil && scan != nil
+        if scanComplete {
             prune(keeping: versionsInUse)
         } else {
             ZettyLog.lifecycle.log("zmx: skipped pruning, the scan was incomplete")
@@ -162,6 +175,7 @@ enum ZmxBinaries {
         sessionBinaries = mapped
         unreachableSessions = unreachable
         unreachableDaemonPIDs = daemonPIDs.filter { unreachable.contains($0.key) }
+        scannedSessions = scanComplete ? scan : nil
         lock.unlock()
         ZettyLog.lifecycle.log("zmx: bundled \(version ?? "missing"), \(mapped.count) live session(s) mapped")
     }
@@ -257,6 +271,22 @@ enum ZmxBinaries {
         } catch {
             ZettyLog.lifecycle.log("zmx: could not copy \(source.path) to \(target.path): \(error.localizedDescription)")
             return fm.isExecutableFile(atPath: target.path) && readVersion(target.path) == version ? target.path : nil
+        }
+    }
+
+    /// The names in this app's zmx socket folder: empty when the folder does
+    /// not exist (no session has made it yet), nil when it is unknown (the
+    /// helper did not run) or could not be listed. Unlistable must not read
+    /// as "no sessions".
+    private static func listSocketNames(_ directory: String?) -> Set<String>? {
+        guard let directory else { return nil }
+        do {
+            return Set(try FileManager.default.contentsOfDirectory(atPath: directory))
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        } catch {
+            ZettyLog.lifecycle.log("zmx: could not list the socket folder: \(error.localizedDescription)")
+            return nil
         }
     }
 

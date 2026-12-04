@@ -139,9 +139,12 @@ the shells in its panes load your own profile and an agent started there is
 signed in. `env -i` keeps the launching shell's variables out of the app. The
 binary is run directly; going through `open` was not tried.
 
-Two limits. Codex's shared daemon is NOT isolated: a Codex in the test
+Three limits. Codex's shared daemon is NOT isolated: a Codex in the test
 instance talks to the same daemon as your real ones (its `/stop` only reaches
-its own conversation). And the main-thread freeze on closing a busy pane was
+its own conversation). Preferences are not isolated either: `cfprefsd` ignores
+`CFFIXED_USER_HOME`, so `UserDefaults` the test instance writes land in the
+real app's `co.webteractive.zetty` domain; delete them afterwards with
+`defaults delete`. And the main-thread freeze on closing a busy pane was
 never reproduced here while it happened twice in a real instance, so a clean
 run in isolation does not clear a teardown change of that.
 

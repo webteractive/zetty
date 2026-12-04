@@ -1,5 +1,6 @@
 import AppKit
 import ZettyGhostty
+import ServiceManagement
 import UserNotifications
 
 /// Window that gives the app's main-menu key equivalents (⌘D / ⇧⌘D / ⌘W)
@@ -64,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// User config (`~/.config/zetty/config`) and its store.
     private let configStore = ConfigStore()
     private var appConfig = AppConfig()
+    /// Keeps the rolling recovery checkpoint current (power-loss recovery).
+    private var checkpointWriter: RecoveryCheckpointWriter?
 
     /// KVO token for `NSApp.effectiveAppearance`, active only in `system` mode.
     private var appearanceObservation: NSKeyValueObservation?
@@ -174,9 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         agentAccounts = agentAccountStore.load()
         repairClaudeHooks()
         syncModIntoClaudeSettings()
-        if let manifest = RestartRecoveryRunner.consumeManifest() {
-            applyRecoveryManifest(manifest, to: tvc, restoredFromDisk: restoredFromDisk)
-        }
+        let launchResumes = applyLaunchRecovery(to: tvc, restoredFromDisk: restoredFromDisk)
         projectSettings = projectSettingsStore.load()
         // Drop stamps naming an account that no longer exists, so workspace.json
         // stays honest about which login each pane actually got.
@@ -204,7 +205,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyThemeForActiveProject()   // initial active project's theme override
         // Autosave on every structural change (debounced), so the on-disk
         // workspace always reflects the current layout — not just on clean quit.
-        tvc.onWorkspaceDidChange = { [weak self] in self?.scheduleSave() }
+        tvc.onWorkspaceDidChange = { [weak self] in
+            self?.scheduleSave()
+            self?.checkpointWriter?.setNeedsRecordsPass()
+        }
+        tvc.onAgentSessionReported = { [weak self] in self?.checkpointWriter?.setNeedsRecordsPass() }
+        checkpointWriter = makeCheckpointWriter(for: tvc)
+        // After a recovery, wait out the staggered resumes too, so the first
+        // pass doesn't record panes whose agents haven't come back yet.
+        // The applied manifest (or, on an ordinary launch, the last run's
+        // checkpoint) goes back on disk under this boot then too.
+        if appConfig.restartRecovery {
+            checkpointWriter?.start(initialDelay: Double(launchResumes) * 2, inherited: inheritedCheckpoint)
+        }
+        inheritedCheckpoint = nil
         tvc.onSelectScheme = { [weak self] scheme in self?.applyScheme(scheme) }
         tvc.onCycleScheme = { [weak self] in self?.cycleColorScheme(nil) }
         tvc.onSetAppearance = { [weak self] mode in self?.setAppearanceMode(mode) }
@@ -412,6 +426,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         repairRestoredWindowSizeIfNeeded(window)
         NSApp.activate(ignoringOtherApps: true)
         self.window = window
+        // After the restore has settled, so the sheet doesn't land mid-layout.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.offerLoginItemAfterRecovery()
+        }
         // Window visibility narrates itself. A window that exists, is on a sane
         // frame and still never reaches the screen is the same picture for an
         // app that is hidden, a window ordered out by something later, and a
@@ -863,6 +881,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // now rather than at the next relaunch. Turning it off needs nothing —
         // every check re-reads the flag.
         if appConfig.checkUpdates, updateTimer == nil { startUpdateChecks() }
+        if let writer = checkpointWriter {
+            if !appConfig.restartRecovery, writer.isRunning || writer.isStarting {
+                writer.discard()
+            } else if appConfig.restartRecovery, !writer.isRunning, !writer.isStarting {
+                writer.start()
+            }
+        }
         // A menu action, so this always runs on main — but the delegate itself
         // is nonisolated, hence the explicit assumption rather than an await.
         MainActor.assumeIsolated { EditorCatalog.invalidate() }  // pick up an editor installed since launch
@@ -1853,11 +1878,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func requestApplicationTermination(killingSessions: Bool) {
         precondition(Thread.isMainThread)
 
+        // Sessions ended on purpose must not come back after a reboot.
+        if killingSessions { checkpointWriter?.discard() }
         guard killingSessions, let zmx = ZmxRunner.locate() else {
             NSApp.terminate(nil)
             return
         }
 
+        DispatchQueue.global(qos: .userInitiated).async {
+            let sessions = ZmxRunner.listZettySessions(zmxPath: zmx)
+            ZmxRunner.killAndWait(sessions: sessions, zmxPath: zmx)
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+    }
+
+    /// `zetty quit --simulate-power-loss`: what a power cut leaves behind. The
+    /// checkpoint is written (and the writer stopped, so the quit neither
+    /// rewrites nor discards it), every session is killed, and the app quits
+    /// with no restart manifest. The next launch then finds the checkpoint's
+    /// sessions gone and recovers from it.
+    private func simulatePowerLoss() {
+        precondition(Thread.isMainThread)
+        checkpointWriter?.writeFinalRecords()
+        guard let zmx = ZmxRunner.locate() else {
+            NSApp.terminate(nil)
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let sessions = ZmxRunner.listZettySessions(zmxPath: zmx)
             ZmxRunner.killAndWait(sessions: sessions, zmxPath: zmx)
@@ -1940,6 +1986,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func performPowerOffRecovery(killingSessions: Bool, completion: @escaping () -> Void) {
         precondition(Thread.isMainThread)
         guard let tvc = terminalViewController else { completion(); return }
+        // The manifest supersedes the checkpoint; no pass may race it.
+        checkpointWriter?.stop()
 
         // Snapshot candidates: awake, non-scratch projects that preserve
         // sessions. A hibernated project's sessions are already gone; scratch
@@ -1951,37 +1999,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // Tally candidates: every session owner (a plain-shell pane has no
         // scrollback to snapshot but can still resume its agent).
-        let owners = tvc.sessionOwnerSurfaceIDs
-        var states: [UUID: AgentState] = [:]
-        for id in owners { states[id] = tvc.agentState(for: id) }
-
-        // Hooks only report a session id once the agent has done something, so
-        // a long-running agent — or a Codex pane that hasn't finished a turn —
-        // would come back as a replayed screen with nothing resumed. The
-        // foreground probe knows what every pane is running regardless, so any
-        // agent pane still missing a session is looked up in the harness's own
-        // store below (off-main, inside the budget).
-        let lookupTargets = tvc.agentPanes()
-            .filter { states[$0.surface]?.session == nil }
-            .map { AgentSessionLookup.Target(
-                surface: $0.surface, cwd: $0.cwd, agent: $0.agent,
-                configDirectory: tvc.harnessConfigDirectory(for: $0.surface, kind: $0.agent)) }
-        let claimedSessions = Set(states.values.compactMap { $0.session?.id })
-        let probedAgents = Dictionary(
-            tvc.agentPanes().map { ($0.surface, $0.agent) }, uniquingKeysWith: { first, _ in first })
-        // The account each candidate harness runs under, read here on main
-        // because the tally below picks the kind off-main. A resume must come
-        // back under that login, which after `zetty run` is not the spawn one.
-        var harnessAccounts: [UUID: [AgentKind: String]] = [:]
-        for id in owners {
-            for kind in Set([probedAgents[id], states[id]?.kind].compactMap { $0 }) {
-                // The default login is recorded too: in a pane spawned on an
-                // account it is a difference the resume has to carry.
-                harnessAccounts[id, default: [:]][kind] =
-                    tvc.harnessAccount(for: id, kind: kind).accountID
-            }
-        }
+        let tally = RecoveryTally.gather(from: tvc, surfaces: tvc.sessionOwnerSurfaceIDs)
         let zmx = ZmxRunner.locate()
+        let bootSession = BootSession.current()
 
         DispatchQueue.global(qos: .userInitiated).async {
             var snapshots: [UUID: String] = [:]
@@ -1991,39 +2011,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             } else {
                 ZettyLog.lifecycle.log("snapshot: zmx not installed; manifest will carry resumes only")
             }
-            // Fill the gaps from each harness's own session store, then hand
-            // the merged view to the tally. A looked-up session carries the
-            // probed agent kind, since the detector never saw this pane.
-            var merged = states
-            let recovered = AgentSessionLookup.fallbackSessions(
-                for: lookupTargets, claimed: claimedSessions)
-            for (surface, session) in recovered {
-                var state = merged[surface] ?? AgentState()
-                state.session = session
-                // The PROBE is the authority on what a pane is running, not the
-                // detector: a pane can carry a stale kind from the era when hook
-                // events matched by directory and lit every pane in it, which
-                // would label a Claude session `codex` and build a resume command
-                // the other harness can't honour.
-                state.kind = probedAgents[surface] ?? state.kind
-                merged[surface] = state
-                // Which source decided the harness matters: a wrong kind builds
-                // a resume command the other harness cannot honour.
-                ZettyLog.lifecycle.log(
-                    "resume tally: \(SessionPersistence.shortID(for: surface))"
-                    + " probe=\(probedAgents[surface]?.rawValue ?? "none")"
-                    + " detector=\(states[surface]?.kind?.rawValue ?? "none")"
-                    + " chosen=\(state.kind?.rawValue ?? "none")")
-            }
-            var agentAccounts: [UUID: String] = [:]
-            for (surface, state) in merged {
-                if let kind = state.kind, let account = harnessAccounts[surface]?[kind] {
-                    agentAccounts[surface] = account
-                }
-            }
-            let manifest = RestartRecovery.Manifest.make(
-                surfaces: owners, snapshots: snapshots, agentStates: merged,
-                agentAccounts: agentAccounts, now: Date())
+            let manifest = tally.manifest(
+                snapshots: snapshots, lookedUp: tally.lookUpSessions(), now: Date(), bootSession: bootSession)
             _ = RestartRecoveryRunner.write(manifest)
             if killingSessions, let zmx {
                 let sessions = ZmxRunner.listZettySessions(zmxPath: zmx)
@@ -2040,6 +2029,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if appConfig.serveRemote || appConfig.showRemoteMachines { tailnet.stopBeforeQuit() }
         killScratchSessions()
         saveWorkspace()
+        // A no-op when a quit that ends the sessions already discarded it, or
+        // the power-off path stopped it to write the manifest.
+        checkpointWriter?.writeFinalRecords()
     }
 
     /// Ends every scratch pane's zmx session, on EVERY quit path (this is the
@@ -2377,14 +2369,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     let tail = lines.map { Array(allLines.suffix(max(0, $0))) } ?? Array(allLines)
                     return .text(tail.joined(separator: "\n"))
                 }
-            case .quit(let killSessions, let simulateRestart, let force):
+            case .quit(let killSessions, let simulateRestart, let force, let simulatePowerLoss):
                 // Refuse first when the quit would end busy panes: scratch
                 // sessions always die with the app, and so does every pane
                 // whose project does not preserve sessions.
                 let refusal = DispatchQueue.main.sync { () -> String? in
                     guard let tvc = self.terminalViewController else { return nil }
                     let ending = tvc.workspace.projects.filter { project in
-                        !project.isHibernated && (killSessions || simulateRestart || project.isScratch
+                        !project.isHibernated && (killSessions || simulateRestart || simulatePowerLoss || project.isScratch
                             || !self.resolvedSettings(for: project).preserveSessions)
                     }.flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) } }
                     return tvc.cliRefusal(closing: ending, force: force)
@@ -2399,6 +2391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         // no Apple Event, so it classifies as ordinary and doesn't
                         // write a second manifest.
                         self.performPowerOffRecovery(killingSessions: true) { NSApp.terminate(nil) }
+                    } else if simulatePowerLoss {
+                        self.simulatePowerLoss()
                     } else {
                         self.requestApplicationTermination(killingSessions: killSessions)
                     }
@@ -2799,14 +2793,156 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return path
     }
 
+    /// What the launch recovered, when it came from the rolling checkpoint:
+    /// the trigger and how many panes it named. Read by the Launch at login
+    /// offer.
+    private(set) var recoveredFromCheckpoint: (decision: RecoveryCheckpoint.Decision, panes: Int)?
+
+    /// Restart recovery at launch, before any pane spawns (a snapshot rides on
+    /// the attach command). A clean restart's manifest wins; otherwise the
+    /// rolling checkpoint is applied when `RecoveryCheckpoint.decide` says its
+    /// sessions are dead. Returns how many resumes were queued.
+    private func applyLaunchRecovery(to tvc: TerminalViewController, restoredFromDisk: Bool) -> Int {
+        // Before anything writes: temp files an interrupted write left behind.
+        RestartRecoveryRunner.removeOrphanedTemps(alsoIn: [appSupportDirectory])
+        if let manifest = RestartRecoveryRunner.consumeManifest() {
+            RestartRecoveryRunner.deleteCheckpoint()
+            ZettyLog.lifecycle.log("recovery: clean-restart manifest")
+            return applyRecoveryManifest(manifest, to: tvc, restoredFromDisk: restoredFromDisk)
+        }
+        guard appConfig.restartRecovery else {
+            RestartRecoveryRunner.deleteCheckpoint()
+            return 0
+        }
+        let checkpoint = RestartRecoveryRunner.readCheckpoint()
+        let workspaceURL = appSupportDirectory.appendingPathComponent("workspace.json")
+        let workspaceModified = (try? FileManager.default.attributesOfItem(atPath: workspaceURL.path))?[.modificationDate] as? Date
+        let decision = RecoveryCheckpoint.decide(
+            checkpoint: checkpoint,
+            currentBootSession: BootSession.current(),
+            liveSessions: ZmxBinaries.launchScan,
+            workspaceModifiedAt: workspaceModified)
+        guard let checkpoint else {
+            // Absent, or torn by the power cut: nothing to recover from.
+            RestartRecoveryRunner.deleteCheckpoint()
+            ZettyLog.lifecycle.log("recovery: ordinary launch (no checkpoint)")
+            return 0
+        }
+        switch decision {
+        case .uncleanReboot, .sessionsDied:
+            RestartRecoveryRunner.deleteCheckpoint()
+            ZettyLog.lifecycle.log(decision == .uncleanReboot
+                ? "recovery: unclean reboot (checkpoint written \(checkpoint.writtenAt))"
+                : "recovery: sessions died without a reboot (checkpoint written \(checkpoint.writtenAt))")
+            let resumes = applyRecoveryManifest(checkpoint, to: tvc, restoredFromDisk: restoredFromDisk)
+            let known: Set<UUID> = restoredFromDisk ? Set(tvc.sessionOwnerSurfaceIDs) : []
+            let panes = checkpoint.entries(applyingTo: known).kept.count
+            if panes > 0 { recoveredFromCheckpoint = (decision, panes) }
+            return resumes
+        case .stale:
+            RestartRecoveryRunner.deleteCheckpoint()
+            let gap = workspaceModified.map { Int($0.timeIntervalSince(checkpoint.writtenAt)) } ?? 0
+            ZettyLog.lifecycle.log("recovery: checkpoint ignored, workspace changed \(gap)s after it")
+            return 0
+        case .ordinary:
+            // The sessions live on, but screens a recovery left for panes that
+            // never came up (a project not opened before the last quit) are
+            // still waiting: replay them when those panes spawn.
+            let pending = RecoveryCheckpoint.pendingReplays(
+                in: checkpoint, liveSessions: ZmxBinaries.launchScan,
+                fileExists: { FileManager.default.fileExists(atPath: $0) })
+            let known: Set<UUID> = restoredFromDisk ? Set(tvc.sessionOwnerSurfaceIDs) : []
+            for (surface, path) in pending where known.contains(surface) {
+                recoverySnapshotPaths[surface] = path
+            }
+            inheritedCheckpoint = .previous(RecoveryCheckpoint.carriedOver(
+                checkpoint, fileExists: { FileManager.default.fileExists(atPath: $0) }))
+            ZettyLog.lifecycle.log("recovery: ordinary launch"
+                + (recoverySnapshotPaths.isEmpty ? "" : ", \(recoverySnapshotPaths.count) waiting screen(s) kept"))
+            return 0
+        }
+    }
+
+    /// Remembers "Not Now" on the Launch at login offer. UI memory, not a
+    /// config key: the Settings switch stays the way back.
+    private static let loginItemOfferDeclinedKey = "ZettyLoginItemOfferDeclined"
+
+    /// After a recovery from the checkpoint, Zetty had to be started by hand
+    /// (or by the login item). If it isn't a login item, offer once to make it
+    /// one, so the next power cut brings it back by itself.
+    private func offerLoginItemAfterRecovery() {
+        guard let recovered = recoveredFromCheckpoint,
+              SMAppService.mainApp.status != .enabled,
+              !UserDefaults.standard.bool(forKey: Self.loginItemOfferDeclinedKey)
+        else { return }
+        let panes = recovered.panes == 1 ? "1 pane" : "\(recovered.panes) panes"
+        let message = recovered.decision == .sessionsDied
+            ? "Zetty recovered \(panes) after its sessions ended unexpectedly."
+            : "Zetty recovered \(panes) after your Mac restarted unexpectedly."
+        // A window of its own, not a sheet: a sheet blocks every terminate.
+        let window = terminalViewController?.view.window
+        FloatingPrompt.present(
+            message: message,
+            informative: "Turn on Launch at login so Zetty comes back by itself next time.",
+            buttons: ["Turn On", "Not Now"], over: window) { choice in
+            guard choice == 0 else {
+                UserDefaults.standard.set(true, forKey: Self.loginItemOfferDeclinedKey)
+                return
+            }
+            let service = SMAppService.mainApp
+            do {
+                try service.register()
+                // The system may hold a new item for approval; send them there.
+                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+                ZettyLog.lifecycle.log("login item: registered from the recovery offer")
+            } catch {
+                ZettyLog.lifecycle.error("login item: \(error.localizedDescription)")
+                Self.reportLoginItemFailure(error, over: window)
+            }
+        }
+    }
+
+    /// Turning on Launch at login failed: say so, with the way to do it by
+    /// hand, rather than leave the person thinking it is on.
+    static func reportLoginItemFailure(_ error: Error, over window: NSWindow?) {
+        FloatingPrompt.present(
+            message: "Zetty couldn’t turn on Launch at login.",
+            informative: "\(error.localizedDescription)\n\nYou can add Zetty in System Settings → General → Login Items.",
+            buttons: ["Open Login Items", "OK"], style: .warning, over: window) { choice in
+            if choice == 0 { SMAppService.openSystemSettingsLoginItems() }
+        }
+    }
+
+    /// The rolling checkpoint covers awake, non-scratch projects; scrollback
+    /// only where the project preserves sessions (as the power-off capture).
+    private func makeCheckpointWriter(for tvc: TerminalViewController) -> RecoveryCheckpointWriter {
+        RecoveryCheckpointWriter(
+            terminalViewController: tvc,
+            candidates: { [weak tvc] in
+                guard let tvc else { return [] }
+                return tvc.workspace.projects.filter { !$0.isHibernated && !$0.isScratch }
+                    .flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) } }
+            },
+            snapshotCandidates: { [weak self, weak tvc] in
+                guard let self, let tvc else { return [] }
+                return tvc.workspace.projects
+                    .filter { !$0.isHibernated && !$0.isScratch && self.resolvedSettings(for: $0).preserveSessions }
+                    .flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) } }
+            })
+    }
+
     /// Reconciles a consumed manifest against the restored workspace: keeps
     /// snapshot paths for the attach command, queues resume commands, and
     /// sweeps snapshot files nothing references any more.
+    @discardableResult
     private func applyRecoveryManifest(_ manifest: RestartRecovery.Manifest,
                                        to tvc: TerminalViewController,
-                                       restoredFromDisk: Bool) {
+                                       restoredFromDisk: Bool) -> Int {
         let known: Set<UUID> = restoredFromDisk ? Set(tvc.sessionOwnerSurfaceIDs) : []
-        let (kept, dropped) = manifest.entries(applyingTo: known)
+        let (applied, dropped) = manifest.entries(applyingTo: known)
+        let kept = applied.map(RestartRecoveryRunner.prepareForReplay)
+        inheritedCheckpoint = .recovered(RestartRecovery.Manifest(
+            version: manifest.version, writtenAt: manifest.writtenAt, entries: kept, bootSession: manifest.bootSession))
         var resumes: [UUID: String] = [:]
         for entry in kept {
             if let path = entry.snapshot { recoverySnapshotPaths[entry.surface] = path }
@@ -2838,6 +2974,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             "recovery: \(recoverySnapshotPaths.count) snapshot(s), \(resumes.count) resume(s) queued, "
             + "\(manifest.entries.count - kept.count) entr(y/ies) dropped, "
             + "\(dropped.count) dropped snapshot file(s)")
+        return resumes.count
     }
 
     /// Load the saved workspace and seed the terminal view controller with it.
@@ -2894,6 +3031,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// script deletes the file after replaying it, so a later respawn of the
     /// same surface finds nothing and falls through to the live history.
     private var recoverySnapshotPaths: [UUID: String] = [:]
+    /// What the checkpoint writer starts from and writes back under this
+    /// boot: the manifest this launch applied (captures renamed for replay),
+    /// or on an ordinary launch the last run's checkpoint.
+    private var inheritedCheckpoint: RecoveryCheckpointWriter.Inherited?
 
     /// Pending debounced autosave (coalesces rapid structural changes into one write).
     private var pendingSave: DispatchWorkItem?
