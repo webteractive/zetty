@@ -122,7 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_: Notification) {
         // TerminalController internally calls ghostty_init(0, nil) exactly once
         // via its own initializeRuntimeIfNeeded() guard, so we do not call
-        // Ghostty.initializeRuntime() here to avoid a double-init.
+        // Ghostty.initializeRuntime() here to avoid a double-init. The guard
+        // is run early, before Tailscale starts, by TerminalRuntime.start().
 
         // Mark Zetty-hosted shells so agent hooks only report sessions running
         // inside Zetty (must be set before any pane spawns its shell). Also
@@ -249,6 +250,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // every preserved session would look like an orphan and be killed.
         if restoredFromDisk { reapOrphanSessions(tvc) }
         startControlSocket()
+        // Before the Tailscale node: its Go runtime forks, and a fork while
+        // ghostty_init is inside setlocale deadlocks the app (TerminalRuntime).
+        // Every environment change above is already made.
+        TerminalRuntime.start()
+        ZettyLog.lifecycle.log("ghostty: runtime started")
         applyRemoteConfig()
 
         // Agent needs-attention notifications (two levels, config-gated).
@@ -2830,11 +2836,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         switch decision {
         case .uncleanReboot, .sessionsDied:
-            RestartRecoveryRunner.deleteCheckpoint()
             ZettyLog.lifecycle.log(decision == .uncleanReboot
                 ? "recovery: unclean reboot (checkpoint written \(checkpoint.writtenAt))"
                 : "recovery: sessions died without a reboot (checkpoint written \(checkpoint.writtenAt))")
             let resumes = applyRecoveryManifest(checkpoint, to: tvc, restoredFromDisk: restoredFromDisk)
+            // Rewritten under this boot at once, never deleted: a hang or crash
+            // before the writer starts (a force quit at boot, 2026-12-05) then
+            // finds it, and with none of its sessions alive recovers again.
+            if let recovered = inheritedCheckpoint?.manifest {
+                RestartRecoveryRunner.writeCheckpoint(
+                    recovered.restamped(now: Date(), bootSession: BootSession.current()))
+            }
             let known: Set<UUID> = restoredFromDisk ? Set(tvc.sessionOwnerSurfaceIDs) : []
             let panes = checkpoint.entries(applyingTo: known).kept.count
             if panes > 0 { recoveredFromCheckpoint = (decision, panes) }

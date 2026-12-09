@@ -31,12 +31,25 @@ make libc move or shrink the array, and the next pane reads freed memory.
   first.
 - **Where changes may happen:** `main.swift` before `NSApplication` runs
   (`LaunchEnvironment.clearInherited`, `TERMINFO_DIRS`, `zt_prepare_env`), and
-  `applicationDidFinishLaunching` before the first `TerminalController`
+  `applicationDidFinishLaunching` before `TerminalRuntime.start()`
   (`ZETTY`, the first `ModInstaller.applyEnvironment`). Anything that changes
   after that, on reload or when a feature turns on, goes to panes through
   `surfaceEnvironmentProvider`.
 - **Go code counts:** with cgo, `os.Setenv` and `envknob.Setenv` call libc
   `setenv`. Tailscale's are in `zt_prepare_env`, called from `main.swift`.
+- **`ghostty_init` runs before the Tailscale node starts**
+  (`TerminalRuntime.start()`, just before `applyRemoteConfig()`), not when
+  the first pane is built. `ghostty_init` calls `setlocale`, which holds a
+  libc lock while it allocates; a Go `fork()` on another thread takes
+  malloc's lock and then waits for that one, and the two deadlock. On
+  2026-12-05 the first launch after a power cut hung for good this way (the
+  Mac under load at boot widened the window; hang report: main thread in
+  `__collate_load_tables` → `_xzm_fork_lock_wait`, a Go thread in
+  `libSystem_atfork_prepare`). libghostty-spm keeps its initialiser private,
+  so `start()` creates and releases one `TerminalController`; never call
+  `Ghostty.initializeRuntime()` for this, it would run `ghostty_init` a
+  second time. Every environment change must come before it. Log line:
+  `ghostty: runtime started`, before `tailscale: tsnet starting`.
 - **Regression check** in the isolated test app: launch with
   `zetty-claude-mod = true`, change it to `false`, `iz reload`, then
   `iz new-tab`. Before the fix the app died in the reload.

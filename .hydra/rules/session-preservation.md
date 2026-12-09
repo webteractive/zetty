@@ -262,7 +262,7 @@ triggers:
   - **Deciding at launch** (`RecoveryCheckpoint.decide`, pure;
     `applyLaunchRecovery`). A clean-restart manifest wins and deletes the
     checkpoint. Otherwise the checkpoint is applied through
-    `applyRecoveryManifest`, then deleted (and written back, below), when its
+    `applyRecoveryManifest`, then rewritten under this boot (below), when its
     `bootSession` differs from
     the current one (`uncleanReboot`), or on the same boot when NONE of the
     sessions it names exist and `ZmxBinaries.launchScan` was complete
@@ -308,10 +308,16 @@ triggers:
     `zmx history` as usual. The writer then gets that manifest
     (`start(initialDelay:inherited: .recovered(…))`), keeps its snapshot paths, and writes
     it back `restamped` under the current boot once the delay ends (2 s per
-    resume, at least `recoveredWriteBackDelay`, 5 s, so the visible panes'
-    sessions are up and a crash takes the ordinary path). Deleting it on
-    apply left a second power cut in the first ~minute after a recovery with
-    nothing to recover — brownouts do that (final review, 2026-12-04). A
+    resume, at least `recoveredWriteBackDelay`, 5 s). Before that,
+    `applyLaunchRecovery` has already written the same manifest `restamped`
+    the moment it was applied, never deleting it: a launch that hangs or
+    crashes before any pane comes up leaves it for the next launch, which
+    finds none of its sessions alive (`sessionsDied`) and recovers again,
+    while one live session makes that launch ordinary, so no resume is typed
+    into a running agent. Deleting it on apply left nothing to recover after
+    a second power cut in the first ~minute — brownouts do that (final
+    review, 2026-12-04) — and after the force quit of a launch that hung at
+    boot (2026-12-05, the TerminalRuntime deadlock). A
     pane with no capture yet keeps its old path, so an unvisited project's
     pending replay survives another outage too, and an ordinary relaunch
     (above).

@@ -93,7 +93,9 @@ final class RecoveryCheckpointWriter {
     /// - after a recovery (delay at least `recoveredWriteBackDelay`), the
     ///   recovery's panes are up by then, so a crash sees their sessions alive
     ///   and takes the ordinary path, while another power cut before the
-    ///   first pass still recovers;
+    ///   first pass still recovers. `applyLaunchRecovery` already wrote the
+    ///   same manifest under this boot when it applied it, for a launch that
+    ///   dies before this delay ends;
     /// - on an ordinary launch, the last run's entries are restamped, so a
     ///   layout save in the first minute does not make them read as stale,
     ///   and screens a recovery left waiting stay referenced.

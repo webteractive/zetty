@@ -313,3 +313,19 @@ private func withSnapshots(_ pairs: [(UUID, String?, Bool?)], boot: String? = "B
                                           liveSessions: scan, workspaceModifiedAt: nil) == .ordinary)
     }
 }
+
+/// Recovery writes the checkpoint back under the new boot at once instead of
+/// deleting it. A launch that hangs before any pane spawns (force quit at
+/// boot) then leaves it for the next launch, which recovers again; once any
+/// recovered session is alive the next launch is ordinary, so no resume is
+/// typed into a live agent.
+@Test func aCheckpointWrittenBackAtRecoveryRecoversAgainOnlyIfNothingCameUp() {
+    let previousBoot = checkpoint(boot: "B1")
+    #expect(RecoveryCheckpoint.decide(checkpoint: previousBoot, currentBootSession: "B2",
+                                      liveSessions: [], workspaceModifiedAt: nil) == .uncleanReboot)
+    let writtenBack = previousBoot.restamped(now: t0.addingTimeInterval(3600), bootSession: "B2")
+    #expect(RecoveryCheckpoint.decide(checkpoint: writtenBack, currentBootSession: "B2",
+                                      liveSessions: [], workspaceModifiedAt: nil) == .sessionsDied)
+    #expect(RecoveryCheckpoint.decide(checkpoint: writtenBack, currentBootSession: "B2",
+                                      liveSessions: [name(sA)], workspaceModifiedAt: nil) == .ordinary)
+}
