@@ -31,6 +31,11 @@ the pin only moves when somebody looks.
   v1.20.0 Tailscale v1.104.7 asks for (GO-2026-6865, 2026-11-15); Go keeps
   the higher of the two, so a bump never lowers it. Run govulncheck after a
   bump (`releasing.md`, step 3).
+  `go.mod` also carries `toolchain go1.27.5` (2026-12-10: its security fixes
+  to net/http and encoding/json were out while Homebrew still shipped
+  1.27.4); with `GOTOOLCHAIN=auto` the `go` command builds the bridge with
+  that release. Move it with `go get toolchain@go<version>` when a Go patch
+  release carries security fixes, then rerun govulncheck.
 
 - **A libghostty-spm version names the wrapper, not the Ghostty inside it.**
   The script's second block reads `Ghostty.ref` at the resolved tag (and the

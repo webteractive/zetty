@@ -2,6 +2,8 @@ module zetty/tailnet
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require tailscale.com v1.106.4
 
 require (

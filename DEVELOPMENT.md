@@ -82,6 +82,10 @@ phase compiles into `Derived/tailnet/libzettytailnet.a` for each architecture
 (`scripts/build-tailnet-bridge.sh`, skipped when nothing changed). A bump of
 `tailscale.com` in `Bridge/tailnet/go.mod` regenerates
 `licenses/tailscale-go-modules.txt` (`third-party-notices.md`).
+`go.mod`'s `toolchain` line names the Go release the bridge is built with,
+so a Go security release reaches the app without waiting for Homebrew: the
+`go` command fetches that toolchain once (verified against sum.golang.org)
+and caches it, which needs the network on the first build after a bump.
 
 The bridge's own test signs a throwaway device in and out of your tailnet with
 the e2e auth key (see "Testing Other Macs across two Macs" below) and skips
