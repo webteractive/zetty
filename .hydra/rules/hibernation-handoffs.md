@@ -252,6 +252,19 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   first message (`claude --resume <id> '<wake line>'`, `codex resume <id>
   '<wake line>'`), so the agent says where things stand instead of sitting
   silent. It carries the pane's login like every resume.
+- **A conversation that is gone wakes as a new one** (Glen, 2026-12-09: a
+  wake typed `claude --resume <id>` and got "No conversation found", leaving
+  a bare shell). Before a resume line is built, `handoffConversationExists`
+  looks for the transcript in the default login's store, an inherited
+  `CLAUDE_CONFIG_DIR`/`CODEX_HOME`, and every account's directory
+  (`AgentSessionLookup.conversationExists`: Claude's
+  `projects/*/<id>.jsonl`, Codex's `sessions/**/rollout-*-<id>.jsonl`). Found
+  nowhere, the pane gets `HandoffWake.freshCommand` instead, under the same
+  login, and shows "Starting agent…". A store that can't be read counts as
+  "may have it", so a failed look never throws a handoff away. All three
+  wake paths use it (`queueHandoffWake`, the single-pane wake, and a handoff
+  started in a new pane). It looks in every project folder, not only the
+  pane's: one filed under another folder still gets a resume.
 - **A project with handoffs wakes as ONE pane, started with the one picked**
   (Glen, 2026-10-08, after two wrong readings: first "choose per pane how it
   comes back", then "tick the ones to resume"). Hibernating hands off every

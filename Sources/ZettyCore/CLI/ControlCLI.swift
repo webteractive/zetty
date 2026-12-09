@@ -658,8 +658,9 @@ public enum ControlCLI {
         usage: zetty wake (<name> | --space <name>) [--fresh | --shell]
 
         Wake a hibernated project or Space. A pane that left a handoff resumes
-        its compacted conversation and says where things stand; every other
-        pane is a fresh shell. Rarely needed by hand: send/new-tab/split/
+        its compacted conversation and says where things stand (a new one
+        when the harness no longer has it); every other pane is a fresh
+        shell. Rarely needed by hand: send/new-tab/split/
         break/focus wake what they target. On a project still writing its
         handoffs it calls the hibernation off instead.
 

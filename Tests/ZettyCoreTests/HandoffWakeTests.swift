@@ -74,3 +74,32 @@ private let wake = ShellQuote.singleQuoted(HandoffCompaction.wakeLine)
     #expect(try JSONDecoder().decode(HandoffRecord.self, from: old).wake == nil)
 }
 
+
+// A conversation the harness no longer has (deleted, or cleaned up after its
+// retention period) made the wake type `claude --resume <id>`, which only
+// printed "No conversation found" and left a bare shell (Glen, 2026-12-09).
+@Test func aConversationThatIsGoneWakesAsANewOneUnderTheSameLogin() {
+    let account = ResumeLogin(environment: ["CLAUDE_CONFIG_DIR": "/Users/me/.zetty/accounts/work"])
+    let fresh = "cd '/Users/me/app' && CLAUDE_CONFIG_DIR='/Users/me/.zetty/accounts/work' claude"
+    #expect(HandoffWake.plan(record: record(.claude), login: account, conversationExists: false)
+            == .fresh(fresh))
+    #expect(HandoffWake.wakeCommand(record: record(.claude), login: account, conversationExists: false)
+            == fresh)
+    #expect(HandoffWake.wakeCommand(record: record(.claude), login: .inherited, conversationExists: true)
+            == "cd '/Users/me/app' && claude --resume 'abc-123' \(wake)")
+}
+
+@Test func aShellOrFreshChoiceIgnoresWhetherTheConversationIsThere() {
+    #expect(HandoffWake.plan(record: record(.claude), choice: .shell, login: .inherited,
+                             conversationExists: false) == .plainShell)
+    #expect(HandoffWake.plan(record: record(.codex), choice: .fresh, login: .inherited,
+                             conversationExists: true) == .fresh("cd '/Users/me/app' && codex"))
+}
+
+// A record whose session id fails validation has no resume line, and woke as
+// a plain shell; "the conversation is gone" must not turn it into an agent.
+@Test func aRecordWithABadSessionStaysAPlainShellEvenWhenItsConversationIsGone() {
+    let bad = record(.claude, session: "../../x")
+    #expect(HandoffWake.plan(record: bad, login: .inherited, conversationExists: false) == .plainShell)
+    #expect(HandoffWake.wakeCommand(record: bad, login: .inherited, conversationExists: false) == nil)
+}

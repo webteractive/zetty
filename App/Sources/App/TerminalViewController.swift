@@ -2205,13 +2205,17 @@ final class TerminalViewController: NSViewController {
             case .handoff(let id):
                 // The new pane is spawned on the handoff's own login, so the
                 // resume line needs none of its own.
-                guard let record = waiting.first(where: { $0.surface == id }),
-                      let command = HandoffWake.command(record: record, login: .inherited) else {
+                guard let self, let record = waiting.first(where: { $0.surface == id }) else {
+                    onProceed(nil, nil); return
+                }
+                let exists = self.handoffConversationExists(record)
+                guard let command = HandoffWake.wakeCommand(record: record, login: .inherited,
+                                                            conversationExists: exists) else {
                     onProceed(nil, nil); return
                 }
                 HandoffStore.remove(id)
                 ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: id)) started in a new pane")
-                self?.handoffBootCommands[command] = Self.resumingHandoffMessage
+                self.handoffBootCommands[command] = exists ? Self.resumingHandoffMessage : Self.startingAgentMessage
                 onProceed(command, record.accountID)
             case .deleteHandoff(let id):
                 // Nothing was picked for the new pane yet: ask again, with

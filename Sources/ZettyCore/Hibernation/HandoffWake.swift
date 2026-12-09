@@ -32,13 +32,34 @@ public enum HandoffWake {
 
     /// A project is only put away once its agents have compacted, so a pane
     /// either has a record to come back from or never had an agent.
-    public static func plan(record: HandoffRecord?, choice: Choice = .resume, login: ResumeLogin) -> Plan {
+    ///
+    /// `conversationExists` false means the harness no longer has the
+    /// conversation (deleted, or cleaned up after its retention period):
+    /// `--resume` would only print "No conversation found" and leave a bare
+    /// shell, so the pane starts a new one instead (Glen, 2026-12-09).
+    public static func plan(record: HandoffRecord?, choice: Choice = .resume, login: ResumeLogin,
+                            conversationExists: Bool = true) -> Plan {
         guard let record else { return .plainShell }
         switch choice {
-        case .resume: return command(record: record, login: login).map(Plan.resume) ?? .plainShell
+        case .resume:
+            // No resume line (a harness that can't, a bad session id) is a
+            // plain shell, gone or not.
+            guard let resume = command(record: record, login: login) else { return .plainShell }
+            guard conversationExists else {
+                return freshCommand(record: record, login: login).map(Plan.fresh) ?? .plainShell
+            }
+            return .resume(resume)
         case .fresh:  return freshCommand(record: record, login: login).map(Plan.fresh) ?? .plainShell
         case .shell:  return .plainShell
         }
+    }
+
+    /// The line that brings a picked handoff back: its resume line, or a new
+    /// conversation when the old one is gone (see `plan`).
+    public static func wakeCommand(record: HandoffRecord, login: ResumeLogin,
+                                   conversationExists: Bool) -> String? {
+        guard let resume = command(record: record, login: login) else { return nil }
+        return conversationExists ? resume : freshCommand(record: record, login: login)
     }
 
     /// A new conversation in the pane's harness, under the login the old one

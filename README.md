@@ -170,7 +170,8 @@ copy-bind = n copy-cursor-down
   handoffs, one per agent pane, in the same list the new-tab chooser uses,
   and you pick what to start with: a **Resume: …** row resumes that handoff
   (the pane shows "Resuming handoff…" until the agent is up, then the agent
-  says where things stand), an agent's row starts a new
+  says where things stand; if the harness no longer has that conversation,
+  a new one starts instead), an agent's row starts a new
   conversation, and **Standard session** opens a plain shell.
   The project comes back as a single pane. The handoffs you didn't pick
   wait: adding a tab or a split offers them, ahead of the agents, in the

@@ -172,6 +172,44 @@ enum AgentSessionLookup {
         return AgentSessionStore.lines(inSlice: data, limit: 1).first
     }
 
+    // MARK: - Is the conversation still there
+
+    /// Whether any of `roots` (each a harness config dir) still holds
+    /// conversation `sessionID`. False only when every store was read and none
+    /// has it; a store that could not be read counts as "may have it", so a
+    /// failed look never throws a handoff away.
+    static func conversationExists(agent: AgentKind, sessionID: String, roots: [URL]) -> Bool {
+        let fm = FileManager.default
+        var unreadable = false
+        for root in roots {
+            switch agent {
+            case .claude:
+                // <root>/projects/<slug>/<id>.jsonl, in whichever project
+                // directory it was filed.
+                let projects = root.appendingPathComponent("projects", isDirectory: true)
+                guard fm.fileExists(atPath: projects.path) else { continue }
+                guard let slugs = try? fm.contentsOfDirectory(atPath: projects.path) else {
+                    unreadable = true; continue
+                }
+                for slug in slugs where fm.fileExists(
+                    atPath: projects.appendingPathComponent(slug).appendingPathComponent("\(sessionID).jsonl").path) {
+                    return true
+                }
+            case .codex:
+                let sessions = root.appendingPathComponent("sessions", isDirectory: true)
+                guard fm.fileExists(atPath: sessions.path) else { continue }
+                guard let walker = fm.enumerator(atPath: sessions.path) else { unreadable = true; continue }
+                for case let path as String in walker where AgentSessionStore.isConversationFile(
+                    (path as NSString).lastPathComponent, agent: .codex, sessionID: sessionID) {
+                    return true
+                }
+            default:
+                return true
+            }
+        }
+        return unreadable
+    }
+
     // MARK: - Shared
 
     /// The harness's config dir for `target`: its account's, or the default

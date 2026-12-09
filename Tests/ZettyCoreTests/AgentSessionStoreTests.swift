@@ -131,3 +131,15 @@ private let p3 = UUID(uuidString: "5F0C2A1E-0000-4000-8000-000000000003")!
     #expect(AgentSessionStore.lines(inSlice: slice, limit: 2) == ["a", "b"])
     #expect(AgentSessionStore.lines(inSlice: Data(), limit: 2).isEmpty)
 }
+
+@Test func aConversationFileIsRecognisedByItsSessionID() {
+    let id = "6aea6b55-7ef2-49dc-b4ae-f5c19157b72b"
+    #expect(AgentSessionStore.isConversationFile("\(id).jsonl", agent: .claude, sessionID: id))
+    #expect(!AgentSessionStore.isConversationFile("x\(id).jsonl", agent: .claude, sessionID: id))
+    #expect(!AgentSessionStore.isConversationFile("\(id).jsonl.bak", agent: .claude, sessionID: id))
+    #expect(AgentSessionStore.isConversationFile("rollout-2026-12-01T10-00-00-\(id).jsonl",
+                                                 agent: .codex, sessionID: id))
+    #expect(!AgentSessionStore.isConversationFile("rollout-2026-12-01T10-00-00-x\(id).jsonl",
+                                                  agent: .codex, sessionID: id))
+    #expect(!AgentSessionStore.isConversationFile("\(id).jsonl", agent: .gemini, sessionID: id))
+}

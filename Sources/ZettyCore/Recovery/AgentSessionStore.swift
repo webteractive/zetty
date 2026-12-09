@@ -70,6 +70,17 @@ public enum AgentSessionStore {
         jsonObject(from: line)?["cwd"] as? String
     }
 
+    /// Whether `name` is the file a harness keeps conversation `sessionID`
+    /// in: Claude's `<id>.jsonl`, Codex's `rollout-<timestamp>-<id>.jsonl`.
+    /// Used to tell a conversation that is gone before resuming it.
+    public static func isConversationFile(_ name: String, agent: AgentKind, sessionID: String) -> Bool {
+        switch agent {
+        case .claude: return name == "\(sessionID).jsonl"
+        case .codex:  return name.hasPrefix("rollout-") && name.hasSuffix("-\(sessionID).jsonl")
+        default:      return false
+        }
+    }
+
     // MARK: - Codex
 
     /// Codex keeps rollouts at

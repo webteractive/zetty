@@ -369,6 +369,36 @@ extension TerminalViewController {
         }
     }
 
+    /// Whether the harness still has `record`'s conversation, in the default
+    /// login's store or any account's. A conversation can outlive its
+    /// handoff's pane but not the harness's own cleanup, and resuming a gone
+    /// one only prints "No conversation found" (Glen, 2026-12-09).
+    func handoffConversationExists(_ record: HandoffRecord) -> Bool {
+        // A bad id has no resume line anyway; never let it name a path.
+        guard AgentEvent.isValidSessionID(record.sessionID) else { return true }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var roots: [URL] = []
+        switch record.agent {
+        case .claude: roots.append(home.appendingPathComponent(".claude", isDirectory: true))
+        case .codex:  roots.append(home.appendingPathComponent(".codex", isDirectory: true))
+        default:      return true
+        }
+        if let variable = SpawnableAgent.byID(record.agent.rawValue)?.configDirEnvVar,
+           let inherited = ProcessInfo.processInfo.environment[variable], !inherited.isEmpty {
+            roots.append(URL(fileURLWithPath: inherited, isDirectory: true))
+        }
+        roots += (accountsProvider?() ?? [])
+            .filter { $0.agentID == record.agent.rawValue }
+            .map { URL(fileURLWithPath: $0.directory, isDirectory: true) }
+        let exists = AgentSessionLookup.conversationExists(
+            agent: record.agent, sessionID: record.sessionID, roots: roots)
+        if !exists {
+            ZettyLog.lifecycle.log(
+                "handoff: \(SessionPersistence.shortID(for: record.surface))'s conversation is gone; starting a new one")
+        }
+        return exists
+    }
+
     private func queueHandoffWake(_ record: HandoffRecord, surface: Surface) {
         let id = surface.id
         let login = AgentAccountResolver.resumeLogin(
@@ -377,14 +407,19 @@ extension TerminalViewController {
             home: NSHomeDirectory())
         // Picked for this wake, or remembered from one a quit interrupted.
         let choice = handoffWakeChoices.removeValue(forKey: id) ?? record.wake ?? .resume
-        let plan = HandoffWake.plan(record: record, choice: choice, login: login)
+        let plan = HandoffWake.plan(record: record, choice: choice, login: login,
+                                    conversationExists: choice != .resume || handoffConversationExists(record))
         ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: id)) wakes \(plan.logName)")
         switch plan {
         case .resume(let command), .fresh(let command):
             // Guarded like a recovery resume: never typed into a live agent.
             queueStartupCommands([id: command], asAgentResume: true)
             handoffWakeSurfaces.insert(id)
-            handoffBootSurfaces[id] = choice == .fresh ? Self.startingAgentMessage : Self.resumingHandoffMessage
+            if case .fresh = plan {
+                handoffBootSurfaces[id] = Self.startingAgentMessage
+            } else {
+                handoffBootSurfaces[id] = Self.resumingHandoffMessage
+            }
             // A wake line waits for its tab to be opened, and a quit loses
             // it: the record is what types it again, the way it was picked.
             // It also stops being a handoff waiting to be picked.
@@ -535,9 +570,10 @@ extension TerminalViewController {
                 agentID: record.agent.rawValue, runningAccountID: record.accountID,
                 spawnedAccountID: workspace.surface(with: pane)?.accountID,
                 accounts: accountsProvider?() ?? [], home: NSHomeDirectory())
-            if let command = HandoffWake.command(record: record, login: login) {
+            let exists = handoffConversationExists(record)
+            if let command = HandoffWake.wakeCommand(record: record, login: login, conversationExists: exists) {
                 queueStartupCommands([pane: command], asAgentResume: true)
-                handoffBootSurfaces[pane] = Self.resumingHandoffMessage
+                handoffBootSurfaces[pane] = exists ? Self.resumingHandoffMessage : Self.startingAgentMessage
                 if login != .inherited, let account = record.accountID {
                     holdRunningAccountForResume(surfaceID: pane, accountID: account)
                 }
