@@ -74,7 +74,7 @@ ship as part of Zetty's binary. Every license text, with copyright lines, is in
 | `golang.org/x/text` v0.44.0 | BSD-3-Clause |
 | `golang.org/x/time` v0.16.0 | BSD-3-Clause |
 | `gvisor.dev/gvisor` v0.0.0-… | Apache-2.0 |
-| `tailscale.com` v1.106.1 | BSD-3-Clause |
+| `tailscale.com` v1.106.4 | BSD-3-Clause |
 
 Tailscale's code is © Tailscale Inc & contributors. "Tailscale" is a trademark
 of Tailscale Inc.; Zetty is not affiliated with or endorsed by Tailscale.

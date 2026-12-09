@@ -1317,7 +1317,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-==== github.com/tailscale/wireguard-go v0.0.0-20261121000637-a8c4fbf26d6c (MIT) ====
+==== github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889 (MIT) ====
 --- LICENSE ---
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
@@ -2314,7 +2314,7 @@ Some files carry the "BSD" license, noted at the top of each file:
    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
    POSSIBILITY OF SUCH DAMAGE.
 
-==== tailscale.com v1.106.1 (BSD-3-Clause) ====
+==== tailscale.com v1.106.4 (BSD-3-Clause) ====
 --- LICENSE ---
 BSD 3-Clause License
 
