@@ -130,6 +130,23 @@ public final class WorkspaceModel {
     public var activeProject: ProjectRuntime { projects[activeIndex] }
     public var activeTabList: TabList { projects[activeIndex].tabList }
 
+    /// The projects called `name`, case ignored. With several, `pane` (a
+    /// pane's 8-hex id, or a prefix of it) keeps the one holding that pane:
+    /// a command run from inside a project, such as `/z-hibernate`, means
+    /// its own even when another project shares the name (Glen, 2026-12-09).
+    /// A pane in none of them narrows nothing, and one match is never
+    /// narrowed away, so the caller still gives its own refusal.
+    public func projects(named name: String, containingPane pane: String? = nil) -> [ProjectRuntime] {
+        let matches = projects.filter { $0.name.lowercased() == name.lowercased() }
+        guard matches.count > 1, let prefix = pane?.lowercased(), !prefix.isEmpty else { return matches }
+        let holding = matches.filter { project in
+            project.tabList.trees.contains { tree in
+                tree.layout.surfaces.contains { SessionPersistence.shortID(for: $0.id).hasPrefix(prefix) }
+            }
+        }
+        return holding.count == 1 ? holding : matches
+    }
+
     @discardableResult
     /// Adds a project. `makeActive` (default true) switches to it; pass false to
     /// add it in the background, leaving the current active project selected.

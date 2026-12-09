@@ -9200,7 +9200,8 @@ final class TerminalViewController: NSViewController {
         func refuse(_ message: String) -> Result<HandoffCompaction.SelfCompaction?, ControlError> {
             .failure(.protocolError(message))
         }
-        let matches = workspace.projects.filter { $0.name.lowercased() == name.lowercased() }
+        // The asking pane picks its own project out of several of one name.
+        let matches = workspace.projects(named: name, containingPane: asker)
         guard let project = matches.first else { return refuse("no project named \"\(name)\"") }
         guard matches.count == 1 else { return refuse("\(matches.count) projects named \"\(name)\" — use the sidebar") }
         // Before the count check, so a Home-only workspace gives the real

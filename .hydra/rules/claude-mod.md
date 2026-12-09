@@ -294,6 +294,11 @@ and Hermes have no mod, so they have no equivalent; the CLI verbs underneath
   A refusal is passed on with `Run /z-hibernate <name> --force`. The
   name is every non-flag word (`hibernateArgs`), so names with spaces work
   unquoted.
+- **`--self <pane>` also picks the project out of several of one name**
+  (`WorkspaceModel.projects(named:containingPane:)`). `/z-hibernate` in one of
+  two projects named "bunker" (a clone, say) was refused with "2 projects
+  named "bunker" — use the sidebar" (Glen, 2026-12-09); the asking pane is in
+  exactly one of them. A pane in neither leaves the refusal as it was.
 - **For its own project it names itself (`--self <pane>`) and compacts
   itself.** Before this, hibernating this project always needed `--force`
   (this Claude is busy running the command), and Zetty then typed `/compact

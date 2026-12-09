@@ -648,6 +648,8 @@ public enum ControlCLI {
           --self <pane>    the pane asking, whose agent compacts its own
                            conversation (Claude's /z-hibernate): it is not
                            refused as busy and nothing is typed into it.
+                           With several projects of that name, it picks
+                           the one holding this pane.
                            Prints compact, done or none: whether it should
                            compact now. A Claude cannot have /compact typed in
                            while it runs the command that asked.
