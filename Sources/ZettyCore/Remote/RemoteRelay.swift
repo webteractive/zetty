@@ -65,7 +65,7 @@ public enum TailnetAddress {
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count),
                           nil, 0, NI_NUMERICHOST) == 0 else { return nil }
-        return String(cString: host)
+        return String(nulTerminated: host)
     }
 }
 

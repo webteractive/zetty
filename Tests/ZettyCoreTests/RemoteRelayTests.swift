@@ -140,3 +140,14 @@ private func runServedAttach(scrollback: Bool, clearing: Bool = false,
     #expect(try runServedAttach(scrollback: true, clearing: true, alive: true).printed
         == RemoteSizeHandoff.clearScreen + "SCREEN" + mark)
 }
+
+@Test func numericTextOfAnIPv4AddressHasNoTrailingNul() {
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let text = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { TailnetAddress.text(of: $0) }
+    }
+    #expect(text == "127.0.0.1")
+}

@@ -22,7 +22,7 @@ private func tempDir() throws -> URL {
 
     // Tab 1: single surface at /home
     let surf1 = Surface(workingDir: "/home")
-    var layout1 = Layout(root: .leaf(surf1))
+    let layout1 = Layout(root: .leaf(surf1))
 
     // Tab 2: horizontal split — /alpha (left) / /beta (right)
     let surfA = Surface(workingDir: "/alpha")

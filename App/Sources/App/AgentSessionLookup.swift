@@ -116,10 +116,9 @@ enum AgentSessionLookup {
         defer { try? handle.close() }
         // 64 KB covers far more than `cwdProbeLines` entries without reading a
         // multi-megabyte transcript to answer a one-field question.
-        guard let data = try? handle.read(upToCount: 64 * 1024),
-              let text = String(data: data, encoding: .utf8) else { return nil }
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true).prefix(cwdProbeLines) {
-            if let cwd = AgentSessionStore.cwd(fromTranscriptLine: String(line)) { return cwd }
+        guard let data = try? handle.read(upToCount: 64 * 1024) else { return nil }
+        for line in AgentSessionStore.lines(inSlice: data, limit: cwdProbeLines) {
+            if let cwd = AgentSessionStore.cwd(fromTranscriptLine: line) { return cwd }
         }
         return nil
     }
@@ -169,9 +168,8 @@ enum AgentSessionLookup {
         defer { try? handle.close() }
         // A rollout's first line is its metadata record; it can be long
         // (instructions are inlined), so allow a generous slice.
-        guard let data = try? handle.read(upToCount: 256 * 1024),
-              let text = String(data: data, encoding: .utf8) else { return nil }
-        return text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init)
+        guard let data = try? handle.read(upToCount: 256 * 1024) else { return nil }
+        return AgentSessionStore.lines(inSlice: data, limit: 1).first
     }
 
     // MARK: - Shared

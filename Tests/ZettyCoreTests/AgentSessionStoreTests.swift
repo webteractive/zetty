@@ -106,3 +106,28 @@ private let p3 = UUID(uuidString: "5F0C2A1E-0000-4000-8000-000000000003")!
     #endif
     #expect(PhysicalPath.resolve(base.appendingPathComponent("missing").path) == nil)
 }
+
+// MARK: - Reading a capped slice of a transcript
+
+/// The lookup reads only the head of a transcript (64 KB for Claude, 256 KB
+/// for Codex). A cut that lands inside a multi-byte character must not make
+/// the whole slice unreadable: strict UTF-8 decoding returned nil there, and
+/// the session was never found.
+@Test func aSliceCutInsideAMultiByteCharacterStillYieldsItsLines() throws {
+    let first = #"{"type":"user","cwd":"/Users/me/Code/café"}"#
+    let second = #"{"type":"assistant","text":"héllo wörld"}"#
+    let whole = Data((first + "\n" + second + "\n").utf8)
+    // Cut one byte into the "é" of "héllo", leaving half a character.
+    let cut = try #require(whole.range(of: Data("é".utf8), in: (first.utf8.count + 1)..<whole.count))
+    let slice = whole.prefix(cut.lowerBound + 1)
+    #expect(String(data: slice, encoding: .utf8) == nil)   // why it matters
+    let lines = AgentSessionStore.lines(inSlice: slice, limit: 40)
+    #expect(lines.first == first)
+    #expect(AgentSessionStore.cwd(fromTranscriptLine: lines[0]) == "/Users/me/Code/café")
+}
+
+@Test func sliceLinesStopAtTheLimitAndSkipBlankLines() {
+    let slice = Data("a\n\nb\nc\n".utf8)
+    #expect(AgentSessionStore.lines(inSlice: slice, limit: 2) == ["a", "b"])
+    #expect(AgentSessionStore.lines(inSlice: Data(), limit: 2).isEmpty)
+}

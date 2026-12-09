@@ -350,6 +350,12 @@ triggers:
     `/private`). Before 2026-12-04 such a pane got no session from the
     lookup. Checked end to end in the test copy: Claude in `/tmp/zti/wc`
     was found (`session store: 1 of 1`) after two backed-off misses.
+    **Transcript heads are read capped** (64 KB of a Claude transcript for
+    its `cwd`, 256 KB of a Codex rollout for its first line) and decoded
+    leniently (`AgentSessionStore.lines(inSlice:limit:)`): strict UTF-8
+    decoding rejected a whole slice whose cap cut a multi-byte character,
+    so a transcript longer than the cap with non-ASCII text near it was
+    never matched (found in the 2026-12-05 review).
   - **Recovery panes are spawned eagerly but STAGGERED**
     (`spawnPanesAwaitingResume`, `resumeSpawnInterval` 2s). A pane has no pty
     until its tab is shown and the resume rides on that spawn, so a project's

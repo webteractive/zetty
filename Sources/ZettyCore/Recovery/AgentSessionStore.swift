@@ -52,6 +52,17 @@ public enum AgentSessionStore {
         return id
     }
 
+    /// The first `limit` non-empty lines of a transcript's head, read as a
+    /// capped slice. Decoded leniently: the cap can cut a multi-byte
+    /// character in half, and strict decoding then rejected the whole slice,
+    /// so the session was never found.
+    public static func lines(inSlice data: Data, limit: Int) -> [String] {
+        String(decoding: data, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .prefix(limit)
+            .map(String.init)
+    }
+
     /// The `cwd` a transcript line records, for confirming a slug guess. Only
     /// some line types carry one, so the caller scans a bounded number of
     /// lines.
