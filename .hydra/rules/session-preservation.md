@@ -538,6 +538,23 @@ downloads and `~/.zetty/bin/zmx` are no longer used for new sessions.
     still works.
   - The isolated test app gets no hook events, so its Claude is never
     "idle" and only `--force` moves one there.
+- **macOS privacy grants (Accessibility, Screen Recording) reach a pane's
+  programs only while the Zetty that started its session runs** (measured
+  2026-12-10 with `responsibility_get_pid_responsible_for_pid`). TCC asks
+  the "responsible process", which is inherited at fork from the Zetty
+  process that spawned the session: client, daemon, shell and everything
+  they start answer that Zetty's pid. When that Zetty quits (every install
+  and relaunch), every process in the session, and every program started in
+  it later, is responsible for itself, and a relaunched Zetty reattaching
+  the session does not get it back. So a program run from such a pane
+  (agent-desktop, say) is judged on its OWN grant, not Zetty's and not
+  zmx's: moving panes onto the signed zmx does not make one zmx grant cover
+  them. Only a daemon started with responsibility disclaimed (a
+  `posix_spawn` with `responsibility_spawnattrs_setdisclaim`, which zmx's
+  fork-based daemonize cannot do) would own its session for its whole life.
+  A copy of Zetty launched from a shell is not responsible for anything it
+  starts; test this with a copy started as its own launchd job
+  (`launchctl submit`), or the result is meaningless.
 - **Bumping the bundled zmx:** read upstream's CHANGELOG for protocol breaks;
   put the new version and both `.sha256` values in `scripts/zmx.pin`
   (re-check them against the downloads); build; in the isolated test app,
