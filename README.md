@@ -442,6 +442,7 @@ they couldn't use.
 | `preserve-sessions` | `true` | Keep panes alive across quit/relaunch (zmx ships inside Zetty) |
 | `restore-scrollback` | `true` | Replay preserved panes' scrollback on relaunch |
 | `zetty-restart-recovery` | `true` | Recover panes and agent conversations after a macOS restart or a power cut |
+| `zetty-zmx-auto-migrate` | `true` | After an update, move idle panes still on an older zmx onto the bundled one |
 | `hibernate-after` | `off` | Hibernate a project after it has been idle this long (e.g. `60m`, `2h`) |
 | `zetty-hibernate-handoffs` | `true` | Hibernating has each Claude or Codex pane leave a handoff, and waking starts a fresh agent from it (needs `preserve-sessions`) |
 | `check-updates` | `true` | Notify when a newer release is available |
@@ -511,6 +512,7 @@ zetty tiles --profile morning            # open a saved tile view
 zetty accounts                           # list agent accounts
 zetty run personal                       # run that account's agent here
 zetty zmx list                           # Zetty's own zmx: list its sessions
+zetty zmx migrate --all                  # move panes still on an older zmx now (--force: busy ones too)
 zetty attach mini:1a2b3c4d               # another Mac's pane in this terminal
 zetty remote list                        # your other Macs, their state and projects
 zetty remote open mini api               # show another Mac's project here (remote close: back)
@@ -530,6 +532,7 @@ zetty quit --simulate-power-loss         # testing aid: end every session as a p
   `‹handoff: ready›` once it is hibernated and waking will resume it, and
   `‹handoff: failed›` on the pane that left its project awake.
   `wake` on a project still writing its handoffs cancels the hibernation.
+  A pane still on an older zmx shows `‹zmx 0.6.0›` until it moves.
 - **Destructive commands never wait on a dialog.** `close`, `remove-project`,
   `hibernate`, `scratch-clear` and `quit --kill-sessions` refuse busy panes with an error naming them; pass
   `--force` to go ahead. For `hibernate`, an idle Claude that will hand off is not busy.

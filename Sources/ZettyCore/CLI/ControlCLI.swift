@@ -51,6 +51,11 @@ public enum ControlCLI {
                                               (session preservation); a command
                                               naming a session uses the zmx that
                                               session runs. `zetty zmx list`
+      zetty zmx migrate (<pane> | --all) [--force] [--json]
+                                              move panes still on an older zmx
+                                              onto the bundled one now; busy
+                                              panes are left (and why) unless
+                                              --force, which ends what they run
       zetty run <account> [args …]            run that account's agent in THIS
                                               terminal (execs it; the app need
                                               not be running). Everything after
@@ -345,7 +350,7 @@ public enum ControlCLI {
         // `scratch-clear --help` cleared every scratch terminal, and
         // `quit --kill-sessions --help` would have killed every session.
         if verbs.contains(command), asksForHelp(command, arguments),
-           let text = help(for: command) {
+           let text = help(for: command, arguments) {
             printHelp(text)
             return 0
         }
@@ -458,6 +463,8 @@ public enum ControlCLI {
     /// name is the harness's, so `zetty run work --help` asks the HARNESS.
     private static func asksForHelp(_ verb: String, _ arguments: [String]) -> Bool {
         let isHelp: (String) -> Bool = { $0 == "--help" || $0 == "-h" }
+        // `zmx migrate` is Zetty's own, so its flags are Zetty's too.
+        if verb == "zmx", arguments.first == "migrate" { return arguments.contains(where: isHelp) }
         if verb == "run" || verb == "zmx" { return arguments.first.map(isHelp) ?? false }
         // `remote run <machine> <verb> --help` is that verb's help, printed
         // by the inner run; only a flag before the verb asks for remote's.
@@ -469,6 +476,13 @@ public enum ControlCLI {
     /// anything. nil for an unknown verb. Every verb in `verbs` has one.
     public static func help(for verb: String) -> String? {
         commandHelp[verb == "ls" ? "status" : verb]
+    }
+
+    /// The help `run` prints for a verb's arguments: `zmx migrate` has its
+    /// own, everything else the verb's.
+    private static func help(for verb: String, _ arguments: [String]) -> String? {
+        if verb == "zmx", arguments.first == "migrate" { return commandHelp["zmx migrate"] }
+        return help(for: verb)
     }
 
     private static func printHelp(_ text: String) {
@@ -983,8 +997,32 @@ public enum ControlCLI {
         the zmx bundled with this Zetty. ZMX_DIR is honored. Your own `zmx`
         (Homebrew) is never involved.
 
+        `zetty zmx migrate` is Zetty's own: it moves panes onto the bundled zmx
+        (`zetty zmx migrate --help`).
+
         `zetty zmx list` and `zetty zmx history <session>` only read; `kill`
         ends sessions.
+        """,
+        "zmx migrate": """
+        usage: zetty zmx migrate (<pane> | --all) [--force] [--json]
+
+        Move panes whose session still runs an older zmx onto the zmx bundled
+        with this Zetty, now, instead of waiting for Zetty to do it once they
+        are at rest. Each moves into a new session in the same place: an idle
+        shell keeps its directory and screen, and a Claude or Codex is resumed
+        on its conversation. One pane moves at a time; the answer comes first.
+        `zetty status` shows the zmx version of each pane still waiting.
+
+          <pane>      the pane to move (a unique prefix of its 8-hex id)
+          --all       every pane still on an older zmx
+          --force     also move busy panes, ending what runs in them; an agent
+                      is still resumed, and one with no conversation stays
+          --json      print the answer as JSON
+
+        Without --force a pane is left, with the reason, while anything but an
+        idle shell or a Claude at rest runs in it, or another Mac shows it.
+
+        DESTRUCTIVE with --force: ends the commands busy panes are running.
         """,
         "run": """
         usage: zetty run <account> [args …]
@@ -1354,6 +1392,7 @@ public enum ControlCLI {
 
     /// `zetty zmx <args …>` — exec zmx HERE with the arguments unchanged.
     private static func runZmx(_ arguments: [String]) -> Int32 {
+        if arguments.first == "migrate" { return runZmxMigrate(Array(arguments.dropFirst())) }
         guard !arguments.isEmpty else {
             print(commandHelp["zmx"] ?? "usage: zetty zmx <args …>")
             return 2
@@ -1370,6 +1409,57 @@ public enum ControlCLI {
         cArgs.append(nil)
         execv(path, &cArgs)
         return failure("couldn't launch \"\(path)\": " + String(cString: strerror(errno)))
+    }
+
+    /// `zetty zmx migrate (<pane> | --all) [--force] [--json]`: Zetty's own
+    /// verb under `zmx`, sent to the app (zmx has no `migrate`).
+    private static func runZmxMigrate(_ arguments: [String]) -> Int32 {
+        var pane: String?
+        var all = false
+        var force = false
+        var json = false
+        for argument in arguments {
+            switch argument {
+            case "--all": all = true
+            case "--force": force = true
+            case "--json": json = true
+            default:
+                guard !argument.hasPrefix("-"), pane == nil else {
+                    FileHandle.standardError.write(Data("Zetty: unexpected argument \"\(argument)\"\n".utf8))
+                    return 2
+                }
+                pane = argument
+            }
+        }
+        guard all != (pane != nil) else {
+            FileHandle.standardError.write(Data("Zetty: name one pane, or pass --all\n".utf8))
+            return 2
+        }
+        switch roundTrip(.zmxMigrate(pane: pane, force: force)) {
+        case .zmxMigration(let report):
+            if json {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                if let data = try? encoder.encode(report) { print(String(data: data, encoding: .utf8) ?? "{}") }
+            } else {
+                for line in zmxMigrationLines(report) { print(line) }
+            }
+            // A named pane that stays put is the caller's error.
+            return pane != nil && !report.left.isEmpty ? 1 : 0
+        case .error(let message): return failure(message)
+        default: return failure("unexpected response")
+        }
+    }
+
+    /// The human-readable `zmx migrate` answer. Pure, so it is testable.
+    public static func zmxMigrationLines(_ report: ZmxMigrationReport) -> [String] {
+        let bundled = report.bundledVersion.map { "zmx \($0)" } ?? "the bundled zmx"
+        guard !report.moving.isEmpty || !report.left.isEmpty else {
+            return ["every pane already runs \(bundled)"]
+        }
+        var lines = report.moving.map { "moving \($0.pane) (zmx \($0.version)) to \(bundled)" }
+        lines += report.left.map { "left \($0.pane) (zmx \($0.version)): \($0.reason ?? "not moved")" }
+        return lines
     }
 
     private static func runNewTab(_ arguments: [String]) -> Int32 {
@@ -2289,6 +2379,8 @@ public enum ControlCLI {
                     // spotting the exception, not labelling every pane.
                     if let account = pane.account { fields.append("·\(account)·") }
                     if let handoff = pane.handoff { fields.append("‹handoff: \(handoff)›") }
+                    // Only a pane still waiting to move onto the bundled zmx.
+                    if let zmx = pane.zmx { fields.append("‹zmx \(zmx)›") }
                     if let title = pane.title, !title.isEmpty { fields.append(title) }
                     if let cwd = pane.cwd { fields.append("— \(cwd)") }
                     if pane.isFocused { fields.append("*") }

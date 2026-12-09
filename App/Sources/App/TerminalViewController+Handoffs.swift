@@ -638,12 +638,15 @@ struct AutoHibernationCandidate {
 extension TerminalViewController {
 
     /// A key reached a pane: its project is in use, and no longer merely
-    /// kept awake because somebody woke it. Two assignments per keystroke;
-    /// nothing is saved or refreshed by it.
+    /// kept awake because somebody woke it, and its pane is being typed in
+    /// (no zmx move while it is, `ZmxMigrationPolicy`). A few assignments
+    /// per keystroke; nothing is saved or refreshed by it.
     func noteUserInput() {
         guard let project = keyboardProject else { return }
-        project.lastUsedAt = Date()
+        let now = Date()
+        project.lastUsedAt = now
         project.keptAwake = false
+        if let surface = keyboardSurfaceID { zmxMigration.lastKeyInput[surface] = now }
         // Typing into a project that is on its way out is a change of mind.
         // After this key is delivered: the cancel rebuilds the pane area.
         guard hibernationsInProgress[project.id] != nil else { return }

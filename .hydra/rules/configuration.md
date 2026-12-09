@@ -60,3 +60,10 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   scrollback-restore, scratch-pane deadlock, title persistence and restart-
   recovery rules are in `.hydra/rules/session-preservation.md` — read it before
   touching anything session-related.
+- **`zetty-zmx-auto-migrate = true|false`** (default true; Settings →
+  Sessions, "Move panes to the bundled zmx") — a pane whose session still
+  runs an older zmx (after a Zetty update that bumped the bundled one) is
+  moved onto the bundled zmx once it is idle, with its screen, directory and
+  agent conversation. Read at each pass, so it needs no reload hook. `false`
+  stops only the automatic pass: `zetty zmx migrate` still moves panes. The
+  rules are in `session-preservation.md` → "The bundled zmx".

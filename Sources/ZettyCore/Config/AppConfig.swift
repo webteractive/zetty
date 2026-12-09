@@ -64,6 +64,11 @@ public struct AppConfig: Equatable, Sendable {
     /// launch replays + resumes them. Does not gate the login item (that is
     /// system-owned state, registered from Settings).
     public var restartRecovery: Bool
+    /// When true (default), a pane whose session runs an older zmx than the
+    /// one bundled is moved onto the bundled zmx once it is at rest
+    /// (`zetty-zmx-auto-migrate`). Off, a dead session still comes back on
+    /// the bundled zmx, but nothing live is moved.
+    public var zmxAutoMigrate: Bool
     /// Poll GitHub for newer releases and show an update pill (default true).
     /// Only gates automatic checks; the manual menu item always runs.
     public var checkUpdates: Bool
@@ -183,6 +188,7 @@ public struct AppConfig: Equatable, Sendable {
         preserveSessions: Bool = true,
         restoreScrollback: Bool = true,
         restartRecovery: Bool = true,
+        zmxAutoMigrate: Bool = true,
         checkUpdates: Bool = true,
         serveRemote: Bool = false,
         showRemoteMachines: Bool = false,
@@ -213,6 +219,7 @@ public struct AppConfig: Equatable, Sendable {
         self.preserveSessions = preserveSessions
         self.restoreScrollback = restoreScrollback
         self.restartRecovery = restartRecovery
+        self.zmxAutoMigrate = zmxAutoMigrate
         self.checkUpdates = checkUpdates
         self.serveRemote = serveRemote
         self.showRemoteMachines = showRemoteMachines
@@ -338,6 +345,8 @@ public struct AppConfig: Equatable, Sendable {
                 config.tileManagerView = SessionsViewMode(rawValue: value.lowercased()) ?? .drawer
             case "zetty-restart-recovery":
                 config.restartRecovery = ["true", "yes", "on", "1"].contains(value.lowercased())
+            case "zetty-zmx-auto-migrate":
+                config.zmxAutoMigrate = ["true", "yes", "on", "1"].contains(value.lowercased())
             case "zetty-serve":
                 config.serveRemote = ["true", "yes", "on", "1"].contains(value.lowercased())
             case "zetty-remote-machines":
@@ -486,6 +495,11 @@ public struct AppConfig: Equatable, Sendable {
         # After a macOS restart, shutdown or logout, replay each preserved pane's
         # last screen and resume the Claude/Codex session it was running.
         zetty-restart-recovery = \(restartRecovery)
+
+        # Move panes still running an older zmx onto the one bundled with Zetty
+        # once they are at rest (an idle shell keeps its screen, an idle Claude
+        # its conversation). Off: only a pane whose session ended comes back on it.
+        zetty-zmx-auto-migrate = \(zmxAutoMigrate)
 
         # Check GitHub for newer Zetty releases and show an update pill.
         check-updates = \(checkUpdates)

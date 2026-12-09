@@ -26,6 +26,20 @@ public enum SessionPersistence {
     /// not mistaken for a live process (dim, one line).
     public static let restoreDivider = "── restored after restart ──"
 
+    /// Printed instead after the screen of a pane moved onto the bundled zmx
+    /// is replayed (`SnapshotKind.moved`): nothing restarted, the old session
+    /// was ended on purpose.
+    public static let movedDivider = "── moved to the bundled zmx ──"
+
+    /// Why a pane's screen is being replayed from a file, which picks the
+    /// divider printed after it. The wrapper's fourth argument.
+    public enum SnapshotKind: String, Sendable {
+        /// Restart recovery: the session died with a power-off.
+        case restart
+        /// The pane moved onto the bundled zmx (`ZmxMigrationPolicy`).
+        case moved
+    }
+
     /// The wrapper's file name, in `~/.zetty/`.
     public static let restoreScriptName = "scrollback-restore.sh"
 
@@ -51,25 +65,34 @@ public enum SessionPersistence {
     /// screen. So with the session shell in play (`ZETTY_SESSION_SHELL` set)
     /// the file is printed once, for scrollback, and handed to the new
     /// session as `ZETTY_RESTORE_SNAPSHOT`; `sessionShellContents` replays it
-    /// inside the session, prints `restoreDivider` and deletes it. Without the
+    /// inside the session, prints the divider and deletes it. Without the
     /// session shell the file is printed, deleted and followed by the divider
-    /// here, as before. `unset ZMX_SESSION` covers the inherited-session hazard
+    /// here, as before. The optional fourth argument says why it is replayed:
+    /// `moved` (a pane moved onto the bundled zmx, `movedDivider`, handed on
+    /// as `restoreKindVariable`), anything else a restart (`restoreDivider`). `unset ZMX_SESSION` covers the inherited-session hazard
     /// (see `attachCommand`) for both zmx invocations. A missing session (new
     /// pane) prints nothing — stderr is suppressed — and attach creates it as
     /// before.
     public static let restoreScriptContents = """
     #!/bin/sh
     # Zetty scrollback restore (generated; do not edit — rewritten on launch).
-    # $1 = zmx path, $2 = session name, $3 = optional restart snapshot file.
+    # $1 = zmx path, $2 = session name, $3 = optional restart snapshot file,
+    # $4 = why it is replayed (moved, else a restart).
     unset ZMX_SESSION
     export \(noDetachKey)
     if [ -n "$3" ] && [ -f "$3" ]; then
       cat "$3"
       if [ -n "$ZETTY_SESSION_SHELL" ]; then
         export ZETTY_RESTORE_SNAPSHOT="$3"
+        \(restoreKindVariable)=$4
+        export \(restoreKindVariable)
       else
         rm -f "$3"
-        printf '\\033[2m\(restoreDivider)\\033[0m\\n'
+        if [ "$4" = \(SnapshotKind.moved.rawValue) ]; then
+          printf '\\033[2m\(movedDivider)\\033[0m\\n'
+        else
+          printf '\\033[2m\(restoreDivider)\\033[0m\\n'
+        fi
       fi
     else
       "$1" history "$2" --vt 2>/dev/null
@@ -77,7 +100,7 @@ public enum SessionPersistence {
     while :; do
       "$1" attach "$2"
       status=$?
-      unset ZETTY_RESTORE_SNAPSHOT
+      unset ZETTY_RESTORE_SNAPSHOT \(restoreKindVariable)
       [ "$status" = \(128 + repaintSignal) ] || exit "$status"
       stty sane 2>/dev/null
       if replay=\(fetchReplay); then
@@ -98,6 +121,10 @@ public enum SessionPersistence {
     /// until it ends (2026-11-20).
     static let noDetachKey = "ZMX_NO_DETACH_KEY=1"
 
+    /// Why a handed-over snapshot is replayed (`SnapshotKind`'s raw value),
+    /// from the wrapper to the new session's shell, which picks the divider.
+    static let restoreKindVariable = "ZETTY_RESTORE_KIND"
+
     /// The session-shell wrapper's file name, in `~/.zetty/`.
     public static let sessionShellName = "session-shell.sh"
 
@@ -112,11 +139,12 @@ public enum SessionPersistence {
     /// line is unchanged, so `ZmxDaemons` still finds it. An attach to a
     /// session that exists starts no shell and never runs this.
     ///
-    /// A recovery snapshot handed over by `restoreScriptContents` as
+    /// A snapshot handed over by `restoreScriptContents` as
     /// `ZETTY_RESTORE_SNAPSHOT` is replayed here, inside the new session, then
-    /// deleted and followed by `restoreDivider`, so the session's history
-    /// (and `zetty capture`) holds it too. The variable is dropped before the
-    /// real shell starts.
+    /// deleted and followed by its divider (`movedDivider` for a pane moved
+    /// onto the bundled zmx, else `restoreDivider`), so the session's history
+    /// (and `zetty capture`) holds it too. Both variables are dropped before
+    /// the real shell starts.
     public static let sessionShellContents = """
     #!/bin/sh
     # Zetty session shell (generated; do not edit — rewritten on launch).
@@ -125,9 +153,13 @@ public enum SessionPersistence {
     if [ -n "$ZETTY_RESTORE_SNAPSHOT" ] && [ -f "$ZETTY_RESTORE_SNAPSHOT" ]; then
       cat "$ZETTY_RESTORE_SNAPSHOT"
       rm -f "$ZETTY_RESTORE_SNAPSHOT"
-      printf '\\033[2m\(restoreDivider)\\033[0m\\n'
+      if [ "$\(restoreKindVariable)" = \(SnapshotKind.moved.rawValue) ]; then
+        printf '\\033[2m\(movedDivider)\\033[0m\\n'
+      else
+        printf '\\033[2m\(restoreDivider)\\033[0m\\n'
+      fi
     fi
-    unset ZETTY_RESTORE_SNAPSHOT
+    unset ZETTY_RESTORE_SNAPSHOT \(restoreKindVariable)
     SHELL=${ZETTY_SESSION_SHELL:-/bin/zsh}
     export SHELL
     unset ZETTY_SESSION_SHELL
@@ -180,6 +212,7 @@ public enum SessionPersistence {
         surfaceID: UUID,
         restoreScriptPath: String? = nil,
         snapshotPath: String? = nil,
+        snapshotKind: SnapshotKind = .restart,
         sessionShell: SessionShell? = nil
     ) -> String {
         let session = sessionName(for: surfaceID)
@@ -189,9 +222,14 @@ public enum SessionPersistence {
             return "/usr/bin/env -u ZMX_SESSION \(noDetachKey) \(shell)\(zmxPath) attach \(session)"
         }
         var command = (shell.isEmpty ? "" : "/usr/bin/env \(shell)") + "/bin/sh \(script) \(zmxPath) \(session)"
-        // Fourth plain token; present only for a surface the recovery manifest
-        // named, so an ordinary launch renders exactly the command it did before.
-        if let snapshotPath { command += " \(snapshotPath)" }
+        // Fourth plain token; present only for a surface with a snapshot (the
+        // recovery manifest named it, or it moved onto the bundled zmx), so an
+        // ordinary launch renders exactly the command it did before.
+        if let snapshotPath {
+            command += " \(snapshotPath)"
+            // Fifth token, only for a moved pane: a restart renders as before.
+            if snapshotKind == .moved { command += " \(SnapshotKind.moved.rawValue)" }
+        }
         return command
     }
 

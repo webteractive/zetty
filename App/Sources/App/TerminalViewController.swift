@@ -897,6 +897,8 @@ final class TerminalViewController: NSViewController {
                 self.foregroundBeforeProbeFailure = nil
                 guard previous != commands || self.foregroundBySurface != commands else { return }
                 self.foregroundBySurface = commands
+                // A pane still on an older zmx may have just come to rest.
+                self.setNeedsZmxMigrationPass()
                 // A pane that just went idle keeps whatever title its tool
                 // last emitted (ghostty never resets titles) — mark it stale
                 // so the tab falls back to the directory until the terminal
@@ -2623,10 +2625,44 @@ final class TerminalViewController: NSViewController {
     /// button absent from most of the panes that want it.
     ///
     /// The line carries the pane's ACCOUNT: see `resumeLogin`.
-    func agentResumeCommand(for surfaceID: UUID) -> String? {
-        guard let (kind, session) = resumableSession(for: surfaceID) else { return nil }
+    ///
+    /// `foreground` replaces the probe's last reading with one the caller
+    /// just took; see `probedResumableKind`.
+    func agentResumeCommand(for surfaceID: UUID, using foreground: [UUID: String]? = nil) -> String? {
+        guard let (kind, session) = resumableSession(for: surfaceID, using: foreground) else { return nil }
         return AgentResume.command(for: AgentState(kind: kind, status: nil, session: session),
                                    login: resumeLogin(for: surfaceID, kind: kind))
+    }
+
+    // MARK: - Moving a pane onto the bundled zmx (`+ZmxMigration`)
+
+    /// The pane keys go to: the focused tile while the grid is up, otherwise
+    /// the active tab's focused pane.
+    var keyboardSurfaceID: UUID? { statusBarSurface?.id }
+
+    func isSurfaceLive(_ surfaceID: UUID) -> Bool { registry.isLive(surfaceID) }
+
+    /// Gives a pane that is not on screen its surface (`spawnOffscreen`).
+    @discardableResult
+    func spawnPaneOffscreen(_ surfaceID: UUID) -> Bool { spawnOffscreen(surfaceID) }
+
+    /// Puts `replacement` in `oldID`'s slot, keeping its tab, split, focus,
+    /// zoom and tile, and drops what was known about the old pane. Ends
+    /// nothing: the caller ends the old session. False when the pane is gone.
+    func swapPaneSurface(_ oldID: UUID, with replacement: Surface) -> Bool {
+        guard let project = workspace.project(containing: oldID),
+              let treeIndex = project.tabList.trees.firstIndex(where: {
+                  $0.layout.surfaces.contains { $0.id == oldID }
+              })
+        else { return false }
+        var tree = project.tabList.trees[treeIndex]
+        guard tree.replaceSurface(oldID, with: replacement) else { return false }
+        project.tabList.replaceTree(at: treeIndex, with: tree)
+        if tileFocusedSurfaceID == oldID { tileFocusedSurfaceID = replacement.id }
+        foregroundBySurface.removeValue(forKey: oldID)
+        lookedUpResumeSessions.removeValue(forKey: oldID)
+        resumeLookupAttempted.remove(oldID)
+        return true
     }
 
     /// The harness and conversation in a pane, or nil when it has no
@@ -2894,6 +2930,14 @@ final class TerminalViewController: NSViewController {
     }
 
     var agentRestartTimers: [UUID: Timer] = [:]
+
+    /// Moving panes off an older zmx (`+ZmxMigration`).
+    let zmxMigration = ZmxMigrationState()
+    /// `zetty-zmx-auto-migrate`, read at each pass.
+    var zmxAutoMigrate: (() -> Bool)?
+    /// Whether another Mac shows a session (`RemoteServer.isServing`); nil
+    /// while not serving.
+    var isSessionViewedRemotely: ((String) -> Bool)?
 
     /// Handoffs waiting on their brief, per pane (`+AgentHandoff`).
     var agentHandoffs: [UUID: AgentHandoffJob] = [:]
@@ -3594,6 +3638,8 @@ final class TerminalViewController: NSViewController {
         if dotsChanged { setNeedsChromeRefresh(tabBar: true, sidebar: true) }
         if accepted { attentionChanged() }
         if sessionReported { onAgentSessionReported?() }
+        // An agent on an older zmx may have just gone idle.
+        if accepted, !replay { setNeedsZmxMigrationPass() }
     }
 
     /// Called once per live batch of hook events in which some pane reported a
@@ -4820,7 +4866,9 @@ final class TerminalViewController: NSViewController {
                         // doesn't use accounts.
                         account: accountDisplayName(for: surface),
                         // Two stat-sized reads, for hibernated projects only.
-                        handoff: handoffState(for: surface.id, in: project)
+                        handoff: handoffState(for: surface.id, in: project),
+                        // Only for a pane still waiting to move onto the bundled zmx.
+                        zmx: staleZmxVersion(for: surface.id)
                     )
                 }
                 let title = TabTitle.display(

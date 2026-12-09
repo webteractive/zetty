@@ -33,6 +33,7 @@ import Testing
         .remoteOpen(machine: "x", project: "p"),
         .hibernateProject(name: "p", asker: "ab12cd34"),
         .handoffAgent(target: .pane("ab12cd34"), asking: true),
+        .zmxMigrate(pane: "ab12cd34", force: true), .zmxMigrate(pane: nil),
     ]
     for request in refused { #expect(RemoteRunPolicy.refusal(request, machine: "mini") != nil) }
     #expect(RemoteRunPolicy.refusal(.hibernateProject(name: "p"), machine: "mini") == nil)

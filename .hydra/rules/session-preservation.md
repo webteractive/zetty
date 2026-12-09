@@ -10,6 +10,7 @@ paths:
     - "Sources/ZettyCore/Persistence/DurableFile.swift"
     - "App/Sources/App/AgentSessionLookup.swift"
     - "App/Sources/App/ZmxBinaries.swift"
+    - "App/Sources/App/TerminalViewController+ZmxMigration.swift"
     - "scripts/zmx.pin"
     - "scripts/fetch-zmx.sh"
 commands:
@@ -477,6 +478,66 @@ downloads and `~/.zetty/bin/zmx` are no longer used for new sessions.
   expand across every version's sessions. Agents and the repo's own checks count real sessions with
   `zetty zmx list`, never a bare `zmx` (a Homebrew 0.8 `zmx list` cannot see
   1.0 sessions).
+- **Moving panes onto the bundled zmx (2026-12-09; spec
+  `docs/superpowers/specs/2026-12-09-zmx-auto-migration-design.md`).** A
+  session started on an older zmx used to stay on it for good. Now:
+  - **The map lasts only as long as the daemon.** `ZmxBinaries` keeps a
+    `ZmxSessionLedger` (binary, version, daemon pid per mapped session).
+    `binary(for:)` drops a session whose pid is gone (ESRCH) or whose socket
+    left `socket_dir` and hands the name the bundled copy, so a pane
+    re-created on it in the same run never starts on the old binary.
+    `version(for:)` / `isOnBundledVersion(_:)` / `staleSessions` read it.
+  - **Retiring a version.** When a version's last session ends (the
+    ledger's `drop` / `dropEnded` say so), `~/.zetty/zmx/<version>/` is
+    deleted in the same run: `ZmxRunner.kill` and `endSessions` call
+    `sweepAfterEnding` (waits up to ~3 s for the daemons to go), and the
+    migrator's 60 s timer sweeps. Never the bundled version's folder; the
+    launch-time prune stays the backstop.
+  - **The move** (`TerminalViewController+ZmxMigration.swift`) is
+    `respawnPane`'s shape: a new `Surface` (new id, so a new session name on
+    the bundled zmx) in the same slot via `swapPaneSurface`, carrying cwd,
+    account, running account, file tree, `lastTitle` and focus. Before it,
+    `zmx history --vt` is read with the OLD binary (routed; another
+    version's would hang), sanitized like a restart snapshot and written to
+    `RestartRecoveryRunner.snapshotPath(for: newID)`; the session command
+    provider passes it with `snapshotKind: .moved` (the wrapper's `$4`).
+    **It is replayed exactly like a restart snapshot**: printed once by the
+    wrapper for scrollback, then handed to the new session's shell
+    (`ZETTY_RESTORE_SNAPSHOT`), which replays it after zmx 1.0.2's
+    create-time clear (`ESC[2J ESC[H`) so it is in the session's own
+    history. `$4` travels on as `ZETTY_RESTORE_KIND` and only picks the
+    divider: `── moved to the bundled zmx ──` instead of the restart one.
+    (The migration was built in a worktree cut before the power-loss work
+    and added its own `ZETTY_REPLAY_FILE` hand-off for the same clear; it
+    was folded into the existing one when merged, 2026-12-09.) An agent's
+    resume line is
+    queued (`queueStartupCommands(asAgentResume:)`) under a boot cover. The
+    old session ends through `onSurfacesClosed` (the routed kill). Log line:
+    `zmx: moved <old> (<old version>) to <new> (<bundled version>)`.
+  - **When.** Only while `staleSessions` is non-empty: a first pass ~20 s
+    after launch, a pass when the foreground probe changes or an agent
+    reports (coalesced), and a 60 s fallback timer that stops once none is
+    left. One move at a time, 3 s apart; a failed move is logged, leaves the
+    pane as it was, and backs off 5 min (automatic pass only).
+  - **The rule is `ZmxMigrationPolicy.decide`** (pure, tested). Never moved:
+    unreachable, scratch, hibernated or hibernating, another job in flight
+    on the pane (restart, handoff, pending start), or watched from another
+    Mac (`RemoteServer.isServing`). Automatic only: not the focused pane
+    within 30 s of a key, not backing off. Then: idle shell (probe `""`)
+    moves; Claude only when `HibernationEligibility.handsOffQuietly`, with a
+    conversation to resume (else it waits); Codex and anything else are
+    busy. The foreground is the migrator's own `probePanes` reading (the 3 s
+    probe pauses while no window is visible), and the verdict is re-taken on
+    main after the screen is read; a changed verdict leaves the pane.
+  - **`zetty zmx migrate <pane>|--all [--force]`** decides now and answers
+    before the panes move; `--force` overrides "busy" only (a remote viewer,
+    a missing conversation and the rest still refuse). Refused over
+    `remote run`. `zetty status` shows `‹zmx X›` on a pane still on an older
+    version (`StatusSnapshot.Pane.zmx`, absent when bundled).
+  - **`zetty-zmx-auto-migrate = false`** stops the automatic pass; the verb
+    still works.
+  - The isolated test app gets no hook events, so its Claude is never
+    "idle" and only `--force` moves one there.
 - **Bumping the bundled zmx:** read upstream's CHANGELOG for protocol breaks;
   put the new version and both `.sha256` values in `scripts/zmx.pin`
   (re-check them against the downloads); build; in the isolated test app,

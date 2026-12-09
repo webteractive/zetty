@@ -234,6 +234,15 @@ it that way:
   session's daemon runs, with the arguments unchanged; the app need not run.
   The app binary sets `ControlCLI.zmxResolver` (`ZmxBinaries.resolveForCLI`);
   ZettyCore only execs. See `session-preservation.md`, "The bundled zmx".
+  **Except `zetty zmx migrate`**, which is Zetty's own verb, not zmx's (zmx
+  has no `migrate`): `runZmx` routes it to `runZmxMigrate` before the exec,
+  and its `--help` is Zetty's (`asksForHelp` checks every argument after
+  `zmx migrate`). It needs a target, `<pane>` or `--all` (no default pane:
+  `--force` ends a busy program), sends `zmx-migrate`, and the app answers
+  `.zmxMigration(ZmxMigrationReport)` from the socket queue (a slow verb:
+  it probes and reads agent stores off main) before any pane moves. `--json`
+  is decided in the CLI. Exit 1 when a named pane was left. Refused over
+  `remote run` (`RemoteRunPolicy`).
 - **A bare `-h` or `--help` token is never data.** `zetty send ls -h --enter`
   prints send's help rather than typing `ls -h`; quote it with other text
   (`zetty send 'ls -h' --enter`) to send it.

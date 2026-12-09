@@ -27,6 +27,9 @@ public enum RemoteRunPolicy {
             return "remote commands go one hop only; run it on \(machine) itself"
         case .accountRunning:
             return "that request is internal to this Mac"
+        case .zmxMigrate:
+            // `zmx` runs on this Mac only, as the CLI says before sending.
+            return "zmx migrate runs on this Mac only; run it on \(machine) itself"
         case .hibernateProject(_, _, _, let asker):
             return asker == nil ? nil : selfRefusal
         case .handoffAgent(let target, _, let asking, _, _):
@@ -158,7 +161,7 @@ public enum RemoteRunPolicy {
              .mergeClone, .pushClone, .removeProject, .hibernateProject, .wakeProject, .newSpace,
              .renameSpace, .removeSpace, .moveToSpace, .hibernateSpace, .wakeSpace, .quit,
              .accountRunning, .remoteList, .remoteOpen, .remoteClose, .remoteConnect, .remoteSignIn,
-             .remoteRun:
+             .remoteRun, .zmxMigrate:
             return request
         }
     }

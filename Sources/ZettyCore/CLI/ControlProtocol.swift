@@ -216,6 +216,13 @@ public enum ControlRequest: Equatable, Sendable {
     /// brief. An agent in the middle of a turn is refused unless `force`.
     case handoffAgent(target: PaneSelector, to: String? = nil, asking: Bool = false,
                       force: Bool = false, cancel: Bool = false)
+    /// Move panes whose session runs an older zmx onto the bundled one
+    /// (`zetty zmx migrate`): the pane whose short id starts with `pane`, or
+    /// every such pane when nil. Without `force` the idle rule applies
+    /// (`ZmxMigrationPolicy`) and busy panes are left, with the reason; with
+    /// it they move too, ending what they run (an agent is still resumed).
+    /// Answered with `.zmxMigration` at once; the moves follow, one at a time.
+    case zmxMigrate(pane: String?, force: Bool = false)
     /// Open the targeted pane's project (its root; a scratch pane's working
     /// directory) in the configured `editor`, Finder without one. Response
     /// `.text` naming what was opened, and with what.
@@ -285,7 +292,7 @@ extension ControlRequest {
 
 extension ControlRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background
+        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background, pane
     }
 
     public init(from decoder: Decoder) throws {
@@ -471,6 +478,9 @@ extension ControlRequest: Codable {
                 asking: try container.decodeIfPresent(Bool.self, forKey: .asking) ?? false,
                 force: try decodeForce(),
                 cancel: try container.decodeIfPresent(Bool.self, forKey: .cancel) ?? false)
+        case "zmx-migrate":
+            self = .zmxMigrate(pane: try container.decodeIfPresent(String.self, forKey: .pane),
+                               force: try decodeForce())
         case "edit":
             self = .openInEditor(
                 target: try container.decodeIfPresent(PaneSelector.self, forKey: .target) ?? .focused)
@@ -674,6 +684,10 @@ extension ControlRequest: Codable {
             try container.encode(asking, forKey: .asking)
             try container.encode(force, forKey: .force)
             try container.encode(cancel, forKey: .cancel)
+        case .zmxMigrate(let pane, let force):
+            try container.encode("zmx-migrate", forKey: .command)
+            try container.encodeIfPresent(pane, forKey: .pane)
+            try container.encode(force, forKey: .force)
         case .openInEditor(let target):
             try container.encode("edit", forKey: .command)
             try container.encode(target, forKey: .target)
@@ -705,7 +719,59 @@ public enum ControlResponse: Equatable, Sendable {
     case remote(RemoteMachinesReport)
     /// What `zetty remote sign-in` shows.
     case signIn(RemoteSignInReport)
+    /// What `zetty zmx migrate` moves and leaves.
+    case zmxMigration(ZmxMigrationReport)
     case error(String)
+}
+
+/// What `zetty zmx migrate` answers: the panes it is moving onto the bundled
+/// zmx, and those it left with the reason. Panes already on the bundled zmx
+/// are in neither list. Fields decode with defaults so an older CLI or app
+/// never throws on the other's payload.
+public struct ZmxMigrationReport: Codable, Equatable, Sendable {
+    public struct Pane: Codable, Equatable, Sendable {
+        /// The 8-hex short id of the pane as it was (a moved pane gets a new one).
+        public let pane: String
+        /// The zmx version its session runs.
+        public let version: String
+        /// Why it was left; nil for a pane being moved.
+        public let reason: String?
+
+        public init(pane: String, version: String, reason: String? = nil) {
+            self.pane = pane
+            self.version = version
+            self.reason = reason
+        }
+
+        private enum CodingKeys: String, CodingKey { case pane, version, reason }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            pane = try c.decode(String.self, forKey: .pane)
+            version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+            reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        }
+    }
+
+    /// The zmx version shipped in the app; nil when its helper is missing.
+    public let bundledVersion: String?
+    public let moving: [Pane]
+    public let left: [Pane]
+
+    public init(bundledVersion: String?, moving: [Pane], left: [Pane]) {
+        self.bundledVersion = bundledVersion
+        self.moving = moving
+        self.left = left
+    }
+
+    private enum CodingKeys: String, CodingKey { case bundledVersion, moving, left }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundledVersion = try c.decodeIfPresent(String.self, forKey: .bundledVersion)
+        moving = try c.decodeIfPresent([Pane].self, forKey: .moving) ?? []
+        left = try c.decodeIfPresent([Pane].self, forKey: .left) ?? []
+    }
 }
 
 /// What `zetty accounts` reports.
@@ -770,7 +836,7 @@ public struct AccountsSnapshot: Codable, Equatable, Sendable {
 
 extension ControlResponse: Codable {
     private enum CodingKeys: String, CodingKey {
-        case ok, status, pane, text, error, accounts, remote, signIn
+        case ok, status, pane, text, error, accounts, remote, signIn, zmxMigration
     }
 
     public init(from decoder: Decoder) throws {
@@ -789,6 +855,8 @@ extension ControlResponse: Codable {
             self = .remote(report)
         } else if let report = try container.decodeIfPresent(RemoteSignInReport.self, forKey: .signIn) {
             self = .signIn(report)
+        } else if let report = try container.decodeIfPresent(ZmxMigrationReport.self, forKey: .zmxMigration) {
+            self = .zmxMigration(report)
         } else {
             self = .ok
         }
@@ -817,6 +885,9 @@ extension ControlResponse: Codable {
         case .signIn(let report):
             try container.encode(true, forKey: .ok)
             try container.encode(report, forKey: .signIn)
+        case .zmxMigration(let report):
+            try container.encode(true, forKey: .ok)
+            try container.encode(report, forKey: .zmxMigration)
         case .error(let message):
             try container.encode(false, forKey: .ok)
             try container.encode(message, forKey: .error)
@@ -851,9 +922,14 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         /// compacted conversation, `failed` on the pane that could not hand
         /// off and left its project awake. Absent otherwise.
         public let handoff: String?
+        /// The zmx version the pane's session runs, only when it isn't the
+        /// one bundled with Zetty: a pane still waiting to move onto it
+        /// (`zetty zmx migrate`). Absent otherwise.
+        public let zmx: String?
 
         public init(id: String, title: String?, cwd: String?, tool: String?, agentStatus: String?,
-                    isFocused: Bool, live: Bool, account: String? = nil, handoff: String? = nil) {
+                    isFocused: Bool, live: Bool, account: String? = nil, handoff: String? = nil,
+                    zmx: String? = nil) {
             self.id = id
             self.title = title
             self.cwd = cwd
@@ -863,10 +939,11 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
             self.live = live
             self.account = account
             self.handoff = handoff
+            self.zmx = zmx
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, title, cwd, tool, agentStatus, isFocused, live, account, handoff
+            case id, title, cwd, tool, agentStatus, isFocused, live, account, handoff, zmx
         }
 
         /// Hand-written so `live` defaults instead of throwing when an older
@@ -883,6 +960,7 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
             live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
             account = try c.decodeIfPresent(String.self, forKey: .account)
             handoff = try c.decodeIfPresent(String.self, forKey: .handoff)
+            zmx = try c.decodeIfPresent(String.self, forKey: .zmx)
         }
     }
 

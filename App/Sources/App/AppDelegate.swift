@@ -327,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.appConfig.fileTree ?? FileTreeSettings()
         }
         tvc.editorProvider = { [weak self] in self?.appConfig.editor }
+        tvc.zmxAutoMigrate = { [weak self] in self?.appConfig.zmxAutoMigrate ?? true }
         tvc.layoutTemplateProvider = { [weak self] project in
             if let template = ProjectFileIO.load(projectRoot: project.rootPath)?.layoutTemplate {
                 return ResolvedLayoutTemplate(template: template, source: .repoFile)
@@ -474,6 +475,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // manifest above: it reads all three.
         tvc.restoreHandoffState()
         tvc.startHibernationTimer()
+        // Panes still on an older zmx move onto the bundled one once at rest.
+        // Its first pass waits for recovery and the first rebuilds to settle.
+        tvc.startZmxMigration()
 
         // The workspace is fully restored and the window is up — any ssh:// URL
         // that cold-launched us (queued in application(_:open:)) can now open.
@@ -1458,6 +1462,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard let binary = ZmxBinaries.binary(for: session) else {
                     return ZmxBinaries.unreachableNoticeCommand(session: session)
                 }
+                // A pane just moved off an older zmx replays the old screen,
+                // under its own divider; the file is the only copy of it.
+                if self.recoverySnapshotPaths[id] == nil, let moved = tvc?.takeZmxMigrationSnapshot(for: id) {
+                    return SessionPersistence.attachCommand(
+                        zmxPath: binary, surfaceID: id,
+                        restoreScriptPath: restoreScript ?? ScrollbackRestore.ensureScript(),
+                        snapshotPath: moved, snapshotKind: .moved, sessionShell: sessionShell)
+                }
                 return SessionPersistence.attachCommand(
                     zmxPath: binary, surfaceID: id, restoreScriptPath: restoreScript,
                     snapshotPath: self.recoverySnapshotPaths[id], sessionShell: sessionShell)
@@ -2223,6 +2235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             remoteServer = nil
             terminalViewController?.onSnapshotChanged = nil
             terminalViewController?.remoteSizeHandoff.onLocalTakeover = nil
+            terminalViewController?.isSessionViewedRemotely = nil
             return
         }
         if remoteServer == nil {
@@ -2241,6 +2254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             remoteServer = server
             tvc.onSnapshotChanged = { [weak server] in server?.publish($0) }
             tvc.remoteSizeHandoff.onLocalTakeover = { [weak server] in server?.localTookSize(session: $0) }
+            // No zmx move under another Mac's eyes.
+            tvc.isSessionViewedRemotely = { [weak server] in server?.isServing(session: $0) ?? false }
             server.publish(tvc.statusSnapshot())
         }
         remoteServer?.listen(on: tailnet, me: me)
@@ -2354,6 +2369,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         _ = self.terminalViewController?.cancelAgentHandoff(typing.surfaceID, why: reason)
                     }
                     return .error("nothing was handed off: \(reason)")
+                }
+            case .zmxMigrate(let pane, let force):
+                // Decided on main from a fresh probe taken off it; the answer
+                // comes before the panes move. Waited for HERE, off main.
+                let answer = ZmxMigrationAnswer()
+                let done = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async {
+                    guard let tvc = self.terminalViewController else {
+                        answer.result = .failure(.protocolError("Zetty is still starting up"))
+                        done.signal()
+                        return
+                    }
+                    tvc.requestZmxMigration(pane: pane, force: force) { result in
+                        answer.result = result
+                        done.signal()
+                    }
+                }
+                guard done.wait(timeout: .now() + 60) == .success, let result = answer.result else {
+                    return .error("zmx migrate timed out reading the panes; try again")
+                }
+                switch result {
+                case .failure(let error): return .error(error.localizedDescription)
+                case .success(let report): return .zmxMigration(report)
                 }
             case .capture(let target, let lines):
                 let resolved = DispatchQueue.main.sync { () -> Result<TerminalViewController.CaptureSource, ControlError> in
@@ -2766,7 +2804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .failure(let error): return .error(error.localizedDescription)
             }
         case .capture, .quit, .cloneProject, .removeProject, .updateClone, .mergeClone,
-             .pushClone, .accounts, .handoffAgent:
+             .pushClone, .accounts, .handoffAgent, .zmxMigrate:
             // Slow verbs — handled on the socket queue in startControlSocket.
             return .error("internal: slow verb routed to the main handler")
         }

@@ -69,8 +69,8 @@ enum ZmxRunner {
 
     /// `zmx history <session>` — the session's retained scrollback as plain
     /// text (nil when the session doesn't exist). Blocking.
-    static func history(session: String, zmxPath: String) -> String? {
-        run(zmxPath, ["history", session])
+    static func history(session: String, zmxPath: String, timeout: TimeInterval? = nil) -> String? {
+        run(zmxPath, ["history", session], timeout: timeout)
     }
 
     /// `zmx history <session> --vt` — the session's scrollback WITH attributes,
@@ -90,6 +90,9 @@ enum ZmxRunner {
             // otherwise leave its commands running under its daemon.
             stopCodexTerminals(in: sessions, zmxPath: zmxPath)
             _ = run(zmxPath, ["kill"] + sessions)
+            // The last session of an older zmx may just have ended: its store
+            // copy goes in the same run.
+            ZmxBinaries.sweepAfterEnding(sessions)
         }
     }
 
@@ -145,6 +148,9 @@ enum ZmxRunner {
                 _ = run(zmxPath, ["kill"] + left + ["--force"], timeout: timeout)
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
+            // After the caller hears back: a hibernated pane may have been the
+            // last session of an older zmx, whose store copy then goes.
+            ZmxBinaries.sweepAfterEnding(plan.all)
         }
     }
 

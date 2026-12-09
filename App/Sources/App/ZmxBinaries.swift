@@ -17,11 +17,18 @@ import ZettyCore
 ///   swap 0.8.1 for 1.0 at the same path and strand its sessions).
 /// - A session whose binary is gone is unreachable: nothing runs a zmx
 ///   command against it.
+/// - A mapping lasts only as long as its daemon (`ZmxSessionLedger`): once
+///   the daemon is gone the session name belongs to the bundled copy, so a
+///   pane re-created on it never starts on an old binary, and a version whose
+///   last session ended has its store copy deleted in the same run.
 enum ZmxBinaries {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var bundledCopy: String?
     nonisolated(unsafe) private static var bundledVersion: String?
-    nonisolated(unsafe) private static var sessionBinaries: [String: String] = [:]
+    nonisolated(unsafe) private static var ledger = ZmxSessionLedger(bundledVersion: nil)
+    /// This app's zmx socket folder (`socket_dir`), where a live session has
+    /// its socket.
+    nonisolated(unsafe) private static var socketDirectory: String?
     nonisolated(unsafe) private static var unreachableSessions: Set<String> = []
     nonisolated(unsafe) private static var unreachableDaemonPIDs: [String: Int32] = [:]
     nonisolated(unsafe) private static var scannedSessions: Set<String>?
@@ -51,20 +58,79 @@ enum ZmxBinaries {
     }
 
     /// The zmx for `session`: the copy of its daemon's binary, or the bundled
-    /// copy for a session this map doesn't know (new since launch). nil means
-    /// unreachable: its binary is gone, and no other version may touch it.
+    /// copy for a session this map doesn't know (new since launch) or whose
+    /// daemon has ended since. nil means unreachable: its binary is gone, and
+    /// no other version may touch it.
     static func binary(for session: String) -> String? {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         if unreachableSessions.contains(session) {
             // Ended since launch (the notice tells the user how): the name is
             // free again, so a pane re-created on it attaches normally.
             guard let pid = unreachableDaemonPIDs[session], Darwin.kill(pid, 0) != 0, errno == ESRCH else {
+                lock.unlock()
                 return nil
             }
             unreachableSessions.remove(session)
             unreachableDaemonPIDs[session] = nil
         }
-        return sessionBinaries[session] ?? bundledCopy
+        // Its daemon gone, the name is the bundled zmx's: a session started on
+        // it now (a respawn, a wake in the same run) must not start on the old
+        // binary, which this map would otherwise hand it for the whole run.
+        var retired: [String] = []
+        if let entry = ledger.entry(for: session), hasEnded(session, entry) {
+            retired = ledger.drop([session])
+        }
+        let binary = ledger.entry(for: session)?.binary ?? bundledCopy
+        lock.unlock()
+        retire(retired)
+        return binary
+    }
+
+    /// The zmx version `session` runs; nil when the launch scan didn't find
+    /// it (new since, so on the bundled copy) or its daemon has ended.
+    static func version(for session: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return ledger.version(for: session)
+    }
+
+    /// Whether `session` runs the bundled zmx (or one this map doesn't know,
+    /// which is the same thing).
+    static func isOnBundledVersion(_ session: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !ledger.isStale(session)
+    }
+
+    /// Sessions still on a zmx other than the bundled one, as of the last
+    /// sweep (`sweepEndedSessions`). Cheap: no syscalls.
+    static var staleSessions: Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(ledger.staleSessions)
+    }
+
+    /// Drops every session whose daemon has ended and deletes the store copy
+    /// of each version no session runs any more (never the bundled one).
+    /// Cheap (a `kill(pid, 0)` and a stat per mapped session); any thread.
+    static func sweepEndedSessions() {
+        lock.lock()
+        let result = ledger.dropEnded(where: hasEnded)
+        lock.unlock()
+        retire(result.retired)
+    }
+
+    /// `sweepEndedSessions` once `sessions` have had a moment to end, for a
+    /// caller that just killed them: a daemon takes a little while to exit
+    /// after `zmx kill` returns. Blocking (up to about 3 s): off main only.
+    static func sweepAfterEnding(_ sessions: [String]) {
+        let watched: [(String, ZmxSessionLedger.Entry)] = {
+            lock.lock(); defer { lock.unlock() }
+            return sessions.compactMap { name in ledger.entry(for: name).map { (name, $0) } }
+        }()
+        guard !watched.isEmpty else { return }
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, !watched.allSatisfy({ hasEnded($0.0, $0.1) }) {
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        sweepEndedSessions()
     }
 
     static func isUnreachable(_ session: String) -> Bool {
@@ -105,7 +171,7 @@ enum ZmxBinaries {
             ZettyLog.lifecycle.log("zmx: the bundled helper is missing or does not run (\(bundledHelperURL.path))")
         }
 
-        var mapped: [String: String] = [:]
+        var mapped: [String: ZmxSessionLedger.Entry] = [:]
         var unreachable: Set<String> = []
         var daemonPIDs: [String: Int32] = [:]
         var versionsInUse: Set<String> = []
@@ -129,7 +195,7 @@ enum ZmxBinaries {
                 // current copy of that version speaks the same protocol.
                 if let kept = replacedStoreCopy(pid: daemon.pid) {
                     versionsInUse.insert(kept.version)
-                    mapped[session] = kept.copy
+                    mapped[session] = .init(binary: kept.copy, version: kept.version, daemonPID: daemon.pid)
                 } else {
                     unreachable.insert(session)
                 }
@@ -148,9 +214,9 @@ enum ZmxBinaries {
             }
             versionsInUse.insert(found)
             if found == version, let copy {
-                mapped[session] = copy
+                mapped[session] = .init(binary: copy, version: found, daemonPID: daemon.pid)
             } else if let kept = install(resolved, version: found) {
-                mapped[session] = kept
+                mapped[session] = .init(binary: kept, version: found, daemonPID: daemon.pid)
             } else {
                 unreachable.insert(session)
             }
@@ -169,15 +235,19 @@ enum ZmxBinaries {
             ZettyLog.lifecycle.log("zmx: skipped pruning, the scan was incomplete")
         }
 
+        let found = ZmxSessionLedger(bundledVersion: version, entries: mapped)
         lock.lock()
         bundledCopy = copy
         bundledVersion = version
-        sessionBinaries = mapped
+        ledger = found
+        self.socketDirectory = socketDirectory
         unreachableSessions = unreachable
         unreachableDaemonPIDs = daemonPIDs.filter { unreachable.contains($0.key) }
         scannedSessions = scanComplete ? scan : nil
         lock.unlock()
-        ZettyLog.lifecycle.log("zmx: bundled \(version ?? "missing"), \(mapped.count) live session(s) mapped")
+        let stale = found.staleSessions
+        ZettyLog.lifecycle.log("zmx: bundled \(version ?? "missing"), \(mapped.count) live session(s) mapped"
+            + (stale.isEmpty ? "" : ", \(stale.count) on an older zmx to move"))
     }
 
     /// The command a pane runs in place of `zmx attach` when its session is
@@ -287,6 +357,36 @@ enum ZmxBinaries {
         } catch {
             ZettyLog.lifecycle.log("zmx: could not list the socket folder: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    /// Whether a mapped session's daemon has ended: its pid is gone, or its
+    /// socket has left this app's socket folder (zmx removes it on the way
+    /// out). Called under `lock`.
+    private static func hasEnded(_ session: String, _ entry: ZmxSessionLedger.Entry) -> Bool {
+        if Darwin.kill(entry.daemonPID, 0) != 0, errno == ESRCH { return true }
+        guard let socketDirectory else { return false }
+        return !FileManager.default.fileExists(atPath: (socketDirectory as NSString).appendingPathComponent(session))
+    }
+
+    /// Deletes the store copies of `versions`, which the ledger says no
+    /// session runs any more. Never the bundled version's. Launch-time
+    /// `prune` stays the backstop for anything this misses.
+    private static func retire(_ versions: [String]) {
+        guard !versions.isEmpty else { return }
+        let bundled: String? = {
+            lock.lock(); defer { lock.unlock() }
+            return bundledVersion
+        }()
+        for version in versions where version != bundled && !version.hasPrefix(".") {
+            let directory = storeURL.appendingPathComponent(version, isDirectory: true)
+            guard FileManager.default.fileExists(atPath: directory.path) else { continue }
+            do {
+                try FileManager.default.removeItem(at: directory)
+                ZettyLog.lifecycle.log("zmx: retired the copy of \(version), its last session ended")
+            } catch {
+                ZettyLog.lifecycle.log("zmx: could not retire the copy of \(version): \(error.localizedDescription)")
+            }
         }
     }
 

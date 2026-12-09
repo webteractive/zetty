@@ -78,6 +78,11 @@ final class RemoteServer {
     /// session missing here is driven by this Mac.
     private var drivers: [String: ObjectIdentifier] = [:]
 
+    /// The sessions a relay is attached to, copied out of `connections` for
+    /// `isServing`, which any thread may call. Guarded by `servedLock`.
+    private let servedLock = NSLock()
+    private var servedSessions: Set<String> = []
+
     /// More pending snapshots than this means the peer isn't reading. Drop it
     /// rather than buffer without bound.
     /// Terminal connections are exempt: they pause the pane's output instead.
@@ -176,6 +181,7 @@ final class RemoteServer {
                 if wasDriving { self.drivers[stream.session] = nil }
                 let host = self.terminalHost
                 stream.stop { host?.detached(session: stream.session, wasDriving: wasDriving) }
+                self.publishServedSessions()
             }
         }
         whoisQueue.async { [weak self] in
@@ -417,6 +423,23 @@ final class RemoteServer {
             connection.stream?.resumeOutput()
         }
         stream.start()
+        publishServedSessions()
+    }
+
+    /// Whether another Mac shows `session` right now. Any thread: read from a
+    /// copy kept under a lock, never by waiting on `queue` (main must not
+    /// wait on the server; see `stop`).
+    func isServing(session: String) -> Bool {
+        servedLock.lock(); defer { servedLock.unlock() }
+        return servedSessions.contains(session)
+    }
+
+    /// Copies the sessions with a relay attached for `isServing`. On `queue`.
+    private func publishServedSessions() {
+        let sessions = Set(connections.values.compactMap { $0.stream?.session })
+        servedLock.lock()
+        servedSessions = sessions
+        servedLock.unlock()
     }
 
     // MARK: - Who drives the size
@@ -520,6 +543,7 @@ final class RemoteServer {
     private func closeAllConnections() {
         for connection in connections.values { connection.close() }
         connections.removeAll()
+        publishServedSessions()
     }
 }
 

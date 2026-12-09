@@ -100,6 +100,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let preserveSwitch = NSSwitch()
     private let restoreScrollbackSwitch = NSSwitch()
     private let restartRecoverySwitch = NSSwitch()
+    private let zmxAutoMigrateSwitch = NSSwitch()
     private let hibernatePopup = NSPopUpButton()
     private let handoffsSwitch = NSSwitch()
     private let sidebarHibernatingSwitch = NSSwitch()
@@ -695,6 +696,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             "Both need preserved sessions. Recovery replays each pane's last screen after a "
             + "restart, shutdown, logout or power cut, and resumes the Claude or Codex session it "
             + "was running. After a power cut, Zetty needs Launch at login to come back by itself."
+        ))
+        zmxAutoMigrateSwitch.target = self
+        zmxAutoMigrateSwitch.action = #selector(zmxAutoMigrateToggled(_:))
+        addFullWidth(switchRow("Move panes to the bundled zmx", control: zmxAutoMigrateSwitch), to: stack)
+        stack.addArrangedSubview(caption(
+            "After a Zetty update, a pane still on an older zmx is moved onto the bundled one once "
+            + "it is idle, with its screen, directory and agent conversation. zetty zmx migrate moves one now."
         ))
 
         stack.addArrangedSubview(spacer())
@@ -1504,6 +1512,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         restoreScrollbackSwitch.state = config.restoreScrollback ? .on : .off
         restartRecoverySwitch.state = config.restartRecovery ? .on : .off
+        zmxAutoMigrateSwitch.state = config.zmxAutoMigrate ? .on : .off
         populateHibernatePopup(selecting: config.hibernateAfter)
 
         showHiddenSwitch.state = config.fileTree.showHidden ? .on : .off
@@ -1678,6 +1687,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func restartRecoveryToggled(_ sender: NSSwitch) {
         updateConfig { $0.restartRecovery = sender.state == .on }
+    }
+
+    @objc private func zmxAutoMigrateToggled(_ sender: NSSwitch) {
+        updateConfig { $0.zmxAutoMigrate = sender.state == .on }
     }
 
     @objc private func hibernateAfterPicked(_ sender: NSPopUpButton) {

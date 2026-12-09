@@ -48,6 +48,16 @@ private func body(_ s: String) -> String {
     #expect(out.contains("\(esc)[?25h"))   // cursor visible
 }
 
+/// `ESC [ r` also sends the cursor home, so whatever followed a replay (the
+/// divider, the shell's prompt) was written over the replay's first line
+/// (isolated test app, 2026-12-09). The trailer saves and restores it.
+@Test func theMarginResetLeavesTheCursorWhereTheReplayPutIt() {
+    let out = sanitize("plain\(esc)[3;9H")
+    #expect(out.contains("\(esc)7\(esc)[r\(esc)8"))
+    // No bare margin reset outside the save/restore pair.
+    #expect(out.components(separatedBy: "\(esc)[r").count == 2)
+}
+
 @Test func aTruncatedEscapeAtTheEndSurvivesIntact() {
     // A capture cut off mid-sequence must not lose bytes or crash.
     #expect(body("text\(esc)[?104") == "text\(esc)[?104")
