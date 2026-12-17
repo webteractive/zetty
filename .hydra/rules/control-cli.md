@@ -74,8 +74,10 @@ Commands (see `zetty --help` for full grammar and agent notes):
   `.ok`. See `hibernation-handoffs.md`.
 - `restart-agent (--pane|--cwd) [--force]` — the pane's ⟳ button: restart
   its Claude or Codex on the same conversation. `.ok` means STARTED; the quit
-  and resume run on timers afterwards. A turn in progress is refused unless
-  `--force` (no dialog, per the rule below). Target is required, like `close`.
+  and resume run in a job afterwards (`AgentRestartJob`). A turn in progress
+  is refused unless `--force` (no dialog, per the rule below); unsent text or
+  a question in the box stops the job before anything is sent, with a sheet
+  on the host, unless `--force`. Target is required, like `close`.
   See `agent-pane-refresh.md`.
 - `handoff (--pane|--cwd) [--to <name>] [--force] [--self] [--cancel]` —
   hand the pane's work to a fresh session on a brief its agent writes (the

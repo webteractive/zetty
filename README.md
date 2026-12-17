@@ -280,8 +280,9 @@ a plain shell.
 
 **Restart an agent, keeping its conversation.** A pane running Claude or Codex
 has a `⟳` button: Zetty quits the agent and resumes the same conversation in
-place, scrollback kept. Needs `preserve-sessions`. From inside Claude,
-`/z-reload` does the same.
+place, scrollback kept. It works mid-turn too, and asks first if the agent's
+box holds unsent text or a question, which a restart discards. Needs
+`preserve-sessions`. From inside Claude, `/z-reload` does the same.
 
 **Hand the work to a fresh session.** The pane's hand-off button (beside `⟳`)
 asks the Claude or Codex in it to write a brief, then quits it and starts a new

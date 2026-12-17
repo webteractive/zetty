@@ -116,6 +116,22 @@ security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/t
   its own copy to `/tmp/zti/.local/bin/ssh`, which no pane's PATH lists; a
   test pane runs the real `~/.local/bin/ssh`. Run the copy by path to test a
   change to it.
+- **A Codex pane's session is looked up under the TEST home**
+  (`/tmp/zti/.codex/sessions`), which does not exist, so ⟳ and
+  `restart-agent` find no session there. A symlink does not help: the
+  lookup walks that folder, and a symlinked root is not descended. Copy the
+  pane's rollout in (`mkdir -p /tmp/zti/.codex/sessions/<yyyy>/<mm>/<dd>`,
+  `cp` the `rollout-…jsonl`); Codex itself still reads the real one
+  (2026-12-10).
+- **`zetty zmx` against the test sessions needs `CFFIXED_USER_HOME` too**,
+  not just `ZMX_DIR`. A relaunched test app re-copies its zmx, the running
+  daemons then run a deleted file, and only the test home's store maps them
+  back; without it the CLI says the session "runs a zmx that is gone".
+- **A Codex in a test pane may ask "Background server has incompatible
+  feature settings".** Answer `1` (run without daemon this time). Never
+  `2`: it restarts the shared daemon with those settings for every Codex
+  client, Glen's own included. And find a test Codex's pid by its TERMINAL
+  (`ps -o tty`), not its folder: its daemon's helpers share the folder.
 - **Codex's shared daemon is shared**, and the busy-pane teardown freeze was
   never reproduced in isolation (`DEVELOPMENT.md`).
 - **The test app is a real window on Glen's screen** with the same bundle id.

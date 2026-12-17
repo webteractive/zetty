@@ -241,7 +241,7 @@ Gotchas, all deliberate:
   cleared by the foreground probe when the pane's foreground process stops being
   that agent, and at restore for any pane owning no preserved session. The
   probe skips a pane with a restart or a recovery resume in flight
-  (`agentRestartTimers`, `runningAccountHolds`), whose agent is gone on
+  (`agentRestartJobs`, `runningAccountHolds`), whose agent is gone on
   purpose and coming back under the same login. **With
   `preserve-sessions` off there is no probe**, so an override there clears only
   at the next launch.
@@ -269,7 +269,7 @@ Gotchas, all deliberate:
     can light several panes; a login belongs to one.
   - **The startup replay is skipped.** It describes sessions that may be long
     gone, and the override it would set is persisted.
-  - **`ended` clears the override, except mid-restart** (`agentRestartTimers`)
+  - **`ended` clears the override, except mid-restart** (`agentRestartJobs`)
     and except one another harness set. A refresh quits the agent on purpose.
   The variable names in the helper are generated from the catalog
   (`AgentHookScript.configVariablesLiteral`), so a new account-capable harness

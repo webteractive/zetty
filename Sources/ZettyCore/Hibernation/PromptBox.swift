@@ -175,7 +175,7 @@ extension PromptBox {
 
     /// The hints are themselves drawn faint, so they are looked for with
     /// faint text kept.
-    private static func isCodexWorking(_ vtScreen: String) -> Bool {
+    static func isCodexWorking(_ vtScreen: String) -> Bool {
         withoutFaintText(vtScreen, keepFaint: true).contains("esc to interrupt")
     }
 
@@ -186,7 +186,20 @@ extension PromptBox {
             || everything.contains("background terminals running")
     }
 
-    private static func isCodexComposerBlank(_ vtScreen: String) -> Bool {
+    /// Codex's composer and everything drawn below it, faint text (the
+    /// placeholder, the status line) left out, or nil when no composer is on
+    /// screen. A draft runs on below its `›` line, so a clear that removed a
+    /// line shows here as a change even when the `›` line itself is untouched.
+    static func codexComposer(_ vtScreen: String) -> String? {
+        let lines = withoutFaintText(vtScreen)
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard let index = lines.lastIndex(where: { $0.drop(while: \.isWhitespace).first == codexPrompt })
+        else { return nil }
+        return lines[index...].map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    static func isCodexComposerBlank(_ vtScreen: String) -> Bool {
         let lines = withoutFaintText(vtScreen)
             .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let composer = lines.last(where: { $0.drop(while: \.isWhitespace).first == codexPrompt })

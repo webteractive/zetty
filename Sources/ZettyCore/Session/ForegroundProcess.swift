@@ -25,6 +25,26 @@ public enum ForegroundProcess {
         foregroundLeader(forSessionPID: sessionPID, in: parse(psOutput))?.name
     }
 
+    /// What has the terminal of `sessionPID`, with a shell in front said so
+    /// positively rather than inferred from finding nothing.
+    ///
+    /// `command(forSessionPID:psOutput:)` is nil both for a bare shell and for
+    /// a session it cannot read, which is fine for a tab title. A restart
+    /// cannot afford that: taking "cannot read" for "the agent has gone" typed
+    /// the resume into a running agent, where it posts as a chat message.
+    /// An agent that has exited but is not yet reaped (`Z`) is unknown too:
+    /// the shell has not taken the terminal back yet.
+    public static func foreground(forSessionPID sessionPID: Int32, psOutput: String) -> PaneForeground {
+        let rows = parse(psOutput)
+        guard let session = rows.first(where: { $0.pid == sessionPID }),
+              !session.tty.isEmpty, session.tty != "??" else { return .unknown }
+        let front = rows.filter { $0.tty == session.tty && $0.stat.contains("+") }
+        guard let leader = front.first(where: { $0.pid == $0.pgid }) ?? front.first,
+              !leader.stat.contains("Z"),
+              let name = toolName(fromCommandLine: leader.comm) else { return .unknown }
+        return TabTitle.isShellName(name) ? .shell : .tool(name: name, pid: leader.pid)
+    }
+
     /// `command(forSessionPID:psOutput:)` for every session at once, parsing
     /// the snapshot a single time: session name → the foreground tool, or ""
     /// for a pane at its bare shell.
@@ -128,4 +148,14 @@ public enum ForegroundProcess {
     private static func basename(of command: String) -> String {
         command.contains("/") ? URL(fileURLWithPath: command).lastPathComponent : command
     }
+}
+
+/// What has a pane's terminal (`ForegroundProcess.foreground`).
+public enum PaneForeground: Equatable, Sendable {
+    /// The session's shell: whatever ran in front of it has gone.
+    case shell
+    /// A program, by tool name, and its process.
+    case tool(name: String, pid: Int32)
+    /// The session, its terminal or what is in front could not be read.
+    case unknown
 }

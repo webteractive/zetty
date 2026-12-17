@@ -26,25 +26,40 @@ public enum AgentResume {
                                              unsetting: login.unsetting)
     }
 
-    /// What to type to make this harness quit cleanly, or nil when it has no
-    /// known one.
+    /// How this harness is made to quit cleanly, or nil when it has no known
+    /// way.
     ///
-    /// A restart types this into the LIVE pane and waits for the agent to go,
-    /// rather than killing the pane — so the zmx session, and with it the
-    /// pane's scrollback, survives. nil is a refusal, never a guess: sending
-    /// the wrong line to an agent leaves it running with a stray message typed
-    /// into its prompt.
-    public static func exitCommand(for kind: AgentKind) -> String? {
+    /// A restart ends the agent INSIDE the live pane and waits for it to go,
+    /// rather than killing the pane, so the zmx session, and with it the
+    /// pane's scrollback, survives. nil is a refusal, never a guess: a wrong
+    /// line leaves the agent running with a stray message in its prompt.
+    ///
+    /// Measured 2026-12-10. Claude on SIGTERM shuts down exactly as on
+    /// `/exit` (same "Resume this session with" line, terminal restored), and
+    /// a signal does not care what its box holds: a typed `/exit` joined a
+    /// draft and was SENT with it, and mid-turn it was queued into the turn as
+    /// text. Codex on SIGTERM or SIGINT dies on the spot with its alternate
+    /// screen, mouse tracking and kitty keyboard flags still on, so it is
+    /// typed out of, into a composer cleared first (`CodexBoxClearer`).
+    public static func quit(for kind: AgentKind) -> AgentQuit? {
         switch kind {
-        case .claude: return "/exit"
-        case .codex:  return "/quit"
+        case .claude: return .terminate
+        case .codex:  return .typed("/quit")
         default:      return nil
         }
     }
 
     /// Whether a restart can be driven end to end: a way out AND a way back.
     public static func canRestart(_ kind: AgentKind) -> Bool {
-        exitCommand(for: kind) != nil
+        quit(for: kind) != nil
             && RestartRecovery.resumeCommand(agent: kind, sessionID: "probe", cwd: "/") != nil
     }
+}
+
+/// The way a harness is made to quit (`AgentResume.quit`).
+public enum AgentQuit: Equatable, Sendable {
+    /// SIGTERM to the agent's own process.
+    case terminate
+    /// This line, typed into an input box cleared first, then Enter.
+    case typed(String)
 }

@@ -146,7 +146,8 @@ public enum ControlCLI {
       zetty restart-agent (--pane <id> | --cwd <path>) [--force]
                                               restart the pane's Claude or Codex on
                                               its own conversation (the pane's ⟳);
-                                              a turn in progress needs --force
+                                              a turn in progress, or unsent text or
+                                              a question in its box, needs --force
       zetty handoff (--pane <id> | --cwd <path>) [--to <account>] [--force]
                                               hand the pane's work to a fresh
                                               session: its agent writes a brief,
@@ -785,11 +786,13 @@ public enum ControlCLI {
         pane's ⟳ button does: the pane is covered, the agent quits, and the
         same conversation is resumed. Returns once the restart has STARTED.
         Needs preserve-sessions. An agent in the middle of a turn is refused
-        with an error; --force interrupts it. It never waits on a dialog.
+        with an error; --force interrupts it. Unsent text or a question in the
+        agent's prompt box stops the restart before anything is sent (Zetty
+        shows why); --force discards it. It never waits on a dialog.
 
           --pane <id>     the pane whose agent to restart
           --cwd <path>    the single pane whose working dir is <path>
-          --force         restart even while the agent is running a turn
+          --force         restart even mid-turn, discarding what its box holds
 
         Interrupts a turn in progress only with --force; the conversation is kept.
         """,

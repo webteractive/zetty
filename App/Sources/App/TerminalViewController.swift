@@ -259,7 +259,7 @@ final class TerminalViewController: NSViewController {
                 // A restart in flight keeps its button: the probe stops seeing
                 // the agent the instant it quits, which would otherwise hide
                 // the spinner halfway through its own animation.
-                return self.agentRestartTimers[id] != nil || self.canRefreshAgent(surfaceID: id)
+                return self.agentRestartJobs[id] != nil || self.canRefreshAgent(surfaceID: id)
             }
             resolveMissingResumeCommands(for: tileFocusableIDs)
             return
@@ -267,10 +267,10 @@ final class TerminalViewController: NSViewController {
         guard let root = rootContentView else { return }
         let leaves = Self.leafContainers(in: root)
         for leaf in leaves {
-            leaf.setRefreshVisible(agentRestartTimers[leaf.surfaceID] != nil
+            leaf.setRefreshVisible(agentRestartJobs[leaf.surfaceID] != nil
                                    || canRefreshAgent(surfaceID: leaf.surfaceID))
             leaf.setHandoffVisible(agentHandoffs[leaf.surfaceID] == nil
-                                   && agentRestartTimers[leaf.surfaceID] == nil
+                                   && agentRestartJobs[leaf.surfaceID] == nil
                                    && canHandOffAgent(surfaceID: leaf.surfaceID))
         }
         resolveMissingResumeCommands(for: leaves.map(\.surfaceID))
@@ -917,7 +917,7 @@ final class TerminalViewController: NSViewController {
                     // A restart quits the agent on purpose and brings it back
                     // under the same login (see `resumeLogin`), so the
                     // gap is not the `zetty run` ending.
-                    guard self.agentRestartTimers[id] == nil,
+                    guard self.agentRestartJobs[id] == nil,
                           let surface = self.workspace.surface(with: id),
                           let running = surface.runningAccountID
                     else { continue }
@@ -2605,7 +2605,7 @@ final class TerminalViewController: NSViewController {
         onSurfacesClosed?([surfaceID])
         foregroundBySurface.removeValue(forKey: surfaceID)
         lookedUpResumeSessions.removeValue(forKey: surfaceID)
-        resumeLookupAttempted.remove(surfaceID)
+        resumeLookupRetryAt.removeValue(forKey: surfaceID)
 
         refreshTabBar()
         refreshSidebar()
@@ -2661,7 +2661,7 @@ final class TerminalViewController: NSViewController {
         if tileFocusedSurfaceID == oldID { tileFocusedSurfaceID = replacement.id }
         foregroundBySurface.removeValue(forKey: oldID)
         lookedUpResumeSessions.removeValue(forKey: oldID)
-        resumeLookupAttempted.remove(oldID)
+        resumeLookupRetryAt.removeValue(forKey: oldID)
         return true
     }
 
@@ -2813,9 +2813,13 @@ final class TerminalViewController: NSViewController {
     /// already made here. The SESSION is cached, not the line: the account it
     /// resumes under is read when the button is pressed.
     private var lookedUpResumeSessions: [UUID: (kind: AgentKind, session: AgentSession)] = [:]
-    /// Surfaces already looked up, so a pane with genuinely no session is not
-    /// rescanned on every tick.
-    private var resumeLookupAttempted: Set<UUID> = []
+    /// When each surface that found no session may be looked up again, so a
+    /// pane with none is not rescanned on every tick but is not given up on
+    /// either. A once-only lookup ran as Codex started, before it had written
+    /// its session file (it does on the first message), and the pane never
+    /// got the button for the rest of that agent's life.
+    private var resumeLookupRetryAt: [UUID: Date] = [:]
+    private static let resumeLookupRetry: TimeInterval = 10
 
     /// Whether the pane shows a restart button.
     ///
@@ -2859,26 +2863,28 @@ final class TerminalViewController: NSViewController {
         return kind
     }
 
-    /// Fills the cache for panes the hooks missed, off-main and once each.
+    /// Fills the cache for panes the hooks missed, off-main, retrying a pane
+    /// that found nothing every `resumeLookupRetry` seconds.
     ///
     /// Hooks name the pane exactly but fire only when the agent acts, so on the
     /// reference workspace they covered 2 panes in 11 — without this the button
     /// is absent from most panes that want it.
     private func resolveMissingResumeCommands(for surfaceIDs: [UUID]) {
+        let now = Date()
         var targets: [AgentSessionLookup.Target] = []
         for id in surfaceIDs {
             // A pane that stopped running an agent releases its cache entry, so
             // the button disappears and a later agent is looked up afresh.
             guard let kind = probedResumableKind(for: id) else {
                 lookedUpResumeSessions.removeValue(forKey: id)
-                resumeLookupAttempted.remove(id)
+                resumeLookupRetryAt.removeValue(forKey: id)
                 continue
             }
-            guard lookedUpResumeSessions[id] == nil, !resumeLookupAttempted.contains(id),
+            guard lookedUpResumeSessions[id] == nil, resumeLookupRetryAt[id].map({ $0 <= now }) ?? true,
                   AgentResume.command(for: agentDetector.state(for: id)) == nil,
                   let target = sessionLookupTarget(for: id, kind: kind)
             else { continue }
-            resumeLookupAttempted.insert(id)
+            resumeLookupRetryAt[id] = now + Self.resumeLookupRetry
             targets.append(target)
         }
         guard !targets.isEmpty else { return }
@@ -2899,14 +2905,18 @@ final class TerminalViewController: NSViewController {
         }
     }
 
-    /// Poll interval while waiting for an agent to quit. Deliberately faster
-    /// than the 3s foreground probe: this is a bounded, user-initiated wait,
-    /// and riding the probe would leave up to three seconds of dead time
-    /// between the agent going and the resume being typed.
+    /// Poll interval while a restart waits. Deliberately faster than the 3s
+    /// foreground probe: this is a bounded, user-initiated wait, and riding
+    /// the probe would leave up to three seconds of dead time between the
+    /// agent going and the resume being typed.
     private static let agentExitPollInterval: TimeInterval = 0.5
-    /// Give up after this. The resume is NOT typed on a timeout.
+    /// The old agent's budget to quit. The resume is NOT typed on a timeout.
     private static let agentExitTimeout: TimeInterval = 30
-    /// How long the agent is given to quit before its box is checked for the
+    /// The new agent's own budget to come up, from the moment its line is
+    /// typed. Not the rest of the quit's: they once shared one, and a slow
+    /// quit reported a pane still loading as not back.
+    private static let agentReturnTimeout: TimeInterval = 60
+    /// How long a typed quit is given before its box is checked for the
     /// quit line left there unsent.
     private static let agentExitEnterRetry: TimeInterval = 3
     /// Consecutive sightings of the NEW agent before the cover lifts.
@@ -2929,7 +2939,12 @@ final class TerminalViewController: NSViewController {
         return PromptBox.showsInput(vtScreen: PromptBox.tail(of: history), agent: agent, below: marker)
     }
 
-    var agentRestartTimers: [UUID: Timer] = [:]
+    /// Restarts in flight, per pane. The job is the identity a finishing
+    /// tick checks it is still current against.
+    var agentRestartJobs: [UUID: AgentRestartJob] = [:]
+    /// Panes whose ⟳ click is reading the box before it asks or starts, so a
+    /// second click meanwhile does not start a second restart.
+    private var agentRestartPrechecks: Set<UUID> = []
 
     /// Moving panes off an older zmx (`+ZmxMigration`).
     let zmxMigration = ZmxMigrationState()
@@ -2950,28 +2965,65 @@ final class TerminalViewController: NSViewController {
     /// comes up next in it is a different one.
     func forgetResumeSession(for surfaceID: UUID) {
         lookedUpResumeSessions.removeValue(forKey: surfaceID)
-        resumeLookupAttempted.remove(surfaceID)
+        resumeLookupRetryAt.removeValue(forKey: surfaceID)
     }
 
     /// Restarts the pane's agent on its existing conversation.
     ///
-    /// The pane is COVERED, never detached: `zmx send` writes to the session's
-    /// PTY whether or not a client is attached, so the quit and the resume are
-    /// driven from outside while a placeholder hides the churn, and the pane is
-    /// simply uncovered once the agent is back. Nothing is freed —
-    /// `ghostty_surface_free` on a live preserved surface is the call that
-    /// disabled `free-background-panes-after` because it can block the main
-    /// thread, and driving the session externally avoids the question entirely.
+    /// The pane is COVERED, never detached: the agent is ended inside the
+    /// live session (`AgentResume.quit`) and the resume typed with `zmx send`,
+    /// which writes to the session's PTY whether or not a client is attached,
+    /// while a placeholder hides the churn; the pane is simply uncovered once
+    /// the agent is back. Nothing is freed — `ghostty_surface_free` on a live
+    /// preserved surface is the call that disabled `free-background-panes-after`
+    /// because it can block the main thread, and driving the session
+    /// externally avoids the question entirely.
     func refreshAgentPane(surfaceID: UUID) {
         // The button only shows on a resumable agent; a click that races its
         // exit, or a second click mid-restart, is simply ignored.
-        guard agentRestartTimers[surfaceID] == nil,
-              probedResumableKind(for: surfaceID) != nil else { return }
-        let started = startAgentRestart(surfaceID: surfaceID) { [weak self] in
-            self?.confirmClosingBusyPanes([surfaceID], what: "Agent") ?? false
+        guard agentRestartJobs[surfaceID] == nil, !agentRestartPrechecks.contains(surfaceID),
+              let kind = probedResumableKind(for: surfaceID) else { return }
+        guard let zmx = ZmxRunner.locate() else {
+            return presentAgentRestartFailure(Self.agentRestartNeedsSessions)
         }
-        if case .refused(let message) = started { presentAgentRestartFailure(message) }
+        // A draft or a question in the box goes with the agent, and is not
+        // ours to throw away (`ZmxRunner.submit`): ask first. Reading the
+        // screen runs zmx, so it happens off-main.
+        agentRestartPrechecks.insert(surfaceID)
+        let session = SessionPersistence.sessionName(for: surfaceID)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let holdsInput = ZmxRunner.historyVT(session: session, zmxPath: zmx, timeout: 2)
+                .map { !PromptBox.boxIsEmpty(vtScreen: PromptBox.tail(of: $0), agent: kind) } ?? false
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.agentRestartPrechecks.remove(surfaceID)
+                guard self.agentRestartJobs[surfaceID] == nil,
+                      self.probedResumableKind(for: surfaceID) != nil else { return }
+                if holdsInput, !self.confirmDiscardingAgentInput(kind) { return }
+                let started = self.startAgentRestart(surfaceID: surfaceID, keepingInput: false) { [weak self] in
+                    self?.confirmClosingBusyPanes([surfaceID], what: "Agent") ?? false
+                }
+                if case .refused(let message) = started { self.presentAgentRestartFailure(message) }
+            }
+        }
     }
+
+    /// Asks before a restart discards what the agent's box holds. Neither
+    /// harness brings a draft back: measured on claude 2.1.341, a draft was
+    /// gone after its Claude was ended and resumed.
+    private func confirmDiscardingAgentInput(_ kind: AgentKind) -> Bool {
+        guard !isServingControlRequest else { return false }
+        let alert = NSAlert()
+        alert.messageText = "Restart \(kind.displayName)?"
+        alert.informativeText = "Its prompt box holds text that has not been sent, or a question "
+            + "waiting for an answer. Restarting discards it."
+        alert.addButton(withTitle: "Restart")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private static let agentRestartNeedsSessions =
+        "Restarting an agent needs preserve-sessions, so Zetty can drive and watch it."
 
     /// How an attempt to restart a pane's agent began.
     enum AgentRestartStart: Equatable {
@@ -2991,13 +3043,13 @@ final class TerminalViewController: NSViewController {
             return error.localizedDescription
         }
         guard let surface = surface(withShortID: pane.id) else { return "pane \(pane.id) not found" }
-        guard agentRestartTimers[surface.id] == nil else {
+        guard agentRestartJobs[surface.id] == nil else {
             return "the agent in pane \(pane.id) is already restarting"
         }
         guard probedResumableKind(for: surface.id) != nil else {
             return "pane \(pane.id) is not running Claude or Codex"
         }
-        switch startAgentRestart(surfaceID: surface.id, allowRunning: { force }) {
+        switch startAgentRestart(surfaceID: surface.id, keepingInput: !force, allowRunning: { force }) {
         case .started: return nil
         case .refused(let message): return message
         case .declined:
@@ -3005,167 +3057,118 @@ final class TerminalViewController: NSViewController {
         }
     }
 
-    /// Covers the pane, sends the agent its quit line, and leaves the rest to
-    /// `waitForAgentExit`. `allowRunning` is asked only when the agent is
+    /// Covers the pane, ends the agent and leaves the rest to
+    /// `AgentRestartJob`. `allowRunning` is asked only when the agent is
     /// mid-turn: the GUI asks the person, the CLI answers with `--force`.
-    private func startAgentRestart(surfaceID: UUID, allowRunning: () -> Bool) -> AgentRestartStart {
-        guard let kind = probedResumableKind(for: surfaceID),
-              let exit = AgentResume.exitCommand(for: kind) else {
+    /// `keepingInput` refuses a box holding a draft or a question once the
+    /// job has read it (the CLI without `--force`; the GUI has asked).
+    private func startAgentRestart(surfaceID: UUID, keepingInput: Bool,
+                                   allowRunning: () -> Bool) -> AgentRestartStart {
+        guard let kind = probedResumableKind(for: surfaceID), AgentResume.quit(for: kind) != nil else {
             return .refused("No agent that can be restarted is running in this pane.")
         }
 
         // BEFORE anything is sent: a harness may clear its hook state as it
-        // exits, and the resume is worthless without the id.
-        guard let resume = agentResumeCommand(for: surfaceID) else {
+        // exits, and the resume is worthless without the id. One not cached
+        // yet is looked up by the job, off-main, before it ends anything:
+        // the cache is filled from chrome refreshes, which an idle pane may
+        // not get, and Codex has no session file before its first message.
+        let resume = agentResumeCommand(for: surfaceID)
+        let lookup = resume == nil ? sessionLookupTarget(for: surfaceID, kind: kind) : nil
+        if resume == nil, lookup == nil {
             return .refused("No session to resume was found for this pane.")
         }
+        let login = resumeLogin(for: surfaceID, kind: kind)
 
         let session = SessionPersistence.sessionName(for: surfaceID)
         guard let zmx = ZmxRunner.locate(),
               let sessionPID = lastSessionPIDs[session]
                 ?? ZmxRunner.sessionPIDs(zmxPath: zmx)[session]
         else {
-            return .refused("Restarting an agent needs preserve-sessions, so Zetty can drive and watch it.")
+            return .refused(Self.agentRestartNeedsSessions)
         }
 
         if agentDetector.state(for: surfaceID).status == .running, !allowRunning() { return .declined }
 
-        relaunchAgent(surfaceID: surfaceID, sessionPID: sessionPID, agent: kind, exit: exit,
-                      line: resume, returning: kind, marker: "resume", session: session, zmx: zmx,
+        relaunchAgent(surfaceID: surfaceID, sessionPID: sessionPID, agent: kind,
+                      line: resume, findLine: lookup.map { target in { [weak self] in
+                          guard let session = AgentSessionLookup.fallbackSessions(
+                              for: [target], claimed: [])[surfaceID] else { return nil }
+                          DispatchQueue.main.async {
+                              self?.lookedUpResumeSessions[surfaceID] = (kind, session)
+                          }
+                          return AgentResume.command(for: AgentState(kind: kind, status: nil, session: session),
+                                                     login: login)
+                      } },
+                      returning: kind, marker: "resume", session: session, zmx: zmx,
+                      keepingInput: keepingInput,
                       notQuit: "\(kind.displayName) did not quit, so nothing was resumed.",
                       notBack: "\(kind.displayName) was resumed but has not come back yet.",
                       failureTitle: "Could not restart the agent")
         return .started
     }
 
-    /// Covers the pane, sends the agent its quit line, then `line` once it
-    /// has gone, and uncovers the pane when `newAgent` is back with its
-    /// input drawn below `marker`. The restart and the handoff share it.
-    /// `onFinished` hears whether the new agent came up.
-    func relaunchAgent(surfaceID: UUID, sessionPID: Int32, agent: AgentKind, exit: String,
-                       line: String, returning newAgent: AgentKind, marker: String,
-                       session: String, zmx: String, notQuit: String, notBack: String,
+    /// Covers the pane, ends `agent` (`AgentResume.quit`), types `line` (or
+    /// the one `findLine` comes up with, off-main) once the shell is back in
+    /// front, and uncovers the pane when `newAgent` is
+    /// up with its input drawn below `marker`. The restart and the handoff
+    /// share it. `onFinished` hears whether the new agent came up.
+    func relaunchAgent(surfaceID: UUID, sessionPID: Int32, agent: AgentKind, line: String?,
+                       findLine: (() -> String?)? = nil, returning newAgent: AgentKind, marker: String, session: String, zmx: String,
+                       keepingInput: Bool = false, notQuit: String, notBack: String,
                        failureTitle: String, onFinished: ((Bool) -> Void)? = nil) {
+        guard let quit = AgentResume.quit(for: agent) else {
+            onFinished?(false)
+            return presentAgentRestartFailure(notQuit, title: failureTitle)
+        }
         setRefreshSpinning(true, for: surfaceID)
         setPaneReloading(true, for: surfaceID)
-        ZettyLog.lifecycle.log("restart: \(surfaceID.uuidString.prefix(8)) sending \(exit)")
+        ZettyLog.lifecycle.log("restart: \(surfaceID.uuidString.prefix(8)) ending \(agent.rawValue)")
 
-        // Let the cover actually draw before a keystroke reaches the pty.
+        let job = AgentRestartJob(
+            surfaceID: surfaceID,
+            relaunch: AgentRelaunch(agent: agent, returning: newAgent, quit: quit, start: Date(),
+                                    quitTimeout: Self.agentExitTimeout,
+                                    returnTimeout: Self.agentReturnTimeout,
+                                    readySightings: Self.agentReadySightings,
+                                    enterRetryAfter: Self.agentExitEnterRetry),
+            sessionPID: sessionPID, session: session, zmx: zmx, agent: agent, returning: newAgent,
+            quit: quit, line: line, findLine: findLine, marker: marker, keepingInput: keepingInput,
+            pollInterval: Self.agentExitPollInterval
+        ) { [weak self] job, end in
+            // Only the job still current for the pane may finish it.
+            guard let self, self.agentRestartJobs[surfaceID] === job else { return }
+            let success = end == .outcome(.back)
+            self.finishAgentRestart(surfaceID, success: success)
+            onFinished?(success)
+            switch end {
+            case .outcome(.back):
+                break
+            case .outcome(.didNotQuit), .couldNotQuit:
+                self.presentAgentRestartFailure(notQuit, title: failureTitle)
+            case .outcome(.didNotComeBack):
+                self.presentAgentRestartFailure(notBack, title: failureTitle)
+            case .noLine:
+                self.presentAgentRestartFailure("No session to resume was found for this pane.",
+                                                title: failureTitle)
+            case .keptInput:
+                self.presentAgentRestartFailure(
+                    "Its prompt box holds text that has not been sent, or a question waiting for an "
+                        + "answer. Send or clear it, or restart with --force to discard it.",
+                    title: failureTitle)
+            }
+        }
+        agentRestartJobs[surfaceID] = job
+
+        // Let the cover actually draw before anything reaches the pty.
         // Adding a view and sending in the same turn races the compositor, and
         // losing that race is exactly "it still showed the send".
         view.layoutSubtreeIfNeeded()
-        DispatchQueue.main.async { [weak self] in
-            DispatchQueue.global(qos: .userInitiated).async {
-                ZmxRunner.sendLine(exit, session: session, zmxPath: zmx)
-                DispatchQueue.main.async {
-                    self?.waitForAgentExit(surfaceID: surfaceID, sessionPID: sessionPID,
-                                           agent: agent, returning: newAgent, marker: marker,
-                                           session: session, resume: line,
-                                           zmx: zmx, deadline: Date() + Self.agentExitTimeout,
-                                           notQuit: notQuit, notBack: notBack,
-                                           failureTitle: failureTitle, onFinished: onFinished)
-                }
-            }
-        }
-    }
-
-    /// Polls the pane's foreground process until the agent is gone, sends the
-    /// resume, then waits for it to come BACK before uncovering the pane.
-    ///
-    /// On timeout nothing is typed: a resume landing in a still-running agent
-    /// posts as a chat message rather than restarting anything — the same rule
-    /// restart recovery follows for a cancelled shutdown.
-    private func waitForAgentExit(surfaceID: UUID, sessionPID: Int32, agent: AgentKind,
-                                  returning newAgent: AgentKind, marker: String,
-                                  session: String, resume: String, zmx: String,
-                                  deadline: Date, notQuit: String, notBack: String,
-                                  failureTitle: String, onFinished: ((Bool) -> Void)?) {
-        var resumeSent = false
-        var readySightings = 0
-        // The quit line can sit in the box unsent (its Enter read as part of
-        // a paste): Codex did, and the handoff timed out with Codex running.
-        // One more Enter, only once it is seen there, never blind.
-        let enterRetryAt = Date() + Self.agentExitEnterRetry
-        var enterRetried = false
-        let timer = Timer.scheduledTimer(withTimeInterval: Self.agentExitPollInterval,
-                                         repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self else { return timer.invalidate() }
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                    let running = ZmxRunner.psSnapshot().flatMap {
-                        ForegroundProcess.command(forSessionPID: sessionPID, psOutput: $0)
-                    }
-                    let isAgent = running == agent.rawValue
-                    // Phase 2: the resume is away and an agent is visible. Wait
-                    // for it to STAY visible before uncovering — see
-                    // `agentReadySightings`.
-                    if resumeSent, running == newAgent.rawValue {
-                        readySightings += 1
-                        guard readySightings >= Self.agentReadySightings,
-                              Self.agentHasDrawnInput(session: session, agent: newAgent, zmxPath: zmx,
-                                                      below: marker)
-                                || Date() >= deadline
-                        else { return }
-                        return DispatchQueue.main.async {
-                            guard self?.isCurrentRestart(timer, of: surfaceID) == true else { return }
-                            self?.finishAgentRestart(surfaceID, success: true)
-                            onFinished?(true)
-                        }
-                    }
-                    // It vanished again mid-settle; start counting over.
-                    if resumeSent { readySightings = 0 }
-                    // Phase 1: still the OLD agent — keep waiting.
-                    if !resumeSent, isAgent {
-                        if !enterRetried, Date() >= enterRetryAt {
-                            enterRetried = true
-                            if let history = ZmxRunner.historyVT(session: session, zmxPath: zmx, timeout: 2),
-                               let exit = AgentResume.exitCommand(for: agent),
-                               PromptBox.boxHolds(exit, vtScreen: PromptBox.tail(of: history), agent: agent) {
-                                ZmxRunner.pressEnterKey(session: session, zmxPath: zmx)
-                                ZettyLog.lifecycle.log(
-                                    "restart: \(surfaceID.uuidString.prefix(8)) \(exit) sat unsent; pressed Enter again")
-                            }
-                        }
-                        guard Date() >= deadline else { return }
-                        return DispatchQueue.main.async {
-                            guard self?.isCurrentRestart(timer, of: surfaceID) == true else { return }
-                            self?.finishAgentRestart(surfaceID, success: false)
-                            onFinished?(false)
-                            self?.presentAgentRestartFailure(notQuit, title: failureTitle)
-                        }
-                    }
-                    if !resumeSent {
-                        resumeSent = true
-                        ZmxRunner.send(session: session, text: resume + "\r", zmxPath: zmx)
-                        ZettyLog.lifecycle.log(
-                            "restart: \(surfaceID.uuidString.prefix(8)) resume sent")
-                        return
-                    }
-                    // Resume sent but the agent has not appeared yet. Give it
-                    // the same budget rather than uncovering onto a bare shell.
-                    guard Date() >= deadline else { return }
-                    DispatchQueue.main.async {
-                        guard self?.isCurrentRestart(timer, of: surfaceID) == true else { return }
-                        self?.finishAgentRestart(surfaceID, success: false)
-                        onFinished?(false)
-                        self?.presentAgentRestartFailure(notBack, title: failureTitle)
-                    }
-                }
-            }
-        }
-        agentRestartTimers[surfaceID] = timer
-    }
-
-    /// Whether `timer` still drives the pane's restart. Its ticks overlap
-    /// (a screen read takes up to 2s, a tick is 0.5s), so several can reach
-    /// an outcome: only the first may finish it, or the restart finished up
-    /// to four times and its outcome flashed and was reported each time.
-    private func isCurrentRestart(_ timer: Timer, of surfaceID: UUID) -> Bool {
-        agentRestartTimers[surfaceID] === timer
+        DispatchQueue.main.async { job.start() }
     }
 
     private func finishAgentRestart(_ surfaceID: UUID, success: Bool) {
-        agentRestartTimers.removeValue(forKey: surfaceID)?.invalidate()
+        agentRestartJobs.removeValue(forKey: surfaceID)?.cancel()
         setRefreshSpinning(false, for: surfaceID, success: success)
         setPaneReloading(false, for: surfaceID)
         ZettyLog.lifecycle.log(
@@ -3801,7 +3804,7 @@ final class TerminalViewController: NSViewController {
             // restart quits it on purpose and brings it back under the same
             // one, and an override another harness set is not this one's to
             // clear.
-            guard agentRestartTimers[surface.id] == nil,
+            guard agentRestartJobs[surface.id] == nil,
                   let running = surface.runningAccountID,
                   running == AgentAccountSupport.defaultID
                     || accounts.first(where: { $0.id == running })?.agentID == event.agent.rawValue
@@ -9040,7 +9043,7 @@ final class TerminalViewController: NSViewController {
             // remembered from the store would have the next hibernation fork
             // the old one.
             lookedUpResumeSessions.removeValue(forKey: id)
-            resumeLookupAttempted.remove(id)
+            resumeLookupRetryAt.removeValue(forKey: id)
             // Woken with its whole layout, in a tab nobody opened: its wake
             // line was never typed, so its handoff is waiting again, not on
             // its way back. Left marked, it would be missing from the list

@@ -22,16 +22,39 @@ triggers:
   harness that comes back and the marker its input is looked for below as
   parameters. A handoff can bring back a different harness, so phase one
   waits on the OLD one going and phase two on the NEW one appearing.
-- **The quit line and its Enter are two writes** (`ZmxRunner.sendLine`).
+- **How each harness is ended is `AgentResume.quit`, and it is NOT the same
+  for both** (measured 2026-12-10 in the isolated test app). Claude gets
+  SIGTERM to its own process: it shuts down exactly as on `/exit` (the same
+  "Resume this session with" line, its terminal modes restored) in about a
+  second, whatever its box holds. Typing `/exit` failed in two ordinary
+  states: after a draft, `draft/exit` was SENT to Claude as a message; mid-
+  turn, `/exit` was queued into the turn as text and left in the box after.
+  Codex cannot be signalled: on SIGTERM or SIGINT it dies on the spot with
+  its alternate screen, mouse tracking and kitty keyboard flags still on
+  (read off `zmx history --vt`, whose head is the terminal's current modes),
+  so the pane would be blank and every key garbage. Codex is typed out of,
+  into a composer cleared first (`ZmxRunner.typeCodexQuit`,
+  `CodexBoxClearer`): each key is chosen from a fresh screen read, Escape
+  for a running turn, Ctrl+U a line at a time for a draft, Escape for a
+  question's menu that Ctrl+U does not shift.
+- **Codex's quit line and its Enter are two writes** (`ZmxRunner.sendLine`).
   Sent as one, Codex read `/quit` and the Enter as a paste and kept the
   Enter as a newline: the line sat in its box, Codex kept running, and a
   handoff from it timed out (2026-10-18). Three seconds in, a box still
   holding the quit line (`PromptBox.boxHolds`) gets one kitty-encoded Enter;
   it is never pressed blind, since after a quit the screen is a shell.
-- **Only the first tick that reaches an outcome finishes it**
-  (`isCurrentRestart`). Ticks are 0.5 s and a screen read takes up to 2 s,
-  so several were in flight at once, and a restart logged "finished ok=true"
-  four times (seen 2026-10-18 while building the handoff).
+- **One serial loop per restart** (`AgentRestartJob`, decisions in the pure
+  `AgentRelaunch`). The first version ran a 0.5 s timer whose ticks
+  overlapped (a screen read takes up to 2 s), sharing its counters across
+  threads: a restart logged "finished ok=true" four times (2026-10-18), and
+  two ticks could both type the resume. Each tick now runs after the last
+  one finished, and only the job still current for the pane may finish it.
+- **A draft or a question in the box is asked about, not thrown away.**
+  Neither harness brings one back (a Claude draft was gone after SIGTERM and
+  resume, claude 2.1.341), and `ZmxRunner.submit` already holds that a draft
+  is not Zetty's to discard. The button reads the screen off-main first and
+  asks ("Restart Claude?"); the CLI without `--force` lets the job read it
+  and stop before anything is sent, with a sheet saying why.
 - **One body, two front doors.** `startAgentRestart(surfaceID:allowRunning:)`
   returns `.started`, `.refused(why)` or `.declined`, and never shows UI. The
   button (`refreshAgentPane`) turns a refusal into the sheet and asks the busy
@@ -47,9 +70,10 @@ triggers:
 
 - **The pane is COVERED and the session is driven from OUTSIDE.** `zmx send`
   writes to a session's PTY whether or not a client is attached, so the quit
-  line (`/exit` / `/quit`, `AgentResume.exitCommand`) and then the resume go in
+  line (`/exit` / `/quit`, as it was then) and then the resume go in
   through `ZmxRunner.send` while a `ReloadingOverlay` hides the churn; the pane
-  is uncovered once the agent is back. Two earlier versions were wrong in
+  is uncovered once the agent is back. (Claude is now ended with a signal,
+  not a typed line; the covering is unchanged.) Two earlier versions were wrong in
   opposite directions: one RESPAWNED the pane, which lost the scrollback
   because a new `Surface` means a new session; the other typed into the visible
   pane with `registry.sendText`, which kept the scrollback but made you watch
@@ -80,6 +104,17 @@ triggers:
   a resume landing in a still-running agent is not a restart, it posts as a
   chat message, the same rule restart recovery follows for a cancelled
   shutdown.
+- **"Gone" means the SHELL is positively back in front**
+  (`ForegroundProcess.foreground` → `.shell`), never "the agent was not
+  seen". A failed `ps`, a session pid that no longer names the shell, or an
+  exited agent not yet reaped all read `.unknown`, which waits; taking them
+  for gone typed the resume into a running agent. Four unreadable ticks in a
+  row look the session's shell up again, since a pane moved onto another zmx
+  has a new one.
+- **Each phase has its own budget**: 30 s to quit, then 60 s from the line
+  being typed to come back. They once shared one 30 s deadline, so a slow
+  quit left the resume a few seconds and a pane still loading was reported
+  as not back.
 - **A process existing is NOT a harness that has finished resuming**, and
   conflating the two is what made the cover look broken. The probe sees
   `claude` the instant it is exec'd — measured at 0.93s after the resume was
@@ -95,7 +130,7 @@ triggers:
   below the last line saying `resume` counts, since after `/exit` the old
   Claude's box is still in the scrollback. The handoff wake's cover uses the
   same test. An agent seen but never drawn is uncovered at the deadline.
-- **The exit poll is 0.5s and BOUNDED (20s), deliberately faster than the 3s
+- **The exit poll is 0.5s and BOUNDED (see the budgets above), deliberately faster than the 3s
   foreground probe.** This is a user-initiated wait, not a standing loop: one
   `ps` per tick until the agent goes, then it stops. Riding the probe instead
   would leave up to three seconds of dead air between the agent quitting and
@@ -104,13 +139,13 @@ triggers:
   foreground process via its zmx session; with no session there is no way to
   know the agent has gone, and guessing would type the resume into a live
   agent. An alert says so rather than failing silently.
-- **`exitCommand` returns nil rather than guessing** for opencode, aider,
+- **`quit(for:)` returns nil rather than guessing** for opencode, aider,
   gemini and hermes. A wrong line leaves the agent running with a stray message
   in its prompt — worse than no button.
 - **The button needs BOTH halves**: an agent the probe currently sees (something
   to quit) and an id (something to come back to). Requiring only the id would
   offer it on a pane sitting at a shell, where the quit line goes nowhere.
-- **`AgentResume` is the ONLY place the grammar lives** — `exitCommand` for the
+- **`AgentResume` is the ONLY place the grammar lives** — `quit(for:)` for the
   way out, `RestartRecovery.resumeCommand` for the way back, and `canRestart`
   requiring both. No separate `supports(_:)` list beside them, which would be a
   second thing to keep in step and would disagree the moment a harness was
@@ -123,10 +158,16 @@ triggers:
   fixed straight after). But the lookup reads harness transcripts off disk and
   the predicate runs per visible pane on every coalesced refresh, so resolving
   inline would be a main-thread filesystem scan several times a second — the
-  `git` pill's mistake. `lookedUpResumeCommands` is filled off-main, once per
-  surface (`resumeLookupAttempted` stops a pane with genuinely no session being
-  rescanned), and released when the probe stops seeing an agent there or the
-  pane is respawned, so a stale command can never outlive its process. The
+  `git` pill's mistake. `lookedUpResumeSessions` is filled off-main, retried
+  every 10 s for a pane that found nothing (`resumeLookupRetryAt`), and
+  released when the probe stops seeing an agent there or the pane is
+  respawned, so a stale command can never outlive its process. A once-only
+  lookup ran as Codex started, before it writes its session file (on the
+  first message), and that pane never got the button. And since the cache is
+  filled from chrome refreshes, which an idle pane may not get, a restart
+  with nothing cached looks the session up itself, inside its job and before
+  it ends anything (`findLine`); found nothing, it stops with nothing sent.
+  The
   kind comes from the PROBE, never a stored `AgentState.kind`, which can be
   stale from the era when hooks matched by directory and once produced
   `codex resume <claude id>`.
@@ -152,7 +193,7 @@ triggers:
 - **An in-flight button is pinned visible.** The probe stops reporting the agent
   the instant it quits — which is mid-restart — so the ordinary visibility rule
   would hide the control halfway through its own restart. Both the gutter and
-  the tile pass therefore OR in `agentRestartTimers[id] != nil`.
+  the tile pass therefore OR in `agentRestartJobs[id] != nil`.
 - **The button's visibility updates WITHOUT a rebuild.** The gutter is built
   once per `rebuildSurfaceNodeView`, but agents start and stop between
   rebuilds, so it would otherwise appear only after some unrelated structural

@@ -59,7 +59,8 @@ wake. The two share only the typing helper (`ZmxRunner.submit`).
    for 5 ticks and its screen at rest. It gives up after
    `AgentHandoff.writeTimeout` (10 minutes) and leaves the agent running.
 3. **`relaunchAgent`, the ⟳ restart's body, does the rest** (see
-   `agent-pane-refresh.md`): cover, quit line, wait for the old agent to go,
+   `agent-pane-refresh.md`): cover, end the old agent (`AgentResume.quit`:
+   SIGTERM for Claude, a typed `/quit` for Codex), wait for it to go,
    type `AgentHandoff.launchLine`, uncover once the NEW harness is seen with
    its input drawn below `launchMarker` (the brief's file name, which no line
    above the launch holds). The line is `cd '<cwd>' && <login prefix><harness>
@@ -95,10 +96,10 @@ wake. The two share only the typing helper (`ZmxRunner.submit`).
   `AppDelegate`'s socket-queue switch). Answering first said "handing off"
   with exit 0 for a pane whose box held a draft; the refusal then only
   reached a sheet in the app.
-- **The quit line must reach the harness as a line, then an Enter.** The
+- **Codex's quit line must reach it as a line, then an Enter.** The
   first Codex-to-Claude handoff left `/quit` unsent in Codex's box; see
   `agent-pane-refresh.md`. With the Enter sent on its own, Codex quit in
-  about a second.
+  about a second. Claude is not typed out of at all: it gets SIGTERM.
 - **Target names**: none is the same login; `claude` / `codex` are that
   harness's default login and win over an account of the same name; anything
   else is an account, by handle (`AgentHandoff.handle`, `<harness>-<id>`:

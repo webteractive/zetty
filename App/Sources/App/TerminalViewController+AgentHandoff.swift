@@ -72,7 +72,7 @@ extension TerminalViewController {
     /// nothing is resumed.
     func canHandOffAgent(surfaceID: UUID) -> Bool {
         guard let kind = probedResumableKind(for: surfaceID) else { return false }
-        return AgentResume.exitCommand(for: kind) != nil
+        return AgentResume.quit(for: kind) != nil
     }
 
     /// The handoff menu: a fresh session on the same login, then every
@@ -143,7 +143,7 @@ extension TerminalViewController {
         guard agentHandoffs[surfaceID] == nil else {
             return .refused("This pane is already being handed off; its agent is writing the brief.")
         }
-        guard agentRestartTimers[surfaceID] == nil else {
+        guard agentRestartJobs[surfaceID] == nil else {
             return .refused("This pane's agent is restarting.")
         }
         let session = SessionPersistence.sessionName(for: surfaceID)
@@ -152,7 +152,7 @@ extension TerminalViewController {
         let foreground = BusyPaneGate.command(session: session, reading: cliForegroundReading,
                                               cached: foregroundBySurface[surfaceID])
         guard let kind = probedResumableKind(for: surfaceID, using: foreground.map { [surfaceID: $0] } ?? [:]),
-              AgentResume.exitCommand(for: kind) != nil else {
+              AgentResume.quit(for: kind) != nil else {
             return .refused("No Claude or Codex is running in this pane.")
         }
         guard workspace.surface(with: surfaceID) != nil else { return .refused("The pane is gone.") }
@@ -264,7 +264,7 @@ extension TerminalViewController {
         job.timer?.invalidate()
         let session = SessionPersistence.sessionName(for: surfaceID)
         guard let surface = workspace.surface(with: surfaceID),
-              let exit = AgentResume.exitCommand(for: job.agent),
+              AgentResume.quit(for: job.agent) != nil,
               let sessionPID = lastSessionPIDs[session] ?? ZmxRunner.sessionPIDs(zmxPath: zmx)[session]
         else {
             return presentAgentRestartFailure("The pane's session could not be found.", title: "Could not hand off")
@@ -285,7 +285,7 @@ extension TerminalViewController {
         handoffOldSessions[surfaceID] = job.oldSession
         let newAgent = job.target.agent
         relaunchAgent(
-            surfaceID: surfaceID, sessionPID: sessionPID, agent: job.agent, exit: exit, line: line,
+            surfaceID: surfaceID, sessionPID: sessionPID, agent: job.agent, line: line,
             returning: newAgent, marker: AgentHandoff.launchMarker(briefPath: job.briefPath),
             session: session, zmx: zmx,
             notQuit: "\(job.agent.displayName) did not quit, so no new session was started. "
@@ -314,7 +314,7 @@ extension TerminalViewController {
     func observeHandoffBrief(_ event: AgentEvent, surfaceID: UUID) {
         guard var brief = pendingBriefs[surfaceID], event.agent == brief.agent else { return }
         // The old session quitting, mid-relaunch, is not the new one ending.
-        if agentRestartTimers[surfaceID] != nil, event.event == .ended { return }
+        if agentRestartJobs[surfaceID] != nil, event.event == .ended { return }
         if let old = handoffOldSessions[surfaceID], let session = event.session, session == old { return }
         let done = brief.observe(event.event)
         guard done else { return pendingBriefs[surfaceID] = brief }

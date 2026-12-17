@@ -229,6 +229,45 @@ enum ZmxRunner {
         }
     }
 
+    /// Types `line` (Codex's `/quit`) into a composer cleared first, the
+    /// screen read before every key (`CodexBoxClearer`): Escape for a running
+    /// turn or a question, Ctrl+U a line at a time for a draft. Typed after a
+    /// draft, the quit line was submitted WITH it as a prompt and Codex kept
+    /// running. False, with nothing typed, when the screen cannot be read or
+    /// the composer will not clear. Blocking.
+    static func typeCodexQuit(_ line: String, session: String, zmxPath: String) -> Bool {
+        var clearer = CodexBoxClearer()
+        var escapes = 0
+        for _ in 0..<codexClearPresses {
+            guard let history = historyVT(session: session, zmxPath: zmxPath, timeout: teardownCallTimeout)
+            else { return false }
+            switch clearer.next(vtScreen: PromptBox.tail(of: history)) {
+            case .typeQuit:
+                sendLine(line, session: session, zmxPath: zmxPath)
+                return true
+            case .interrupt, .dismiss:
+                guard escapes < codexClearEscapes else { return false }
+                // The bare byte every other try, for a Codex with the
+                // keyboard protocol off (as `stopCodexTerminals`).
+                let escape = escapes.isMultiple(of: 2) ? kittyEscape : "\u{1B}"
+                escapes += 1
+                guard send(session: session, text: escape, zmxPath: zmxPath, timeout: teardownCallTimeout)
+                else { return false }
+                Thread.sleep(forTimeInterval: interruptSettle)
+            case .clearLine:
+                guard send(session: session, text: "\u{15}", zmxPath: zmxPath, timeout: teardownCallTimeout)
+                else { return false }
+                Thread.sleep(forTimeInterval: enterDelay)
+            }
+        }
+        return false
+    }
+
+    /// Ctrl+U presses (one per draft line) and screen reads a Codex quit
+    /// may spend, and how many of them may be Escape.
+    private static let codexClearPresses = 60
+    private static let codexClearEscapes = 4
+
     /// Escape as the kitty keyboard protocol encodes it. Claude and Codex
     /// both turn the protocol on, and neither acts on a bare ESC byte then.
     private static let kittyEscape = "\u{1B}[27u"
