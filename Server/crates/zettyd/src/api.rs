@@ -14,6 +14,7 @@ use zetty_proto::{
     CreateSession, ErrorCode, Frame, MAX_FRAME, Msg, negotiate, read_frame, valid_name, write_frame,
 };
 
+use crate::owners::Owners;
 use crate::registry::{Registry, holder_call};
 use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
 use crate::workspace::{Change, Workspaces};
@@ -25,6 +26,21 @@ pub struct State {
     pub registry: Arc<Registry>,
     pub holder_exe: Arc<PathBuf>,
     pub workspace: Workspaces,
+    pub owners: Owners,
+}
+
+/// Releases a connection's claim when the connection ends, however it ends.
+struct ClaimGuard {
+    state: Arc<State>,
+    token: Option<String>,
+}
+
+impl Drop for ClaimGuard {
+    fn drop(&mut self) {
+        if let Some(token) = self.token.take() {
+            self.state.owners.release(&self.state, &token);
+        }
+    }
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
@@ -108,6 +124,10 @@ async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<
             }
         }
     };
+    let mut claim = ClaimGuard {
+        state: state.clone(),
+        token: None,
+    };
     let writer = async move {
         let mut changes: Option<broadcast::Receiver<Change>> = None;
         let mut last_seq = 0u64;
@@ -116,6 +136,13 @@ async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<
                 frame = requests.recv() => {
                     let Some(frame) = frame else { break };
                     let reply = match frame {
+                        Frame::Control(Msg::Claim { token }) => {
+                            if let Some(old) = claim.token.replace(token.clone()) {
+                                state.owners.release(state, &old);
+                            }
+                            state.owners.claim(&token);
+                            Msg::Claimed
+                        }
                         Frame::Control(Msg::Subscribe) => {
                             changes = Some(state.workspace.subscribe());
                             let now = state.workspace.current().await;

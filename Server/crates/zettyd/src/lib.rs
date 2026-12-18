@@ -7,6 +7,7 @@ pub mod checkpoint;
 pub mod client;
 pub mod dirs;
 pub mod durable;
+pub mod owners;
 pub mod recovery;
 pub mod registry;
 pub mod sessions;

@@ -89,6 +89,13 @@ pub enum Msg {
         /// The `zetty_model::Applied`: panes whose sessions started or ended.
         applied: serde_json::Value,
     },
+    /// Says which client this connection is, after the hello. Panes owned by
+    /// that client end once no connection has claimed it for a grace period;
+    /// a reconnect with the same token is the same client.
+    Claim {
+        token: String,
+    },
+    Claimed,
     /// Answered with the current `WorkspaceChanged`; from then on every
     /// change is pushed to this connection, in `seq` order.
     Subscribe,

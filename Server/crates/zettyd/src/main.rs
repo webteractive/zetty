@@ -13,6 +13,7 @@ use zettyd::api::{State, serve};
 use zettyd::checkpoint;
 use zettyd::dirs::ServerDirs;
 use zettyd::durable;
+use zettyd::owners::{self, Owners};
 use zettyd::recovery::recover;
 use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
@@ -143,6 +144,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         registry: Arc::new(registry),
         holder_exe: Arc::new(holder_exe),
         workspace,
+        owners: Owners::new(owners::grace()),
     });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -150,6 +152,8 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     rt.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener)?;
         tokio::spawn(checkpoint::run(state.clone(), snapshots));
+        let unclaimed = owners::owning_tokens(&state.workspace.workspace().await);
+        state.owners.expire_unclaimed(&state, unclaimed);
         serve(listener, state).await;
         Ok::<(), io::Error>(())
     })?;

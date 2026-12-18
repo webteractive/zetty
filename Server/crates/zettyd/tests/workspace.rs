@@ -285,3 +285,98 @@ fn bad_edits_are_errors() {
         "failed edits change nothing"
     );
 }
+
+fn claim(conn: &mut Conn, token: &str) {
+    match conn
+        .request(Msg::Claim {
+            token: token.into(),
+        })
+        .unwrap()
+    {
+        Msg::Claimed => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A tab owned by `token`: (pane id, session name).
+fn client_tab(conn: &mut Conn, project: &str, token: &str) -> (String, String) {
+    let a = edit(
+        conn,
+        json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": {"client": token}}),
+    );
+    let p = &a["created"][0];
+    (
+        p["id"].as_str().unwrap().to_owned(),
+        p["session"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn has_pane(conn: &mut Conn, pane: &str) -> bool {
+    workspace(conn).to_string().contains(pane)
+}
+
+#[test]
+fn client_owned_panes_end_after_the_grace_period() {
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[("ZETTY_OWNER_GRACE_SECS", "1")]);
+    let mut app = s.conn();
+    claim(&mut app, "app-1");
+    let project = new_project(&mut app);
+    let (pane, session) = client_tab(&mut app, &project, "app-1");
+    let pid = holder_pid(&mut app, &session).unwrap();
+    drop(app);
+    let mut c = s.conn();
+    wait_for("the scratch pane to go", || !has_pane(&mut c, &pane));
+    wait_for("its session to end", || !alive(pid));
+}
+
+#[test]
+fn a_reconnect_within_the_grace_keeps_them() {
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[("ZETTY_OWNER_GRACE_SECS", "2")]);
+    let mut app = s.conn();
+    claim(&mut app, "app-1");
+    let project = new_project(&mut app);
+    let (pane, session) = client_tab(&mut app, &project, "app-1");
+    drop(app);
+    std::thread::sleep(Duration::from_millis(300));
+    let mut again = s.conn();
+    claim(&mut again, "app-1");
+    std::thread::sleep(Duration::from_millis(3000));
+    assert!(
+        has_pane(&mut again, &pane),
+        "a client back in time lost its pane"
+    );
+    assert!(holder_pid(&mut again, &session).is_some());
+}
+
+#[test]
+fn server_owned_panes_outlive_every_client() {
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[("ZETTY_OWNER_GRACE_SECS", "1")]);
+    let mut app = s.conn();
+    claim(&mut app, "app-1");
+    let project = new_project(&mut app);
+    let (pane, session) = new_tab(&mut app, &project);
+    drop(app);
+    std::thread::sleep(Duration::from_millis(2500));
+    let mut c = s.conn();
+    assert!(has_pane(&mut c, &pane));
+    assert!(holder_pid(&mut c, &session).is_some());
+}
+
+#[test]
+fn unclaimed_panes_found_at_start_end_after_the_grace_period() {
+    // A client that never comes back after a supervisor restart.
+    let dir = server_dir();
+    let mut s = Server::start_env(dir.path(), &[("ZETTY_OWNER_GRACE_SECS", "30")]);
+    let mut app = s.conn();
+    claim(&mut app, "gone");
+    let project = new_project(&mut app);
+    let (pane, _) = client_tab(&mut app, &project, "gone");
+    drop(app);
+    s.kill();
+    let s = Server::start_env(dir.path(), &[("ZETTY_OWNER_GRACE_SECS", "1")]);
+    let mut c = s.conn();
+    wait_for("the unclaimed pane to go", || !has_pane(&mut c, &pane));
+}
