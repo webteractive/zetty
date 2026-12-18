@@ -501,6 +501,7 @@ dependencies = [
  "clap",
  "libc",
  "nix",
+ "serde",
  "serde_json",
  "tempfile",
  "zetty-proto",

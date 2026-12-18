@@ -58,6 +58,8 @@ struct Client {
     attached: bool,
     /// Close once `out` is flushed (after a refusal).
     closing: bool,
+    /// The client closed its side; frames already read still count.
+    eof: bool,
     dead: bool,
 }
 
@@ -71,6 +73,7 @@ impl Client {
             greeted: false,
             attached: false,
             closing: false,
+            eof: false,
             dead: false,
         }
     }
@@ -133,7 +136,7 @@ impl Client {
         while got < CLIENT_READ_MAX {
             match self.stream.read(&mut buf) {
                 Ok(0) => {
-                    self.dead = true;
+                    self.eof = true;
                     break;
                 }
                 Ok(n) => {
@@ -307,7 +310,7 @@ impl Holder {
             fds.push(PollFd::new(self.session.master_fd(), master_flags));
             for c in &self.clients {
                 let mut f = PollFlags::empty();
-                if read_clients && !c.closing {
+                if read_clients && !c.closing && !c.eof {
                     f |= PollFlags::POLLIN;
                 }
                 if c.pending() > 0 {
@@ -354,6 +357,9 @@ impl Holder {
         }
         for c in &mut self.clients {
             c.flush();
+            if c.eof {
+                c.dead = true;
+            }
         }
 
         if listen_ev.contains(PollFlags::POLLIN) {

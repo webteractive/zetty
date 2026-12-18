@@ -12,7 +12,7 @@ use zettyd::api::{State, serve};
 use zettyd::dirs::ServerDirs;
 use zettyd::registry::Registry;
 
-const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd --version";
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd --version | -V | version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("zettyd: {msg}");
@@ -36,8 +36,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut holder: Option<PathBuf> = None;
     match args.first().map(String::as_str) {
-        Some("--version" | "version") => {
-            println!("zettyd {}", env!("CARGO_PKG_VERSION"));
+        Some("--version" | "-V" | "version") => {
+            println!("zettyd {}", zetty_proto::VERSION);
             return ExitCode::SUCCESS;
         }
         Some("serve") => {

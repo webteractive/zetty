@@ -12,3 +12,7 @@ mod version;
 pub use frame::{Frame, MAX_FRAME, ProtoError, read_frame, write_frame};
 pub use msg::{CreateSession, ErrorCode, Msg, SessionInfo};
 pub use version::{PROTOCOL, SUPPORTED, negotiate, valid_name};
+
+/// This build: the version, plus the commit and its date when built from a
+/// git checkout. Every Zetty server binary reports it for `--version`.
+pub const VERSION: &str = env!("ZETTY_VERSION");

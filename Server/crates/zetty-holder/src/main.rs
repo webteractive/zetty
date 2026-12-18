@@ -112,7 +112,7 @@ fn report(ready: Option<File>, line: &str) {
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.iter().any(|a| a == "--version") && !raw.iter().any(|a| a == "--") {
-        println!("zetty-holder {}", env!("CARGO_PKG_VERSION"));
+        println!("zetty-holder {}", zetty_proto::VERSION);
         return ExitCode::SUCCESS;
     }
     let fd = raw

@@ -279,3 +279,35 @@ fn bad_name_never_touches_the_filesystem() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
     assert!(!tmp.path().join("evil.sock").exists() && !tmp.path().join("evil.json").exists());
 }
+
+#[test]
+fn input_sent_just_before_closing_still_arrives() {
+    let (h, _tmp) = start("stty -echo; cat");
+    let mut s = UnixStream::connect(h.socket()).unwrap();
+    write_frame(
+        &mut s,
+        &Frame::Control(Msg::Hello {
+            min: 1,
+            max: 1,
+            client: "t".into(),
+        }),
+    )
+    .unwrap();
+    write_frame(&mut s, &Frame::Input(b"last-words\r".to_vec())).unwrap();
+    drop(s);
+    let mut c = Client::connect(&h);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        c.send(Msg::Capture { vt: false });
+        if let Some(Frame::Control(Msg::Captured { text })) = c.recv()
+            && text.contains("last-words")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "input sent before closing was lost"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

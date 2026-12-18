@@ -1,1 +1,191 @@
-fn main() {}
+//! zetty-rs: talk to Zetty's session server (zettyd). Renamed `zetty` when
+//! the app switches over to the server.
+
+mod attach;
+mod client;
+mod output;
+
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::{Parser, Subcommand};
+use zetty_proto::{CreateSession, Frame, Msg};
+
+use client::{CliError, EXIT_ERROR, request, unexpected};
+
+#[derive(Parser)]
+#[command(
+    name = "zetty-rs",
+    version = zetty_proto::VERSION,
+    about = "Start, list and attach to sessions kept by Zetty's session server (zettyd).",
+    after_help = "Exit codes: 0 ok, 1 error, 2 no such session, 3 zettyd not running.\nZETTY_SERVER_DIR picks another server directory."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List the sessions
+    List {
+        /// Print {"sessions":[...]} for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start a session, running COMMAND (default: your login shell)
+    New {
+        /// The session's name (default: s-<8 hex>)
+        #[arg(long)]
+        name: Option<String>,
+        /// Where it starts (default: the current directory)
+        #[arg(long)]
+        cwd: Option<String>,
+        /// COLSxROWS (default: this terminal's size, else 80x24)
+        #[arg(long, value_parser = parse_size)]
+        size: Option<(u16, u16)>,
+        /// Print the session's details as JSON instead of its name
+        #[arg(long)]
+        json: bool,
+        /// The program and its arguments, after --
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Make this terminal the session's until it ends (no detach key)
+    Attach { name: String },
+    /// Type TEXT into a session
+    Send {
+        name: String,
+        text: String,
+        /// Then press Enter, as a separate keystroke
+        #[arg(long)]
+        enter: bool,
+    },
+    /// Print a session's screen and scrollback
+    Capture {
+        name: String,
+        /// Keep colours and styles as VT sequences
+        #[arg(long)]
+        vt: bool,
+    },
+    /// End a session: hang up its program, then kill its process group after 3 s
+    Kill { name: String },
+    /// Print the version
+    Version,
+}
+
+fn parse_size(s: &str) -> Result<(u16, u16), String> {
+    let (c, r) = s.split_once('x').ok_or("use COLSxROWS, e.g. 120x40")?;
+    let cols: u16 = c.parse().map_err(|_| format!("bad column count {c:?}"))?;
+    let rows: u16 = r.parse().map_err(|_| format!("bad row count {r:?}"))?;
+    if cols == 0 || rows == 0 {
+        return Err("size must be at least 1x1".into());
+    }
+    Ok((cols, rows))
+}
+
+fn json<T: serde::Serialize>(v: &T) -> Result<String, CliError> {
+    serde_json::to_string_pretty(v).map_err(|e| CliError::new(EXIT_ERROR, e.to_string()))
+}
+
+fn run(cmd: Command) -> Result<u8, CliError> {
+    match cmd {
+        Command::Version => println!("zetty-rs {}", zetty_proto::VERSION),
+        Command::List { json: as_json } => {
+            let mut sup = client::supervisor()?;
+            let sessions = match request(&mut sup, Msg::List)? {
+                Msg::Sessions { sessions } => sessions,
+                other => return Err(unexpected(&other)),
+            };
+            if as_json {
+                println!("{}", json(&serde_json::json!({ "sessions": sessions }))?);
+            } else {
+                print!("{}", output::session_table(&sessions));
+            }
+        }
+        Command::New {
+            name,
+            cwd,
+            size,
+            json: as_json,
+            command,
+        } => {
+            let cwd = match cwd {
+                Some(c) => c,
+                None => std::env::current_dir()?.display().to_string(),
+            };
+            let command = if command.is_empty() {
+                vec![
+                    std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()),
+                    "-l".into(),
+                ]
+            } else {
+                command
+            };
+            let (cols, rows) = size.or_else(attach::terminal_size).unwrap_or((80, 24));
+            let mut sup = client::supervisor()?;
+            let create = CreateSession {
+                name,
+                cwd,
+                command,
+                env: vec![],
+                cols,
+                rows,
+            };
+            match request(&mut sup, Msg::Create(create))? {
+                Msg::Created(info) if as_json => println!("{}", json(&info)?),
+                Msg::Created(info) => println!("{}", info.name),
+                other => return Err(unexpected(&other)),
+            }
+        }
+        Command::Attach { name } => return attach::run(&name),
+        Command::Send { name, text, enter } => {
+            let mut conn = client::holder(&name)?;
+            conn.send(&Frame::Input(text.into_bytes()))?;
+            if enter {
+                // A separate write: a program reading a paste would take a
+                // "\r" in the same read as part of the text.
+                std::thread::sleep(Duration::from_millis(50));
+                conn.send(&Frame::Input(b"\r".to_vec()))?;
+            }
+        }
+        Command::Capture { name, vt } => {
+            let mut sup = client::supervisor()?;
+            match request(
+                &mut sup,
+                Msg::To {
+                    name,
+                    msg: Box::new(Msg::Capture { vt }),
+                },
+            )? {
+                Msg::Captured { text } => print!("{text}"),
+                other => return Err(unexpected(&other)),
+            }
+        }
+        Command::Kill { name } => {
+            let mut sup = client::supervisor()?;
+            match request(
+                &mut sup,
+                Msg::To {
+                    name: name.clone(),
+                    msg: Box::new(Msg::Kill),
+                },
+            )? {
+                Msg::Exited { status } => println!("Ended {name} (status {status})."),
+                other => return Err(unexpected(&other)),
+            }
+        }
+    }
+    Ok(0)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli.command) {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("zetty-rs: {e}");
+            ExitCode::from(e.code)
+        }
+    }
+}
