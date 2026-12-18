@@ -1,0 +1,537 @@
+//! The holder's event loop: one thread polling the pty, the listening socket
+//! and every client. Nothing in it blocks; a client that cannot keep up is
+//! disconnected rather than waited on.
+
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use zetty_proto::{
+    ErrorCode, Frame, MAX_FRAME, Msg, SessionInfo, negotiate, read_frame, write_frame,
+};
+
+use crate::meta;
+use crate::session::{INPUT_BACKLOG_MAX, Session};
+
+/// Output queued for one client beyond which it is disconnected.
+pub const CLIENT_QUEUE_MAX: usize = 8 * 1024 * 1024;
+
+/// How long a program has to leave after SIGHUP before its group is killed.
+pub const KILL_GRACE: Duration = Duration::from_secs(3);
+
+/// Most bytes read from one client per turn of the loop.
+const CLIENT_READ_MAX: usize = 1024 * 1024;
+
+const TICK: Duration = Duration::from_millis(100);
+
+pub struct Config {
+    pub dir: PathBuf,
+    pub name: String,
+    pub cwd: PathBuf,
+    pub cols: u16,
+    pub rows: u16,
+    pub env: Vec<(String, String)>,
+    pub command: Vec<String>,
+}
+
+pub struct Holder {
+    dir: PathBuf,
+    listener: UnixListener,
+    session: Session,
+    info: SessionInfo,
+    clients: Vec<Client>,
+    kill_at: Option<Instant>,
+    /// The program side of the pty has closed; stop polling it for output.
+    master_hup: bool,
+}
+
+struct Client {
+    stream: UnixStream,
+    inbuf: Vec<u8>,
+    out: Vec<u8>,
+    out_pos: usize,
+    greeted: bool,
+    attached: bool,
+    /// Close once `out` is flushed (after a refusal).
+    closing: bool,
+    dead: bool,
+}
+
+impl Client {
+    fn new(stream: UnixStream) -> Client {
+        Client {
+            stream,
+            inbuf: Vec::new(),
+            out: Vec::new(),
+            out_pos: 0,
+            greeted: false,
+            attached: false,
+            closing: false,
+            dead: false,
+        }
+    }
+
+    fn pending(&self) -> usize {
+        self.out.len() - self.out_pos
+    }
+
+    fn send(&mut self, frame: &Frame) {
+        if self.dead {
+            return;
+        }
+        if write_frame(&mut self.out, frame).is_err() || self.pending() > CLIENT_QUEUE_MAX {
+            // Too far behind, or a frame that cannot be sent: let it go
+            // rather than hold everyone else up.
+            self.dead = true;
+            self.out.clear();
+            self.out_pos = 0;
+        }
+    }
+
+    fn msg(&mut self, m: Msg) {
+        self.send(&Frame::Control(m));
+    }
+
+    fn error(&mut self, code: ErrorCode, message: impl Into<String>) {
+        self.msg(Msg::Error {
+            code,
+            message: message.into(),
+        });
+    }
+
+    /// Writes what the socket takes now.
+    fn flush(&mut self) {
+        while self.pending() > 0 && !self.dead {
+            match self.stream.write(&self.out[self.out_pos..]) {
+                Ok(0) => self.dead = true,
+                Ok(n) => self.out_pos += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => self.dead = true,
+            }
+        }
+        if self.out_pos == self.out.len() {
+            self.out.clear();
+            self.out_pos = 0;
+            if self.closing {
+                self.dead = true;
+            }
+        } else if self.out_pos > self.out.len() / 2 {
+            self.out.drain(..self.out_pos);
+            self.out_pos = 0;
+        }
+    }
+
+    /// Reads what has arrived, up to a per-turn limit.
+    fn fill(&mut self) {
+        let mut buf = [0u8; 64 * 1024];
+        let mut got = 0;
+        while got < CLIENT_READ_MAX {
+            match self.stream.read(&mut buf) {
+                Ok(0) => {
+                    self.dead = true;
+                    break;
+                }
+                Ok(n) => {
+                    self.inbuf.extend_from_slice(&buf[..n]);
+                    got += n;
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => {
+                    self.dead = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The next whole frame in `inbuf`. A malformed one ends the client.
+    fn next_frame(&mut self) -> Option<Frame> {
+        if self.dead || self.inbuf.len() < 4 {
+            return None;
+        }
+        let len = u32::from_be_bytes([self.inbuf[0], self.inbuf[1], self.inbuf[2], self.inbuf[3]])
+            as usize;
+        if len == 0 || len > MAX_FRAME {
+            self.dead = true;
+            return None;
+        }
+        if self.inbuf.len() < 4 + len {
+            return None;
+        }
+        let frame = read_frame(&mut &self.inbuf[..4 + len]);
+        self.inbuf.drain(..4 + len);
+        match frame {
+            Ok(Some(f)) => Some(f),
+            _ => {
+                self.dead = true;
+                None
+            }
+        }
+    }
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "macos")]
+fn peer_uid(s: &UnixStream) -> io::Result<u32> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: getpeereid writes two ids.
+    if unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn peer_uid(s: &UnixStream) -> io::Result<u32> {
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED fills one ucred.
+    let rc = unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+    if rc == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(cred.uid)
+}
+
+/// Binds `<name>.sock`, replacing a stale one but never a live holder's.
+fn bind(dir: &Path, name: &str) -> io::Result<UnixListener> {
+    let path = meta::socket_path(dir, name);
+    let len = path.as_os_str().len();
+    if len > meta::SOCKET_PATH_MAX {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "socket path is {len} bytes, over the {} this system allows: {}",
+                meta::SOCKET_PATH_MAX,
+                path.display()
+            ),
+        ));
+    }
+    if path.exists() {
+        if UnixStream::connect(&path).is_ok() {
+            return Err(io::Error::new(
+                ErrorKind::AlreadyExists,
+                format!("a session named {name} is already running"),
+            ));
+        }
+        std::fs::remove_file(&path)?;
+    }
+    let listener = UnixListener::bind(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+impl Holder {
+    /// Listens, starts the program and writes the meta file. On error nothing
+    /// is left behind.
+    pub fn start(cfg: Config) -> io::Result<Holder> {
+        if !zetty_proto::valid_name(&cfg.name) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!("bad session name {:?}", cfg.name),
+            ));
+        }
+        meta::ensure_dir(&cfg.dir)?;
+        let listener = bind(&cfg.dir, &cfg.name)?;
+        let started = Session::spawn(&cfg.command, &cfg.cwd, &cfg.env, cfg.cols, cfg.rows)
+            .and_then(|session| {
+                let info = SessionInfo {
+                    name: cfg.name.clone(),
+                    holder_pid: std::process::id() as i32,
+                    child_pid: session.child_pid(),
+                    foreground_pgid: session.foreground_pgid(),
+                    cols: cfg.cols,
+                    rows: cfg.rows,
+                    cwd: cfg.cwd.display().to_string(),
+                    command: cfg.command.clone(),
+                    created_unix: now_unix(),
+                    holder_protocol: crate::HOLDER_PROTOCOL,
+                };
+                meta::write(&cfg.dir, &info)?;
+                Ok((session, info))
+            });
+        match started {
+            Ok((session, info)) => Ok(Holder {
+                dir: cfg.dir,
+                listener,
+                session,
+                info,
+                clients: Vec::new(),
+                kill_at: None,
+                master_hup: false,
+            }),
+            Err(e) => {
+                meta::remove(&cfg.dir, &cfg.name);
+                Err(e)
+            }
+        }
+    }
+
+    pub fn info(&self) -> &SessionInfo {
+        &self.info
+    }
+
+    /// Serves until the program exits; returns its exit status.
+    pub fn run(mut self) -> i32 {
+        loop {
+            if let Some(status) = self.session.try_wait().unwrap_or(None) {
+                return self.finish(status);
+            }
+            self.turn();
+        }
+    }
+
+    fn turn(&mut self) {
+        let read_clients = self.session.input_backlog() <= INPUT_BACKLOG_MAX;
+        let (listen_ev, master_ev, client_ev) = {
+            let mut fds = Vec::with_capacity(2 + self.clients.len());
+            fds.push(PollFd::new(self.listener.as_fd(), PollFlags::POLLIN));
+            let mut master_flags = PollFlags::empty();
+            if !self.master_hup {
+                master_flags |= PollFlags::POLLIN;
+            }
+            if self.session.input_backlog() > 0 {
+                master_flags |= PollFlags::POLLOUT;
+            }
+            fds.push(PollFd::new(self.session.master_fd(), master_flags));
+            for c in &self.clients {
+                let mut f = PollFlags::empty();
+                if read_clients && !c.closing {
+                    f |= PollFlags::POLLIN;
+                }
+                if c.pending() > 0 {
+                    f |= PollFlags::POLLOUT;
+                }
+                fds.push(PollFd::new(c.stream.as_fd(), f));
+            }
+            let timeout = PollTimeout::try_from(TICK).unwrap_or(PollTimeout::NONE);
+            match poll(&mut fds, timeout) {
+                Ok(_) => {}
+                Err(nix::errno::Errno::EINTR) => return,
+                Err(_) => {
+                    std::thread::sleep(TICK);
+                    return;
+                }
+            }
+            let ev: Vec<PollFlags> = fds
+                .iter()
+                .map(|f| f.revents().unwrap_or(PollFlags::empty()))
+                .collect();
+            (ev[0], ev[1], ev[2..].to_vec())
+        };
+
+        let hup = PollFlags::POLLHUP | PollFlags::POLLERR;
+        if master_ev.intersects(PollFlags::POLLIN | hup) {
+            let out = self.session.pump().unwrap_or_default();
+            if out.is_empty() && master_ev.intersects(hup) {
+                self.master_hup = true;
+            }
+            self.broadcast(&out);
+        } else if master_ev.contains(PollFlags::POLLOUT) {
+            let _ = self.session.flush_input();
+        }
+
+        for (c, ev) in self.clients.iter_mut().zip(client_ev) {
+            if ev.intersects(PollFlags::POLLIN | hup) {
+                c.fill();
+            }
+        }
+        for i in 0..self.clients.len() {
+            while let Some(frame) = self.clients[i].next_frame() {
+                self.handle(i, frame);
+            }
+        }
+        for c in &mut self.clients {
+            c.flush();
+        }
+
+        if listen_ev.contains(PollFlags::POLLIN) {
+            self.accept();
+        }
+
+        if self.kill_at.is_some_and(|t| Instant::now() >= t) {
+            self.kill_at = None;
+            self.session.kill_group();
+        }
+
+        let before = self.clients.len();
+        self.clients.retain(|c| !c.dead);
+        if self.clients.len() != before {
+            self.update_answering();
+        }
+    }
+
+    fn accept(&mut self) {
+        // SAFETY: getuid cannot fail.
+        let uid = unsafe { libc::getuid() };
+        loop {
+            match self.listener.accept() {
+                Ok((stream, _)) => {
+                    // The directory is 0700 already; this is the second lock.
+                    if peer_uid(&stream).ok() != Some(uid) || stream.set_nonblocking(true).is_err()
+                    {
+                        continue;
+                    }
+                    self.clients.push(Client::new(stream));
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn broadcast(&mut self, out: &[u8]) {
+        if out.is_empty() {
+            return;
+        }
+        let frame = Frame::Output(out.to_vec());
+        for c in self.clients.iter_mut().filter(|c| c.attached) {
+            c.send(&frame);
+        }
+    }
+
+    fn update_answering(&mut self) {
+        let attached = self.clients.iter().any(|c| c.attached && !c.dead);
+        self.session.set_answering(!attached);
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+        if (cols, rows) == (self.info.cols, self.info.rows) {
+            return Ok(());
+        }
+        self.session.resize(cols, rows)?;
+        self.info.cols = cols;
+        self.info.rows = rows;
+        let _ = meta::write(&self.dir, &self.info);
+        Ok(())
+    }
+
+    fn handle(&mut self, i: usize, frame: Frame) {
+        if !self.clients[i].greeted {
+            let c = &mut self.clients[i];
+            match frame {
+                Frame::Control(Msg::Hello { min, max, .. }) => match negotiate(min, max) {
+                    Ok(version) => {
+                        c.greeted = true;
+                        c.msg(Msg::Welcome {
+                            version,
+                            server: format!("zetty-holder {}", env!("CARGO_PKG_VERSION")),
+                        });
+                    }
+                    Err(refusal) => {
+                        c.msg(refusal);
+                        c.closing = true;
+                    }
+                },
+                _ => {
+                    c.error(ErrorCode::Unsupported, "say hello first");
+                    c.closing = true;
+                }
+            }
+            return;
+        }
+        match frame {
+            Frame::Input(bytes) => self.session.queue_input(&bytes),
+            Frame::Output(_) => {
+                self.clients[i].error(ErrorCode::Unsupported, "output goes the other way")
+            }
+            Frame::Control(m) => self.control(i, m),
+        }
+    }
+
+    fn control(&mut self, i: usize, m: Msg) {
+        match m {
+            Msg::Attach { cols, rows } => {
+                if let Err(e) = self.resize(cols, rows) {
+                    self.clients[i].error(ErrorCode::Unsupported, e.to_string());
+                    return;
+                }
+                let snapshot = self.session.capture(true).unwrap_or_default();
+                let (cols, rows) = (self.info.cols, self.info.rows);
+                let c = &mut self.clients[i];
+                c.attached = true;
+                c.msg(Msg::Attached { cols, rows });
+                c.send(&Frame::Output(snapshot.into_bytes()));
+                self.update_answering();
+            }
+            Msg::Resize { cols, rows } => {
+                if let Err(e) = self.resize(cols, rows) {
+                    self.clients[i].error(ErrorCode::Unsupported, e.to_string());
+                }
+            }
+            Msg::Capture { vt } => match self.session.capture(vt) {
+                Ok(text) => self.clients[i].msg(Msg::Captured { text }),
+                Err(e) => self.clients[i].error(ErrorCode::Internal, e.to_string()),
+            },
+            Msg::Info => {
+                let mut info = self.info.clone();
+                info.foreground_pgid = self.session.foreground_pgid();
+                self.clients[i].msg(Msg::InfoReply(info));
+            }
+            Msg::Kill => {
+                self.session.hang_up();
+                self.kill_at.get_or_insert(Instant::now() + KILL_GRACE);
+            }
+            other => {
+                let kind = serde_json::to_value(&other)
+                    .ok()
+                    .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_owned))
+                    .unwrap_or_default();
+                self.clients[i].error(
+                    ErrorCode::Unsupported,
+                    format!("a session holder does not take {kind}"),
+                );
+            }
+        }
+    }
+
+    /// The program has exited: hand on its last output, tell every client,
+    /// and remove the holder's files.
+    fn finish(mut self, status: i32) -> i32 {
+        for _ in 0..16 {
+            let out = self.session.pump().unwrap_or_default();
+            if out.is_empty() {
+                break;
+            }
+            self.broadcast(&out);
+        }
+        // Anything the program left running in its group goes with it, as
+        // when a terminal window closes.
+        self.session.hang_up();
+        meta::remove(&self.dir, &self.info.name);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        for c in &mut self.clients {
+            if c.greeted {
+                c.msg(Msg::Exited { status });
+            }
+            while c.pending() > 0 && !c.dead && Instant::now() < deadline {
+                c.flush();
+                if c.pending() > 0 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        status
+    }
+}

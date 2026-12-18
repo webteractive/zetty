@@ -11,7 +11,11 @@ fn encode(f: &Frame) -> Vec<u8> {
 #[test]
 fn frames_round_trip() {
     let frames = [
-        Frame::Control(Msg::Hello { min: 1, max: 1, client: "t".into() }),
+        Frame::Control(Msg::Hello {
+            min: 1,
+            max: 1,
+            client: "t".into(),
+        }),
         Frame::Output(vec![0, 1, 0x1c, 255]),
         Frame::Input(vec![]),
     ];
@@ -42,7 +46,10 @@ fn oversize_length_is_refused_before_allocating() {
     let mut bytes = len.to_be_bytes().to_vec();
     bytes.push(1);
     let err = read_frame(&mut &bytes[..]).unwrap_err();
-    assert!(matches!(err, ProtoError::TooLarge(n) if n == MAX_FRAME + 1), "{err:?}");
+    assert!(
+        matches!(err, ProtoError::TooLarge(n) if n == MAX_FRAME + 1),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -59,7 +66,10 @@ fn negotiation_picks_highest_common() {
 
 #[test]
 fn negotiation_refuses_disjoint_ranges() {
-    assert!(matches!(negotiate(2, 3), Err(Msg::Refuse { min: 1, max: 1, .. })));
+    assert!(matches!(
+        negotiate(2, 3),
+        Err(Msg::Refuse { min: 1, max: 1, .. })
+    ));
 }
 
 #[test]
@@ -74,5 +84,8 @@ fn names_reject_paths_and_dots() {
 
 #[test]
 fn msg_json_is_snake_case_tagged() {
-    assert_eq!(serde_json::to_string(&Msg::Info).unwrap(), r#"{"type":"info"}"#);
+    assert_eq!(
+        serde_json::to_string(&Msg::Info).unwrap(),
+        r#"{"type":"info"}"#
+    );
 }

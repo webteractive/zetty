@@ -20,9 +20,27 @@ fn wait_for(s: &mut Session, what: &str, done: impl Fn(&str) -> bool) -> String 
         if done(&screen) {
             return screen;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}; screen:\n{screen}");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}; screen:\n{screen}"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Queues `data` and keeps the pty moving until all of it is written; returns
+/// every byte of output pumped meanwhile.
+fn send_all(s: &mut Session, data: &[u8]) -> Vec<u8> {
+    s.queue_input(data);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut out = Vec::new();
+    while s.input_backlog() > 0 {
+        s.flush_input().expect("flush");
+        out.extend(s.pump().expect("pump"));
+        assert!(Instant::now() < deadline, "input never drained");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    out
 }
 
 fn wait_exit(s: &mut Session) -> i32 {
@@ -69,11 +87,14 @@ fn resize_reaches_the_program() {
 fn a_megabyte_of_input_arrives_whole() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out");
-    let script = format!("stty raw -echo; head -c 1048576 > '{}'; echo done-reading; sleep 5", out.display());
+    let script = format!(
+        "stty raw -echo; head -c 1048576 > '{}'; echo done-reading; sleep 5",
+        out.display()
+    );
     let mut s = spawn(&script, 80, 24);
     std::thread::sleep(Duration::from_millis(300));
     let data: Vec<u8> = (0..1_048_576u32).map(|i| b'a' + (i % 26) as u8).collect();
-    s.write_input(&data).unwrap();
+    send_all(&mut s, &data);
     wait_for(&mut s, "done-reading", |t| t.contains("done-reading"));
     assert_eq!(std::fs::read(&out).unwrap(), data);
 }
@@ -82,7 +103,7 @@ fn a_megabyte_of_input_arrives_whole() {
 fn ctrl_backslash_is_just_input() {
     let mut s = spawn("stty raw -isig -echo; od -An -tx1 -N1; sleep 5", 80, 24);
     std::thread::sleep(Duration::from_millis(300));
-    s.write_input(&[0x1c]).unwrap();
+    send_all(&mut s, &[0x1c]);
     wait_for(&mut s, "od output", |t| t.contains("1c"));
 }
 
@@ -118,22 +139,57 @@ fn vt_capture_keeps_styling() {
 }
 
 #[test]
-fn output_read_while_input_waits_still_reaches_clients() {
-    // The program echoes everything while we write a lot: the pty fills both
-    // ways, write_input drains output to make progress, and pump must still
-    // hand every echoed byte on.
+fn pump_hands_on_every_byte_while_input_is_queued() {
+    // The program echoes everything while a lot is queued: both directions of
+    // the pty fill, and every echoed byte must still come out of pump.
     let mut s = spawn("stty raw -echo; cat; sleep 5", 80, 24);
     std::thread::sleep(Duration::from_millis(300));
     let data: Vec<u8> = (0..262_144u32).map(|i| b'a' + (i % 26) as u8).collect();
-    let mut seen = 0usize;
-    for chunk in data.chunks(16 * 1024) {
-        s.write_input(chunk).unwrap();
-        seen += s.pump().unwrap().len();
-    }
+    let mut seen = send_all(&mut s, &data).len();
     let deadline = Instant::now() + Duration::from_secs(5);
     while seen < data.len() && Instant::now() < deadline {
         seen += s.pump().unwrap().len();
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(seen, data.len());
+}
+
+#[test]
+fn write_some_never_blocks_on_a_program_that_is_not_reading() {
+    let s = spawn("stty raw -echo; sleep 10", 80, 24);
+    std::thread::sleep(Duration::from_millis(300));
+    let data = vec![b'x'; 1_048_576];
+    let t = Instant::now();
+    let n = s.write_some(&data).unwrap();
+    assert!(
+        t.elapsed() < Duration::from_secs(1),
+        "took {:?}",
+        t.elapsed()
+    );
+    assert!(n < data.len(), "the pty took all {n} bytes");
+    assert_eq!(
+        s.write_some(&data[n..]).unwrap(),
+        0,
+        "a full pty takes nothing more"
+    );
+}
+
+#[test]
+fn pump_never_blocks_on_a_program_that_ignores_its_replies() {
+    // Floods device-attribute queries and never reads the answers: the
+    // replies fill the pty's input side, and pump must still return promptly.
+    let mut s = spawn("stty raw -echo; while :; do printf '\\033[c'; done", 80, 24);
+    s.set_answering(true);
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        let t = Instant::now();
+        s.pump().unwrap();
+        assert!(
+            t.elapsed() < Duration::from_secs(1),
+            "pump blocked for {:?}",
+            t.elapsed()
+        );
+        assert!(s.input_backlog() <= zetty_holder::session::INPUT_BACKLOG_MAX);
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

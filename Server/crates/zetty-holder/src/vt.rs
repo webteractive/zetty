@@ -33,7 +33,8 @@ pub struct Vt {
 impl Vt {
     pub fn new(cols: u16, rows: u16) -> Result<Self, String> {
         let mut term = Terminal::new(cols, rows).map_err(|e| format!("terminal: {e:?}"))?;
-        term.set_scrollback_max_lines(Some(SCROLLBACK_LINES)).map_err(|e| format!("{e:?}"))?;
+        term.set_scrollback_max_lines(Some(SCROLLBACK_LINES))
+            .map_err(|e| format!("{e:?}"))?;
         term.register_effects(Replies::default())
             .and_then(|e| e.with_on_pty_write())
             .and_then(|e| e.with_on_device_attributes())
@@ -51,7 +52,9 @@ impl Vt {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), String> {
-        self.term.resize(cols, rows, 0, 0).map_err(|e| format!("{e:?}"))
+        self.term
+            .resize(cols, rows, 0, 0)
+            .map_err(|e| format!("{e:?}"))
     }
 
     /// Screen and scrollback: plain text, or VT sequences that rebuild it
@@ -63,7 +66,9 @@ impl Vt {
                 .and_then(|f| f.set_extras(Extras::ALL))
                 .map_err(|e| format!("{e:?}"))?;
         } else {
-            f.set_format(Format::Plain).and_then(|f| f.set_trim(true)).map_err(|e| format!("{e:?}"))?;
+            f.set_format(Format::Plain)
+                .and_then(|f| f.set_trim(true))
+                .map_err(|e| format!("{e:?}"))?;
         }
         let bytes = f.format_alloc(None).map_err(|e| format!("{e:?}"))?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())

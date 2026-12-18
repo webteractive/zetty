@@ -11,7 +11,12 @@ use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
 use nix::pty::{Winsize, openpty};
 
 fn winsize(cols: u16, rows: u16) -> Winsize {
-    Winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 }
+    Winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    }
 }
 
 /// Opens a pty already at `cols` x `rows`, so the program never sees another
@@ -29,7 +34,11 @@ pub fn set_size(master: BorrowedFd<'_>, cols: u16, rows: u16) -> io::Result<()> 
     let ws = winsize(cols, rows);
     // SAFETY: TIOCSWINSZ reads one winsize from the pointer.
     let rc = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
-    if rc == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    if rc == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 /// Starts `command` as the leader of a new session whose controlling terminal

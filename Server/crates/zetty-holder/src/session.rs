@@ -7,10 +7,19 @@ use std::path::Path;
 use std::process::Child;
 use std::time::Duration;
 
+use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
 use crate::pty;
 use crate::vt::Vt;
+
+/// Most input held for a program that is not reading it. Past this, query
+/// replies are dropped, and the holder stops reading clients until it drains.
+pub const INPUT_BACKLOG_MAX: usize = 8 * 1024 * 1024;
+
+/// Most output read in one `pump`, so one busy program cannot starve the
+/// holder's other work.
+const PUMP_MAX: usize = 1024 * 1024;
 
 pub struct Session {
     master: OwnedFd,
@@ -18,9 +27,9 @@ pub struct Session {
     vt: Vt,
     answering: bool,
     exit: Option<i32>,
-    /// Output read (and already fed to the terminal) while waiting to write
-    /// input; handed to clients by the next `pump`.
-    drained: Vec<u8>,
+    /// Input not yet taken by the pty, oldest first, from `input_pos` on.
+    input: Vec<u8>,
+    input_pos: usize,
 }
 
 fn vt_err(e: String) -> io::Error {
@@ -36,13 +45,24 @@ impl Session {
         rows: u16,
     ) -> io::Result<Session> {
         if cols == 0 || rows == 0 {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "size must be at least 1x1"));
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "size must be at least 1x1",
+            ));
         }
         let (master, slave) = pty::open(cols, rows)?;
         let vt = Vt::new(cols, rows).map_err(vt_err)?;
         let child = pty::spawn(&slave, command, cwd, env)?;
         drop(slave);
-        Ok(Session { master, child, vt, answering: true, exit: None, drained: Vec::new() })
+        Ok(Session {
+            master,
+            child,
+            vt,
+            answering: true,
+            exit: None,
+            input: Vec::new(),
+            input_pos: 0,
+        })
     }
 
     pub fn master_fd(&self) -> BorrowedFd<'_> {
@@ -50,73 +70,78 @@ impl Session {
     }
 
     /// Reads whatever the program has written, feeds it to the terminal, and
-    /// returns it for clients. Empty when nothing was ready.
+    /// returns it for clients. Empty when nothing was ready. Never blocks.
     pub fn pump(&mut self) -> io::Result<Vec<u8>> {
-        let already_fed = std::mem::take(&mut self.drained);
         let mut out = Vec::new();
         let mut buf = [0u8; 64 * 1024];
-        loop {
+        while out.len() < PUMP_MAX {
             match nix::unistd::read(&self.master, &mut buf) {
                 Ok(0) => break,
                 Ok(n) => out.extend_from_slice(&buf[..n]),
-                Err(nix::errno::Errno::EAGAIN) => break,
-                Err(nix::errno::Errno::EINTR) => continue,
+                Err(Errno::EAGAIN) => break,
+                Err(Errno::EINTR) => continue,
                 // Linux reports EIO once the program side of the pty is closed.
-                Err(nix::errno::Errno::EIO) => break,
+                Err(Errno::EIO) => break,
                 Err(e) => return Err(e.into()),
-            }
-            if out.len() >= 1024 * 1024 {
-                break;
             }
         }
         if !out.is_empty() {
             let replies = self.vt.write(&out);
-            if self.answering && !replies.is_empty() {
-                self.write_input(&replies)?;
+            // A program that asks and never reads its answers gets no more
+            // of them once the backlog is full.
+            if self.answering && !replies.is_empty() && self.input_backlog() < INPUT_BACKLOG_MAX {
+                self.queue_input(&replies);
             }
         }
-        if already_fed.is_empty() {
-            Ok(out)
-        } else {
-            let mut all = already_fed;
-            all.append(&mut self.drained);
-            all.extend_from_slice(&out);
-            Ok(all)
-        }
+        self.flush_input()?;
+        Ok(out)
     }
 
-    /// Writes all of `bytes` to the program, waiting while the pty is full.
-    pub fn write_input(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let mut rest = bytes;
-        while !rest.is_empty() {
-            match nix::unistd::write(&self.master, rest) {
-                Ok(n) => rest = &rest[n..],
-                Err(nix::errno::Errno::EINTR) => {}
-                Err(nix::errno::Errno::EAGAIN) => {
-                    // The program is not reading yet. Keep draining its output
-                    // into the terminal so it cannot block on a full pty while
-                    // we block on it.
-                    let mut buf = [0u8; 64 * 1024];
-                    if let Ok(n) = nix::unistd::read(&self.master, &mut buf)
-                        && n > 0
-                    {
-                        // Replies are dropped here: writing them would nest
-                        // inside this write. The program re-asks if it must.
-                        let _ = self.vt.write(&buf[..n]);
-                        self.drained.extend_from_slice(&buf[..n]);
-                    }
-                    let mut fds = [PollFd::new(self.master.as_fd(), PollFlags::POLLOUT)];
-                    poll(&mut fds, PollTimeout::from(50u8)).map_err(io::Error::from)?;
-                }
-                Err(e) => return Err(e.into()),
+    /// Adds bytes for the program behind any already waiting. Nothing is
+    /// written until `flush_input` (or `pump`) runs.
+    pub fn queue_input(&mut self, bytes: &[u8]) {
+        if self.input_pos == self.input.len() {
+            self.input.clear();
+            self.input_pos = 0;
+        }
+        self.input.extend_from_slice(bytes);
+    }
+
+    /// Input queued and not yet taken by the pty.
+    pub fn input_backlog(&self) -> usize {
+        self.input.len() - self.input_pos
+    }
+
+    /// Writes as much queued input as the pty takes now. Never blocks.
+    pub fn flush_input(&mut self) -> io::Result<()> {
+        while self.input_pos < self.input.len() {
+            let n = write_some(&self.master, &self.input[self.input_pos..])?;
+            if n == 0 {
+                break;
             }
+            self.input_pos += n;
+        }
+        if self.input_pos == self.input.len() {
+            self.input.clear();
+            self.input_pos = 0;
+        } else if self.input_pos > self.input.len() / 2 {
+            self.input.drain(..self.input_pos);
+            self.input_pos = 0;
         }
         Ok(())
     }
 
+    /// Writes what the pty takes now of `bytes`; 0 when it is full.
+    pub fn write_some(&self, bytes: &[u8]) -> io::Result<usize> {
+        write_some(&self.master, bytes)
+    }
+
     pub fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
         if cols == 0 || rows == 0 {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "size must be at least 1x1"));
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "size must be at least 1x1",
+            ));
         }
         pty::set_size(self.master.as_fd(), cols, rows)?;
         self.vt.resize(cols, rows).map_err(vt_err)
@@ -137,7 +162,11 @@ impl Session {
         if self.exit.is_none()
             && let Some(status) = self.child.try_wait()?
         {
-            self.exit = Some(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
+            self.exit = Some(
+                status
+                    .code()
+                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+            );
         }
         Ok(self.exit)
     }
@@ -176,5 +205,16 @@ impl Session {
         let mut fds = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN)];
         let ms = timeout.as_millis().min(u16::MAX as u128) as u16;
         Ok(poll(&mut fds, PollTimeout::from(ms)).map_err(io::Error::from)? > 0)
+    }
+}
+
+fn write_some(master: &OwnedFd, bytes: &[u8]) -> io::Result<usize> {
+    loop {
+        match nix::unistd::write(master, bytes) {
+            Ok(n) => return Ok(n),
+            Err(Errno::EINTR) => {}
+            Err(Errno::EAGAIN) => return Ok(0),
+            Err(e) => return Err(e.into()),
+        }
     }
 }

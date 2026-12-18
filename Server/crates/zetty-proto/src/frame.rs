@@ -71,7 +71,10 @@ pub fn write_frame(w: &mut impl Write, f: &Frame) -> io::Result<()> {
     };
     let len = payload.len() + 1;
     if len > MAX_FRAME {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, ProtoError::TooLarge(len)));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            ProtoError::TooLarge(len),
+        ));
     }
     let mut head = [0u8; 5];
     head[..4].copy_from_slice(&(len as u32).to_be_bytes());
@@ -108,7 +111,9 @@ pub fn read_frame(r: &mut impl Read) -> Result<Option<Frame>, ProtoError> {
         return Err(ProtoError::Truncated);
     }
     Ok(Some(match kind[0] {
-        KIND_CONTROL => Frame::Control(serde_json::from_slice(&payload).map_err(ProtoError::BadJson)?),
+        KIND_CONTROL => {
+            Frame::Control(serde_json::from_slice(&payload).map_err(ProtoError::BadJson)?)
+        }
         KIND_OUTPUT => Frame::Output(payload),
         _ => Frame::Input(payload),
     }))

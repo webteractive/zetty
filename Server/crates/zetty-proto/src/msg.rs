@@ -6,28 +6,63 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Msg {
     /// First message of every connection, from the side that connected.
-    Hello { min: u16, max: u16, client: String },
-    Welcome { version: u16, server: String },
-    Refuse { reason: String, min: u16, max: u16 },
+    Hello {
+        min: u16,
+        max: u16,
+        client: String,
+    },
+    Welcome {
+        version: u16,
+        server: String,
+    },
+    Refuse {
+        reason: String,
+        min: u16,
+        max: u16,
+    },
     /// Start receiving the session's output, at this size.
-    Attach { cols: u16, rows: u16 },
-    Attached { cols: u16, rows: u16 },
-    Resize { cols: u16, rows: u16 },
+    Attach {
+        cols: u16,
+        rows: u16,
+    },
+    Attached {
+        cols: u16,
+        rows: u16,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     /// The screen and scrollback, as plain text or as VT sequences.
-    Capture { vt: bool },
-    Captured { text: String },
+    Capture {
+        vt: bool,
+    },
+    Captured {
+        text: String,
+    },
     Info,
     InfoReply(SessionInfo),
     Kill,
-    Exited { status: i32 },
+    Exited {
+        status: i32,
+    },
     List,
-    Sessions { sessions: Vec<SessionInfo> },
+    Sessions {
+        sessions: Vec<SessionInfo>,
+    },
     Create(CreateSession),
     Created(SessionInfo),
     /// Where a session's holder listens, for a local client to attach to directly.
-    Resolve { name: String },
-    Resolved { socket: String },
-    Error { code: ErrorCode, message: String },
+    Resolve {
+        name: String,
+    },
+    Resolved {
+        socket: String,
+    },
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

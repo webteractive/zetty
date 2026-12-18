@@ -1,0 +1,281 @@
+use std::io::{BufRead, BufReader};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+use zetty_proto::{Frame, Msg, SessionInfo, read_frame, write_frame};
+
+const HOLDER: &str = env!("CARGO_BIN_EXE_zetty-holder");
+
+struct Holder {
+    child: Child,
+    info: SessionInfo,
+    dir: PathBuf,
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        unsafe { libc::kill(-self.info.child_pid, libc::SIGKILL) };
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Holder {
+    fn socket(&self) -> PathBuf {
+        self.dir.join(format!("{}.sock", self.info.name))
+    }
+}
+
+/// Starts a holder and returns its ready line, raw.
+fn launch(dir: &Path, name: &str, script: &str) -> (Child, String) {
+    let (read_end, write_end): (OwnedFd, OwnedFd) = nix::unistd::pipe().unwrap();
+    let child = Command::new(HOLDER)
+        .arg("--dir")
+        .arg(dir)
+        .args([
+            "--name", name, "--cwd", "/tmp", "--cols", "80", "--rows", "24",
+        ])
+        .args(["--ready-fd", &write_end.as_raw_fd().to_string()])
+        .args(["--", "/bin/sh", "-c", script])
+        .spawn()
+        .unwrap();
+    drop(write_end);
+    let mut line = String::new();
+    BufReader::new(std::fs::File::from(read_end))
+        .read_line(&mut line)
+        .unwrap();
+    (child, line)
+}
+
+fn start(script: &str) -> (Holder, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("holders");
+    let (child, line) = launch(&dir, "s1", script);
+    let info: SessionInfo = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+    (Holder { child, info, dir }, tmp)
+}
+
+struct Client {
+    stream: UnixStream,
+}
+
+impl Client {
+    fn connect(h: &Holder) -> Client {
+        let stream = UnixStream::connect(h.socket()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut c = Client { stream };
+        c.send(Msg::Hello {
+            min: 1,
+            max: 1,
+            client: "test".into(),
+        });
+        match c.recv() {
+            Some(Frame::Control(Msg::Welcome { version: 1, .. })) => c,
+            other => panic!("no welcome: {other:?}"),
+        }
+    }
+    fn send(&mut self, m: Msg) {
+        write_frame(&mut self.stream, &Frame::Control(m)).unwrap();
+    }
+    fn input(&mut self, b: &[u8]) {
+        write_frame(&mut self.stream, &Frame::Input(b.to_vec())).unwrap();
+    }
+    fn recv(&mut self) -> Option<Frame> {
+        read_frame(&mut self.stream).ok().flatten()
+    }
+    fn attach(&mut self) -> String {
+        self.send(Msg::Attach { cols: 80, rows: 24 });
+        assert!(matches!(
+            self.recv(),
+            Some(Frame::Control(Msg::Attached { .. }))
+        ));
+        match self.recv() {
+            Some(Frame::Output(b)) => String::from_utf8_lossy(&b).into_owned(),
+            other => panic!("no snapshot: {other:?}"),
+        }
+    }
+    /// Reads output until it contains `what`.
+    fn output_until(&mut self, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut seen = String::new();
+        while Instant::now() < deadline {
+            match self.recv() {
+                Some(Frame::Output(b)) => seen.push_str(&String::from_utf8_lossy(&b)),
+                Some(_) => {}
+                None => break,
+            }
+            if seen.contains(what) {
+                return;
+            }
+        }
+        panic!("never saw {what:?}; saw {seen:?}");
+    }
+    fn info(&mut self) -> SessionInfo {
+        self.send(Msg::Info);
+        loop {
+            match self.recv() {
+                Some(Frame::Control(Msg::InfoReply(i))) => return i,
+                Some(_) => {}
+                None => panic!("no info reply"),
+            }
+        }
+    }
+    fn exited(&mut self) -> i32 {
+        loop {
+            match self.recv() {
+                Some(Frame::Control(Msg::Exited { status })) => return status,
+                Some(_) => {}
+                None => panic!("closed without Exited"),
+            }
+        }
+    }
+}
+
+fn gone_within(path: &Path, secs: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        if !path.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn ready_line_describes_the_session() {
+    let (h, _tmp) = start("sleep 30");
+    assert_eq!(
+        (h.info.name.as_str(), h.info.cols, h.info.rows),
+        ("s1", 80, 24)
+    );
+    assert_eq!(h.info.holder_pid, h.child.id() as i32);
+    let mode = std::fs::metadata(h.socket()).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    assert!(h.dir.join("s1.json").exists());
+}
+
+#[test]
+fn attach_replays_earlier_output_then_streams() {
+    let (h, _tmp) = start("echo before-attach; sleep 1; echo after-attach; sleep 30");
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::connect(&h);
+    assert!(c.attach().contains("before-attach"));
+    c.output_until("after-attach");
+}
+
+#[test]
+fn two_clients_both_see_output_and_either_can_type() {
+    let (h, _tmp) = start("cat");
+    let mut a = Client::connect(&h);
+    let mut b = Client::connect(&h);
+    a.attach();
+    b.attach();
+    a.input(b"ping-from-a\r");
+    a.output_until("ping-from-a");
+    b.output_until("ping-from-a");
+}
+
+#[test]
+fn a_client_leaving_does_not_end_the_session() {
+    let (h, _tmp) = start("sleep 30");
+    let mut a = Client::connect(&h);
+    a.attach();
+    drop(a);
+    std::thread::sleep(Duration::from_millis(200));
+    let mut b = Client::connect(&h);
+    assert_eq!(b.info().child_pid, h.info.child_pid);
+}
+
+#[test]
+fn a_client_that_stops_reading_is_dropped_not_waited_on() {
+    let (h, _tmp) = start("yes flood-line");
+    let mut stuck = Client::connect(&h);
+    stuck.send(Msg::Attach { cols: 80, rows: 24 });
+    // Never read from `stuck` again.
+    std::thread::sleep(Duration::from_secs(2));
+    let mut b = Client::connect(&h);
+    let t = Instant::now();
+    b.info();
+    assert!(
+        t.elapsed() < Duration::from_secs(1),
+        "info took {:?}",
+        t.elapsed()
+    );
+    // Eventually the holder gives up on `stuck`: its stream ends. (macOS
+    // refuses setsockopt once the peer has closed, hence no unwrap.)
+    let _ = stuck.stream.set_read_timeout(Some(Duration::from_secs(20)));
+    let mut buf = vec![0u8; 1 << 20];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        use std::io::{ErrorKind, Read};
+        match stuck.stream.read(&mut buf) {
+            Ok(0) => break,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                panic!("stuck client was never dropped")
+            }
+            Err(_) => break, // reset by the holder
+            Ok(_) => assert!(Instant::now() < deadline, "stuck client was never dropped"),
+        }
+    }
+}
+
+#[test]
+fn kill_ends_a_program_that_ignores_hangup() {
+    let (h, _tmp) = start("trap '' HUP; sleep 60");
+    let mut c = Client::connect(&h);
+    c.send(Msg::Kill);
+    let t = Instant::now();
+    let status = c.exited();
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(status, 128 + libc::SIGKILL);
+    assert!(gone_within(&h.socket(), 2) && gone_within(&h.dir.join("s1.json"), 2));
+}
+
+#[test]
+fn exit_cleans_up_and_tells_clients() {
+    let (h, _tmp) = start("sleep 0.5; exit 3");
+    let mut c = Client::connect(&h);
+    c.attach();
+    assert_eq!(c.exited(), 3);
+    assert!(gone_within(&h.socket(), 2) && gone_within(&h.dir.join("s1.json"), 2));
+}
+
+#[test]
+fn a_newer_only_client_is_refused() {
+    let (h, _tmp) = start("sleep 30");
+    let mut stream = UnixStream::connect(h.socket()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write_frame(
+        &mut stream,
+        &Frame::Control(Msg::Hello {
+            min: 2,
+            max: 9,
+            client: "future".into(),
+        }),
+    )
+    .unwrap();
+    assert!(matches!(
+        read_frame(&mut stream).unwrap(),
+        Some(Frame::Control(Msg::Refuse { min: 1, max: 1, .. }))
+    ));
+    assert!(read_frame(&mut stream).unwrap().is_none());
+}
+
+#[test]
+fn bad_name_never_touches_the_filesystem() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("holders");
+    let (mut child, line) = launch(&dir, "../evil", "sleep 30");
+    assert!(line.contains("\"error\""), "{line:?}");
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert!(!tmp.path().join("evil.sock").exists() && !tmp.path().join("evil.json").exists());
+}
