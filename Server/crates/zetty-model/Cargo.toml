@@ -1,0 +1,12 @@
+[package]
+name = "zetty-model"
+description = "The workspace Zetty's session server owns: projects, tabs, split trees, panes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+zetty-proto.workspace = true

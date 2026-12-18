@@ -1,0 +1,332 @@
+//! Projects, tabs, and the edits that change them.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::id::Id;
+use crate::tree::{Dir, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: Id,
+    #[serde(default)]
+    pub title: String,
+    pub root: Node,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: Id,
+    pub name: String,
+    pub root: String,
+    #[serde(default)]
+    pub hibernated: bool,
+    /// Keep sessions when the app quits (the app's preserve-sessions).
+    #[serde(default = "yes")]
+    pub preserve: bool,
+    #[serde(default)]
+    pub tabs: Vec<Tab>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub version: u32,
+    /// Bumped by every successful edit, so clients apply changes in order.
+    pub seq: u64,
+    pub projects: Vec<Project>,
+}
+
+impl Default for Workspace {
+    fn default() -> Workspace {
+        Workspace {
+            version: 1,
+            seq: 0,
+            projects: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Edit {
+    NewProject {
+        name: String,
+        root: String,
+        preserve: bool,
+    },
+    RemoveProject {
+        project: Id,
+    },
+    RenameProject {
+        project: Id,
+        name: String,
+    },
+    NewTab {
+        project: Id,
+        cwd: String,
+        owner: Owner,
+    },
+    CloseTab {
+        tab: Id,
+    },
+    RenameTab {
+        tab: Id,
+        title: String,
+    },
+    Split {
+        pane: Id,
+        dir: Dir,
+        cwd: String,
+    },
+    ClosePane {
+        pane: Id,
+    },
+    /// The ratio of the split directly holding `pane`.
+    SetRatio {
+        pane: Id,
+        ratio: f32,
+    },
+    SetCwd {
+        pane: Id,
+        cwd: String,
+    },
+    SetHibernated {
+        project: Id,
+        hibernated: bool,
+    },
+}
+
+/// What an edit did to sessions: which panes need a session started, and
+/// which had theirs end.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Applied {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Id>,
+    pub created: Vec<Pane>,
+    pub removed: Vec<Pane>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditError {
+    NotFound(Id),
+    /// The pane is a tab's only pane: there is no split to size.
+    NoSplit(Id),
+    Invalid(String),
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EditError::NotFound(id) => write!(f, "nothing with id {id}"),
+            EditError::NoSplit(id) => write!(f, "pane {id} is not in a split"),
+            EditError::Invalid(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for EditError {}
+
+impl Workspace {
+    pub fn project(&self, id: Id) -> Option<&Project> {
+        self.projects.iter().find(|p| p.id == id)
+    }
+
+    fn project_mut(&mut self, id: Id) -> Result<&mut Project, EditError> {
+        self.projects
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or(EditError::NotFound(id))
+    }
+
+    pub fn tab(&self, id: Id) -> Option<&Tab> {
+        self.projects
+            .iter()
+            .flat_map(|p| &p.tabs)
+            .find(|t| t.id == id)
+    }
+
+    /// Every pane, with its project and tab.
+    pub fn panes(&self) -> impl Iterator<Item = (&Project, &Tab, &Pane)> {
+        self.projects.iter().flat_map(|p| {
+            p.tabs
+                .iter()
+                .flat_map(move |t| t.root.panes().into_iter().map(move |pane| (p, t, pane)))
+        })
+    }
+
+    pub fn find_pane(&self, id: Id) -> Option<(&Project, &Tab, &Pane)> {
+        self.panes().find(|(_, _, p)| p.id == id)
+    }
+
+    /// (project index, tab index) of the tab holding pane `id`.
+    fn locate(&self, id: Id) -> Result<(usize, usize), EditError> {
+        for (pi, p) in self.projects.iter().enumerate() {
+            for (ti, t) in p.tabs.iter().enumerate() {
+                if t.root.find(id).is_some() {
+                    return Ok((pi, ti));
+                }
+            }
+        }
+        Err(EditError::NotFound(id))
+    }
+
+    fn locate_tab(&self, id: Id) -> Result<(usize, usize), EditError> {
+        for (pi, p) in self.projects.iter().enumerate() {
+            if let Some(ti) = p.tabs.iter().position(|t| t.id == id) {
+                return Ok((pi, ti));
+            }
+        }
+        Err(EditError::NotFound(id))
+    }
+
+    /// Applies one edit. On error nothing changed and `seq` stays.
+    pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditError> {
+        let applied = self.apply_inner(edit)?;
+        self.seq += 1;
+        Ok(applied)
+    }
+
+    fn apply_inner(&mut self, edit: Edit) -> Result<Applied, EditError> {
+        let mut out = Applied::default();
+        match edit {
+            Edit::NewProject {
+                name,
+                root,
+                preserve,
+            } => {
+                let id = Id::random();
+                self.projects.push(Project {
+                    id,
+                    name,
+                    root,
+                    hibernated: false,
+                    preserve,
+                    tabs: Vec::new(),
+                });
+                out.project = Some(id);
+            }
+            Edit::RemoveProject { project } => {
+                let i = self
+                    .projects
+                    .iter()
+                    .position(|p| p.id == project)
+                    .ok_or(EditError::NotFound(project))?;
+                let p = self.projects.remove(i);
+                if !p.hibernated {
+                    out.removed = p
+                        .tabs
+                        .iter()
+                        .flat_map(|t| t.root.panes())
+                        .cloned()
+                        .collect();
+                }
+            }
+            Edit::RenameProject { project, name } => self.project_mut(project)?.name = name,
+            Edit::NewTab {
+                project,
+                cwd,
+                owner,
+            } => {
+                let p = self.project_mut(project)?;
+                let pane = Pane::new(cwd, owner);
+                p.tabs.push(Tab {
+                    id: Id::random(),
+                    title: String::new(),
+                    root: Node::Pane(pane.clone()),
+                });
+                if !p.hibernated {
+                    out.created.push(pane);
+                }
+                out.project = Some(project);
+            }
+            Edit::CloseTab { tab } => {
+                let (pi, ti) = self.locate_tab(tab)?;
+                let p = &mut self.projects[pi];
+                let t = p.tabs.remove(ti);
+                if !p.hibernated {
+                    out.removed = t.root.panes().into_iter().cloned().collect();
+                }
+            }
+            Edit::RenameTab { tab, title } => {
+                let (pi, ti) = self.locate_tab(tab)?;
+                self.projects[pi].tabs[ti].title = title;
+            }
+            Edit::Split { pane, dir, cwd } => {
+                let (pi, ti) = self.locate(pane)?;
+                let p = &mut self.projects[pi];
+                let owner = p.tabs[ti]
+                    .root
+                    .find(pane)
+                    .map(|x| x.owner.clone())
+                    .unwrap_or_default();
+                let new = Pane::new(cwd, owner);
+                p.tabs[ti].root.split(pane, dir, new.clone());
+                if !p.hibernated {
+                    out.created.push(new);
+                }
+            }
+            Edit::ClosePane { pane } => {
+                let (pi, ti) = self.locate(pane)?;
+                let p = &mut self.projects[pi];
+                let removed = match &p.tabs[ti].root {
+                    Node::Pane(only) => {
+                        let only = only.clone();
+                        p.tabs.remove(ti);
+                        only
+                    }
+                    Node::Split { .. } => p.tabs[ti]
+                        .root
+                        .remove(pane)
+                        .ok_or(EditError::NotFound(pane))?,
+                };
+                if !p.hibernated {
+                    out.removed.push(removed);
+                }
+            }
+            Edit::SetRatio { pane, ratio } => {
+                if !ratio.is_finite() {
+                    return Err(EditError::Invalid(format!("ratio {ratio} is not a number")));
+                }
+                let (pi, ti) = self.locate(pane)?;
+                let r = self.projects[pi].tabs[ti]
+                    .root
+                    .ratio_around(pane)
+                    .ok_or(EditError::NoSplit(pane))?;
+                *r = ratio.clamp(RATIO_MIN, RATIO_MAX);
+            }
+            Edit::SetCwd { pane, cwd } => {
+                let (pi, ti) = self.locate(pane)?;
+                if let Some(p) = self.projects[pi].tabs[ti].root.find_mut(pane) {
+                    p.cwd = cwd;
+                }
+            }
+            Edit::SetHibernated {
+                project,
+                hibernated,
+            } => {
+                let p = self.project_mut(project)?;
+                if p.hibernated != hibernated {
+                    p.hibernated = hibernated;
+                    let panes: Vec<Pane> = p
+                        .tabs
+                        .iter()
+                        .flat_map(|t| t.root.panes())
+                        .cloned()
+                        .collect();
+                    if hibernated {
+                        out.removed = panes;
+                    } else {
+                        out.created = panes;
+                    }
+                }
+                out.project = Some(project);
+            }
+        }
+        Ok(out)
+    }
+}

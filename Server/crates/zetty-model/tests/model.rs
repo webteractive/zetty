@@ -1,0 +1,224 @@
+use zetty_model::{Dir, Edit, EditError, Id, Node, Owner, Workspace};
+
+fn ws_with_tab() -> (Workspace, Id, Id, Id) {
+    let mut ws = Workspace::default();
+    let a = ws
+        .apply(Edit::NewProject {
+            name: "p".into(),
+            root: "/tmp/p".into(),
+            preserve: true,
+        })
+        .unwrap();
+    let project = a.project.unwrap();
+    let a = ws
+        .apply(Edit::NewTab {
+            project,
+            cwd: "/tmp/p".into(),
+            owner: Owner::Server,
+        })
+        .unwrap();
+    let pane = a.created[0].id;
+    let tab = ws.find_pane(pane).unwrap().1.id;
+    (ws, project, tab, pane)
+}
+
+#[test]
+fn new_tab_creates_one_pane_with_a_session_name() {
+    let (ws, _, _, pane) = ws_with_tab();
+    let (_, _, p) = ws.find_pane(pane).unwrap();
+    assert_eq!(p.session, format!("p-{}", &pane.to_string()[..12]));
+    assert!(zetty_model::valid_session_name(&p.session));
+    assert_eq!(p.cwd, "/tmp/p");
+    assert_eq!(ws.panes().count(), 1);
+}
+
+#[test]
+fn split_then_close_promotes_the_sibling() {
+    let (mut ws, _, tab, pane) = ws_with_tab();
+    let a = ws
+        .apply(Edit::Split {
+            pane,
+            dir: Dir::Vertical,
+            cwd: "/tmp/q".into(),
+        })
+        .unwrap();
+    let new = a.created[0].id;
+    assert!(matches!(ws.tab(tab).unwrap().root, Node::Split { .. }));
+    let a = ws.apply(Edit::ClosePane { pane }).unwrap();
+    assert_eq!(a.removed[0].id, pane);
+    match &ws.tab(tab).unwrap().root {
+        Node::Pane(p) => assert_eq!(p.id, new),
+        other => panic!("sibling not promoted: {other:?}"),
+    }
+}
+
+#[test]
+fn closing_the_last_pane_closes_the_tab() {
+    let (mut ws, project, tab, pane) = ws_with_tab();
+    ws.apply(Edit::ClosePane { pane }).unwrap();
+    assert!(ws.tab(tab).is_none());
+    assert!(ws.project(project).unwrap().tabs.is_empty());
+}
+
+#[test]
+fn ratio_is_clamped() {
+    let (mut ws, _, tab, pane) = ws_with_tab();
+    ws.apply(Edit::Split {
+        pane,
+        dir: Dir::Horizontal,
+        cwd: "/".into(),
+    })
+    .unwrap();
+    ws.apply(Edit::SetRatio { pane, ratio: 2.0 }).unwrap();
+    match &ws.tab(tab).unwrap().root {
+        Node::Split { ratio, .. } => assert_eq!(*ratio, 0.95),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        ws.apply(Edit::SetRatio {
+            pane,
+            ratio: f32::NAN
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn hibernate_reports_every_pane_as_removed_and_wake_as_created() {
+    let (mut ws, project, _, pane) = ws_with_tab();
+    ws.apply(Edit::Split {
+        pane,
+        dir: Dir::Horizontal,
+        cwd: "/".into(),
+    })
+    .unwrap();
+    let a = ws
+        .apply(Edit::SetHibernated {
+            project,
+            hibernated: true,
+        })
+        .unwrap();
+    assert_eq!(a.removed.len(), 2);
+    assert!(a.created.is_empty());
+    assert!(ws.project(project).unwrap().hibernated);
+    let a = ws
+        .apply(Edit::SetHibernated {
+            project,
+            hibernated: false,
+        })
+        .unwrap();
+    assert_eq!(a.created.len(), 2);
+    // Hibernating twice changes nothing and reports nothing.
+    ws.apply(Edit::SetHibernated {
+        project,
+        hibernated: true,
+    })
+    .unwrap();
+    let a = ws
+        .apply(Edit::SetHibernated {
+            project,
+            hibernated: true,
+        })
+        .unwrap();
+    assert!(a.removed.is_empty());
+}
+
+#[test]
+fn unknown_ids_are_errors_not_panics() {
+    let (mut ws, _, _, _) = ws_with_tab();
+    let nobody = Id::random();
+    assert!(matches!(
+        ws.apply(Edit::ClosePane { pane: nobody }),
+        Err(EditError::NotFound(_))
+    ));
+    assert!(matches!(
+        ws.apply(Edit::CloseTab { tab: nobody }),
+        Err(EditError::NotFound(_))
+    ));
+    assert!(matches!(
+        ws.apply(Edit::NewTab {
+            project: nobody,
+            cwd: "/".into(),
+            owner: Owner::Server
+        }),
+        Err(EditError::NotFound(_))
+    ));
+    let only = ws.panes().next().unwrap().2.id;
+    assert!(
+        matches!(
+            ws.apply(Edit::SetRatio {
+                pane: only,
+                ratio: 0.5
+            }),
+            Err(EditError::NoSplit(_))
+        ),
+        "a pane with no split around it has no ratio"
+    );
+}
+
+#[test]
+fn seq_increases_once_per_successful_edit() {
+    let (mut ws, project, _, pane) = ws_with_tab();
+    let before = ws.seq;
+    ws.apply(Edit::RenameProject {
+        project,
+        name: "q".into(),
+    })
+    .unwrap();
+    assert_eq!(ws.seq, before + 1);
+    let _ = ws.apply(Edit::ClosePane { pane: Id::random() });
+    assert_eq!(ws.seq, before + 1);
+    ws.apply(Edit::SetCwd {
+        pane,
+        cwd: "/x".into(),
+    })
+    .unwrap();
+    assert_eq!(ws.seq, before + 2);
+}
+
+#[test]
+fn panes_inherit_their_tabs_owner_on_split() {
+    let mut ws = Workspace::default();
+    let project = ws
+        .apply(Edit::NewProject {
+            name: "p".into(),
+            root: "/".into(),
+            preserve: false,
+        })
+        .unwrap()
+        .project
+        .unwrap();
+    let a = ws
+        .apply(Edit::NewTab {
+            project,
+            cwd: "/".into(),
+            owner: Owner::Client("tok".into()),
+        })
+        .unwrap();
+    let a = ws
+        .apply(Edit::Split {
+            pane: a.created[0].id,
+            dir: Dir::Vertical,
+            cwd: "/".into(),
+        })
+        .unwrap();
+    assert_eq!(a.created[0].owner, Owner::Client("tok".into()));
+}
+
+#[test]
+fn json_round_trips() {
+    let (mut ws, _, _, pane) = ws_with_tab();
+    ws.apply(Edit::Split {
+        pane,
+        dir: Dir::Vertical,
+        cwd: "/".into(),
+    })
+    .unwrap();
+    let json = serde_json::to_string(&ws).unwrap();
+    let back: Workspace = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, ws);
+    let edit = Edit::ClosePane { pane };
+    let ej = serde_json::to_string(&edit).unwrap();
+    assert!(ej.contains("\"type\":\"close_pane\""), "{ej}");
+    assert_eq!(serde_json::from_str::<Edit>(&ej).unwrap(), edit);
+}

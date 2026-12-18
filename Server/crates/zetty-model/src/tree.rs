@@ -1,0 +1,165 @@
+//! A tab's split tree.
+
+use serde::{Deserialize, Serialize};
+
+use crate::id::Id;
+
+pub const RATIO_MIN: f32 = 0.05;
+pub const RATIO_MAX: f32 = 0.95;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dir {
+    /// Side by side.
+    Horizontal,
+    /// One above the other.
+    Vertical,
+}
+
+/// Who keeps a pane's session alive: the server, or the client that made
+/// it (scratch panes, preserve-sessions off), whose panes end when it is
+/// gone for good.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    #[default]
+    Server,
+    Client(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pane {
+    pub id: Id,
+    pub cwd: String,
+    /// The holder's session name: `p-` and the first 12 hex digits of the id.
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub owner: Owner,
+}
+
+impl Pane {
+    pub fn new(cwd: String, owner: Owner) -> Pane {
+        let id = Id::random();
+        let session = format!("p-{}", &id.to_string()[..12]);
+        Pane {
+            id,
+            cwd,
+            session,
+            account: None,
+            owner,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Node {
+    Pane(Pane),
+    Split {
+        dir: Dir,
+        ratio: f32,
+        first: Box<Node>,
+        second: Box<Node>,
+    },
+}
+
+impl Node {
+    pub fn panes(&self) -> Vec<&Pane> {
+        let mut out = Vec::new();
+        self.collect(&mut out);
+        out
+    }
+
+    fn collect<'a>(&'a self, out: &mut Vec<&'a Pane>) {
+        match self {
+            Node::Pane(p) => out.push(p),
+            Node::Split { first, second, .. } => {
+                first.collect(out);
+                second.collect(out);
+            }
+        }
+    }
+
+    pub fn find(&self, id: Id) -> Option<&Pane> {
+        self.panes().into_iter().find(|p| p.id == id)
+    }
+
+    pub fn find_mut(&mut self, id: Id) -> Option<&mut Pane> {
+        match self {
+            Node::Pane(p) => (p.id == id).then_some(p),
+            Node::Split { first, second, .. } => match first.find_mut(id) {
+                Some(p) => Some(p),
+                None => second.find_mut(id),
+            },
+        }
+    }
+
+    /// Replaces the leaf `id` with a split of it and `new`. False if absent.
+    pub(crate) fn split(&mut self, id: Id, dir: Dir, new: Pane) -> bool {
+        match self {
+            Node::Pane(p) if p.id == id => {
+                let old = std::mem::replace(self, Node::Pane(new.clone()));
+                *self = Node::Split {
+                    dir,
+                    ratio: 0.5,
+                    first: Box::new(old),
+                    second: Box::new(Node::Pane(new)),
+                };
+                true
+            }
+            Node::Pane(_) => false,
+            Node::Split { first, second, .. } => {
+                first.split(id, dir, new.clone()) || second.split(id, dir, new)
+            }
+        }
+    }
+
+    /// Removes the leaf `id` from below this node, promoting its sibling.
+    /// Returns the removed pane. The caller handles a root leaf.
+    pub(crate) fn remove(&mut self, id: Id) -> Option<Pane> {
+        let Node::Split { first, second, .. } = self else {
+            return None;
+        };
+        let is = |n: &Node| matches!(n, Node::Pane(p) if p.id == id);
+        if is(first) || is(second) {
+            let (gone, keep) = if is(first) {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            let Node::Pane(pane) = (**gone).clone() else {
+                unreachable!()
+            };
+            let keep = std::mem::replace(&mut **keep, Node::Pane(pane.clone()));
+            *self = keep;
+            return Some(pane);
+        }
+        match first.remove(id) {
+            Some(p) => Some(p),
+            None => second.remove(id),
+        }
+    }
+
+    /// The ratio of the split that directly holds the leaf `id`.
+    pub(crate) fn ratio_around(&mut self, id: Id) -> Option<&mut f32> {
+        let Node::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let holds = |n: &Node| matches!(n, Node::Pane(p) if p.id == id);
+        if holds(first) || holds(second) {
+            return Some(ratio);
+        }
+        match first.ratio_around(id) {
+            Some(r) => Some(r),
+            None => second.ratio_around(id),
+        }
+    }
+}

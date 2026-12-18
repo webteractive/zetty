@@ -1,0 +1,16 @@
+//! The workspace Zetty's session server owns on its machine: projects, their
+//! tabs, each tab's split tree and the panes in it. Content only: selection,
+//! focus, zoom, sidebar order and the like stay in each viewing app.
+//!
+//! Pure: no I/O apart from drawing random ids. Edits come in as `Edit`s;
+//! `Workspace::apply` changes the model and reports which pane sessions to
+//! start and end.
+
+mod id;
+mod tree;
+mod workspace;
+
+pub use id::Id;
+pub use tree::{Dir, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};
+pub use workspace::{Applied, Edit, EditError, Project, Tab, Workspace};
+pub use zetty_proto::valid_name as valid_session_name;

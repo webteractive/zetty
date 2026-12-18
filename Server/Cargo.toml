@@ -3,6 +3,7 @@
 resolver = "3"
 members = [
     "crates/zetty-proto",
+    "crates/zetty-model",
     "crates/zetty-holder",
     "crates/zettyd",
     "crates/zetty-cli",
@@ -15,6 +16,7 @@ rust-version = "1.96"
 publish = false
 
 [workspace.dependencies]
+zetty-model = { path = "crates/zetty-model" }
 zetty-proto = { path = "crates/zetty-proto" }
 zettyd = { path = "crates/zettyd" }
 # Pinned to a commit: the crates.io release (0.2.2) needs Ghostty built with Zig

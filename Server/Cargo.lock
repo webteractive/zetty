@@ -521,6 +521,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zetty-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zetty-proto",
+]
+
+[[package]]
 name = "zetty-proto"
 version = "0.1.0"
 dependencies = [
