@@ -5,5 +5,7 @@
 pub mod api;
 pub mod client;
 pub mod dirs;
+pub mod durable;
 pub mod registry;
 pub mod spawn;
+pub mod state;
