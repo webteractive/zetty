@@ -18,10 +18,13 @@ triggers:
 
 ## Status
 
-Phase 1 is built: a standalone server beside today's app, which still uses
-zmx and is untouched. Nothing ships to users yet; the app does not talk to it.
-Not in phase 1: the workspace model, Tailscale/SSH reach, the app switching
-over, the LaunchAgent, accounts and hooks, restoring sessions after a reboot.
+Phases 1 and 2 are built: a standalone server beside today's app, which
+still uses zmx and is untouched. Nothing ships to users yet; the app does not
+talk to it. Built: holders, the supervisor, the CLI, the workspace the server
+owns, crash-safe state, screen checkpoints and rebuilding panes after a
+reboot, client-owned panes. Not yet: agents (hooks, status, resume,
+accounts), Tailscale/SSH reach, the full `zetty` CLI, the LaunchAgent and
+updates, the app switching over.
 
 ## Shape
 
@@ -40,6 +43,12 @@ over, the LaunchAgent, accounts and hooks, restoring sessions after a reboot.
   each for Info, 1 s including the hello), answers
   List / Create / Resolve / `To { name, msg }` (Info, Capture, Kill passed to
   that holder).
+- `zetty-model`: the workspace as content only (projects, tabs, split trees,
+  panes; no I/O). `Workspace::apply(Edit)` changes it, bumps `seq`, and
+  reports the panes whose sessions start (`created`) and end (`removed`). A
+  pane's session is `p-` and 12 hex digits of its id; a split inherits the
+  owner of the pane it splits. View state (focus, zoom, sidebar order, Spaces)
+  stays in each app.
 - `zetty-cli` (binary `zetty-rs`, to become `zetty` at the switch-over).
 
 ## Rules that matter
@@ -92,6 +101,46 @@ over, the LaunchAgent, accounts and hooks, restoring sessions after a reboot.
   (zmx's Ctrl+\ problem).
 - **`send --enter` is two writes**, the `\r` 50 ms after the text (the lesson
   in `agent-pane-refresh.md`).
+
+## Workspace and recovery
+
+- **State lives apart from sockets**: `~/Library/Application
+  Support/Zetty/server` on macOS, `$XDG_STATE_HOME/zetty` on Linux
+  (`workspace.json`, its `.bak`, `snapshots/`, `boot-id`). `ZETTY_STATE_DIR`
+  overrides it; **a server with only `ZETTY_SERVER_DIR` set keeps its state
+  in `$ZETTY_SERVER_DIR/state`**, so a test or development zettyd never loads
+  the real workspace and starts its panes.
+- **Durable writes** (`durable::write`): a fresh 0600 temp file, full flush
+  (F_FULLFSYNC on macOS), the old file hard-linked to `.bak`, rename, flush
+  the directory. A newest file that will not parse falls back to `.bak`; two
+  bad files are moved aside as `.corrupt-<time>` and the server starts
+  empty, which ends no session. A file from a newer format is refused.
+- **Edits run one at a time** on a copy: the sessions an edit creates are
+  started and the copy is saved before it becomes current, so a failed start
+  or save changes nothing; `Edited` means it is on disk. Removed sessions end
+  in the background. `Subscribe` answers with the current state, then pushes
+  every change in `seq` order (the latest state if a subscriber lags).
+- **A pane's session** is the server's `$SHELL -l` in the pane's folder
+  (`$HOME` if that is gone) with `ZETTY_PANE=<pane id>`.
+- **Checkpoints**: 60 s after start, then every 300 s, zettyd asks each awake
+  pane's holder to `Checkpoint { path }`: the holder writes its screen and
+  scrollback (text and styles, no modes) itself, skipping an unchanged file,
+  with no flush to disk. Snapshots of panes that are gone are removed.
+- **Recovery only after a reboot** (the boot id differs from `boot-id`):
+  each pane of an awake project whose session is gone is started with
+  `--replay` of its snapshot. A holder that answers is never replaced, and a
+  session gone without a reboot is not restarted (its program ended).
+- **Replays keep text and colours only** (`replay::text_and_colours`), so a
+  saved screen cannot leave the alternate screen, mouse reporting or a title
+  set in the new session. A dim `── restored ──` line follows it.
+- **Client-owned panes** (`Owner::Client(token)`) end, one `ClosePane` each,
+  once no connection has sent `Claim { token }` for 30 s; at start-up every
+  owning token gets that grace to come back.
+- **Test hooks**: `ZETTY_BOOT_ID` (act out a reboot),
+  `ZETTY_CHECKPOINT_SECS`, `ZETTY_OWNER_GRACE_SECS`. Never set them for a
+  real server.
+- **Known limits**: OSC 133 prompt marks are not in a reattach snapshot
+  (Ghostty's formatter has no extra for them; live output keeps them).
 
 ## libghostty-vt and Zig
 

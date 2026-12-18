@@ -207,9 +207,9 @@ what each check covers and what still needs a person.
 
 ## Zetty server (Rust)
 
-`Server/` is Zetty's own session server, being built to replace zmx (phase 1:
-standalone, the app does not use it yet). `.hydra/rules/zetty-server.md` has
-the design rules.
+`Server/` is Zetty's own session server, being built to replace zmx (phases
+1 and 2: standalone, the app does not use it yet). `.hydra/rules/zetty-server.md`
+has the design rules.
 
 ```sh
 cd Server
@@ -223,17 +223,22 @@ cargo clippy --all-targets -- -D warnings
 Trying it by hand:
 
 ```sh
-target/debug/zettyd serve             # one terminal (ZETTY_SERVER_DIR picks another dir)
+target/debug/zettyd serve             # one terminal (ZETTY_SERVER_DIR picks another dir, and keeps state in it)
 target/debug/zetty-rs new --name demo # another
 target/debug/zetty-rs attach demo     # no detach key: the session ends it, or close stdin
 target/debug/zetty-rs list            # --json for scripts
 ```
 
+A real `zettyd serve` with no `ZETTY_SERVER_DIR` uses the real state
+directory (Application Support/Zetty/server) and, after a reboot, rebuilds
+the panes saved there: try things with `ZETTY_SERVER_DIR` set.
+
 Linux runs in a throwaway Lima VM. `limactl start --name zetty-server
 template:ubuntu`, then inside it clone the repo to the VM's own disk (the
 mounted checkout's `.ghostty` is the macOS build), install rustup, mise and
-build-essential, and run the same commands. `limactl delete -f zetty-server`
-afterwards.
+build-essential, and run the same commands with `cargo test --no-fail-fast`.
+Only your home folder is mounted in the VM, not `/tmp`. `limactl delete -f
+zetty-server` afterwards.
 
 ## Releasing
 
