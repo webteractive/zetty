@@ -1,0 +1,95 @@
+//! A blocking connection to the supervisor or to a holder: the hello
+//! exchange, then frames. Used by the supervisor to reach its holders, and by
+//! the command line.
+
+use std::io::{self, ErrorKind};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+use zetty_proto::{Frame, Msg, PROTOCOL, ProtoError, SUPPORTED, read_frame, write_frame};
+
+/// How long a reply may take before a request gives up, by default.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub struct Conn {
+    stream: UnixStream,
+    /// The protocol version both sides agreed on.
+    pub version: u16,
+}
+
+fn io_err(e: ProtoError) -> io::Error {
+    match e {
+        ProtoError::Io(e) => e,
+        other => io::Error::new(ErrorKind::InvalidData, other.to_string()),
+    }
+}
+
+impl Conn {
+    /// Connects and says hello. A refusal is an error carrying its reason.
+    pub fn connect(path: &Path, client: &str) -> io::Result<Conn> {
+        let stream = UnixStream::connect(path)?;
+        stream.set_read_timeout(Some(DEFAULT_TIMEOUT))?;
+        let mut conn = Conn {
+            stream,
+            version: PROTOCOL,
+        };
+        conn.send(&Frame::Control(Msg::Hello {
+            min: *SUPPORTED.start(),
+            max: *SUPPORTED.end(),
+            client: client.to_owned(),
+        }))?;
+        match conn.recv()? {
+            Some(Frame::Control(Msg::Welcome { version, .. })) => {
+                conn.version = version;
+                Ok(conn)
+            }
+            Some(Frame::Control(Msg::Refuse { reason, .. })) => {
+                Err(io::Error::new(ErrorKind::Unsupported, reason))
+            }
+            Some(other) => Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("expected a welcome, got {other:?}"),
+            )),
+            None => Err(io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "closed during hello",
+            )),
+        }
+    }
+
+    /// `None` waits forever.
+    pub fn set_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.stream.set_read_timeout(timeout)
+    }
+
+    pub fn send(&mut self, frame: &Frame) -> io::Result<()> {
+        write_frame(&mut self.stream, frame)
+    }
+
+    /// The next frame; `None` once the other side has closed.
+    pub fn recv(&mut self) -> io::Result<Option<Frame>> {
+        read_frame(&mut self.stream).map_err(io_err)
+    }
+
+    /// Sends `msg` and returns the next control message, skipping output.
+    pub fn request(&mut self, msg: Msg) -> io::Result<Msg> {
+        self.send(&Frame::Control(msg))?;
+        loop {
+            match self.recv()? {
+                Some(Frame::Control(m)) => return Ok(m),
+                Some(_) => {}
+                None => {
+                    return Err(io::Error::new(
+                        ErrorKind::UnexpectedEof,
+                        "closed before replying",
+                    ));
+                }
+            }
+        }
+    }
+
+    pub fn stream(&self) -> &UnixStream {
+        &self.stream
+    }
+}

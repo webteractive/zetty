@@ -216,17 +216,7 @@ fn peer_uid(s: &UnixStream) -> io::Result<u32> {
 /// Binds `<name>.sock`, replacing a stale one but never a live holder's.
 fn bind(dir: &Path, name: &str) -> io::Result<UnixListener> {
     let path = meta::socket_path(dir, name);
-    let len = path.as_os_str().len();
-    if len > meta::SOCKET_PATH_MAX {
-        return Err(io::Error::new(
-            ErrorKind::InvalidInput,
-            format!(
-                "socket path is {len} bytes, over the {} this system allows: {}",
-                meta::SOCKET_PATH_MAX,
-                path.display()
-            ),
-        ));
-    }
+    meta::check_socket_path(&path)?;
     if path.exists() {
         if UnixStream::connect(&path).is_ok() {
             return Err(io::Error::new(

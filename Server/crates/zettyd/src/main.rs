@@ -1,1 +1,129 @@
-fn main() {}
+//! zettyd serve [--holder <path>]: run the session supervisor.
+
+use std::fs::OpenOptions;
+use std::io::{self, Read, Seek, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use zettyd::api::{State, serve};
+use zettyd::dirs::ServerDirs;
+use zettyd::registry::Registry;
+
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd --version";
+
+fn fail(msg: impl std::fmt::Display) -> ExitCode {
+    eprintln!("zettyd: {msg}");
+    ExitCode::from(1)
+}
+
+/// Holders exit on their own; the supervisor never waits for them, so the
+/// kernel must not keep them as zombies.
+fn ignore_children() {
+    // SAFETY: plain sigaction with SIG_IGN.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = libc::SIG_IGN;
+        sa.sa_flags = libc::SA_NOCLDWAIT;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(libc::SIGCHLD, &sa, std::ptr::null_mut());
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut holder: Option<PathBuf> = None;
+    match args.first().map(String::as_str) {
+        Some("--version" | "version") => {
+            println!("zettyd {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Some("serve") => {
+            let mut rest = args[1..].iter();
+            while let Some(a) = rest.next() {
+                match a.as_str() {
+                    "--holder" => match rest.next() {
+                        Some(p) => holder = Some(PathBuf::from(p)),
+                        None => return fail("--holder needs a path"),
+                    },
+                    other => return fail(format!("unknown argument {other:?}\n{USAGE}")),
+                }
+            }
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    }
+    match run(holder) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+fn run(holder: Option<PathBuf>) -> io::Result<()> {
+    let dirs = ServerDirs::resolve()?;
+    let holder_exe = match holder {
+        Some(p) => p,
+        None => std::env::current_exe()?.with_file_name("zetty-holder"),
+    };
+    if !holder_exe.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no holder at {}", holder_exe.display()),
+        ));
+    }
+
+    // One supervisor per directory. The lock dies with the process, so a
+    // crashed supervisor never blocks the next one.
+    let mut lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&dirs.lock)?;
+    // SAFETY: flock on an open descriptor.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
+        let mut pid = String::new();
+        let _ = lock.read_to_string(&mut pid);
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "zettyd is already running (pid {}) for {}",
+                pid.trim(),
+                dirs.root.display()
+            ),
+        ));
+    }
+    lock.set_len(0)?;
+    lock.rewind()?;
+    write!(lock, "{}", std::process::id())?;
+
+    ignore_children();
+    let registry = Registry::new(dirs.holders.clone());
+    registry.scan()?;
+
+    // Holding the lock, any socket file here is a dead supervisor's.
+    let _ = std::fs::remove_file(&dirs.socket);
+    let listener = std::os::unix::net::UnixListener::bind(&dirs.socket)?;
+    std::fs::set_permissions(&dirs.socket, std::fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+
+    let state = Arc::new(State {
+        registry,
+        holder_exe,
+    });
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        let listener = tokio::net::UnixListener::from_std(listener)?;
+        serve(listener, state).await;
+        Ok::<(), io::Error>(())
+    })?;
+    drop(lock);
+    Ok(())
+}

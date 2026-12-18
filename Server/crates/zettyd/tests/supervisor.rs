@@ -1,0 +1,289 @@
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use common::{alive, holder_exe};
+use zetty_proto::{CreateSession, ErrorCode, Frame, Msg, SessionInfo};
+use zettyd::client::Conn;
+
+const ZETTYD: &str = env!("CARGO_BIN_EXE_zettyd");
+
+/// A short server directory: macOS's temp dir is too deep for socket paths.
+fn server_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("zt")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+struct Server {
+    child: Child,
+    dir: PathBuf,
+}
+
+impl Server {
+    fn start(dir: &Path) -> Server {
+        let child = Command::new(ZETTYD)
+            .args(["serve", "--holder"])
+            .arg(holder_exe())
+            .env("ZETTY_SERVER_DIR", dir)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let s = Server {
+            child,
+            dir: dir.to_owned(),
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Err(e) = Conn::connect(&s.socket(), "test") {
+            assert!(
+                Instant::now() < deadline,
+                "zettyd did not start listening: {e}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        s
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.dir.join("zettyd.sock")
+    }
+
+    fn conn(&self) -> Conn {
+        Conn::connect(&self.socket(), "test").unwrap()
+    }
+
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.kill();
+        // Holders outlive the supervisor by design; end this test's ones.
+        if let Ok(entries) = std::fs::read_dir(self.dir.join("holders")) {
+            for e in entries.flatten() {
+                if let Ok(info) = serde_json::from_slice::<SessionInfo>(
+                    &std::fs::read(e.path()).unwrap_or_default(),
+                ) {
+                    unsafe {
+                        libc::kill(-info.child_pid, libc::SIGKILL);
+                        libc::kill(info.holder_pid, libc::SIGKILL);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn create(conn: &mut Conn, name: Option<&str>, script: &str) -> Msg {
+    conn.request(Msg::Create(CreateSession {
+        name: name.map(str::to_owned),
+        cwd: "/tmp".into(),
+        command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        env: vec![],
+        cols: 0,
+        rows: 0,
+    }))
+    .unwrap()
+}
+
+fn created(conn: &mut Conn, name: Option<&str>, script: &str) -> SessionInfo {
+    match create(conn, name, script) {
+        Msg::Created(info) => info,
+        other => panic!("not created: {other:?}"),
+    }
+}
+
+fn list(conn: &mut Conn) -> Vec<SessionInfo> {
+    match conn.request(Msg::List).unwrap() {
+        Msg::Sessions { sessions } => sessions,
+        other => panic!("not a list: {other:?}"),
+    }
+}
+
+fn capture_until(conn: &mut Conn, name: &str, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let msg = Msg::To {
+            name: name.into(),
+            msg: Box::new(Msg::Capture { vt: false }),
+        };
+        match conn.request(msg).unwrap() {
+            Msg::Captured { text } if text.contains(what) => return,
+            Msg::Captured { .. } => {}
+            other => panic!("not a capture: {other:?}"),
+        }
+        assert!(Instant::now() < deadline, "never captured {what:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn create_list_capture_kill() {
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    let mut c = s.conn();
+    let info = created(&mut c, None, "echo hi; sleep 60");
+    assert!(
+        info.name.starts_with("s-") && info.name.len() == 10,
+        "{}",
+        info.name
+    );
+    assert_eq!((info.cols, info.rows), (80, 24));
+    assert_eq!(
+        list(&mut c).iter().map(|i| &i.name).collect::<Vec<_>>(),
+        [&info.name]
+    );
+    capture_until(&mut c, &info.name, "hi");
+    let reply = c
+        .request(Msg::To {
+            name: info.name.clone(),
+            msg: Box::new(Msg::Kill),
+        })
+        .unwrap();
+    assert!(matches!(reply, Msg::Exited { .. }), "{reply:?}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !list(&mut c).is_empty() {
+        assert!(Instant::now() < deadline, "session still listed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn sessions_survive_the_supervisor_being_killed() {
+    let tmp = server_dir();
+    let mut s = Server::start(tmp.path());
+    let info = created(&mut s.conn(), Some("keep"), "echo hi; sleep 60");
+    s.kill();
+    let s2 = Server::start(tmp.path());
+    let mut c = s2.conn();
+    let listed = list(&mut c);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].holder_pid, info.holder_pid);
+    capture_until(&mut c, "keep", "hi");
+    drop(s);
+}
+
+#[test]
+fn an_attach_keeps_working_while_the_supervisor_restarts() {
+    let tmp = server_dir();
+    let mut s = Server::start(tmp.path());
+    let mut c = s.conn();
+    created(&mut c, Some("cat"), "exec cat");
+    let socket = match c.request(Msg::Resolve { name: "cat".into() }).unwrap() {
+        Msg::Resolved { socket } => socket,
+        other => panic!("not resolved: {other:?}"),
+    };
+    assert!(Path::new(&socket).is_absolute());
+    let mut a = Conn::connect(Path::new(&socket), "test").unwrap();
+    assert!(matches!(
+        a.request(Msg::Attach { cols: 80, rows: 24 }).unwrap(),
+        Msg::Attached { .. }
+    ));
+    s.kill();
+    a.send(&Frame::Input(b"xyzzy\r".to_vec())).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = String::new();
+    while !seen.contains("xyzzy") {
+        assert!(Instant::now() < deadline, "no echo; saw {seen:?}");
+        if let Some(Frame::Output(b)) = a.recv().unwrap() {
+            seen.push_str(&String::from_utf8_lossy(&b));
+        }
+    }
+}
+
+#[test]
+fn leftovers_of_a_dead_holder_are_swept() {
+    let tmp = server_dir();
+    let mut s = Server::start(tmp.path());
+    let info = created(&mut s.conn(), Some("dead"), "sleep 60");
+    unsafe {
+        libc::kill(info.holder_pid, libc::SIGKILL);
+        libc::kill(-info.child_pid, libc::SIGKILL);
+    }
+    while alive(info.holder_pid) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    s.kill();
+    let holders = tmp.path().join("holders");
+    assert!(holders.join("dead.sock").exists() && holders.join("dead.json").exists());
+    let s2 = Server::start(tmp.path());
+    assert!(!holders.join("dead.sock").exists() && !holders.join("dead.json").exists());
+    created(&mut s2.conn(), Some("dead"), "sleep 60");
+}
+
+#[test]
+fn a_second_supervisor_is_refused() {
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    let out = Command::new(ZETTYD)
+        .args(["serve", "--holder"])
+        .arg(holder_exe())
+        .env("ZETTY_SERVER_DIR", tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(&format!("already running (pid {})", s.child.id())),
+        "{err}"
+    );
+}
+
+#[test]
+fn bad_and_duplicate_names_are_refused() {
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    let mut c = s.conn();
+    assert!(matches!(
+        create(&mut c, Some("../x"), "sleep 60"),
+        Msg::Error {
+            code: ErrorCode::BadName,
+            ..
+        }
+    ));
+    created(&mut c, Some("twice"), "sleep 60");
+    assert!(matches!(
+        create(&mut c, Some("twice"), "sleep 60"),
+        Msg::Error {
+            code: ErrorCode::Exists,
+            ..
+        }
+    ));
+    let gone = c
+        .request(Msg::To {
+            name: "nope".into(),
+            msg: Box::new(Msg::Info),
+        })
+        .unwrap();
+    assert!(
+        matches!(
+            gone,
+            Msg::Error {
+                code: ErrorCode::NotFound,
+                ..
+            }
+        ),
+        "{gone:?}"
+    );
+}
+
+#[test]
+fn too_long_a_socket_path_is_a_clear_error() {
+    let dir = format!("/tmp/{}", "d".repeat(115));
+    let out = Command::new(ZETTYD)
+        .args(["serve", "--holder"])
+        .arg(holder_exe())
+        .env("ZETTY_SERVER_DIR", &dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(&dir), "{err}");
+    assert!(!Path::new(&dir).exists(), "created the directory anyway");
+}

@@ -89,3 +89,17 @@ fn msg_json_is_snake_case_tagged() {
         r#"{"type":"info"}"#
     );
 }
+
+#[test]
+fn a_message_for_a_named_session_wraps_the_holder_message() {
+    let m = Msg::To {
+        name: "s1".into(),
+        msg: Box::new(Msg::Capture { vt: false }),
+    };
+    let json = serde_json::to_string(&m).unwrap();
+    assert_eq!(
+        json,
+        r#"{"type":"to","name":"s1","msg":{"type":"capture","vt":false}}"#
+    );
+    assert_eq!(serde_json::from_str::<Msg>(&json).unwrap(), m);
+}

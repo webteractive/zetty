@@ -52,6 +52,12 @@ pub enum Msg {
     },
     Create(CreateSession),
     Created(SessionInfo),
+    /// For the supervisor: pass `msg` (Info, Capture or Kill) to the named
+    /// session's holder and return its answer.
+    To {
+        name: String,
+        msg: Box<Msg>,
+    },
     /// Where a session's holder listens, for a local client to attach to directly.
     Resolve {
         name: String,

@@ -5,6 +5,7 @@
 //! exchange negotiates a protocol version (`version`).
 
 mod frame;
+pub mod local;
 mod msg;
 mod version;
 
