@@ -203,6 +203,37 @@ what each check covers and what still needs a person.
 - `App/Sources/App/**` — the AppKit application.
 - `App/Sources/ZettyGhostty/**` — the libghostty bridge.
 - `Mods/zetty-bridge/` — the Claude Code mod Zetty loads into Claude panes.
+- `Server/` — Zetty's own session server (Rust workspace; see above).
+
+## Zetty server (Rust)
+
+`Server/` is Zetty's own session server, being built to replace zmx (phase 1:
+standalone, the app does not use it yet). `.hydra/rules/zetty-server.md` has
+the design rules.
+
+```sh
+cd Server
+mise install                          # Zig 0.17 (mise.toml); Rust comes from rust-toolchain.toml
+mise exec -- scripts/fetch-ghostty.sh # builds libghostty-vt into Server/.ghostty, once
+cargo test --locked                   # everything; starts real zettyd and holders
+cargo deny check                      # after any Cargo.lock change
+cargo clippy --all-targets -- -D warnings
+```
+
+Trying it by hand:
+
+```sh
+target/debug/zettyd serve             # one terminal (ZETTY_SERVER_DIR picks another dir)
+target/debug/zetty-rs new --name demo # another
+target/debug/zetty-rs attach demo     # no detach key: the session ends it, or close stdin
+target/debug/zetty-rs list            # --json for scripts
+```
+
+Linux runs in a throwaway Lima VM. `limactl start --name zetty-server
+template:ubuntu`, then inside it clone the repo to the VM's own disk (the
+mounted checkout's `.ghostty` is the macOS build), install rustup, mise and
+build-essential, and run the same commands. `limactl delete -f zetty-server`
+afterwards.
 
 ## Releasing
 
