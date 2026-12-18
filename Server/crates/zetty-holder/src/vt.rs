@@ -7,6 +7,10 @@ use libghostty_vt::fmt::{Extras, Format, Formatter};
 
 /// Lines of scrollback kept per session.
 const SCROLLBACK_LINES: usize = 10_000;
+/// The byte limit libghostty applies alongside the line limit. Its default
+/// is one page (about 1,000 short lines); this is Ghostty's own
+/// `scrollback-limit` default, so a session keeps what a Zetty pane keeps.
+const SCROLLBACK_BYTES: usize = 10_000_000;
 
 /// Collects what the terminal would send back to the program (query replies).
 #[derive(Default)]
@@ -34,6 +38,7 @@ impl Vt {
     pub fn new(cols: u16, rows: u16) -> Result<Self, String> {
         let mut term = Terminal::new(cols, rows).map_err(|e| format!("terminal: {e:?}"))?;
         term.set_scrollback_max_lines(Some(SCROLLBACK_LINES))
+            .and_then(|t| t.set_scrollback_max_bytes(Some(SCROLLBACK_BYTES)))
             .map_err(|e| format!("{e:?}"))?;
         term.register_effects(Replies::default())
             .and_then(|e| e.with_on_pty_write())

@@ -167,11 +167,17 @@ fn write_some_never_blocks_on_a_program_that_is_not_reading() {
         t.elapsed()
     );
     assert!(n < data.len(), "the pty took all {n} bytes");
-    assert_eq!(
-        s.write_some(&data[n..]).unwrap(),
-        0,
-        "a full pty takes nothing more"
+    // Linux moves input between two buffers in the background, so a little
+    // room can open up between writes; what matters is that the second
+    // write does not wait for the program either.
+    let t = Instant::now();
+    let more = s.write_some(&data[n..]).unwrap();
+    assert!(
+        t.elapsed() < Duration::from_secs(1),
+        "took {:?}",
+        t.elapsed()
     );
+    assert!(more < data.len() - n, "a full pty took {more} more bytes");
 }
 
 #[test]

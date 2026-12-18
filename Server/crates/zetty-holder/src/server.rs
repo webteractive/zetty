@@ -19,6 +19,8 @@ use crate::session::{INPUT_BACKLOG_MAX, Session};
 
 /// Output queued for one client beyond which it is disconnected.
 pub const CLIENT_QUEUE_MAX: usize = 8 * 1024 * 1024;
+/// An attach snapshot goes out in frames of at most this.
+const SNAPSHOT_CHUNK: usize = 1024 * 1024;
 
 /// How long a program has to leave after SIGHUP before its group is killed.
 pub const KILL_GRACE: Duration = Duration::from_secs(3);
@@ -47,6 +49,8 @@ pub struct Holder {
     info: SessionInfo,
     clients: Vec<Client>,
     kill_at: Option<Instant>,
+    /// A client asked for the session to end.
+    killing: bool,
     /// The program side of the pty has closed; stop polling it for output.
     master_hup: bool,
 }
@@ -63,6 +67,9 @@ struct Client {
     /// The client closed its side; frames already read still count.
     eof: bool,
     dead: bool,
+    /// Room above the queue limit for replies the client asked for (a
+    /// snapshot, a capture): their bytes not yet sent.
+    slack: usize,
 }
 
 impl Client {
@@ -77,6 +84,7 @@ impl Client {
             closing: false,
             eof: false,
             dead: false,
+            slack: 0,
         }
     }
 
@@ -88,13 +96,31 @@ impl Client {
         if self.dead {
             return;
         }
-        if write_frame(&mut self.out, frame).is_err() || self.pending() > CLIENT_QUEUE_MAX {
+        if write_frame(&mut self.out, frame).is_err()
+            || self.pending() > CLIENT_QUEUE_MAX + self.slack
+        {
             // Too far behind, or a frame that cannot be sent: let it go
             // rather than hold everyone else up.
             self.dead = true;
             self.out.clear();
             self.out_pos = 0;
         }
+    }
+
+    /// Sends a reply the client asked for, however big: it is not a sign of
+    /// the client falling behind.
+    fn send_reply(&mut self, frame: &Frame) {
+        if self.dead {
+            return;
+        }
+        let before = self.pending();
+        if write_frame(&mut self.out, frame).is_err() {
+            self.dead = true;
+            self.out.clear();
+            self.out_pos = 0;
+            return;
+        }
+        self.slack += self.pending() - before;
     }
 
     fn msg(&mut self, m: Msg) {
@@ -113,7 +139,10 @@ impl Client {
         while self.pending() > 0 && !self.dead {
             match self.stream.write(&self.out[self.out_pos..]) {
                 Ok(0) => self.dead = true,
-                Ok(n) => self.out_pos += n,
+                Ok(n) => {
+                    self.out_pos += n;
+                    self.slack = self.slack.saturating_sub(n);
+                }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(_) => self.dead = true,
@@ -147,8 +176,11 @@ impl Client {
                 }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                // Linux resets a connection closed with unread data in it
+                // (a reply the client never read). Like an end of file, the
+                // frames that came before it still count.
                 Err(_) => {
-                    self.dead = true;
+                    self.eof = true;
                     break;
                 }
             }
@@ -287,6 +319,7 @@ impl Holder {
                 info,
                 clients: Vec::new(),
                 kill_at: None,
+                killing: false,
                 master_hup: false,
             }),
             Err(e) => {
@@ -322,7 +355,13 @@ impl Holder {
             if self.session.input_backlog() > 0 {
                 master_flags |= PollFlags::POLLOUT;
             }
-            fds.push(PollFd::new(self.session.master_fd(), master_flags));
+            // After a hangup poll reports POLLHUP whatever was asked for, so
+            // a terminal with nothing to wait on stays out of the set (the
+            // tick still notices the program exiting).
+            let poll_master = !master_flags.is_empty();
+            if poll_master {
+                fds.push(PollFd::new(self.session.master_fd(), master_flags));
+            }
             for c in &self.clients {
                 let mut f = PollFlags::empty();
                 if read_clients && !c.closing && !c.eof {
@@ -346,7 +385,11 @@ impl Holder {
                 .iter()
                 .map(|f| f.revents().unwrap_or(PollFlags::empty()))
                 .collect();
-            (ev[0], ev[1], ev[2..].to_vec())
+            if poll_master {
+                (ev[0], ev[1], ev[2..].to_vec())
+            } else {
+                (ev[0], PollFlags::empty(), ev[1..].to_vec())
+            }
         };
 
         let hup = PollFlags::POLLHUP | PollFlags::POLLERR;
@@ -383,7 +426,7 @@ impl Holder {
 
         if self.kill_at.is_some_and(|t| Instant::now() >= t) {
             self.kill_at = None;
-            self.session.kill_group();
+            self.session.kill_all();
         }
 
         let before = self.clients.len();
@@ -483,7 +526,9 @@ impl Holder {
                 let c = &mut self.clients[i];
                 c.attached = true;
                 c.msg(Msg::Attached { cols, rows });
-                c.send(&Frame::Output(snapshot.into_bytes()));
+                for chunk in snapshot.as_bytes().chunks(SNAPSHOT_CHUNK) {
+                    c.send_reply(&Frame::Output(chunk.to_vec()));
+                }
                 self.update_answering();
             }
             Msg::Resize { cols, rows } => {
@@ -492,7 +537,21 @@ impl Holder {
                 }
             }
             Msg::Capture { vt } => match self.session.capture(vt) {
-                Ok(text) => self.clients[i].msg(Msg::Captured { text }),
+                Ok(text) => {
+                    let reply = Frame::Control(Msg::Captured { text });
+                    let mut probe = Vec::new();
+                    if write_frame(&mut probe, &reply).is_ok() {
+                        self.clients[i].send_reply(&reply);
+                    } else {
+                        self.clients[i].error(
+                            ErrorCode::Unsupported,
+                            format!(
+                                "the capture is over {} MiB, too big to send",
+                                MAX_FRAME >> 20
+                            ),
+                        );
+                    }
+                }
                 Err(e) => self.clients[i].error(ErrorCode::Internal, e.to_string()),
             },
             Msg::Info => {
@@ -501,8 +560,9 @@ impl Holder {
                 self.clients[i].msg(Msg::InfoReply(info));
             }
             Msg::Kill => {
-                self.session.hang_up();
+                self.session.hang_up_all();
                 self.kill_at.get_or_insert(Instant::now() + KILL_GRACE);
+                self.killing = true;
             }
             other => {
                 let kind = serde_json::to_value(&other)
@@ -527,9 +587,15 @@ impl Holder {
             }
             self.broadcast(&out);
         }
-        // Anything the program left running in its group goes with it, as
-        // when a terminal window closes.
-        self.session.hang_up();
+        if self.killing {
+            // Killed: whatever is left of the session goes now, including
+            // jobs that ignored the hangup.
+            self.session.kill_all();
+        } else {
+            // Anything the program left running in its group goes with it,
+            // as when a terminal window closes.
+            self.session.hang_up();
+        }
         meta::remove(&self.dir, &self.info.name);
         let deadline = Instant::now() + Duration::from_secs(1);
         for c in &mut self.clients {

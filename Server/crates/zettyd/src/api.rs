@@ -160,13 +160,16 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                     }
                     reply
                 }
-                Ok(Err(e)) => {
-                    state.registry.remove(&name);
-                    error(
-                        ErrorCode::NotFound,
-                        format!("session {name} has ended ({e})"),
-                    )
-                }
+                // A holder that did not answer may only be busy or stopped:
+                // forget it only once it is really gone.
+                Ok(Err(e)) if state.registry.get(&name).is_some() => error(
+                    ErrorCode::Internal,
+                    format!("session {name} did not answer ({e})"),
+                ),
+                Ok(Err(e)) => error(
+                    ErrorCode::NotFound,
+                    format!("session {name} has ended ({e})"),
+                ),
                 Err(e) => e,
             }
         }

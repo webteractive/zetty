@@ -22,7 +22,9 @@ pub fn write(dir: &Path, info: &SessionInfo) -> io::Result<()> {
         .mode(0o600)
         .open(&tmp)?;
     f.write_all(&serde_json::to_vec(info).map_err(io::Error::other)?)?;
-    f.sync_all()?;
+    // No flush to disk: this is runtime data that a reboot ends anyway, and
+    // a flush per resize would stall the holder's loop. The rename alone
+    // keeps readers from ever seeing half a file.
     fs::rename(&tmp, &path)
 }
 

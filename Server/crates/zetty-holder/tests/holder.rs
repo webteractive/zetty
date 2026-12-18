@@ -237,8 +237,10 @@ fn a_client_that_stops_reading_is_dropped_not_waited_on() {
 
 #[test]
 fn kill_ends_a_program_that_ignores_hangup() {
-    let (h, _tmp) = start("trap '' HUP; sleep 60");
+    let (h, _tmp) = start("trap '' HUP; echo trapped; sleep 60");
     let mut c = Client::connect(&h);
+    // Kill only once the trap is set, or the hangup can land first.
+    capture_until(&mut c, false, "trapped");
     c.send(Msg::Kill);
     let t = Instant::now();
     let status = c.exited();
@@ -452,4 +454,168 @@ fn the_most_recent_size_wins() {
     std::thread::sleep(Duration::from_millis(200));
     let i = b.info();
     assert_eq!((i.cols, i.rows), (120, 40));
+}
+
+fn pid_alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// CPU seconds a process has used, from ps (mm:ss.cc on macOS, hh:mm:ss on Linux).
+fn cpu_seconds(pid: i32) -> f64 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .replace('-', ":");
+    s.split(':').fold(0.0, |acc, part| {
+        acc * 60.0 + part.parse::<f64>().unwrap_or(0.0)
+    })
+}
+
+#[test]
+fn scrollback_keeps_ten_thousand_lines() {
+    let (h, _t) = start("seq 1 9000; sleep 30");
+    let mut c = Client::connect(&h);
+    let text = capture_until(&mut c, false, "9000");
+    assert!(
+        text.starts_with("1\n2\n"),
+        "early lines lost: {:?}",
+        &text[..text.len().min(40)]
+    );
+}
+
+#[test]
+fn kill_ends_a_hangup_ignoring_background_job() {
+    // An interactive shell puts each job in its own process group, so a
+    // signal to the shell's group alone misses it.
+    let (h, _t) = start(
+        "set -m; perl -e '$SIG{HUP}=\"IGNORE\"; $|=1; print \"job=$$=\\n\"; sleep 100' & wait",
+    );
+    let mut c = Client::connect(&h);
+    let text = capture_until(&mut c, false, "job=");
+    let pid: i32 = text
+        .split("job=")
+        .nth(1)
+        .unwrap()
+        .split('=')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(pid_alive(pid));
+    c.send(Msg::Kill);
+    c.exited();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pid_alive(pid) {
+        assert!(Instant::now() < deadline, "job {pid} outlived the kill");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn resizes_do_not_wait_for_the_disk() {
+    let (h, _t) = start("sleep 30");
+    let mut c = Client::connect(&h);
+    c.info();
+    let t = Instant::now();
+    for i in 0..200u16 {
+        c.send(Msg::Resize {
+            cols: 80 + i % 2,
+            rows: 24,
+        });
+    }
+    c.info();
+    assert!(
+        t.elapsed() < Duration::from_millis(1000),
+        "200 resizes took {:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn a_program_that_closes_its_terminal_does_not_spin_the_holder() {
+    let (h, _t) = start("exec perl -e 'use POSIX; POSIX::close($_) for 0..255; sleep 30'");
+    std::thread::sleep(Duration::from_millis(500));
+    let pid = h.info.holder_pid;
+    let before = cpu_seconds(pid);
+    std::thread::sleep(Duration::from_secs(3));
+    let used = cpu_seconds(pid) - before;
+    assert!(used < 1.0, "holder used {used:.2}s of CPU in 3s while idle");
+}
+
+/// Fills the scrollback with cells that each have their own colours, so the
+/// VT snapshot is far bigger than the plain text.
+const STYLED_FLOOD: &str = "perl -e 'for $l (1..12000) { for $c (0..79) { printf \"\\e[38;2;%d;%d;%d;48;2;%d;%d;%dmX\", ($l+$c)%256, ($l*3)%256, ($c*5)%256, ($l*7+$c)%256, ($c*11)%256, ($l+$c*13)%256 } print \"\\e[0m\\n\" }'; echo all-written";
+
+#[test]
+fn a_big_snapshot_does_not_use_up_a_clients_allowance() {
+    // A ~6 MB snapshot plus 3 MB of live output right after it is a client
+    // catching up, not one that stopped reading.
+    let script = format!(
+        "{STYLED_FLOOD}; read go; yes 0123456789012345678901234567890123456789 | head -c 3000000; echo; echo after-flood; sleep 60"
+    );
+    let (h, _t) = start(&script);
+    let mut c = Client::connect(&h);
+    capture_until(&mut c, false, "all-written");
+    c.send(Msg::Attach { cols: 80, rows: 24 });
+    c.input(b"go\r");
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut tail = String::new();
+    let mut total = 0usize;
+    loop {
+        match c.recv() {
+            Some(Frame::Output(b)) => {
+                total += b.len();
+                tail.push_str(&String::from_utf8_lossy(&b));
+                if tail.contains("after-flood") {
+                    break;
+                }
+                let keep = tail.len().saturating_sub(64);
+                tail = tail.split_off(tail.floor_char_boundary(keep));
+            }
+            Some(_) => {}
+            None => panic!("dropped after {total} bytes"),
+        }
+    }
+    c.info();
+}
+
+#[test]
+fn a_big_capture_does_not_drop_the_client() {
+    // The JSON reply is over 8 MiB (every ESC becomes \u001b): it is what
+    // the client asked for, so it is sent, not taken as falling behind.
+    let (h, _t) = start(&format!("{STYLED_FLOOD}; sleep 60"));
+    let mut c = Client::connect(&h);
+    capture_until(&mut c, false, "all-written");
+    c.send(Msg::Capture { vt: true });
+    match c.recv() {
+        Some(Frame::Control(Msg::Captured { text })) => assert!(text.contains("all-written")),
+        other => panic!("dropped: {other:?}"),
+    }
+    c.info();
+}
+
+#[test]
+fn input_survives_a_close_with_an_unread_reply() {
+    // Linux resets a connection closed with unread data in it: here the
+    // Welcome, which this client never reads. Input sent before the close
+    // must still reach the program.
+    let (h, _tmp) = start("stty -echo; cat");
+    let mut s = UnixStream::connect(h.socket()).unwrap();
+    write_frame(
+        &mut s,
+        &Frame::Control(Msg::Hello {
+            min: 1,
+            max: 1,
+            client: "t".into(),
+        }),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    write_frame(&mut s, &Frame::Input(b"unread-reply\r".to_vec())).unwrap();
+    drop(s);
+    let mut c = Client::connect(&h);
+    capture_until(&mut c, false, "unread-reply");
 }

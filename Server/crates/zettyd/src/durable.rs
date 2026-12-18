@@ -6,7 +6,6 @@
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -38,6 +37,7 @@ pub fn backup_path(path: &Path) -> io::Result<PathBuf> {
 fn full_sync(f: &fs::File) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
+        use std::os::fd::AsRawFd;
         // SAFETY: fcntl on an open descriptor.
         if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_FULLFSYNC) } == 0 {
             return Ok(());

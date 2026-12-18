@@ -28,8 +28,14 @@ fn io_err(e: ProtoError) -> io::Error {
 impl Conn {
     /// Connects and says hello. A refusal is an error carrying its reason.
     pub fn connect(path: &Path, client: &str) -> io::Result<Conn> {
+        Conn::connect_within(path, client, DEFAULT_TIMEOUT)
+    }
+
+    /// Like `connect`, with `timeout` for the hello as well as later replies.
+    pub fn connect_within(path: &Path, client: &str, timeout: Duration) -> io::Result<Conn> {
         let stream = UnixStream::connect(path)?;
-        stream.set_read_timeout(Some(DEFAULT_TIMEOUT))?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
         let mut conn = Conn {
             stream,
             version: PROTOCOL,

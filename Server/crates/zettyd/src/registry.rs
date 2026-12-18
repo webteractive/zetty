@@ -27,9 +27,21 @@ fn alive(pid: i32) -> bool {
 
 /// One request to a holder, with a reply deadline.
 pub fn holder_call(holders: &Path, name: &str, msg: Msg, timeout: Duration) -> io::Result<Msg> {
-    let mut conn = Conn::connect(&socket_path(holders, name), "zettyd")?;
-    conn.set_timeout(Some(timeout))?;
+    let mut conn = Conn::connect_within(&socket_path(holders, name), "zettyd", timeout)?;
     conn.request(msg)
+}
+
+fn read_meta(holders: &Path, name: &str) -> Option<SessionInfo> {
+    let info: SessionInfo =
+        serde_json::from_slice(&std::fs::read(meta_path(holders, name)).ok()?).ok()?;
+    (info.name == name).then_some(info)
+}
+
+fn nobody_listening(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+    )
 }
 
 fn remove_files(holders: &Path, name: &str) {
@@ -49,8 +61,8 @@ impl Registry {
         &self.holders
     }
 
-    /// Registers every holder that answers; removes the files of those that
-    /// do not (killed, or gone with a reboot).
+    /// Registers every holder still running; removes the files of those that
+    /// are gone (killed, or with a reboot).
     pub fn scan(&self) -> io::Result<()> {
         let mut names = std::collections::BTreeSet::new();
         for entry in std::fs::read_dir(&self.holders)? {
@@ -65,9 +77,23 @@ impl Registry {
             }
         }
         for name in names {
-            match holder_call(&self.holders, &name, Msg::Info, SCAN_TIMEOUT) {
-                Ok(Msg::InfoReply(info)) if info.name == name => self.insert(info),
-                _ => remove_files(&self.holders, &name),
+            let answer = holder_call(&self.holders, &name, Msg::Info, SCAN_TIMEOUT);
+            if let Ok(Msg::InfoReply(info)) = &answer
+                && info.name == name
+            {
+                self.insert(info.clone());
+                continue;
+            }
+            // No answer is not proof the holder is gone (it may be stopped,
+            // busy, or speak a newer protocol): only a dead pid, or no meta
+            // file and nobody listening, is.
+            match read_meta(&self.holders, &name) {
+                Some(info) if alive(info.holder_pid) => self.insert(info),
+                Some(_) => remove_files(&self.holders, &name),
+                None if answer.as_ref().is_err_and(nobody_listening) => {
+                    remove_files(&self.holders, &name)
+                }
+                None => {}
             }
         }
         Ok(())

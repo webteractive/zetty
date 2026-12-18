@@ -211,6 +211,28 @@ impl Session {
         self.signal_group(libc::SIGKILL);
     }
 
+    /// SIGHUP to every process in the program's session: an interactive
+    /// shell puts each job in a group of its own, which a signal to the
+    /// shell's group alone misses.
+    pub fn hang_up_all(&mut self) {
+        self.signal_session(libc::SIGHUP);
+    }
+
+    /// SIGKILL to every process in the program's session.
+    pub fn kill_all(&mut self) {
+        self.signal_session(libc::SIGKILL);
+    }
+
+    fn signal_session(&self, sig: i32) {
+        self.signal_group(sig);
+        for pid in session_members(self.child_pid()) {
+            // SAFETY: plain kill(2).
+            unsafe {
+                libc::kill(pid, sig);
+            }
+        }
+    }
+
     fn signal_group(&self, sig: i32) {
         // The program leads its own session, so its pid is its group id.
         // SAFETY: plain kill(2).
@@ -236,4 +258,42 @@ fn write_some(master: &OwnedFd, bytes: &[u8]) -> io::Result<usize> {
             Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// Processes whose session id is `sid`. The program leads its own session,
+/// so its pid is the id, and its jobs keep it after the program exits.
+fn session_members(sid: i32) -> Vec<i32> {
+    // SAFETY: getsid only reads.
+    all_pids()
+        .into_iter()
+        .filter(|&p| p > 1 && unsafe { libc::getsid(p) } == sid)
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn all_pids() -> Vec<i32> {
+    // SAFETY: a null buffer asks for the count; the second call fills at
+    // most `buf.len()` pids and returns how many it wrote.
+    unsafe {
+        let n = libc::proc_listallpids(std::ptr::null_mut(), 0);
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0i32; n as usize + 64];
+        let bytes = (buf.len() * std::mem::size_of::<i32>()) as libc::c_int;
+        let got = libc::proc_listallpids(buf.as_mut_ptr().cast(), bytes);
+        buf.truncate(got.max(0) as usize);
+        buf
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn all_pids() -> Vec<i32> {
+    std::fs::read_dir("/proc")
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| e.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }

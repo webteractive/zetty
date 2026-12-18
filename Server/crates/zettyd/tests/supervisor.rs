@@ -1,96 +1,14 @@
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use common::{alive, holder_exe};
+use common::{Server, alive, holder_exe, server_dir};
 use zetty_proto::{CreateSession, ErrorCode, Frame, Msg, SessionInfo};
 use zettyd::client::Conn;
 
 const ZETTYD: &str = env!("CARGO_BIN_EXE_zettyd");
-
-/// A short server directory: macOS's temp dir is too deep for socket paths.
-/// A private temp dir under /tmp (short enough for socket paths). A umask of
-/// 002, Ubuntu's, leaves a new dir group-writable, which zettyd refuses.
-fn private_dir(prefix: &str) -> tempfile::TempDir {
-    let d = tempfile::Builder::new()
-        .prefix(prefix)
-        .tempdir_in("/tmp")
-        .unwrap();
-    std::fs::set_permissions(
-        d.path(),
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )
-    .unwrap();
-    d
-}
-
-fn server_dir() -> tempfile::TempDir {
-    private_dir("zt")
-}
-
-struct Server {
-    child: Child,
-    dir: PathBuf,
-}
-
-impl Server {
-    fn start(dir: &Path) -> Server {
-        let child = Command::new(ZETTYD)
-            .args(["serve", "--holder"])
-            .arg(holder_exe())
-            .env("ZETTY_SERVER_DIR", dir)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let s = Server {
-            child,
-            dir: dir.to_owned(),
-        };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while let Err(e) = Conn::connect(&s.socket(), "test") {
-            assert!(
-                Instant::now() < deadline,
-                "zettyd did not start listening: {e}"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        s
-    }
-
-    fn socket(&self) -> PathBuf {
-        self.dir.join("zettyd.sock")
-    }
-
-    fn conn(&self) -> Conn {
-        Conn::connect(&self.socket(), "test").unwrap()
-    }
-
-    fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.kill();
-        // Holders outlive the supervisor by design; end this test's ones.
-        if let Ok(entries) = std::fs::read_dir(self.dir.join("holders")) {
-            for e in entries.flatten() {
-                if let Ok(info) = serde_json::from_slice::<SessionInfo>(
-                    &std::fs::read(e.path()).unwrap_or_default(),
-                ) {
-                    unsafe {
-                        libc::kill(-info.child_pid, libc::SIGKILL);
-                        libc::kill(info.holder_pid, libc::SIGKILL);
-                    }
-                }
-            }
-        }
-    }
-}
 
 fn create(conn: &mut Conn, name: Option<&str>, script: &str) -> Msg {
     conn.request(Msg::Create(CreateSession {
@@ -298,4 +216,68 @@ fn too_long_a_socket_path_is_a_clear_error() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains(&dir), "{err}");
     assert!(!Path::new(&dir).exists(), "created the directory anyway");
+}
+
+fn signal(pid: i32, sig: i32) {
+    unsafe {
+        libc::kill(pid, sig);
+    }
+}
+
+#[test]
+fn a_stopped_holder_survives_a_supervisor_restart() {
+    // A holder that cannot answer the start-up scan in time is not gone:
+    // its files stay and the session stays reachable once it answers again.
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    let info = created(&mut s.conn(), Some("paused"), "sleep 100");
+    signal(info.holder_pid, libc::SIGSTOP);
+    s.kill();
+    let t = Instant::now();
+    let s = Server::start(dir.path());
+    assert!(
+        t.elapsed() < Duration::from_secs(4),
+        "start-up took {:?}",
+        t.elapsed()
+    );
+    let holders = dir.path().join("holders");
+    assert!(holders.join("paused.sock").exists() && holders.join("paused.json").exists());
+    signal(info.holder_pid, libc::SIGCONT);
+    let mut c = s.conn();
+    match c.request(Msg::List).unwrap() {
+        Msg::Sessions { sessions } => assert!(sessions.iter().any(|x| x.name == "paused")),
+        other => panic!("{other:?}"),
+    }
+    let to = Msg::To {
+        name: "paused".into(),
+        msg: Box::new(Msg::Info),
+    };
+    assert!(matches!(c.request(to).unwrap(), Msg::InfoReply(_)));
+}
+
+#[test]
+fn a_holder_that_is_slow_to_answer_is_not_forgotten() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let info = created(&mut c, Some("slow"), "sleep 100");
+    signal(info.holder_pid, libc::SIGSTOP);
+    let to = Msg::To {
+        name: "slow".into(),
+        msg: Box::new(Msg::Info),
+    };
+    match c.request(to.clone()).unwrap() {
+        Msg::Error { code, .. } => {
+            assert_eq!(code, ErrorCode::Internal, "a timeout is not 'ended'")
+        }
+        other => panic!("{other:?}"),
+    }
+    signal(info.holder_pid, libc::SIGCONT);
+    match c.request(Msg::List).unwrap() {
+        Msg::Sessions { sessions } => {
+            assert!(sessions.iter().any(|x| x.name == "slow"), "forgotten")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(c.request(to).unwrap(), Msg::InfoReply(_)));
 }

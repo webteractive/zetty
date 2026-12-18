@@ -3,8 +3,12 @@
 use std::ffi::OsString;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Instant;
+
 use std::sync::OnceLock;
 use std::time::Duration;
+use zettyd::client::Conn;
 
 use zetty_proto::{Frame, Msg, SessionInfo, read_frame, write_frame};
 
@@ -77,5 +81,92 @@ pub fn alive(pid: i32) -> bool {
 pub fn kill(pid: i32) {
     unsafe {
         libc::kill(pid, libc::SIGKILL);
+    }
+}
+
+const ZETTYD: &str = env!("CARGO_BIN_EXE_zettyd");
+
+/// A private temp dir under /tmp (short enough for socket paths). A umask of
+/// 002, Ubuntu's, leaves a new dir group-writable, which zettyd refuses.
+pub fn private_dir(prefix: &str) -> tempfile::TempDir {
+    let d = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in("/tmp")
+        .unwrap();
+    std::fs::set_permissions(
+        d.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    d
+}
+
+/// A short server directory: macOS's temp dir is too deep for socket paths.
+pub fn server_dir() -> tempfile::TempDir {
+    private_dir("zt")
+}
+
+pub struct Server {
+    pub child: Child,
+    pub dir: PathBuf,
+}
+
+impl Server {
+    pub fn start(dir: &Path) -> Server {
+        let child = Command::new(ZETTYD)
+            .args(["serve", "--holder"])
+            .arg(holder_exe())
+            .env("ZETTY_SERVER_DIR", dir)
+            // Pane sessions run $SHELL -l: keep the user's shell setup out.
+            .env("SHELL", "/bin/sh")
+            .env_remove("ZETTY_STATE_DIR")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let s = Server {
+            child,
+            dir: dir.to_owned(),
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Err(e) = Conn::connect(&s.socket(), "test") {
+            assert!(
+                Instant::now() < deadline,
+                "zettyd did not start listening: {e}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        s
+    }
+
+    pub fn socket(&self) -> PathBuf {
+        self.dir.join("zettyd.sock")
+    }
+
+    pub fn conn(&self) -> Conn {
+        Conn::connect(&self.socket(), "test").unwrap()
+    }
+
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.kill();
+        // Holders outlive the supervisor by design; end this test's ones.
+        if let Ok(entries) = std::fs::read_dir(self.dir.join("holders")) {
+            for e in entries.flatten() {
+                if let Ok(info) = serde_json::from_slice::<SessionInfo>(
+                    &std::fs::read(e.path()).unwrap_or_default(),
+                ) {
+                    unsafe {
+                        libc::kill(-info.child_pid, libc::SIGKILL);
+                        libc::kill(info.holder_pid, libc::SIGKILL);
+                    }
+                }
+            }
+        }
     }
 }
