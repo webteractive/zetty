@@ -81,6 +81,28 @@ fn ready_file(fd: Option<i32>) -> Option<File> {
     }
 }
 
+/// Closes every descriptor above stderr except `keep`. macOS spawns holders
+/// with POSIX_SPAWN_CLOEXEC_DEFAULT; Linux has no such flag, so a holder
+/// drops what it inherited itself, before the session's program can inherit it.
+#[cfg(target_os = "linux")]
+fn close_inherited(keep: Option<i32>) {
+    let fds: Vec<i32> = match std::fs::read_dir("/proc/self/fd") {
+        Ok(dir) => dir
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.parse().ok())
+            .collect(),
+        Err(_) => return,
+    };
+    for fd in fds.into_iter().filter(|&fd| fd > 2 && Some(fd) != keep) {
+        // SAFETY: nothing in this process owns these yet; the read_dir handle
+        // is already closed, and closing a stale number fails harmlessly.
+        unsafe { libc::close(fd) };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn close_inherited(_keep: Option<i32>) {}
+
 fn report(ready: Option<File>, line: &str) {
     if let Some(mut f) = ready {
         let _ = writeln!(f, "{line}");
@@ -97,6 +119,7 @@ fn main() -> ExitCode {
         .windows(2)
         .find(|w| w[0] == "--ready-fd")
         .and_then(|w| w[1].parse().ok());
+    close_inherited(fd);
     let ready = ready_file(fd);
     let fail = |ready: Option<File>, msg: String| {
         eprintln!("zetty-holder: {msg}");

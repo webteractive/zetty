@@ -1,1 +1,5 @@
-//! Zetty session supervisor.
+//! zettyd: Zetty's session supervisor. It starts each session in its own
+//! holder process, finds them again after its own restart, and answers
+//! clients that want a list, a new session or a holder's socket.
+
+pub mod spawn;
