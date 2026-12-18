@@ -43,3 +43,8 @@ Mods/*/tsconfig.json
 
 # Misc
 *.log
+
+# Zetty server (Rust)
+Server/target/
+Server/.ghostty-src/
+Server/.ghostty/

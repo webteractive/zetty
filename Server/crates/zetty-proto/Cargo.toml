@@ -1,0 +1,11 @@
+[package]
+name = "zetty-proto"
+description = "Wire format shared by the Zetty session server, its holders and clients"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

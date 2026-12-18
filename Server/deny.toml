@@ -1,0 +1,61 @@
+# cargo-deny policy: supply-chain and license gate.
+#
+#   cargo deny check            # everything
+#   cargo deny check bans       # just the malicious-crate tripwire (offline, fast)
+#   cargo deny check advisories # RustSec vulnerabilities + yanked crates
+
+[graph]
+# Check every target and feature, so a dependency cannot hide behind cfg gating.
+all-features = true
+
+[advisories]
+# Advisories to ignore, each with a reason. Keep this list empty where possible;
+# an entry here is a decision to ship a known issue.
+ignore = []
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+]
+# The server's own crates are publish = false and carry no license field.
+private = { ignore = true }
+
+[bans]
+# Duplicate versions are bloat, not a security problem: report, do not fail.
+multiple-versions = "warn"
+# A wildcard version accepts whatever crates.io serves next. That is precisely
+# how a hijacked-account release reaches a build with no diff to review. The
+# server's internal path dependencies are exempt because every crate is publish = false.
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # 2026 arrayref / proc-macro1 build-time RAT.
+    # https://safedep.io/arrayref-proc-macro1-rust-build-time-malware/
+    # The `droundy` account was compromised; arrayref 0.3.10 added an *unused*
+    # dependency on proc-macro1, whose build script downloaded and detached a
+    # second-stage binary (C2 23.254.165.112) during `cargo build`. Cargo
+    # compiles unused deps, so importing nothing was no defence.
+    { crate = "arrayref@0.3.10", reason = "compromised release; use 0.3.9 or >=0.3.11" },
+    { crate = "internment@0.8.7", reason = "compromised release from the same account" },
+    { crate = "append-only-vec@0.1.9", reason = "compromised release from the same account" },
+    { crate = "proc-macro1", reason = "typosquat of proc-macro2; build script drops a RAT" },
+    { crate = "proc-macro-en", reason = "payload-delivery crate from the same campaign" },
+    { crate = "aovine", reason = "payload-delivery crate from the same campaign" },
+    { crate = "arone", reason = "payload-delivery crate from the same campaign" },
+    { crate = "aronenao", reason = "payload-delivery crate from the same campaign" },
+    { crate = "tinymember", reason = "payload-delivery crate from the same campaign" },
+]
+
+[sources]
+# Every crate must come from crates.io. An unvetted registry or a git dependency
+# pointing somewhere new is the other common route a poisoned crate takes in.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# libghostty-vt's crates.io release needs a Ghostty built with Zig 0.15.2, which
+# cannot link on macOS 26.4 (ziglang/zig#31669). Its repository's commit pinned
+# in Cargo.toml (rev) builds against Ghostty's vt-1.1.0 release instead. Drop
+# this once a crates.io release does.
+allow-git = ["https://github.com/uzaaft/libghostty-rs"]

@@ -1,0 +1,22 @@
+[package]
+name = "zetty-cli"
+description = "Command line for the Zetty session server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "zetty-rs"
+path = "src/main.rs"
+
+[dependencies]
+zetty-proto.workspace = true
+zettyd.workspace = true
+nix.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

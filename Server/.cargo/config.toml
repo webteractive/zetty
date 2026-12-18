@@ -1,0 +1,4 @@
+# Link the libghostty-vt that scripts/fetch-ghostty.sh built, never one the
+# crate's build script would fetch or find elsewhere on the machine.
+[env]
+GHOSTTY_DIR = { value = ".ghostty", relative = true }

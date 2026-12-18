@@ -1,0 +1,75 @@
+name: Server
+
+# Zetty's own session server (Server/, a Rust workspace). Policy lives in
+# Server/deny.toml; run the same checks locally with `cargo deny check` there
+# before pushing a lockfile change.
+
+on:
+  pull_request:
+    paths:
+      - "Server/**"
+      - ".github/workflows/server.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "Server/**"
+      - ".github/workflows/server.yml"
+  # A new advisory can be published against a lockfile nobody touched, so check
+  # on a timer as well as on commits.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: Server
+
+jobs:
+  # Deterministic gates: these fail only when a change introduces a banned
+  # crate, an unvetted registry or git source, or a disallowed license.
+  gates:
+    name: Bans, licenses, sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: Server/Cargo.toml
+          command: check bans licenses sources
+
+  # Advisories depend on the outside world and can go red with no change to the
+  # code: kept apart so it never masks a real gate failure.
+  advisories:
+    name: Advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: Server/Cargo.toml
+          command: check advisories
+
+  test:
+    name: Test (${{ matrix.os }})
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v3
+        with:
+          working_directory: Server
+      - name: Fetch Ghostty
+        run: scripts/fetch-ghostty.sh
+      - name: Test
+        run: cargo test --locked

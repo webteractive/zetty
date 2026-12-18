@@ -1,0 +1,3 @@
+# libghostty-vt (Ghostty vt-1.1.0) needs Zig 0.17. 0.15.2 cannot link on macOS 26.4.
+[tools]
+zig = "0.17.0"
