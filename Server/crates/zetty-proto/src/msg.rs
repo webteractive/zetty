@@ -65,6 +65,29 @@ pub enum Msg {
     Resolved {
         socket: String,
     },
+    /// The workspace the server owns (projects, tabs, panes), as JSON in
+    /// `zetty-model`'s shape, so this crate stays free of the model.
+    GetWorkspace,
+    WorkspaceState {
+        workspace: serde_json::Value,
+    },
+    /// One `zetty_model::Edit`. Answered with `Edited` once it is applied,
+    /// its sessions started, and the workspace saved.
+    Edit {
+        edit: serde_json::Value,
+    },
+    Edited {
+        seq: u64,
+        /// The `zetty_model::Applied`: panes whose sessions started or ended.
+        applied: serde_json::Value,
+    },
+    /// Answered with the current `WorkspaceChanged`; from then on every
+    /// change is pushed to this connection, in `seq` order.
+    Subscribe,
+    WorkspaceChanged {
+        seq: u64,
+        workspace: serde_json::Value,
+    },
     Error {
         code: ErrorCode,
         message: String,

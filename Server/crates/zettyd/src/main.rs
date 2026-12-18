@@ -7,10 +7,14 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use zettyd::api::{State, serve};
 use zettyd::dirs::ServerDirs;
+use zettyd::durable;
 use zettyd::registry::Registry;
+use zettyd::state::StateDirs;
+use zettyd::workspace::Workspaces;
 
 const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd --version | -V | version";
 
@@ -112,9 +116,13 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     std::fs::set_permissions(&dirs.socket, std::fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
 
+    let state_dirs = StateDirs::resolve()?;
+    let _ = durable::sweep_temps(&state_dirs.root, Duration::from_secs(60));
+    let workspace = Workspaces::load(&state_dirs)?;
     let state = Arc::new(State {
-        registry,
-        holder_exe,
+        registry: Arc::new(registry),
+        holder_exe: Arc::new(holder_exe),
+        workspace,
     });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

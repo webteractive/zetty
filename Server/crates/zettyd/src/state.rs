@@ -36,11 +36,15 @@ fn default_root() -> io::Result<PathBuf> {
 }
 
 impl StateDirs {
-    /// `ZETTY_STATE_DIR` if set, else the platform's state directory.
+    /// `ZETTY_STATE_DIR` if set; else `state` inside `ZETTY_SERVER_DIR` if
+    /// that is set, so a test or development server never loads or
+    /// overwrites the real workspace; else the platform's state directory.
     pub fn resolve() -> io::Result<StateDirs> {
-        let root = match std::env::var_os("ZETTY_STATE_DIR").filter(|v| !v.is_empty()) {
-            Some(r) => PathBuf::from(r),
-            None => default_root()?,
+        let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
+        let root = match (var("ZETTY_STATE_DIR"), var("ZETTY_SERVER_DIR")) {
+            (Some(r), _) => PathBuf::from(r),
+            (None, Some(server)) => PathBuf::from(server).join("state"),
+            (None, None) => default_root()?,
         };
         StateDirs::at(std::path::absolute(root)?)
     }

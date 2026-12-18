@@ -7,5 +7,7 @@ pub mod client;
 pub mod dirs;
 pub mod durable;
 pub mod registry;
+pub mod sessions;
 pub mod spawn;
 pub mod state;
+pub mod workspace;

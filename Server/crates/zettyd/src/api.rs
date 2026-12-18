@@ -1,32 +1,30 @@
 //! The supervisor's socket: list, create, resolve, and Info / Capture / Kill
 //! passed on to a named session's holder.
 
-use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{broadcast, mpsc};
 use zetty_proto::local::socket_path;
 use zetty_proto::{
     CreateSession, ErrorCode, Frame, MAX_FRAME, Msg, negotiate, read_frame, valid_name, write_frame,
 };
 
 use crate::registry::{Registry, holder_call};
-use crate::spawn::spawn_holder;
+use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
+use crate::workspace::{Change, Workspaces};
 
 /// A holder's Info or Capture reply deadline.
 const HOLDER_TIMEOUT: Duration = Duration::from_secs(5);
-/// Kill waits for the program to go: SIGHUP, then SIGKILL after 3 s.
-const KILL_TIMEOUT: Duration = Duration::from_secs(8);
-const DEFAULT_COLS: u16 = 80;
-const DEFAULT_ROWS: u16 = 24;
 
 pub struct State {
-    pub registry: Registry,
-    pub holder_exe: PathBuf,
+    pub registry: Arc<Registry>,
+    pub holder_exe: Arc<PathBuf>,
+    pub workspace: Workspaces,
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
@@ -51,7 +49,7 @@ pub async fn serve(listener: UnixListener, state: Arc<State>) {
     }
 }
 
-async fn read_frame_async(s: &mut UnixStream) -> io::Result<Option<Frame>> {
+async fn read_frame_async(s: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Frame>> {
     let mut len = [0u8; 4];
     match s.read_exact(&mut len).await {
         Ok(_) => {}
@@ -71,7 +69,7 @@ async fn read_frame_async(s: &mut UnixStream) -> io::Result<Option<Frame>> {
     read_frame(&mut &buf[..]).map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))
 }
 
-async fn send(s: &mut UnixStream, m: Msg) -> io::Result<()> {
+async fn send(s: &mut (impl AsyncWrite + Unpin), m: Msg) -> io::Result<()> {
     let mut buf = Vec::new();
     write_frame(&mut buf, &Frame::Control(m))?;
     s.write_all(&buf).await
@@ -99,17 +97,71 @@ async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<
         Some(_) => return send(s, error(ErrorCode::Unsupported, "say hello first")).await,
         None => return Ok(()),
     }
-    while let Some(frame) = read_frame_async(s).await? {
-        let reply = match frame {
-            Frame::Control(m) => handle(m, state).await,
-            _ => error(
-                ErrorCode::Unsupported,
-                "the supervisor takes no terminal bytes; attach to the session's holder",
-            ),
-        };
-        send(s, reply).await?;
+    // Requests are read on their own task so that workspace changes can be
+    // pushed to a subscribed connection while it is quiet.
+    let (mut rd, mut wr) = s.split();
+    let (tx, mut requests) = mpsc::channel::<Frame>(16);
+    let reader = async move {
+        while let Ok(Some(frame)) = read_frame_async(&mut rd).await {
+            if tx.send(frame).await.is_err() {
+                break;
+            }
+        }
+    };
+    let writer = async move {
+        let mut changes: Option<broadcast::Receiver<Change>> = None;
+        let mut last_seq = 0u64;
+        loop {
+            tokio::select! {
+                frame = requests.recv() => {
+                    let Some(frame) = frame else { break };
+                    let reply = match frame {
+                        Frame::Control(Msg::Subscribe) => {
+                            changes = Some(state.workspace.subscribe());
+                            let now = state.workspace.current().await;
+                            last_seq = now.seq;
+                            now.msg()
+                        }
+                        Frame::Control(m) => handle(m, state).await,
+                        _ => error(
+                            ErrorCode::Unsupported,
+                            "the supervisor takes no terminal bytes; attach to the session's holder",
+                        ),
+                    };
+                    send(&mut wr, reply).await?;
+                }
+                change = next_change(&mut changes) => {
+                    let change = match change {
+                        Ok(c) => c,
+                        // Fell behind: the latest state says it all.
+                        Err(broadcast::error::RecvError::Lagged(_)) => state.workspace.current().await,
+                        Err(broadcast::error::RecvError::Closed) => {
+                            changes = None;
+                            continue;
+                        }
+                    };
+                    if change.seq > last_seq {
+                        last_seq = change.seq;
+                        send(&mut wr, change.msg()).await?;
+                    }
+                }
+            }
+        }
+        Ok::<(), io::Error>(())
+    };
+    tokio::select! {
+        _ = reader => Ok(()),
+        r = writer => r,
     }
-    Ok(())
+}
+
+async fn next_change(
+    changes: &mut Option<broadcast::Receiver<Change>>,
+) -> Result<Change, broadcast::error::RecvError> {
+    match changes {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Msg> {
@@ -120,6 +172,23 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 async fn handle(m: Msg, state: &Arc<State>) -> Msg {
     match m {
+        Msg::GetWorkspace => Msg::WorkspaceState {
+            workspace: (*state.workspace.current().await.workspace).clone(),
+        },
+        Msg::Edit { edit } => match serde_json::from_value::<zetty_model::Edit>(edit) {
+            Ok(edit) => match state
+                .workspace
+                .edit(&state.registry, &state.holder_exe, edit)
+                .await
+            {
+                Ok((seq, applied)) => Msg::Edited {
+                    seq,
+                    applied: serde_json::to_value(applied).unwrap_or_default(),
+                },
+                Err(e) => e,
+            },
+            Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
+        },
         Msg::List => Msg::Sessions {
             sessions: state.registry.list(),
         },
@@ -215,48 +284,17 @@ fn create(state: &State, c: CreateSession) -> Msg {
             format!("bad environment variable name {k:?}"),
         );
     }
-    let cwd = if c.cwd.is_empty() {
-        std::env::var("HOME").unwrap_or_else(|_| "/".into())
-    } else {
-        c.cwd
+    let spec = SessionSpec {
+        name: name.clone(),
+        cwd: c.cwd,
+        command: c.command,
+        env: c.env,
+        cols: c.cols,
+        rows: c.rows,
+        replay: None,
     };
-    let command = if c.command.is_empty() {
-        vec![
-            std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()),
-            "-l".into(),
-        ]
-    } else {
-        c.command
-    };
-    let cols = if c.cols == 0 { DEFAULT_COLS } else { c.cols };
-    let rows = if c.rows == 0 { DEFAULT_ROWS } else { c.rows };
-
-    let mut args: Vec<OsString> = vec![
-        "--dir".into(),
-        state.registry.holders().into(),
-        "--name".into(),
-        name.clone().into(),
-    ];
-    args.extend([
-        "--cwd".into(),
-        cwd.into(),
-        "--cols".into(),
-        cols.to_string().into(),
-        "--rows".into(),
-        rows.to_string().into(),
-    ]);
-    for (k, v) in &c.env {
-        args.push("--env".into());
-        args.push(format!("{k}={v}").into());
-    }
-    args.push("--".into());
-    args.extend(command.into_iter().map(OsString::from));
-
-    match spawn_holder(&state.holder_exe, &args) {
-        Ok((_, info)) => {
-            state.registry.insert(info.clone());
-            Msg::Created(info)
-        }
+    match sessions::start(&state.registry, &state.holder_exe, spec) {
+        Ok(info) => Msg::Created(info),
         // Two creates raced for the name; the holder's bind settled it.
         Err(e) if e.kind() == ErrorKind::Other && e.to_string().contains("is already running") => {
             error(
