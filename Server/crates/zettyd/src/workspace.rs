@@ -110,6 +110,11 @@ impl Workspaces {
         })
     }
 
+    /// The workspace, outside any runtime (start-up, before serving).
+    pub fn blocking_snapshot(&self) -> Workspace {
+        self.current.blocking_lock().clone()
+    }
+
     pub async fn current(&self) -> Change {
         change(&*self.current.lock().await)
     }

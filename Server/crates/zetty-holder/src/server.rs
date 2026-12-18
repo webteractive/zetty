@@ -4,7 +4,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -554,6 +554,12 @@ impl Holder {
                 }
                 Err(e) => self.clients[i].error(ErrorCode::Internal, e.to_string()),
             },
+            Msg::Checkpoint { path } => match self.checkpoint(Path::new(&path)) {
+                Ok(written) => self.clients[i].msg(Msg::Checkpointed { written }),
+                Err(e) => {
+                    self.clients[i].error(ErrorCode::Internal, format!("checkpoint {path}: {e}"))
+                }
+            },
             Msg::Info => {
                 let mut info = self.info.clone();
                 info.foreground_pgid = self.session.foreground_pgid();
@@ -575,6 +581,40 @@ impl Holder {
                 );
             }
         }
+    }
+
+    /// Writes the screen for a later replay, whole or not at all, unless the
+    /// file already holds it. No flush to disk: that would stall the loop,
+    /// and a file lost to a power cut only means no replay.
+    fn checkpoint(&self, path: &Path) -> io::Result<bool> {
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "the path must be absolute",
+            ));
+        }
+        let bytes = self.session.capture_for_replay()?;
+        if std::fs::read(path).is_ok_and(|old| old == bytes) {
+            return Ok(false);
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        let written = f
+            .write_all(&bytes)
+            .and_then(|_| std::fs::rename(&tmp, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written.map(|_| true)
     }
 
     /// The program has exited: hand on its last output, tell every client,

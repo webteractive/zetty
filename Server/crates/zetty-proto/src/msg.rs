@@ -40,6 +40,14 @@ pub enum Msg {
     Captured {
         text: String,
     },
+    /// For a holder: write the screen and scrollback (text and styles) to
+    /// `path` for a replay after a reboot, unless it is unchanged.
+    Checkpoint {
+        path: String,
+    },
+    Checkpointed {
+        written: bool,
+    },
     Info,
     InfoReply(SessionInfo),
     Kill,

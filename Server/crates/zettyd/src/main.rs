@@ -10,8 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use zettyd::api::{State, serve};
+use zettyd::checkpoint;
 use zettyd::dirs::ServerDirs;
 use zettyd::durable;
+use zettyd::recovery::recover;
 use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
@@ -119,6 +121,24 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     let state_dirs = StateDirs::resolve()?;
     let _ = durable::sweep_temps(&state_dirs.root, Duration::from_secs(60));
     let workspace = Workspaces::load(&state_dirs)?;
+    let recovered = recover(
+        &registry,
+        &holder_exe,
+        &workspace.blocking_snapshot(),
+        &state_dirs,
+    )?;
+    if recovered.rebooted {
+        eprintln!(
+            "zettyd: after a reboot, rebuilt {} pane(s){}",
+            recovered.started,
+            if recovered.failed > 0 {
+                format!(", {} failed", recovered.failed)
+            } else {
+                String::new()
+            }
+        );
+    }
+    let snapshots = state_dirs.snapshots.clone();
     let state = Arc::new(State {
         registry: Arc::new(registry),
         holder_exe: Arc::new(holder_exe),
@@ -129,6 +149,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         .build()?;
     rt.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener)?;
+        tokio::spawn(checkpoint::run(state.clone(), snapshots));
         serve(listener, state).await;
         Ok::<(), io::Error>(())
     })?;

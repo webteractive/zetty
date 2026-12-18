@@ -3,9 +3,11 @@
 //! clients that want a list, a new session or a holder's socket.
 
 pub mod api;
+pub mod checkpoint;
 pub mod client;
 pub mod dirs;
 pub mod durable;
+pub mod recovery;
 pub mod registry;
 pub mod sessions;
 pub mod spawn;

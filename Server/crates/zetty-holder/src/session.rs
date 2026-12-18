@@ -170,6 +170,10 @@ impl Session {
         self.vt.capture(vt).map_err(vt_err)
     }
 
+    pub fn capture_for_replay(&self) -> io::Result<Vec<u8>> {
+        self.vt.capture_for_replay().map_err(vt_err)
+    }
+
     /// While on, the terminal answers the program's queries itself. Off while
     /// a client is attached, whose own terminal answers instead.
     pub fn set_answering(&mut self, on: bool) {

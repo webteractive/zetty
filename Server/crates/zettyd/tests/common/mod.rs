@@ -113,6 +113,10 @@ pub struct Server {
 
 impl Server {
     pub fn start(dir: &Path) -> Server {
+        Server::start_env(dir, &[])
+    }
+
+    pub fn start_env(dir: &Path, env: &[(&str, &str)]) -> Server {
         let child = Command::new(ZETTYD)
             .args(["serve", "--holder"])
             .arg(holder_exe())
@@ -120,6 +124,7 @@ impl Server {
             // Pane sessions run $SHELL -l: keep the user's shell setup out.
             .env("SHELL", "/bin/sh")
             .env_remove("ZETTY_STATE_DIR")
+            .envs(env.iter().copied())
             .stdout(Stdio::null())
             .spawn()
             .unwrap();

@@ -62,6 +62,18 @@ impl Vt {
             .map_err(|e| format!("{e:?}"))
     }
 
+    /// Screen and scrollback as text and styles only, for a replay in a new
+    /// session (no modes, palette or cursor: those belong to the old one).
+    pub fn capture_for_replay(&self) -> Result<Vec<u8>, String> {
+        let mut f = Formatter::new(&self.term).map_err(|e| format!("{e:?}"))?;
+        f.set_unwrap(true)
+            .and_then(|f| f.set_format(Format::Vt))
+            .and_then(|f| f.set_extras(Extras::NONE))
+            .map_err(|e| format!("{e:?}"))?;
+        let bytes = f.format_alloc(None).map_err(|e| format!("{e:?}"))?;
+        Ok(bytes.to_vec())
+    }
+
     /// Screen and scrollback: plain text, or VT sequences that rebuild it
     /// (styles, modes, palette, cursor) for a client attaching.
     pub fn capture(&self, vt: bool) -> Result<String, String> {
