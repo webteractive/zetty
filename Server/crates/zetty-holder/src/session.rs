@@ -89,7 +89,10 @@ impl Session {
             let replies = self.vt.write(&out);
             // A program that asks and never reads its answers gets no more
             // of them once the backlog is full.
-            if self.answering && !replies.is_empty() && self.input_backlog() < INPUT_BACKLOG_MAX {
+            if self.answering
+                && !replies.is_empty()
+                && self.input_backlog() + replies.len() <= INPUT_BACKLOG_MAX
+            {
                 self.queue_input(&replies);
             }
         }

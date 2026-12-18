@@ -37,10 +37,7 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
-        let dir = tempfile::Builder::new()
-            .prefix("zc")
-            .tempdir_in("/tmp")
-            .unwrap();
+        let dir = private_dir("zc");
         let child = Command::new(sibling("zettyd"))
             .args(["serve", "--holder"])
             .arg(sibling("zetty-holder"))
@@ -85,6 +82,21 @@ impl Drop for Server {
             }
         }
     }
+}
+
+/// A private temp dir under /tmp (short enough for socket paths). A umask of
+/// 002, Ubuntu's, leaves a new dir group-writable, which zettyd refuses.
+fn private_dir(prefix: &str) -> tempfile::TempDir {
+    let d = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in("/tmp")
+        .unwrap();
+    std::fs::set_permissions(
+        d.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    d
 }
 
 fn stdout(o: &Output) -> String {
@@ -226,10 +238,7 @@ fn exit_codes() {
     let s = Server::start();
     assert_eq!(s.run(&["capture", "nosuch"]).status.code(), Some(2));
     assert_eq!(s.run(&["kill", "nosuch"]).status.code(), Some(2));
-    let empty = tempfile::Builder::new()
-        .prefix("zc")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let empty = private_dir("zc");
     let o = Command::new(CLI)
         .arg("list")
         .env("ZETTY_SERVER_DIR", empty.path())

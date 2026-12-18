@@ -11,11 +11,23 @@ use zettyd::client::Conn;
 const ZETTYD: &str = env!("CARGO_BIN_EXE_zettyd");
 
 /// A short server directory: macOS's temp dir is too deep for socket paths.
-fn server_dir() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("zt")
+/// A private temp dir under /tmp (short enough for socket paths). A umask of
+/// 002, Ubuntu's, leaves a new dir group-writable, which zettyd refuses.
+fn private_dir(prefix: &str) -> tempfile::TempDir {
+    let d = tempfile::Builder::new()
+        .prefix(prefix)
         .tempdir_in("/tmp")
-        .unwrap()
+        .unwrap();
+    std::fs::set_permissions(
+        d.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    d
+}
+
+fn server_dir() -> tempfile::TempDir {
+    private_dir("zt")
 }
 
 struct Server {
