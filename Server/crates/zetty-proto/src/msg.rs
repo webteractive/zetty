@@ -1,0 +1,65 @@
+//! Control messages.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Msg {
+    /// First message of every connection, from the side that connected.
+    Hello { min: u16, max: u16, client: String },
+    Welcome { version: u16, server: String },
+    Refuse { reason: String, min: u16, max: u16 },
+    /// Start receiving the session's output, at this size.
+    Attach { cols: u16, rows: u16 },
+    Attached { cols: u16, rows: u16 },
+    Resize { cols: u16, rows: u16 },
+    /// The screen and scrollback, as plain text or as VT sequences.
+    Capture { vt: bool },
+    Captured { text: String },
+    Info,
+    InfoReply(SessionInfo),
+    Kill,
+    Exited { status: i32 },
+    List,
+    Sessions { sessions: Vec<SessionInfo> },
+    Create(CreateSession),
+    Created(SessionInfo),
+    /// Where a session's holder listens, for a local client to attach to directly.
+    Resolve { name: String },
+    Resolved { socket: String },
+    Error { code: ErrorCode, message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub name: String,
+    pub holder_pid: i32,
+    pub child_pid: i32,
+    pub foreground_pgid: Option<i32>,
+    pub cols: u16,
+    pub rows: u16,
+    pub cwd: String,
+    pub command: Vec<String>,
+    pub created_unix: i64,
+    pub holder_protocol: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSession {
+    pub name: Option<String>,
+    pub cwd: String,
+    pub command: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    NotFound,
+    BadName,
+    Exists,
+    Unsupported,
+    Internal,
+}

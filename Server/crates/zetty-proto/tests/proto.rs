@@ -1,0 +1,78 @@
+use zetty_proto::{
+    Frame, MAX_FRAME, Msg, ProtoError, negotiate, read_frame, valid_name, write_frame,
+};
+
+fn encode(f: &Frame) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_frame(&mut out, f).unwrap();
+    out
+}
+
+#[test]
+fn frames_round_trip() {
+    let frames = [
+        Frame::Control(Msg::Hello { min: 1, max: 1, client: "t".into() }),
+        Frame::Output(vec![0, 1, 0x1c, 255]),
+        Frame::Input(vec![]),
+    ];
+    for f in frames {
+        let bytes = encode(&f);
+        let back = read_frame(&mut &bytes[..]).unwrap().unwrap();
+        assert_eq!(back, f);
+    }
+}
+
+#[test]
+fn eof_between_frames_is_none() {
+    assert!(read_frame(&mut &[][..]).unwrap().is_none());
+}
+
+#[test]
+fn eof_inside_a_frame_is_truncated() {
+    let bytes = encode(&Frame::Output(b"hello".to_vec()));
+    let err = read_frame(&mut &bytes[..3]).unwrap_err();
+    assert!(matches!(err, ProtoError::Truncated), "{err:?}");
+    let err = read_frame(&mut &bytes[..bytes.len() - 1]).unwrap_err();
+    assert!(matches!(err, ProtoError::Truncated), "{err:?}");
+}
+
+#[test]
+fn oversize_length_is_refused_before_allocating() {
+    let len = (MAX_FRAME as u32) + 1;
+    let mut bytes = len.to_be_bytes().to_vec();
+    bytes.push(1);
+    let err = read_frame(&mut &bytes[..]).unwrap_err();
+    assert!(matches!(err, ProtoError::TooLarge(n) if n == MAX_FRAME + 1), "{err:?}");
+}
+
+#[test]
+fn unknown_kind_is_refused() {
+    let bytes = [0u8, 0, 0, 1, 9];
+    let err = read_frame(&mut &bytes[..]).unwrap_err();
+    assert!(matches!(err, ProtoError::BadKind(9)), "{err:?}");
+}
+
+#[test]
+fn negotiation_picks_highest_common() {
+    assert_eq!(negotiate(1, 5).unwrap(), 1);
+}
+
+#[test]
+fn negotiation_refuses_disjoint_ranges() {
+    assert!(matches!(negotiate(2, 3), Err(Msg::Refuse { min: 1, max: 1, .. })));
+}
+
+#[test]
+fn names_reject_paths_and_dots() {
+    let long = "x".repeat(65);
+    for n in ["", ".", "..", "a/b", "../x", "a b", long.as_str()] {
+        assert!(!valid_name(n), "{n:?} accepted");
+    }
+    assert!(valid_name("zetty-1a2b3c4d"));
+    assert!(valid_name(&"x".repeat(64)));
+}
+
+#[test]
+fn msg_json_is_snake_case_tagged() {
+    assert_eq!(serde_json::to_string(&Msg::Info).unwrap(), r#"{"type":"info"}"#);
+}
