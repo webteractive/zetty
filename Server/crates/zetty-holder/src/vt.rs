@@ -61,6 +61,9 @@ impl Vt {
     /// (styles, modes, palette, cursor) for a client attaching.
     pub fn capture(&self, vt: bool) -> Result<String, String> {
         let mut f = Formatter::new(&self.term).map_err(|e| format!("{e:?}"))?;
+        // A line that only wrapped because it was too long stays one line,
+        // so the client's terminal rewraps it (zmx#303).
+        f.set_unwrap(true).map_err(|e| format!("{e:?}"))?;
         if vt {
             f.set_format(Format::Vt)
                 .and_then(|f| f.set_extras(Extras::ALL))

@@ -3,6 +3,7 @@
 
 pub mod meta;
 pub mod pty;
+pub mod replay;
 pub mod server;
 pub mod session;
 mod vt;

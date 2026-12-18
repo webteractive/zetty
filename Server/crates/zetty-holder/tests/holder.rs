@@ -32,6 +32,10 @@ impl Holder {
 
 /// Starts a holder and returns its ready line, raw.
 fn launch(dir: &Path, name: &str, script: &str) -> (Child, String) {
+    launch_with(dir, name, script, &[])
+}
+
+fn launch_with(dir: &Path, name: &str, script: &str, extra: &[&str]) -> (Child, String) {
     let (read_end, write_end): (OwnedFd, OwnedFd) = nix::unistd::pipe().unwrap();
     let child = Command::new(HOLDER)
         .arg("--dir")
@@ -40,6 +44,7 @@ fn launch(dir: &Path, name: &str, script: &str) -> (Child, String) {
             "--name", name, "--cwd", "/tmp", "--cols", "80", "--rows", "24",
         ])
         .args(["--ready-fd", &write_end.as_raw_fd().to_string()])
+        .args(extra)
         .args(["--", "/bin/sh", "-c", script])
         .spawn()
         .unwrap();
@@ -52,9 +57,13 @@ fn launch(dir: &Path, name: &str, script: &str) -> (Child, String) {
 }
 
 fn start(script: &str) -> (Holder, tempfile::TempDir) {
+    start_with(script, &[])
+}
+
+fn start_with(script: &str, extra: &[&str]) -> (Holder, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("holders");
-    let (child, line) = launch(&dir, "s1", script);
+    let (child, line) = launch_with(&dir, "s1", script, extra);
     let info: SessionInfo = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
     (Holder { child, info, dir }, tmp)
 }
@@ -310,4 +319,137 @@ fn input_sent_just_before_closing_still_arrives() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn capture(c: &mut Client, vt: bool) -> String {
+    c.send(Msg::Capture { vt });
+    loop {
+        match c.recv() {
+            Some(Frame::Control(Msg::Captured { text })) => return text,
+            Some(_) => {}
+            None => panic!("no capture"),
+        }
+    }
+}
+
+fn capture_until(c: &mut Client, vt: bool, what: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let t = capture(c, vt);
+        if t.contains(what) {
+            return t;
+        }
+        assert!(Instant::now() < deadline, "never captured {what:?}: {t:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn replayed_screen_is_in_capture_before_the_program_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let snap = tmp.path().join("snap.vt");
+    std::fs::write(&snap, b"\x1b[1mold-screen-line\x1b[0m\r\nsecond line\r\n").unwrap();
+    let (h, _t) = start_with("sleep 30", &["--replay", snap.to_str().unwrap()]);
+    let mut c = Client::connect(&h);
+    let text = capture(&mut c, false);
+    let old = text
+        .find("old-screen-line")
+        .unwrap_or_else(|| panic!("{text:?}"));
+    let divider = text.find("restored").unwrap_or_else(|| panic!("{text:?}"));
+    assert!(old < divider && text.contains("second line"), "{text:?}");
+    let vt = capture(&mut c, true);
+    assert!(
+        vt.contains("[1m") || vt.contains(";1m"),
+        "bold kept: {vt:?}"
+    );
+}
+
+#[test]
+fn replay_keeps_text_and_colors_but_no_modes() {
+    // A replayed screen must not switch the new session into the alternate
+    // screen, mouse reporting or bracketed paste, or set its title.
+    let tmp = tempfile::tempdir().unwrap();
+    let snap = tmp.path().join("snap.vt");
+    std::fs::write(
+        &snap,
+        b"\x1b[?1049h\x1b[?1000h\x1b[?2004h\x1b]0;evil title\x07\x1bP+q544e\x1b\\\x1b[31mred-text\x1b[0m\r\n",
+    )
+    .unwrap();
+    let (h, _t) = start_with("sleep 30", &["--replay", snap.to_str().unwrap()]);
+    let mut c = Client::connect(&h);
+    let vt = capture_until(&mut c, true, "red-text");
+    for mode in ["?1049h", "?1000h", "?2004h", "evil title"] {
+        assert!(!vt.contains(mode), "{mode} leaked: {vt:?}");
+    }
+    assert!(
+        vt.contains("31m") || vt.contains("38;5;1m") || vt.contains(";1m"),
+        "colour kept: {vt:?}"
+    );
+}
+
+#[test]
+fn replay_file_is_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let snap = tmp.path().join("snap.vt");
+    std::fs::write(&snap, b"x\r\n").unwrap();
+    let (_h, _t) = start_with("sleep 30", &["--replay", snap.to_str().unwrap()]);
+    assert!(!snap.exists());
+}
+
+#[test]
+fn a_missing_replay_file_still_starts_the_session() {
+    let (h, _t) = start_with(
+        "echo started; sleep 30",
+        &["--replay", "/nonexistent/snap.vt"],
+    );
+    let mut c = Client::connect(&h);
+    capture_until(&mut c, false, "started");
+}
+
+#[test]
+fn soft_wrapped_rows_survive_attach() {
+    // zmx#303: a long line wraps at 80 columns; the attach snapshot must keep
+    // it one logical line, not two lines with a hard newline between.
+    let (h, _t) = start("printf '%0200d\\n' 0; sleep 30");
+    let mut c = Client::connect(&h);
+    capture_until(&mut c, false, "0000000000");
+    let snapshot = c.attach();
+    assert!(
+        snapshot.contains(&"0".repeat(200)),
+        "wrap became a hard break: {snapshot:?}"
+    );
+}
+
+#[test]
+fn osc_133_marks_reach_an_attached_client_verbatim() {
+    // zmx#329: prompt marks were rewritten on the way through. Live output
+    // must reach clients byte for byte. (A reattach snapshot does not carry
+    // the marks: Ghostty's formatter has no extra for them.)
+    let (h, _t) = start("sleep 0.5; printf '\\033]133;A\\007prompt$ \\033]133;B\\007'; sleep 30");
+    let mut c = Client::connect(&h);
+    c.attach();
+    c.output_until("\x1b]133;A\x07prompt$ \x1b]133;B\x07");
+}
+
+#[test]
+fn the_most_recent_size_wins() {
+    // zmx#267: with two clients, whichever sized the session last decides.
+    let (h, _t) = start("sleep 30");
+    let mut a = Client::connect(&h);
+    let mut b = Client::connect(&h);
+    a.send(Msg::Attach {
+        cols: 100,
+        rows: 30,
+    });
+    b.send(Msg::Attach { cols: 90, rows: 20 });
+    std::thread::sleep(Duration::from_millis(200));
+    let i = b.info();
+    assert_eq!((i.cols, i.rows), (90, 20));
+    a.send(Msg::Resize {
+        cols: 120,
+        rows: 40,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let i = b.info();
+    assert_eq!((i.cols, i.rows), (120, 40));
 }

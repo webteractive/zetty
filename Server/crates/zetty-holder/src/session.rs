@@ -44,6 +44,19 @@ impl Session {
         cols: u16,
         rows: u16,
     ) -> io::Result<Session> {
+        Session::spawn_after(command, cwd, env, cols, rows, &[])
+    }
+
+    /// Like `spawn`, with `prelude` written into the screen before the
+    /// program starts. Replies the prelude provokes go nowhere.
+    pub fn spawn_after(
+        command: &[String],
+        cwd: &Path,
+        env: &[(String, String)],
+        cols: u16,
+        rows: u16,
+        prelude: &[u8],
+    ) -> io::Result<Session> {
         if cols == 0 || rows == 0 {
             return Err(io::Error::new(
                 ErrorKind::InvalidInput,
@@ -51,7 +64,10 @@ impl Session {
             ));
         }
         let (master, slave) = pty::open(cols, rows)?;
-        let vt = Vt::new(cols, rows).map_err(vt_err)?;
+        let mut vt = Vt::new(cols, rows).map_err(vt_err)?;
+        if !prelude.is_empty() {
+            let _ = vt.write(prelude);
+        }
         let child = pty::spawn(&slave, command, cwd, env)?;
         drop(slave);
         Ok(Session {

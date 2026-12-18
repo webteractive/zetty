@@ -2,7 +2,8 @@
 //! on `<dir>/<name>.sock` until the program exits.
 //!
 //! zetty-holder --dir <holders dir> --name <name> --cwd <path> --cols <n>
-//!              --rows <n> [--env K=V]... [--ready-fd <fd>] -- <command...>
+//!              --rows <n> [--env K=V]... [--ready-fd <fd>] [--replay <file>]
+//!              -- <command...>
 
 use std::fs::File;
 use std::io::Write;
@@ -15,6 +16,7 @@ use zetty_holder::server::{Config, Holder};
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
     let (mut dir, mut name, mut cwd, mut cols, mut rows) = (None, None, None, None, None);
     let mut env = Vec::new();
+    let mut replay = None;
     let mut command = Vec::new();
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| args.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -43,6 +45,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
                     .ok_or_else(|| format!("--env {kv:?} is not K=V"))?;
                 env.push((k.to_owned(), v.to_owned()));
             }
+            "--replay" => replay = Some(PathBuf::from(value("--replay")?)),
             // Taken before parsing, so even an argument error reaches it.
             "--ready-fd" => {
                 value("--ready-fd")?;
@@ -65,6 +68,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
         rows: rows.ok_or("--rows is required")?,
         env,
         command,
+        replay,
     })
 }
 

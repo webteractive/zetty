@@ -36,6 +36,8 @@ pub struct Config {
     pub rows: u16,
     pub env: Vec<(String, String)>,
     pub command: Vec<String>,
+    /// A saved screen to show before the program starts; deleted once read.
+    pub replay: Option<PathBuf>,
 }
 
 pub struct Holder {
@@ -247,23 +249,36 @@ impl Holder {
         }
         meta::ensure_dir(&cfg.dir)?;
         let listener = bind(&cfg.dir, &cfg.name)?;
-        let started = Session::spawn(&cfg.command, &cfg.cwd, &cfg.env, cfg.cols, cfg.rows)
-            .and_then(|session| {
-                let info = SessionInfo {
-                    name: cfg.name.clone(),
-                    holder_pid: std::process::id() as i32,
-                    child_pid: session.child_pid(),
-                    foreground_pgid: session.foreground_pgid(),
-                    cols: cfg.cols,
-                    rows: cfg.rows,
-                    cwd: cfg.cwd.display().to_string(),
-                    command: cfg.command.clone(),
-                    created_unix: now_unix(),
-                    holder_protocol: crate::HOLDER_PROTOCOL,
-                };
-                meta::write(&cfg.dir, &info)?;
-                Ok((session, info))
-            });
+        let prelude = cfg.replay.as_deref().map(read_replay).unwrap_or_default();
+        let started = Session::spawn_after(
+            &cfg.command,
+            &cfg.cwd,
+            &cfg.env,
+            cfg.cols,
+            cfg.rows,
+            &prelude,
+        )
+        .and_then(|session| {
+            let info = SessionInfo {
+                name: cfg.name.clone(),
+                holder_pid: std::process::id() as i32,
+                child_pid: session.child_pid(),
+                foreground_pgid: session.foreground_pgid(),
+                cols: cfg.cols,
+                rows: cfg.rows,
+                cwd: cfg.cwd.display().to_string(),
+                command: cfg.command.clone(),
+                created_unix: now_unix(),
+                holder_protocol: crate::HOLDER_PROTOCOL,
+            };
+            meta::write(&cfg.dir, &info)?;
+            Ok((session, info))
+        });
+        if started.is_ok()
+            && let Some(p) = &cfg.replay
+        {
+            let _ = std::fs::remove_file(p);
+        }
         match started {
             Ok((session, info)) => Ok(Holder {
                 dir: cfg.dir,
@@ -529,5 +544,25 @@ impl Holder {
             }
         }
         status
+    }
+}
+
+/// The divider drawn under a replayed screen, dim.
+pub const RESTORED_DIVIDER: &[u8] =
+    b"\r\n\x1b[2m\xe2\x94\x80\xe2\x94\x80 restored \xe2\x94\x80\xe2\x94\x80\x1b[0m\r\n";
+
+/// A replay file's text and colours plus the divider, or nothing if it
+/// cannot be read: a lost screen never stops a session from starting.
+fn read_replay(path: &Path) -> Vec<u8> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let mut out = crate::replay::text_and_colours(&bytes);
+            out.extend_from_slice(RESTORED_DIVIDER);
+            out
+        }
+        Err(e) => {
+            eprintln!("zetty-holder: replay {}: {e}", path.display());
+            Vec::new()
+        }
     }
 }
