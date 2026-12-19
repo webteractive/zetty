@@ -26,6 +26,8 @@ final class HolderGrantsView: NSStackView {
     private let footnote = NSTextField(wrappingLabelWithString: HolderGrant.askedOnFirstUse)
     private var rows: [HolderGrant: Row] = [:]
     private var statuses: [HolderGrant: GrantStatus] = [:]
+    /// Grants asked for that stayed missing: macOS prompts only once.
+    private var asked: Set<HolderGrant> = []
     private var reading = false
     private var pollUntil = Date.distantPast
     private var activeObserver: NSObjectProtocol?
@@ -48,7 +50,7 @@ final class HolderGrantsView: NSStackView {
             label.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
         }
         restyle()
-        show(HolderGrant.rows(report: nil), reachable: true)
+        show(HolderGrant.rows(report: nil), unknownBecause: "")
     }
 
     @available(*, unavailable)
@@ -75,16 +77,24 @@ final class HolderGrantsView: NSStackView {
         pollUntil = max(pollUntil, Date().addingTimeInterval(seconds))
         guard !isHidden, window != nil, !reading else { return }
         guard let socket = socketProvider?() else {
-            show(HolderGrant.rows(report: nil), reachable: false)
+            show(HolderGrant.rows(report: nil), unknownBecause: Self.notRunning)
             return
         }
         reading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let report = try? ServerPermissions.report(socket: socket, timeout: 3)
-            DispatchQueue.main.async {
+            var report: [String: Any]?
+            var why = ""
+            do {
+                report = try ServerPermissions.report(socket: socket, timeout: 3)
+            } catch is ServerPermissions.Unreachable {
+                why = Self.notRunning
+            } catch {
+                why = "\(error)"
+            }
+            DispatchQueue.main.async { [why, report] in
                 guard let self else { return }
                 self.reading = false
-                self.show(HolderGrant.rows(report: report), reachable: report != nil)
+                self.show(HolderGrant.rows(report: report), unknownBecause: why)
                 if Date() < self.pollUntil {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.refresh() }
                 }
@@ -137,7 +147,10 @@ final class HolderGrantsView: NSStackView {
         for (grant, status) in statuses { paint(grant, status) }
     }
 
-    private func show(_ list: [HolderGrantRow], reachable: Bool) {
+    private static let notRunning = "the server is not running or not answering"
+
+    /// `why` names what kept a status unknown (empty: nothing known yet).
+    private func show(_ list: [HolderGrantRow], unknownBecause why: String) {
         for item in list {
             guard let row = rows[item.grant] else { continue }
             statuses[item.grant] = item.status
@@ -145,10 +158,14 @@ final class HolderGrantsView: NSStackView {
             let state = switch item.status {
             case .granted: "Granted."
             case .missing: "Not granted."
-            case .unknown: reachable ? "Status unknown." : "Status unknown: the server is not running."
+            case .unknown: why.isEmpty ? "Status unknown." : "Status unknown: \(why)."
             }
             row.detail.stringValue = "\(item.grant.why) \(state)"
-            row.button.title = item.status == .missing && item.grant.canPrompt ? "Ask…" : "Open Settings…"
+            if item.status == .granted { asked.remove(item.grant) }
+            row.button.title = switch item.grant.action(status: item.status, asked: asked.contains(item.grant)) {
+            case .ask: "Ask…"
+            case .openSettings: "Open Settings…"
+            }
         }
     }
 
@@ -165,9 +182,11 @@ final class HolderGrantsView: NSStackView {
     @objc private func buttonPressed(_ sender: NSButton) {
         guard HolderGrant.allCases.indices.contains(sender.tag) else { return }
         let grant = HolderGrant.allCases[sender.tag]
-        if grant.canPrompt, statuses[grant] == .missing, let socket = socketProvider?() {
-            // macOS's own prompt, shown for the holder identity; it offers
-            // System Settings itself.
+        let status = statuses[grant] ?? .unknown
+        if grant.action(status: status, asked: asked.contains(grant)) == .ask, let socket = socketProvider?() {
+            // macOS's own prompt, shown for the holder identity once; it
+            // offers System Settings itself. Later presses open the pane.
+            asked.insert(grant)
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 _ = try? ServerPermissions.request(socket: socket, kind: grant.rawValue, timeout: 10)
                 DispatchQueue.main.async { self?.refresh(pollFor: 15) }

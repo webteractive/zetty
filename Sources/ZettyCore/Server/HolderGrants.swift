@@ -40,6 +40,13 @@ public enum HolderGrant: String, CaseIterable, Sendable {
     /// holder is added in System Settings.
     public var canPrompt: Bool { self != .fullDisk }
 
+    /// What the row's button does. macOS shows its prompt once per
+    /// identity, so after an ask that left the grant missing (`asked`), or
+    /// for a grant with no prompt, it opens System Settings.
+    public func action(status: GrantStatus, asked: Bool) -> GrantAction {
+        status == .missing && canPrompt && !asked ? .ask : .openSettings
+    }
+
     /// The grants that cannot be given ahead of time, in one line.
     public static let askedOnFirstUse =
         "Automation, the camera, the microphone and the local network are asked for "
@@ -55,6 +62,10 @@ public enum HolderGrant: String, CaseIterable, Sendable {
         }
         return allCases.map { HolderGrantRow(grant: $0, status: found[$0] ?? .unknown) }
     }
+}
+
+public enum GrantAction: Sendable {
+    case ask, openSettings
 }
 
 public enum GrantStatus: String, Sendable {

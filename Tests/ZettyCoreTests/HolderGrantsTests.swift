@@ -36,3 +36,13 @@ import Testing
         #expect(!grant.title.isEmpty && !grant.why.isEmpty)
     }
 }
+
+/// macOS prompts once per identity: after an ask that left the grant
+/// missing, the row's button opens System Settings instead.
+@Test func aGrantAskedOnceOpensSettingsNext() {
+    #expect(HolderGrant.accessibility.action(status: .missing, asked: false) == .ask)
+    #expect(HolderGrant.accessibility.action(status: .missing, asked: true) == .openSettings)
+    #expect(HolderGrant.screenRecording.action(status: .granted, asked: false) == .openSettings)
+    #expect(HolderGrant.screenRecording.action(status: .unknown, asked: false) == .openSettings)
+    #expect(HolderGrant.fullDisk.action(status: .missing, asked: false) == .openSettings)
+}

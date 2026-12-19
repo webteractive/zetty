@@ -457,7 +457,11 @@ here too). How each is carried out:
   `zetty-server` is on): a row per grant with its status, read off main with
   a 3 s timeout when Settings shows, when the app comes back to the front,
   and every second for 15 s after a button or the switch; a server that does
-  not answer shows every row as unknown, never an alert. Tests never ask for
+  not answer shows every row as unknown ("not running or not answering"), one
+  that answers with an error shows its words (`ServerPermissions.Unreachable`
+  vs `ServerError`), never an alert. macOS prompts once per identity, so a
+  grant asked for that stays missing turns its button into Open Settings…
+  (`HolderGrant.action`). Tests never ask for
   a real grant: it would prompt on the machine running them.
 - A copy of the app elsewhere (the isolated test app) has its own holder
   path, so macOS may list it separately.
