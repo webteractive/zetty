@@ -247,9 +247,15 @@ fn kept(s: &Server, pane: &str) -> bool {
 fn permissions_prints_a_row_per_grant() {
     let s = Server::start();
     let rows = ok(s.run(&["permissions"]));
-    for title in ["Full Disk Access", "Accessibility", "Screen Recording"] {
-        assert!(rows.contains(title), "{rows}");
-    }
     let json: Value = serde_json::from_str(&ok(s.run(&["permissions", "--json"]))).unwrap();
     assert_eq!(json["grants"].as_array().unwrap().len(), 3);
+    // Only macOS has the grants; elsewhere the verb says so (found on Linux).
+    if cfg!(target_os = "macos") {
+        for title in ["Full Disk Access", "Accessibility", "Screen Recording"] {
+            assert!(rows.contains(title), "{rows}");
+        }
+    } else {
+        assert_eq!(json["supported"], false, "{json}");
+        assert!(rows.contains("not macOS"), "{rows}");
+    }
 }
