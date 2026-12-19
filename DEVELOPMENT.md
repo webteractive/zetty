@@ -208,7 +208,7 @@ what each check covers and what still needs a person.
 ## Zetty server (Rust)
 
 `Server/` is Zetty's own session server, being built to replace zmx (phases
-1 and 2: standalone, the app does not use it yet). `.hydra/rules/zetty-server.md`
+1 to 3: standalone, the app does not use it yet). `.hydra/rules/zetty-server.md`
 has the design rules.
 
 ```sh
@@ -227,7 +227,11 @@ target/debug/zettyd serve             # one terminal (ZETTY_SERVER_DIR picks ano
 target/debug/zetty-rs new --name demo # another
 target/debug/zetty-rs attach demo     # no detach key: the session ends it, or close stdin
 target/debug/zetty-rs list            # --json for scripts
+target/debug/zetty-rs hooks status    # Claude Code hooks; install/uninstall take --claude-dir DIR
 ```
+
+`zetty-rs hooks install` edits the real `~/.claude/settings.json` unless
+given `--claude-dir`: point it at a scratch folder when trying it.
 
 A real `zettyd serve` with no `ZETTY_SERVER_DIR` uses the real state
 directory (Application Support/Zetty/server) and, after a reboot, rebuilds

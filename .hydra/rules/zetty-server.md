@@ -18,13 +18,14 @@ triggers:
 
 ## Status
 
-Phases 1 and 2 are built: a standalone server beside today's app, which
+Phases 1 to 3 are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
-reboot, client-owned panes. Not yet: agents (hooks, status, resume,
-accounts), Tailscale/SSH reach, the full `zetty` CLI, the LaunchAgent and
-updates, the app switching over.
+reboot, client-owned panes, agents (hook reports, status, resume after a
+reboot, restart in place, accounts per server). Not yet: Tailscale/SSH
+reach, the full `zetty` CLI, the LaunchAgent and updates, Codex hooks and
+the Claude Code mod, hibernate handoffs, the app switching over.
 
 ## Shape
 
@@ -159,10 +160,54 @@ updates, the app switching over.
   once no connection has sent `Claim { token }` for 30 s; at start-up every
   owning token gets that grace to come back.
 - **Test hooks**: `ZETTY_BOOT_ID` (act out a reboot),
-  `ZETTY_CHECKPOINT_SECS`, `ZETTY_OWNER_GRACE_SECS`. Never set them for a
+  `ZETTY_CHECKPOINT_SECS`, `ZETTY_OWNER_GRACE_SECS`, `ZETTY_PROBE_SECS`. Never set them for a
   real server.
 - **Known limits**: OSC 133 prompt marks are not in a reattach snapshot
   (Ghostty's formatter has no extra for them; live output keeps them).
+
+## Agents
+
+- **The board** (`zetty_model::agents`) is the app's `AgentStatusBoard`
+  rules (`agent-detection.md`), ported: newest report wins, a report never
+  counts as newer than its arrival, a prompt waits for the loop that asked,
+  a stale running or waiting status ages to idle unless the agent is in
+  front. It lives in memory; statuses are pushed (`AgentStatus`) only when
+  what shows changes, and `GetAgents` answers them all.
+- **Presence comes from the pty**: a holder's `Info` names the program in
+  front of its terminal (`foreground`; none when the shell is). zettyd asks
+  every 2 s for each awake pane with a live agent; two answers with the
+  shell in front end the agent and outrank every earlier report.
+- **What resume needs is saved, once**: when a pane's agent first names its
+  conversation (or it changes) the workspace keeps `Pane.agent` (harness,
+  id, folder, login) through `Edit::SetAgent`; an ended agent clears it, so
+  a reboot resumes only agents that were running. No save per hook.
+- **Hooks**: `zetty-rs hook <harness> <state>` reports for `$ZETTY_PANE`
+  (zettyd sets it in every pane) and never fails or prints: no pane, no
+  server or a bad payload is silence within a second. Server panes do not
+  set `ZETTY=1`, so the app's own hook stays quiet in them. `zetty-rs hooks
+  install` merges the Claude Code hook groups into `settings.json`, keeping
+  everything else; entries are ours by program name (`zetty-rs`/`zetty`)
+  plus `hook claude`, wherever the binary lives. Nothing installs them
+  unasked; Codex's `notify` hook comes with phase 6.
+- **Resume after a reboot**: a rebuilt pane with a saved conversation gets
+  the resume line (`claude --resume '<id>'`, `codex resume '<id>'`, quoted,
+  `cd` only into a typeable folder) typed once its shell has drawn (4 s at
+  most) and only if nothing else is in front. It runs under the login the
+  hook last reported (`""` unsets the variable, whatever zettyd's own
+  environment holds), else the pane's account.
+- **Restart in place** (`RestartAgent`): SIGTERM to Claude's own process,
+  or Ctrl-U and `/quit` typed into Codex; up to 8 s for the shell to be back
+  in front (inside a client's 10 s reply timeout), then the resume line. An
+  agent that does not quit is left as it was and nothing is typed.
+- **Accounts are per server** (`accounts.json` in the state directory):
+  a harness's named login, which is its config folder. A pane's sessions
+  start with `CLAUDE_CONFIG_DIR`/`CODEX_HOME` set to its account's folder;
+  `NewTab` can name one, a split keeps its pane's, `SetAccount` applies
+  from the pane's next start. An account a pane uses cannot be removed.
+- **Tests never run a real harness**: they set `SHELL` to a script that
+  puts a fake `claude` first on `PATH` and runs `sh -i` without login
+  profiles (macOS's `path_helper` would put system folders first).
+  `ZETTY_PROBE_SECS` speeds up the probe.
 
 ## libghostty-vt and Zig
 
