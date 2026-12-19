@@ -1854,6 +1854,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controller.onHooksChanged = { [weak self] in self?.installHooksForAccounts() }
         controller.tailnetStateProvider = { [weak self] in self?.tailnetState ?? .off }
         controller.serverStatusProvider = { [weak self] in self?.serverService.status ?? "" }
+        controller.serverSocketProvider = { [weak self] in
+            guard let self, self.appConfig.serverEnabled else { return nil }
+            return self.serverPanes.socket
+        }
         controller.deviceNameProvider = { [weak self] in self?.tailnetDeviceName ?? ZettyDeviceName.prefix + "mac" }
         controller.onSignIn = { [weak self] in self?.signInToTailscale() }
         controller.onSignOut = { [weak self] in self?.tailnet.logout() }

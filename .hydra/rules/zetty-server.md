@@ -42,8 +42,9 @@ zmx or the app, `import-project` / `export-project`), and the app's client
 library behind a C ABI (7d, `zetty-client`), and the app carrying the server
 (7e: built with the app, bundled, `ZettyServer.framework`, the `zetty-server`
 setting), and new panes of an opted-in project on the server (7f, "Server
-panes" below). Not yet: switching a whole project over, the permissions
-screen, and the rest of phase 7.
+panes" below), at parity with zmx panes (7g), and the permissions screen
+(7h, "Permissions" below). Not yet: switching a whole project over, and the
+rest of phase 7.
 
 ## Shape
 
@@ -434,6 +435,32 @@ here too). How each is carried out:
   real server.
 - **Known limits**: OSC 133 prompt marks are not in a reattach snapshot
   (Ghostty's formatter has no extra for them; live output keeps them).
+
+## Permissions (7h)
+
+- **The grants live on the holder identity** (`zetty-holder`,
+  `co.webteractive.zetty.session`): a session's programs are charged to their
+  holder (spawned disclaimed), so Full Disk Access, Accessibility and Screen
+  Recording given to it reach every pane. Only a process judged as the
+  holder reads its status, and only the identity that asks gets a prompt, so
+  `zetty-holder --permissions` / `--request KIND` (`grants.rs`) do it, started
+  by zettyd exactly as a session's holder (`spawn::spawn_disclaimed`) for
+  `GetPermissions` / `RequestPermission` (`permissions.rs`). Only the
+  holder's own arguments (before `--`) pick a mode.
+- **Reading never prompts**: `AXIsProcessTrusted`,
+  `CGPreflightScreenCaptureAccess`, and Full Disk Access by opening the
+  user's `TCC.db` read-only (opened granted, EPERM/EACCES missing, anything
+  else unknown; no byte is read). Asking: the Accessibility and Screen
+  Recording prompts; Full Disk Access has none, so Settings opens its pane and
+  reveals `Contents/Helpers/zetty-holder` to drag in.
+- **Settings** (`HolderGrantsView`, under the server switch, only while
+  `zetty-server` is on): a row per grant with its status, read off main with
+  a 3 s timeout when Settings shows, when the app comes back to the front,
+  and every second for 15 s after a button or the switch; a server that does
+  not answer shows every row as unknown, never an alert. Tests never ask for
+  a real grant: it would prompt on the machine running them.
+- A copy of the app elsewhere (the isolated test app) has its own holder
+  path, so macOS may list it separately.
 
 ## Agents
 

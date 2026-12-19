@@ -104,6 +104,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let serverSwitch = NSSwitch()
     /// The bundled server's service state (`zetty-server`), hidden while empty.
     private lazy var serverStatusCaption = caption("")
+    /// The holder identity's grants, shown while `zetty-server` is on.
+    private let holderGrants = HolderGrantsView()
     private let hibernatePopup = NSPopUpButton()
     private let handoffsSwitch = NSSwitch()
     private let sidebarHibernatingSwitch = NSSwitch()
@@ -224,6 +226,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var tailnetStateProvider: (() -> TailnetState)?
     /// The bundled server's last status line (`ServerServiceRunner`).
     var serverStatusProvider: (() -> String)?
+    /// The bundled server's socket, for the grants it reports.
+    var serverSocketProvider: (() -> String?)? {
+        get { holderGrants.socketProvider }
+        set { holderGrants.socketProvider = newValue }
+    }
     /// The device name now (`zetty-…`).
     var deviceNameProvider: (() -> String)?
     var onSignIn: (() -> Void)?
@@ -717,6 +724,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             + "Panes still use zmx unless a project turns on Server Panes in its settings."
         ))
         stack.addArrangedSubview(serverStatusCaption)
+        stack.addArrangedSubview(holderGrants)
 
         stack.addArrangedSubview(spacer())
         stack.addArrangedSubview(sectionHeader("Hibernation"))
@@ -1528,6 +1536,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         zmxAutoMigrateSwitch.state = config.zmxAutoMigrate ? .on : .off
         serverSwitch.state = config.serverEnabled ? .on : .off
         showServerStatus(serverStatusProvider?() ?? "")
+        holderGrants.isHidden = !config.serverEnabled
+        holderGrants.refresh()
         populateHibernatePopup(selecting: config.hibernateAfter)
 
         showHiddenSwitch.state = config.fileTree.showHidden ? .on : .off
@@ -1710,6 +1720,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func serverToggled(_ sender: NSSwitch) {
         updateConfig { $0.serverEnabled = sender.state == .on }
+        // Offered at the switch: the rows appear now, and fill in as the
+        // server starts.
+        holderGrants.isHidden = sender.state != .on
+        holderGrants.refresh(pollFor: 15)
     }
 
     /// The server's service line (`zettyd service status`, or an error).
