@@ -22,6 +22,12 @@ Command Line installs a symlink at `~/.local/bin/zetty`. A standalone
 executable also builds via `swift build` (`.build/debug/zetty`). All CLI
 logic is shared in `ControlCLI` (ZettyCore, pure Foundation).
 
+**The Rust `zetty-rs` (`Server/crates/zetty-cli`) mirrors these verbs** against
+Zetty's own session server (`zetty-server.md`): a verb added, renamed or
+reworded here changes there in the same change, its status keys included
+(`Server/crates/zettyd/tests/status.rs` reads `ControlProtocol.swift`'s
+`CodingKeys`, `zetty_model::keys` reads `KeyNotation.swift`).
+
 Commands (see `zetty --help` for full grammar and agent notes):
 - `status [--json]` — projects → tabs → panes: 8-hex pane ids, emitted
   titles, cwd, probed tool, agent status, focused pane.

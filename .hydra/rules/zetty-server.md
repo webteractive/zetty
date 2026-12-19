@@ -19,15 +19,16 @@ triggers:
 
 ## Status
 
-Phases 1 to 4 are built: a standalone server beside today's app, which
+Phases 1 to 5 are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
 reboot, client-owned panes, agents (hook reports, status, resume after a
 reboot, restart in place, accounts per server), and reach (SSH relay, a
-Tailscale node behind the `tailnet` feature, Join and Dial, `--server`).
-Not yet: the full `zetty` CLI, the LaunchAgent and updates, Codex hooks and
-the Claude Code mod, hibernate handoffs, the app switching over.
+Tailscale node behind the `tailnet` feature, Join and Dial, `--server`),
+and the app's `zetty` verbs in `zetty-rs` (below). Not yet: the
+LaunchAgent and updates, Codex hooks and the Claude Code mod, hibernate
+handoffs, the app switching over.
 
 ## Shape
 
@@ -94,6 +95,41 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   refuses a hibernated pane rather than waking it. `remote list` is
   `servers`; `remote sign-in` sends `TailnetLogin` to this machine's
   server.
+
+## The CLI (`zetty-rs`)
+
+The app's `zetty` verbs, run against the server (`ControlCLI.swift` is the
+source of their words; `control-cli.md` says a verb change there changes
+here too). How each is carried out:
+
+| Verbs | Server message | Notes |
+| --- | --- | --- |
+| `status` | `GetStatus` | the app's `StatusSnapshot` keys, `cloneOf` included |
+| `send`, `capture` | holder `Input` / `Capture` | `send` wakes a hibernated pane first |
+| `new-tab`, `split`, `break`, `add-project`, `new-project` | `Edit`, `OpenProject` | print the new pane; `--focus` asks the app |
+| `close`, `remove-project`, `hibernate` | `Busy`, then `Edit` / `RemoveClone` | busy panes refused without `--force` |
+| `wake`, `restart-agent` | `Wake`, `RestartAgent` | resume, `--fresh` or `--shell`; a turn in progress refuses a restart |
+| `accounts`, `run` | `GetAccounts` | `run` execs the harness here; local only |
+| `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
+| `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
+| `view`, `focus`, `tiles`, `edit`, `reload`, `quit`, Space verbs, `scratch`, `scratch-clear`, `handoff` | `AppRequest` | the app's alone; refused until phase 7 attaches one |
+
+- **Why the window verbs wait:** they act on the app's window or its view
+  state (focus, tiles, Spaces, the viewer), or need the app's handoff
+  writer and its scratch panes, none of which the server holds. Phase 7
+  forwards `AppRequest` to an attached app.
+- **A pane is addressed** by `--pane <prefix>`, `--cwd <path>`, or
+  `$ZETTY_PANE` on the local server; several matches are an error listing
+  every one, never the first (`panes::resolve`).
+- **The busy rule** is the app's `BusyPaneGate`: anything but a bare shell in
+  front, or a front that cannot be read, is busy; the verb names each busy
+  pane and needs `--force`.
+- **Server text never reaches the terminal raw**: names, git's words in a
+  clone summary, the app's `AppDone.output` and every error go through
+  `output::printable` (`printable_text` keeps newlines and tabs), since
+  with `--server` they come from another machine. Only `capture` and
+  `attach` print pane content as it is, as the app does.
+- Raw sessions by name stay under `zetty-rs session …`.
 
 ## Rules that matter
 
@@ -278,6 +314,11 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   background); `shell` forgets the conversations and starts nothing. No
   handoffs until the app is attached (phase 7): `zetty-rs hibernate` says
   once that the conversations are kept, `--no-handoff` keeps quiet.
+  `Wake` first drops the board's record of each agent pane and any end it
+  reported (`Agents::forget`), as a reboot does: until the started harness
+  reports, the probe leaves the pane alone, or a shell slow to start (a
+  heavy zsh rc) reads as the agent's end and the conversation is forgotten
+  (`wake_keeps_the_conversation_through_a_slow_shell`).
 - **`zetty-rs run ACCOUNT`** execs the account's harness on this machine
   with its config folder set; it refuses `--server`.
 - **Accounts are per server** (`accounts.json` in the state directory):
