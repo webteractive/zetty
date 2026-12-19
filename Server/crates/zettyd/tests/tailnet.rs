@@ -30,6 +30,7 @@ fn tailnet(dir: &Path) {
         "192.0.2.17": node("n-66", "zetty-theirs", 8, &[]),
         "192.0.2.18": node("n-67", "glens-macbook", 7, &[]),
         "192.0.2.19": "error",
+        "192.0.2.20": "slow",
     });
     std::fs::write(dir.join("whois.json"), whois.to_string()).unwrap();
 }
@@ -175,4 +176,26 @@ fn login_without_tailscale_built_in_says_so() {
     let (code, _, err) = zettyd(d.path(), &["tailnet", "login"]);
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("built without Tailscale"), "{err}");
+}
+
+#[test]
+fn peers_waiting_for_whois_are_capped() {
+    let (_d, s, net) = server();
+    // More than the cap, all waiting on a slow WhoIs.
+    let mut waiting: Vec<UnixStream> = (0..70).map(|_| dial_as(&net, "192.0.2.20")).collect();
+    // The one past the cap is closed at once, unread and unanswered.
+    let last = waiting.last_mut().unwrap();
+    last.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut buf = [0u8; 1];
+    let started = std::time::Instant::now();
+    let n = std::io::Read::read(last, &mut buf).expect("still open after 2 s");
+    assert_eq!(n, 0, "it was answered");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // This machine's own clients are still served at once.
+    let started = std::time::Instant::now();
+    assert!(matches!(
+        s.conn().request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+    assert!(started.elapsed() < Duration::from_secs(2));
 }

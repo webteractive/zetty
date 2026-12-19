@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::unix::OwnedReadHalf;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Semaphore, broadcast, mpsc};
 use zetty_proto::local::socket_path;
 use zetty_proto::{
     CreateSession, ErrorCode, Frame, MAX_FRAME, Msg, TailnetInfo, negotiate, read_frame,
@@ -77,6 +77,10 @@ pub async fn serve(listener: UnixListener, state: Arc<State>) {
     }
 }
 
+/// Tailnet connections at once, admitted or waiting on their WhoIs (the
+/// app's `RemoteServer.maxConnections`).
+pub const MAX_PEERS: usize = 64;
+
 /// Takes `transport` as this server's node and listens on it. A node
 /// already taken stays; the one passed is returned either way.
 pub fn adopt(state: &Arc<State>, transport: Arc<dyn Transport>) -> Arc<dyn Transport> {
@@ -124,11 +128,24 @@ async fn tailnet_login(state: &Arc<State>) -> Msg {
 pub fn listen_on(state: Arc<State>, transport: Arc<dyn Transport>) -> io::Result<()> {
     let listener = transport.listen(transport::port())?;
     let runtime = tokio::runtime::Handle::current();
+    let slots = Arc::new(Semaphore::new(MAX_PEERS));
     std::thread::spawn(move || {
         loop {
             match listener.accept() {
                 Ok((stream, addr)) => {
-                    runtime.spawn(serve_peer(stream, addr, transport.clone(), state.clone()));
+                    // Past the cap a peer is closed before its WhoIs: a
+                    // device opening connections in a loop (even one that
+                    // would be refused) cannot make this server do unbounded
+                    // work. The slot is held for the connection's life.
+                    let Ok(slot) = slots.clone().try_acquire_owned() else {
+                        drop(stream);
+                        continue;
+                    };
+                    let (transport, state) = (transport.clone(), state.clone());
+                    runtime.spawn(async move {
+                        serve_peer(stream, addr, transport, state).await;
+                        drop(slot);
+                    });
                 }
                 Err(e) => {
                     eprintln!("zettyd: stopped listening on the tailnet: {e}");
@@ -436,6 +453,12 @@ async fn dial(state: &Arc<State>, peer: &str, origin: Origin) -> Result<UnixStre
         })?;
         peers::admit(&me, Some(node))
             .map_err(|r| error(ErrorCode::Refused, r.message(&node.host_name)))?;
+        if !node.online {
+            return Err(error(
+                ErrorCode::NotFound,
+                format!("{} is offline", node.host_name),
+            ));
+        }
         let address = node.addresses.first().ok_or_else(|| {
             error(
                 ErrorCode::NotFound,

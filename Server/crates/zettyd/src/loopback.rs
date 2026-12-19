@@ -1,7 +1,8 @@
 //! A stand-in tailnet for tests, in debug builds only (a release build has
 //! no such code): `ZETTY_TEST_TAILNET=<dir>` and `ZETTY_TEST_TAILNET_ME=<addr>`.
 //! Each node listens on `<dir>/<addr>-<port>.sock`; `<dir>/whois.json` maps
-//! addresses to nodes (the string "error" makes WhoIs fail); a dialler
+//! addresses to nodes (the string "error" makes WhoIs fail, "slow" makes it
+//! take 30 s first); a dialler
 //! sends its address as a first line, which the listener takes as the
 //! peer's address.
 
@@ -65,6 +66,10 @@ impl Transport for Loopback {
         match self.table()?.remove(addr) {
             None => Ok(None),
             Some(Value::String(s)) if s == "error" => Err(io::Error::other("whois failed")),
+            Some(Value::String(s)) if s == "slow" => {
+                std::thread::sleep(Duration::from_secs(30));
+                Err(io::Error::other("whois was slow"))
+            }
             Some(v) => serde_json::from_value(v)
                 .map(Some)
                 .map_err(io::Error::other),
@@ -72,6 +77,20 @@ impl Transport for Loopback {
     }
 
     fn dial(&self, addr: &str, port: u16, timeout: Duration) -> io::Result<UnixStream> {
+        // ZETTY_TEST_TAILNET_DIAL_SECS: a slow network, within the timeout.
+        if let Some(secs) = std::env::var("ZETTY_TEST_TAILNET_DIAL_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            let delay = Duration::from_secs(secs);
+            std::thread::sleep(delay.min(timeout));
+            if delay >= timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the dial timed out",
+                ));
+            }
+        }
         let mut s = UnixStream::connect(self.socket(addr, port))?;
         s.set_write_timeout(Some(timeout))?;
         writeln!(s, "{}", self.me)?;

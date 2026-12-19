@@ -240,14 +240,14 @@ fn main() -> ExitCode {
     match server.as_deref().map(client::Target::parse).transpose() {
         Ok(target) => client::set_target(target.unwrap_or(client::Target::Local)),
         Err(e) => {
-            eprintln!("zetty-rs: {e}");
+            eprintln!("zetty-rs: {}", output::printable(&e.message));
             return ExitCode::from(e.code);
         }
     }
     match run(cli.command) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("zetty-rs: {e}");
+            eprintln!("zetty-rs: {}", output::printable(&e.message));
             ExitCode::from(e.code)
         }
     }

@@ -2,10 +2,24 @@
 
 use zetty_proto::SessionInfo;
 
+/// `s` with every control character (C0, DEL and C1) shown as `?`: what a
+/// server sends, another user's device name among it, never reaches the
+/// terminal as an escape sequence.
+pub fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
 /// Rows under a header, each column as wide as its widest cell; the last
 /// column is left ragged.
 fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
     let header = header.map(String::from);
+    let rows: Vec<[String; N]> = rows
+        .iter()
+        .map(|r| r.clone().map(|c| printable(&c)))
+        .collect();
+    let rows = rows.as_slice();
     let mut widths = header.clone().map(|h| h.chars().count());
     for r in rows {
         for (w, cell) in widths.iter_mut().zip(r) {

@@ -47,6 +47,10 @@ impl From<io::Error> for CliError {
 
 const CLIENT: &str = concat!("zetty-rs ", env!("CARGO_PKG_VERSION"));
 
+/// How long a `Dial` may take: more than the server's own worst case
+/// (its Tailscale status read, then its dial timeout).
+const DIAL_WAIT: Duration = Duration::from_secs(30);
+
 /// How long ssh may take to connect and the relay to answer.
 const SSH_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -149,9 +153,13 @@ fn over_ssh(host: &str) -> Result<Conn, CliError> {
 fn dial(peer: &str) -> Result<Conn, CliError> {
     let target = Target::Peer(peer.to_owned());
     let mut conn = local()?;
-    match conn.request(Msg::Dial {
+    // The server may take its status read and a whole dial timeout to
+    // answer; any failure from here on is this target being out of reach.
+    conn.set_timeout(Some(DIAL_WAIT))?;
+    let answer = conn.request(Msg::Dial {
         peer: peer.to_owned(),
-    })? {
+    });
+    match answer.map_err(|e| unreachable(&target, e))? {
         Msg::Dialed => Conn::over(conn.into_stream(), CLIENT, DEFAULT_TIMEOUT)
             .map_err(|e| unreachable(&target, e)),
         Msg::Error { message, .. } => Err(unreachable(&target, message)),

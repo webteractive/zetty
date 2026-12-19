@@ -192,3 +192,76 @@ fn a_local_attach_survives_a_server_restart() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+/// Two servers on the stand-in tailnet; `two` is offline when asked.
+fn tailnet_pair(one_env: &[(&str, &str)], two_online: bool) -> (tempfile::TempDir, Server, Server) {
+    let net = private_dir("zn");
+    let node = |host: &str, online: bool| {
+        serde_json::json!({"stable_id": host, "host_name": host, "dns_name": "", "os": "linux",
+                           "user_id": 7, "tags": [], "addresses": [], "online": online})
+    };
+    let whois = serde_json::json!({"192.0.2.10": node("zetty-one", true), "192.0.2.11": node("zetty-two", two_online)});
+    std::fs::write(net.path().join("whois.json"), whois.to_string()).unwrap();
+    let n = net.path().display().to_string();
+    let mut env = vec![
+        ("ZETTY_TEST_TAILNET", n.as_str()),
+        ("ZETTY_TEST_TAILNET_ME", "192.0.2.10"),
+    ];
+    env.extend_from_slice(one_env);
+    let one = Server::start_env(&env);
+    let two = Server::start_env(&[
+        ("ZETTY_TEST_TAILNET", n.as_str()),
+        ("ZETTY_TEST_TAILNET_ME", "192.0.2.11"),
+    ]);
+    while !net.path().join("192.0.2.11-47391.sock").exists() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (net, one, two)
+}
+
+#[test]
+fn a_slow_peer_is_named_and_exits_3() {
+    let (_net, one, _two) = tailnet_pair(&[("ZETTY_TEST_TAILNET_DIAL_SECS", "12")], true);
+    let o = one.run(&["--server", "zetty-two", "list"]);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    assert!(err.contains("zetty-two"), "{err}");
+}
+
+#[test]
+fn an_offline_peer_is_refused_at_once() {
+    let (_net, one, _two) = tailnet_pair(&[], false);
+    let started = std::time::Instant::now();
+    let o = one.run(&["--server", "zetty-two", "list"]);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    assert!(
+        err.contains("zetty-two") && err.contains("offline"),
+        "{err}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn a_peers_name_cannot_write_escapes_to_the_terminal() {
+    let net = private_dir("zn");
+    let evil = "zetty-x\u{1b}]52;c;aGk=\u{7}\u{9b}31m";
+    let node = |host: &str, user: i64| {
+        serde_json::json!({"stable_id": host, "host_name": host, "dns_name": "", "os": "linux",
+                           "user_id": user, "tags": [], "addresses": [], "online": true})
+    };
+    let whois =
+        serde_json::json!({"192.0.2.10": node("zetty-one", 7), "192.0.2.16": node(evil, 8)});
+    std::fs::write(net.path().join("whois.json"), whois.to_string()).unwrap();
+    let n = net.path().display().to_string();
+    let one = Server::start_env(&[
+        ("ZETTY_TEST_TAILNET", n.as_str()),
+        ("ZETTY_TEST_TAILNET_ME", "192.0.2.10"),
+    ]);
+    let clean = |s: &str| !s.chars().any(|c| c.is_control() && c != '\n');
+    let listed = ok(one.run(&["servers"]));
+    assert!(listed.contains("zetty-x") && clean(&listed), "{listed:?}");
+    let o = one.run(&["--server", "192.0.2.16", "list"]);
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(err.contains("zetty-x") && clean(&err), "{err:?}");
+}
