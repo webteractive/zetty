@@ -318,6 +318,19 @@ against. Release notes are a required, human-written input. Don't assemble a
 release by hand or with a generic release tool — see
 [`.hydra/rules/releasing.md`](.hydra/rules/releasing.md) for why.
 
+To test a release before publishing it, cut a **local release**:
+
+```sh
+scripts/release.sh --local --notes notes.md [--linux Server/dist] patch   # nothing committed, tagged or published
+scripts/serve-local-releases.sh start | stop | status                    # share ~/.zetty/local-releases on the tailnet
+open -a /path/to/zetty.app --env ZETTY_UPDATE_URL=<feed>                 # the app offers the local release
+ZETTY_UPDATE_URL=<feed> zettyd update                                    # a Linux server updates from it
+```
+
+It builds and signs exactly what the release would ship, keeps it in
+`~/.zetty/local-releases/<version>/` with a GitHub-shaped `release.json`,
+and shares it on the tailnet only, at the feed URL it prints.
+
 ## Diagnostic logs
 
 Zetty logs to the macOS unified log under the subsystem `co.webteractive.zetty`,
