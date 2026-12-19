@@ -39,6 +39,23 @@ impl ServerDirs {
         ServerDirs::at(std::path::absolute(root)?)
     }
 
+    /// Where the directories are, creating and checking nothing: for a
+    /// client such as `zettyd relay`, which must not make a server's
+    /// directory, and checks it itself.
+    pub fn locate() -> io::Result<ServerDirs> {
+        let root = std::env::var_os("ZETTY_SERVER_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(default_root);
+        let root = std::path::absolute(root)?;
+        Ok(ServerDirs {
+            holders: root.join("holders"),
+            socket: root.join("zettyd.sock"),
+            lock: root.join("zettyd.lock"),
+            root,
+        })
+    }
+
     pub fn at(root: PathBuf) -> io::Result<ServerDirs> {
         let dirs = ServerDirs {
             holders: root.join("holders"),

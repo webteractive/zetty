@@ -21,7 +21,7 @@ use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
 
-const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd --version | -V | version";
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd --version | -V | version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("zettyd: {msg}");
@@ -48,6 +48,15 @@ fn main() -> ExitCode {
         Some("--version" | "-V" | "version") => {
             println!("zettyd {}", zetty_proto::VERSION);
             return ExitCode::SUCCESS;
+        }
+        Some("relay") => {
+            return match zettyd::relay::run() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("zettyd: {}", e.message);
+                    ExitCode::from(e.code)
+                }
+            };
         }
         Some("serve") => {
             let mut rest = args[1..].iter();

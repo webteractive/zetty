@@ -13,6 +13,7 @@ pub mod owners;
 pub mod pipe;
 pub mod recovery;
 pub mod registry;
+pub mod relay;
 pub mod sessions;
 pub mod spawn;
 pub mod state;
