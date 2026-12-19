@@ -19,7 +19,7 @@ triggers:
 
 ## Status
 
-Phases 1 to 6 and 7a are built: a standalone server beside today's app, which
+Phases 1 to 6, 7a and 7b are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
@@ -29,8 +29,9 @@ Tailscale node behind the `tailnet` feature, Join and Dial, `--server`),
 the app's `zetty` verbs in `zetty-rs` (below), protocol N/N-1, and the
 per-user service (LaunchAgent / systemd unit), `zettyd setup` (Claude
 hooks, Codex notify, the mod), and the Linux tarball, installer and `zettyd
-update`, and hibernate with handoffs (7a, below). Not yet: the app
-switching over (the rest of phase 7).
+update`, hibernate with handoffs (7a) and the app link that forwards the
+window verbs to an attached app (7b). Not yet: the app switching over
+(the rest of phase 7).
 
 ## Shape
 
@@ -64,8 +65,8 @@ switching over (the rest of phase 7).
   `hibernate` refuse busy panes in the app's `BusyPaneGate` words unless
   `--force`), `OpenProject` (the folder is made and `git init`ed on the server's
   machine, so `new-project` over SSH makes it there; an absolute path, and a
-  relative one only from the local CLI), `AppRequest` (answered
-  "no Zetty app is attached" until phase 7), and
+  relative one only from the local CLI), `AppRequest` (forwarded to
+  the attached app, below; "no Zetty app is attached" without one), and
   `GetStatus`: the app's `StatusSnapshot` keys (`status.rs`; no view
   state, so `isActive`/`isFocused` are false and `space`, `layout`,
   `tiles` absent), `tool` asked of each live holder at once (1 s each).
@@ -101,8 +102,8 @@ switching over (the rest of phase 7).
   `handoff` send `AppRequest { verb, args: {"argv": [...]} }` with the
   arguments as typed (the app parses them; `--help`/`-h` anywhere before
   `--` prints the verb's help here and sends nothing) and print
-  the app's `AppDone.output`. Until phase 7 the server refuses them ("no
-  Zetty app is attached to this server", exit 1).
+  the app's `AppDone.output`. With no app attached the server refuses them
+  ("no Zetty app is attached to this server", exit 1).
 - **`attach MACHINE:PANE` is `--server MACHINE attach PANE`** and `remote run
   MACHINE VERB …` is `--server MACHINE VERB …`, both rewritten in `main`
   before the target is set (with `--server` as well, refused); `attach`
@@ -127,12 +128,22 @@ here too). How each is carried out:
 | `accounts`, `run` | `GetAccounts` | `run` execs the harness here; local only |
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
 | `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
-| `view`, `focus`, `tiles`, `edit`, `reload`, `quit`, Space verbs, `scratch`, `scratch-clear`, `handoff` | `AppRequest` | the app's alone; refused until phase 7 attaches one |
+| `view`, `focus`, `tiles`, `edit`, `reload`, `quit`, Space verbs, `scratch`, `scratch-clear`, `handoff` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one |
 
-- **Why the window verbs wait:** they act on the app's window or its view
-  state (focus, tiles, Spaces, the viewer), or need the app's handoff
-  writer and its scratch panes, none of which the server holds. Phase 7
-  forwards `AppRequest` to an attached app.
+- **The window verbs go to the app** because they act on its window or
+  view state (focus, tiles, Spaces, the viewer), or need its handoff writer
+  and its scratch panes, none of which the server holds. **The app link**
+  (`app_link.rs`, 7b): this machine's app opens a local connection and
+  says `AttachApp` (one at a time; refused over the relay or from a peer,
+  `Refused`; a second app `Exists` until the first's connection ends).
+  Each `AppRequest` is pushed to it as `AppCall { id, verb, args, origin }`
+  (`origin` `local`, `relayed` or `peer`, for the app to weigh), and its
+  `AppReply { id, output, error }` is the caller's `AppDone` or error. A
+  reply counts only from the connection the call went to. The app's
+  connection ending fails its unanswered calls at once ("went away");
+  a call unanswered after `APP_CALL_TIMEOUT` (60 s) fails, and its late
+  reply is dropped. The app cannot send `AppRequest` itself. The app's
+  side (Swift) comes with the switch-over.
 - **A pane is addressed** by `--pane <prefix>`, `--cwd <path>`, or
   `$ZETTY_PANE` on the local server; several matches are an error listing
   every one, never the first (`panes::resolve`).

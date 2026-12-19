@@ -8,8 +8,8 @@ use crate::client::{self, CliError, EXIT_ERROR, request, unexpected};
 use crate::drive::{self, PaneArgs};
 
 /// Sends a window verb, with its arguments as typed, to the app attached
-/// to the server; the app parses them. Until one attaches (phase 7) the
-/// server says so.
+/// to the server; the app parses them. With no app attached the server
+/// says so.
 pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
     let mut sup = client::supervisor()?;
     let req = Msg::AppRequest {

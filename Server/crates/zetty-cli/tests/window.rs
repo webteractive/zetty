@@ -131,3 +131,56 @@ fn help_after_a_window_verbs_arguments_stays_here() {
         );
     }
 }
+
+/// A stand-in for the Zetty app: attaches, then answers one call with
+/// `answer` (output, error) and hands back the call's verb and args.
+fn stand_in_app(
+    s: &Server,
+    answer: (&'static str, Option<&'static str>),
+) -> std::thread::JoinHandle<(String, serde_json::Value)> {
+    use zetty_proto::{Frame, Msg};
+    let mut app = zettyd::client::Conn::connect(&s.socket(), "test").unwrap();
+    assert!(matches!(
+        app.request(Msg::AttachApp).unwrap(),
+        Msg::AppAttached
+    ));
+    std::thread::spawn(move || {
+        loop {
+            if let Some(Frame::Control(Msg::AppCall { id, verb, args, .. })) = app.recv().unwrap() {
+                app.send(&Frame::Control(Msg::AppReply {
+                    id,
+                    output: answer.0.into(),
+                    error: answer.1.map(str::to_owned),
+                }))
+                .unwrap();
+                // Keep the connection until the caller has its answer.
+                std::thread::sleep(Duration::from_millis(500));
+                return (verb, args);
+            }
+        }
+    })
+}
+
+#[test]
+fn a_window_verb_prints_what_the_app_says() {
+    let s = plain();
+    let app = stand_in_app(&s, ("shown README.md\n", None));
+    let out = ok(s.run(&["view", "README.md"]));
+    assert_eq!(out, "shown README.md\n");
+    let (verb, args) = app.join().unwrap();
+    assert_eq!(verb, "view");
+    assert_eq!(args, serde_json::json!({"argv": ["README.md"]}));
+}
+
+#[test]
+fn an_app_refusal_exits_1() {
+    let s = plain();
+    let app = stand_in_app(&s, ("", Some("no editor is set")));
+    let o = s.run(&["edit", "README.md"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("no editor is set"),
+        "{o:?}"
+    );
+    app.join().unwrap();
+}
