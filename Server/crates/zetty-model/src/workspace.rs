@@ -134,9 +134,11 @@ pub enum Edit {
         project: Project,
     },
     /// A switched project's new layout from the app, which keeps editing
-    /// it: replaces the project of the same id in place. No session starts
-    /// or ends (the app opens and closes its panes itself); an id another
-    /// project holds is `Exists`, a project the workspace lacks `NotFound`.
+    /// it: replaces the project of the same id in place, keeping each
+    /// pane's agent. No session starts, and only a server pane the app now
+    /// marks elsewhere ends (the app opens and closes its panes itself); an
+    /// id another project holds is `Exists`, a project the workspace lacks
+    /// `NotFound`.
     ReplaceProject {
         project: Project,
     },
@@ -528,13 +530,21 @@ impl Workspace {
                 }
                 let old = self.projects.remove(i);
                 // Only the server records a pane's agent; the app's copy
-                // carries none, and dropping it would lose its resume.
+                // carries none, and dropping it would lose its resume. A
+                // pane the server ran that the app now runs elsewhere (it
+                // launched before a reboot's rebuild finished) has its
+                // holder ended: nothing would ever show it.
+                let mut ended = Vec::new();
                 for t in &mut project.tabs {
                     for pane in t.root.panes_mut() {
-                        if pane.agent.is_none()
-                            && let Some(was) = old.tabs.iter().find_map(|t| t.root.find(pane.id))
-                        {
+                        let Some(was) = old.tabs.iter().find_map(|t| t.root.find(pane.id)) else {
+                            continue;
+                        };
+                        if pane.agent.is_none() {
                             pane.agent = was.agent.clone();
+                        }
+                        if pane.elsewhere.is_some() && was.elsewhere.is_none() {
+                            ended.push(was.clone());
                         }
                     }
                 }
@@ -544,6 +554,7 @@ impl Workspace {
                 }
                 self.projects.insert(i, project);
                 out.project = Some(id);
+                out.removed = ended;
             }
             Edit::MoveToServer { pane } => {
                 let (pi, ti) = self.locate(pane)?;

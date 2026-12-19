@@ -276,14 +276,3 @@ private func launch(_ shell: String, app extra: [String: String] = [:], integrat
     #expect(ServerPanes.adoptedAfterRestart(surfaces, zmxLive: nil, serverLive: serverLive).isEmpty)
 }
 
-/// The app waits for the server at launch only when a switched project's
-/// zmx pane lost its session (a reboot): the server may still be rebuilding.
-@Test func onlyALostZmxSessionWaitsForTheServer() {
-    let alive = UUID(), lost = UUID()
-    var server = Surface(workingDir: "/tmp")
-    server.onServer = true
-    let zmxLive: Set<String> = [SessionPersistence.sessionName(for: alive)]
-    #expect(!ServerPanes.awaitsRebuild([Surface(id: alive, workingDir: "/tmp"), server], zmxLive: zmxLive))
-    #expect(ServerPanes.awaitsRebuild([Surface(id: lost, workingDir: "/tmp")], zmxLive: zmxLive))
-    #expect(!ServerPanes.awaitsRebuild([Surface(id: lost, workingDir: "/tmp")], zmxLive: nil))
-}

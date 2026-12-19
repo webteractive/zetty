@@ -442,3 +442,36 @@ fn replace_of_an_unknown_project_is_not_found() {
         other => panic!("{other:?}"),
     }
 }
+
+/// After a reboot the server rebuilds a switched project's panes; an app
+/// that launched before it had rebuilt gives a pane a zmx session and marks
+/// it so. The server's holder for that pane must end, or it runs unseen.
+#[test]
+fn marking_a_running_server_pane_elsewhere_ends_its_holder() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let app = import_app(&mut c, dir.path());
+    assert!(running(&mut c, &session_of(B)));
+    match c
+        .request(Msg::ReplaceProject {
+            project: app,
+            elsewhere: json!({
+                "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE": {"kind": "app"},
+                "BBBBBBBB-CCCC-4DDD-8EEE-FFFFFFFFFFFF": {"kind": "app"},
+                "DDDDDDDD-EEEE-4FFF-8000-111111111111": {"kind": "app"},
+            }),
+            client: None,
+        })
+        .unwrap()
+    {
+        Msg::Edited { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while running(&mut c, &session_of(B)) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!running(&mut c, &session_of(B)), "B's unseen holder ended");
+    assert_eq!(pane(&mut c, B)["elsewhere"]["kind"], "app");
+}

@@ -3347,31 +3347,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverProjects.sync(socket: serverPanes.socket, switched: switched, marks: marks)
     }
 
-    /// How long launch waits for a server rebuilding after a reboot.
-    private static let rebuildWait: TimeInterval = 8
-
     /// After a reboot the server rebuilt each switched project's panes, zmx
     /// ones included: attach those on the server, not on a new zmx session.
     private func adoptRebuiltServerPanes(_ tvc: TerminalViewController) {
         let switched = tvc.workspace.projects.filter { $0.serverOwned && !$0.isHibernated }
         guard !switched.isEmpty else { return }
+        // Local files only: the main thread never waits on the server. A pane
+        // the server is still rebuilding gets a zmx session here, and the
+        // first send marks it so; the server then ends its unseen holder.
         let zmxLive = ZmxBinaries.launchScan
-        // The server binds its socket before it rebuilds and answers only
-        // after: wait for an answer (briefly) so a pane mid-rebuild is not
-        // given a zmx session beside its server one.
-        if switched.contains(where: {
-            ServerPanes.awaitsRebuild($0.tabList.trees.flatMap { $0.layout.surfaces }, zmxLive: zmxLive)
-        }) {
-            let deadline = Date().addingTimeInterval(Self.rebuildWait)
-            while Date() < deadline {
-                do {
-                    _ = try ServerInfo.version(socket: serverPanes.socket, timeout: 2)
-                    break
-                } catch is ServerUnreachable {
-                    Thread.sleep(forTimeInterval: 0.25)
-                } catch { break }   // it answered (an older server)
-            }
-        }
         let serverLive = Set(ServerPane.holderPIDs(socket: serverPanes.socket).keys)
         for project in switched {
             let surfaces = project.tabList.trees.flatMap { $0.layout.surfaces }

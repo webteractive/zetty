@@ -147,9 +147,10 @@ accounts moving to the server, the Rust `zetty`, zmx leaving the app).
   pane of a switched project, zmx ones too: at launch the app attaches a
   pane on the server when its zmx session is gone and its server session
   runs (`ServerPanes.adoptedAfterRestart`, from the zmx launch scan and the
-  holders' files). The server binds before it rebuilds and answers only
-  after, so when such a pane exists (`awaitsRebuild`) launch first waits up
-  to 8 s for an answer. Switching back releases it (`ExportProject` with
+  holders' files; never a server call, the main thread does not wait).
+  A pane the server had not rebuilt yet gets a zmx session, the app marks
+  it so, and `ReplaceProject` ends the server's holder for a server pane
+  newly marked elsewhere. Switching back releases it (`ExportProject` with
   `release`, every session running) and turns Server Panes off: a server
   pane stays there until it ends. An edit another client makes to a
   switched project while the app runs is overwritten by the app's next send.
