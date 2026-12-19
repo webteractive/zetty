@@ -504,6 +504,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zetty-model",
  "zetty-proto",
  "zettyd",
 ]

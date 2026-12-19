@@ -1,0 +1,306 @@
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use zetty_proto::Msg;
+use zettyd::client::Conn;
+
+const CLI: &str = env!("CARGO_BIN_EXE_zetty-rs");
+
+fn sibling(name: &str) -> PathBuf {
+    Path::new(CLI).with_file_name(name)
+}
+
+fn private_dir() -> tempfile::TempDir {
+    let d = tempfile::Builder::new()
+        .prefix("zh")
+        .tempdir_in("/tmp")
+        .unwrap();
+    std::fs::set_permissions(
+        d.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    d
+}
+
+struct Server {
+    child: Child,
+    dir: tempfile::TempDir,
+}
+
+impl Server {
+    fn start() -> Server {
+        let dir = private_dir();
+        let child = Command::new(sibling("zettyd"))
+            .args(["serve", "--holder"])
+            .arg(sibling("zetty-holder"))
+            .env("ZETTY_SERVER_DIR", dir.path())
+            .env("SHELL", "/bin/sh")
+            .env_remove("ZETTY_STATE_DIR")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let s = Server { child, dir };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Conn::connect(&s.socket(), "test").is_err() {
+            assert!(Instant::now() < deadline, "zettyd did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        s
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.dir.path().join("zettyd.sock")
+    }
+
+    fn conn(&self) -> Conn {
+        Conn::connect(&self.socket(), "test").unwrap()
+    }
+
+    /// A pane in a new project: its id.
+    fn pane(&self) -> String {
+        let mut c = self.conn();
+        let edit = |c: &mut Conn, e: Value| match c.request(Msg::Edit { edit: e }).unwrap() {
+            Msg::Edited { applied, .. } => applied,
+            other => panic!("{other:?}"),
+        };
+        let a = edit(
+            &mut c,
+            json!({"type": "new_project", "name": "p", "root": "/tmp", "preserve": true}),
+        );
+        let project = a["project"].as_str().unwrap().to_owned();
+        let a = edit(
+            &mut c,
+            json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"}),
+        );
+        a["created"][0]["id"].as_str().unwrap().to_owned()
+    }
+
+    fn agent(&self, pane: &str) -> Value {
+        match self.conn().request(Msg::GetAgents).unwrap() {
+            Msg::Agents { agents } => agents[pane].clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Ok(entries) = std::fs::read_dir(self.dir.path().join("holders")) {
+            for e in entries.flatten() {
+                if let Ok(info) = serde_json::from_slice::<zetty_proto::SessionInfo>(
+                    &std::fs::read(e.path()).unwrap_or_default(),
+                ) {
+                    unsafe {
+                        libc::kill(-info.child_pid, libc::SIGKILL);
+                        libc::kill(info.holder_pid, libc::SIGKILL);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Runs `zetty-rs hook claude <state>` as Claude would: the payload on stdin.
+fn hook(dir: Option<&Path>, pane: Option<&str>, state: &str, payload: Value) -> Output {
+    let mut cmd = Command::new(CLI);
+    cmd.args(["hook", "claude", state])
+        .env_remove("ZETTY_PANE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("ZETTY_STATE_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    match dir {
+        Some(d) => cmd.env("ZETTY_SERVER_DIR", d),
+        None => cmd.env("ZETTY_SERVER_DIR", "/nonexistent/zetty-test"),
+    };
+    if let Some(p) = pane {
+        cmd.env("ZETTY_PANE", p);
+    }
+    let mut child = cmd.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn hook_reports_to_the_server_for_its_pane() {
+    let s = Server::start();
+    let pane = s.pane();
+    let out = hook(
+        Some(s.dir.path()),
+        Some(&pane),
+        "running",
+        json!({"session_id": "s-77", "cwd": "/tmp", "hook_event_name": "UserPromptSubmit"}),
+    );
+    assert!(out.status.success(), "{out:?}");
+    let agent = s.agent(&pane);
+    assert_eq!(agent["state"], "running", "{agent}");
+    assert_eq!(agent["session"], "s-77");
+    assert_eq!(agent["config"], "", "the default login is reported as \"\"");
+}
+
+#[test]
+fn hook_outside_a_server_pane_is_silent_and_succeeds() {
+    let payload = json!({"session_id": "s", "cwd": "/tmp", "hook_event_name": "Stop"});
+    for (pane, why) in [
+        (None, "no pane"),
+        (Some("0123456789abcdef0123456789abcdef"), "no server"),
+    ] {
+        let out = hook(None, pane, "idle", payload.clone());
+        assert!(out.status.success(), "{why}: {out:?}");
+        assert!(
+            out.stdout.is_empty() && out.stderr.is_empty(),
+            "{why}: {out:?}"
+        );
+    }
+    // A pane the server does not know: still silent, still a success.
+    let s = Server::start();
+    let out = hook(
+        Some(s.dir.path()),
+        Some("0123456789abcdef0123456789abcdef"),
+        "idle",
+        payload,
+    );
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn hook_drops_non_decision_notifications() {
+    let s = Server::start();
+    let pane = s.pane();
+    let d = Some(s.dir.path());
+    hook(
+        d,
+        Some(&pane),
+        "running",
+        json!({"session_id": "s", "hook_event_name": "UserPromptSubmit"}),
+    );
+    hook(
+        d,
+        Some(&pane),
+        "needsAttention",
+        json!({"session_id": "s", "hook_event_name": "Notification", "notification_type": "idle_prompt"}),
+    );
+    assert_eq!(
+        s.agent(&pane)["state"],
+        "running",
+        "an idle notice is not a decision"
+    );
+    hook(
+        d,
+        Some(&pane),
+        "needsAttention",
+        json!({"session_id": "s", "hook_event_name": "Notification", "notification_type": "permission_prompt"}),
+    );
+    assert_eq!(s.agent(&pane)["state"], "needs_attention");
+}
+
+fn hooks(args: &[&str], claude_dir: &Path) -> Output {
+    Command::new(CLI)
+        .arg("hooks")
+        .args(args)
+        .arg("--claude-dir")
+        .arg(claude_dir)
+        .output()
+        .unwrap()
+}
+
+const OTHER: &str = r#"{
+  "model": "opus",
+  "hooks": {
+    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "other-tool check"}]}]
+  }
+}"#;
+
+fn settings(dir: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn install_merges_and_keeps_other_hooks() {
+    let d = private_dir();
+    std::fs::write(d.path().join("settings.json"), OTHER).unwrap();
+    let out = hooks(&["install"], d.path());
+    assert!(out.status.success(), "{out:?}");
+    let s = settings(d.path());
+    assert_eq!(s["model"], "opus");
+    for event in [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PermissionRequest",
+        "Notification",
+        "Stop",
+        "SessionEnd",
+    ] {
+        let groups = s["hooks"][event]
+            .as_array()
+            .unwrap_or_else(|| panic!("{event} missing"));
+        assert!(
+            groups.iter().any(|g| g["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains(" hook claude ")),
+            "{event}"
+        );
+    }
+    let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(pre.len(), 2);
+    assert_eq!(pre[0]["hooks"][0]["command"], "other-tool check");
+    let note = &s["hooks"]["Notification"][0];
+    assert_eq!(note["matcher"], "permission_prompt|elicitation_dialog");
+    assert!(
+        note["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with(" hook claude needsAttention")
+    );
+    let status = hooks(&["status"], d.path());
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("installed"),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn install_twice_changes_nothing() {
+    let d = private_dir();
+    std::fs::write(d.path().join("settings.json"), OTHER).unwrap();
+    hooks(&["install"], d.path());
+    let first = std::fs::read(d.path().join("settings.json")).unwrap();
+    hooks(&["install"], d.path());
+    assert_eq!(
+        std::fs::read(d.path().join("settings.json")).unwrap(),
+        first
+    );
+}
+
+#[test]
+fn uninstall_removes_only_ours() {
+    let d = private_dir();
+    std::fs::write(d.path().join("settings.json"), OTHER).unwrap();
+    hooks(&["install"], d.path());
+    let out = hooks(&["uninstall"], d.path());
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        settings(d.path()),
+        serde_json::from_str::<Value>(OTHER).unwrap()
+    );
+    let status = hooks(&["status"], d.path());
+    assert!(
+        String::from_utf8_lossy(&status.stdout).contains("not installed"),
+        "{status:?}"
+    );
+}

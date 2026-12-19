@@ -3,6 +3,7 @@
 
 mod attach;
 mod client;
+mod hooks;
 mod output;
 
 use std::process::ExitCode;
@@ -70,8 +71,30 @@ enum Command {
     },
     /// End a session: hang up its program, then kill its process group after 3 s
     Kill { name: String },
+    /// Report an agent's hook to the server, for the pane it runs in. Run by
+    /// the harness, with its hook payload on stdin; always succeeds.
+    #[command(hide = true)]
+    Hook { harness: String, state: String },
+    /// Install, remove or check the agent hooks in Claude Code's settings
+    Hooks {
+        #[command(subcommand)]
+        action: HooksAction,
+        /// Claude Code's config folder (default: $CLAUDE_CONFIG_DIR, else ~/.claude)
+        #[arg(long, global = true)]
+        claude_dir: Option<std::path::PathBuf>,
+    },
     /// Print the version
     Version,
+}
+
+#[derive(Subcommand)]
+enum HooksAction {
+    /// Add the hooks, keeping every other setting and hook
+    Install,
+    /// Remove only these hooks
+    Uninstall,
+    /// Say whether they are installed
+    Status,
 }
 
 fn parse_size(s: &str) -> Result<(u16, u16), String> {
@@ -91,6 +114,14 @@ fn json<T: serde::Serialize>(v: &T) -> Result<String, CliError> {
 fn run(cmd: Command) -> Result<u8, CliError> {
     match cmd {
         Command::Version => println!("zetty-rs {}", zetty_proto::VERSION),
+        Command::Hook { harness, state } => return Ok(hooks::report(&harness, &state)),
+        Command::Hooks { action, claude_dir } => {
+            return match action {
+                HooksAction::Install => hooks::install(claude_dir),
+                HooksAction::Uninstall => hooks::uninstall(claude_dir),
+                HooksAction::Status => hooks::status(claude_dir),
+            };
+        }
         Command::List { json: as_json } => {
             let mut sup = client::supervisor()?;
             let sessions = match request(&mut sup, Msg::List)? {

@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 zetty-proto.workspace = true
+zetty-model.workspace = true
 zettyd.workspace = true
 nix.workspace = true
 libc.workspace = true
