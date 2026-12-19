@@ -151,3 +151,44 @@ fn an_unreachable_server_is_named_in_the_error() {
     );
     failed(s.run(&["--server", "zetty-gone", "list"]), "zetty-gone");
 }
+
+#[test]
+fn a_local_attach_survives_a_server_restart() {
+    let mut s = Server::start();
+    new_session(&s, "here");
+    let mut child = s
+        .cli()
+        .args(["attach", "here"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = stdout.read(&mut buf) {
+            if n == 0
+                || tx
+                    .send(String::from_utf8_lossy(&buf[..n]).into_owned())
+                    .is_err()
+            {
+                break;
+            }
+        }
+    });
+    stdin.write_all(b"echo before-$((6*7))\r").unwrap();
+    let mut seen = String::new();
+    while !seen.contains("before-42") {
+        seen.push_str(&rx.recv_timeout(Duration::from_secs(10)).expect(&seen));
+    }
+    s.child.kill().unwrap();
+    s.child.wait().unwrap();
+    stdin.write_all(b"echo after-$((6*7))\r").unwrap();
+    while !seen.contains("after-42") {
+        seen.push_str(&rx.recv_timeout(Duration::from_secs(10)).expect(&seen));
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

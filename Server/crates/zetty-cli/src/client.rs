@@ -5,6 +5,7 @@ use std::fmt;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -185,10 +186,29 @@ pub fn request(conn: &mut Conn, msg: Msg) -> Result<Msg, CliError> {
     }
 }
 
-/// A connection to `name`'s holder, through its server (`Join`): one path
-/// for this machine's sessions and another's.
+/// A connection to `name`'s holder. This machine's: directly, from the
+/// socket its server names, so a server restart (an update) never cuts an
+/// attach. Another's: through that server (`Join`).
 pub fn holder(name: &str) -> Result<Conn, CliError> {
+    let not_answering = |e: io::Error| {
+        CliError::new(
+            EXIT_NO_SESSION,
+            format!("session {name} is not answering: {e}"),
+        )
+    };
     let mut sup = supervisor()?;
+    if *target() == Target::Local {
+        let socket = match request(
+            &mut sup,
+            Msg::Resolve {
+                name: name.to_owned(),
+            },
+        )? {
+            Msg::Resolved { socket } => PathBuf::from(socket),
+            other => return Err(unexpected(&other)),
+        };
+        return Conn::connect(&socket, CLIENT).map_err(not_answering);
+    }
     match request(
         &mut sup,
         Msg::Join {
@@ -198,12 +218,7 @@ pub fn holder(name: &str) -> Result<Conn, CliError> {
         Msg::Joined => {}
         other => return Err(unexpected(&other)),
     }
-    Conn::over(sup.into_stream(), CLIENT, DEFAULT_TIMEOUT).map_err(|e| {
-        CliError::new(
-            EXIT_NO_SESSION,
-            format!("session {name} is not answering: {e}"),
-        )
-    })
+    Conn::over(sup.into_stream(), CLIENT, DEFAULT_TIMEOUT).map_err(not_answering)
 }
 
 pub fn unexpected(m: &Msg) -> CliError {
