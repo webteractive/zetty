@@ -160,3 +160,8 @@ window shows the footprint and says so.
 Writing tests against these types: **arithmetic inside an `#expect` operand is
 typed as `Int` and compared against `Int64`**, which fails while printing two
 identical numbers. Precompute the expected value into a typed constant.
+
+**Server panes** (`Surface.onServer`) list here under their zmx-shaped name
+(`zetty-<8 hex>`): `ZmxRunner.sessionPIDsIfListed` merges their shell pids
+from `ZmxRunner.servers`, and a kill from this view ends the server session
+through the same route (`zetty-server.md`, "Server panes").

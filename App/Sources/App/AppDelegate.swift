@@ -1518,8 +1518,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 ZmxRunner.kill(sessions: ids.map(SessionPersistence.sessionName(for:)), zmxPath: zmx)
             }
             tvc.onSurfacesHibernating = { plan, completion in
-                MainActor.assumeIsolated { server.end(zmxNames: plan.all) }
-                ZmxRunner.endSessions(plan, zmxPath: zmx, completion: completion)
+                // Server panes end through the same teardown (the route), and
+                // count as gone only once their holders are.
+                MainActor.assumeIsolated { server.detach(zmxNames: plan.all) }
+                ZmxRunner.endSessions(plan, zmxPath: zmx) {
+                    server.forget(zmxNames: plan.all)
+                    completion()
+                }
             }
         } else {
             tvc.onSurfacesClosed = { ids in MainActor.assumeIsolated { server.end(ids) } }

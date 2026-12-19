@@ -117,8 +117,10 @@ tuist test ZettyServerTests --no-selective-testing
                            # the app's server client, against a real zettyd
 ```
 
-`tuist test` rewrites the Xcode project without its build-stamp phase; run
-`tuist generate` again before the next build.
+`tuist test` rewrites the Xcode project for its test targets (without the
+build-stamp phase); run `tuist generate` again before the next build. A
+`scripts/build.sh` straight after `tuist test` reports success while
+compiling nothing, and leaves the last app in DerivedData.
 
 ## An isolated test instance
 

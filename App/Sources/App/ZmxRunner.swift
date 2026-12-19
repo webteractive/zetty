@@ -1,5 +1,6 @@
 import Foundation
 import ZettyGhostty
+import ZettyServer
 
 /// Thin process wrapper around the `zmx` binary (session persistence daemon).
 ///
@@ -8,6 +9,13 @@ import ZettyGhostty
 /// invocation degrades gracefully (a leftover session is just an orphan the
 /// Settings window can clean up).
 enum ZmxRunner {
+
+    /// The app's server panes (`Surface.onServer`), by the name their zmx
+    /// session would have: the per-session calls below answer those from
+    /// Zetty's server instead (zetty-server.md, "Server panes"). Empty until
+    /// `ServerPaneHost` registers a pane, so with none everything below runs
+    /// exactly as it always has.
+    static let servers = ServerSessionRoute()
 
     /// The zmx for new sessions: the versioned copy of the bundled helper
     /// (`ZmxBinaries`), or nil when the bundle's helper is missing or broken.
@@ -34,7 +42,8 @@ enum ZmxRunner {
     /// Blocking — call off-main, or with a `timeout` where that cannot be
     /// helped: a hung zmx otherwise holds the caller for good.
     static func sessionPIDs(zmxPath: String, timeout: TimeInterval? = nil) -> [String: Int32] {
-        guard let output = run(zmxPath, ["list"], timeout: timeout) else { return [:] }
+        let onServer = servers.sessionPIDs()
+        guard let output = run(zmxPath, ["list"], timeout: timeout) else { return onServer }
         var pids = SessionPersistence.sessionPIDs(fromList: output)
         // A session of another zmx version lists as unreachable, without a
         // pid; its shell is its daemon's child in the process table.
@@ -45,7 +54,7 @@ enum ZmxRunner {
                 if let shell = daemons[session]?.shellPID { pids[session] = shell }
             }
         }
-        return pids
+        return pids.merging(onServer) { zmx, _ in zmx }
     }
 
     /// `zmx list` → session name to root shell pid for the sessions it can
@@ -55,7 +64,7 @@ enum ZmxRunner {
     /// (`SessionPersistence.sessionPIDs(listed:daemons:wanted:)`).
     static func sessionPIDsIfListed(zmxPath: String, timeout: TimeInterval) -> [String: Int32]? {
         guard let output = run(zmxPath, ["list"], timeout: timeout) else { return nil }
-        return SessionPersistence.sessionPIDs(fromList: output)
+        return SessionPersistence.sessionPIDs(fromList: output).merging(servers.sessionPIDs()) { zmx, _ in zmx }
     }
 
     /// One process-table snapshot, feeding BOTH foreground resolution and the
@@ -70,7 +79,10 @@ enum ZmxRunner {
     /// `zmx history <session>` — the session's retained scrollback as plain
     /// text (nil when the session doesn't exist). Blocking.
     static func history(session: String, zmxPath: String, timeout: TimeInterval? = nil) -> String? {
-        run(zmxPath, ["history", session], timeout: timeout)
+        if servers.owns(session) {
+            return servers.history(session, vt: false, timeout: timeout).map { String(decoding: $0, as: UTF8.self) }
+        }
+        return run(zmxPath, ["history", session], timeout: timeout)
     }
 
     /// `zmx history <session> --vt` — the session's scrollback WITH attributes,
@@ -79,11 +91,15 @@ enum ZmxRunner {
     /// Blocking. `timeout` bounds it for a caller that polls: without one a
     /// hung zmx holds its thread for good.
     static func historyVT(session: String, zmxPath: String, timeout: TimeInterval? = nil) -> Data? {
-        runData(zmxPath, ["history", session, "--vt"], timeout: timeout)
+        if servers.owns(session) { return servers.history(session, vt: true, timeout: timeout) }
+        return runData(zmxPath, ["history", session, "--vt"], timeout: timeout)
     }
 
     /// Kills the given sessions in the background (fire-and-forget).
-    static func kill(sessions: [String], zmxPath: String) {
+    static func kill(sessions all: [String], zmxPath: String) {
+        let onServer = all.filter(servers.owns)
+        servers.kill(onServer)
+        let sessions = all.filter { !onServer.contains($0) }
         guard !sessions.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
             // A closed pane comes through here, and a Codex among them would
@@ -129,9 +145,12 @@ enum ZmxRunner {
             // session of another zmx version, which would read as "already
             // gone" and free live surfaces. An unreachable session is left
             // out instead: no zmx can end it, so waiting on it only stalls.
+            // A server pane's session counts while its holder lives, so its
+            // shell gets the same grace to take its `exit`.
             func list() -> Set<String>? {
                 run(zmxPath, ["list"], timeout: timeout).map {
                     Set(SessionPersistence.sessionNames(fromList: $0)).subtracting(ZmxBinaries.unreachable)
+                        .union(servers.sessionPIDs().keys)
                 }
             }
             var listed = list()
@@ -140,11 +159,17 @@ enum ZmxRunner {
                 Thread.sleep(forTimeInterval: 0.2)
                 listed = list()
             }
-            let toKill = listed.map { plan.remaining(listed: $0) } ?? plan.all
+            let remaining = listed.map { plan.remaining(listed: $0) } ?? plan.all
+            // Server panes are ended through the server, and waited for: a
+            // wake right after must not attach to the session being ended.
+            let onServer = remaining.filter(servers.owns)
+            servers.killAndWait(onServer, timeout: timeout)
+            let toKill = remaining.filter { !onServer.contains($0) }
             if !toKill.isEmpty { _ = run(zmxPath, ["kill"] + toKill, timeout: timeout) }
             // `zmx kill` exiting is not the sessions being gone, and the caller
             // frees their surfaces next: confirm, and force what is left.
-            if let after = list(), case let left = plan.remaining(listed: after), !left.isEmpty {
+            if let after = list(), case let left = plan.remaining(listed: after).filter({ !servers.owns($0) }),
+               !left.isEmpty {
                 _ = run(zmxPath, ["kill"] + left + ["--force"], timeout: timeout)
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
@@ -447,7 +472,10 @@ enum ZmxRunner {
 
     /// Kills the given sessions and waits for zmx to finish — for the quit
     /// path, where an async kill could race app termination.
-    static func killAndWait(sessions: [String], zmxPath: String) {
+    static func killAndWait(sessions all: [String], zmxPath: String) {
+        let onServer = all.filter(servers.owns)
+        let sessions = all.filter { !onServer.contains($0) }
+        defer { servers.killAndWait(onServer, timeout: teardownCallTimeout) }
         guard !sessions.isEmpty else { return }
         // A full shutdown ends every session, and a Codex among them would
         // leave its commands running under its daemon with no pane left to
@@ -470,7 +498,8 @@ enum ZmxRunner {
     @discardableResult
     static func send(session: String, text: String, zmxPath: String,
                      timeout: TimeInterval? = nil) -> Bool {
-        run(zmxPath, ["send", session, text], timeout: timeout) != nil
+        if servers.owns(session) { return servers.send(session, text: text, timeout: timeout) }
+        return run(zmxPath, ["send", session, text], timeout: timeout) != nil
     }
 
     // MARK: - Private

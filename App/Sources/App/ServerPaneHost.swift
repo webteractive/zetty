@@ -19,10 +19,23 @@ final class ServerPaneHost {
     private var links: [UUID: ServerPaneLink] = [:]
     private var sessions: [UUID: InMemoryTerminalSession] = [:]
 
-    nonisolated init(socket: String) { self.socket = socket }
+    nonisolated init(socket: String) {
+        self.socket = socket
+        ZmxRunner.servers.configure(socket: socket)
+    }
 
     /// Records server panes from the workspace (at launch).
-    func register(_ ids: [UUID]) { known.formUnion(ids) }
+    func register(_ ids: [UUID]) {
+        known.formUnion(ids)
+        for id in ids { route(id) }
+    }
+
+    /// Lets zmx's per-session callers (the probe, ⟳, handoffs, hibernate,
+    /// the Sessions view) reach this pane's session (`ZmxRunner.servers`).
+    private func route(_ id: UUID) {
+        ZmxRunner.servers.register(zmxName: SessionPersistence.sessionName(for: id),
+                                   serverName: ServerPanes.sessionName(for: id))
+    }
 
     /// Whether `id` is a server pane.
     func contains(_ id: UUID) -> Bool { known.contains(id) }
@@ -32,6 +45,7 @@ final class ServerPaneHost {
     /// reports the terminal's size, so the program starts at the pane's size.
     func backend(for id: UUID, cwd: String, env: [String: String]) -> TerminalSessionBackend {
         known.insert(id)
+        route(id)
         // A pane built again in this run (woken, rebuilt) gets a new link to
         // the same session; the old one only lets go of its stream.
         links[id]?.end(kill: false)
@@ -50,6 +64,7 @@ final class ServerPaneHost {
     func end(_ ids: [UUID]) {
         var unlinked: [String] = []
         for id in ids where known.remove(id) != nil {
+            ZmxRunner.servers.forget(zmxNames: [SessionPersistence.sessionName(for: id)])
             sessions[id] = nil
             if let link = links.removeValue(forKey: id) {
                 link.end(kill: true)
@@ -62,10 +77,23 @@ final class ServerPaneHost {
         DispatchQueue.global(qos: .userInitiated).async { ServerPane.kill(socket: socket, names: unlinked) }
     }
 
-    /// `end` for the panes a zmx-shaped plan names (`zetty-<8 hex>`), as
-    /// hibernation's teardown hands them over.
-    func end(zmxNames: [String]) {
-        end(ServerPanes.panes(named: zmxNames, among: known))
+    /// Hibernation, before its teardown (`ZmxRunner.endSessions`, which ends
+    /// these sessions through the route and waits for them): each pane's
+    /// terminal lets go of its stream, so a session ending under it is never
+    /// reopened.
+    func detach(zmxNames: [String]) {
+        for id in ServerPanes.panes(named: zmxNames, among: known) {
+            links.removeValue(forKey: id)?.end(kill: false)
+            sessions[id] = nil
+        }
+    }
+
+    /// Hibernation, once its teardown is done: these panes are no longer
+    /// server panes of this run (a wake registers them again).
+    func forget(zmxNames: [String]) {
+        let ids = ServerPanes.panes(named: zmxNames, among: known)
+        known.subtract(ids)
+        ZmxRunner.servers.forget(zmxNames: ids.map(SessionPersistence.sessionName(for:)))
     }
 
     /// The pane's visible screen, read from its own terminal: no server call,

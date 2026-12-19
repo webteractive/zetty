@@ -144,10 +144,19 @@ screen, and the rest of phase 7.
   into its prompt. A server pane closed while the server is off leaves
   its holder until a launch with the setting on reaps it. At launch, with the setting on, `p-`
   sessions no pane and no server-owned project owns are ended
-  (`ServerPanes.orphans`). Not yet for server panes: the foreground probe
-  (tool logos, busy checks before close/quit/hibernate, the ⟳ button and
-  `restart-agent`, `handoff-agent`), hibernate handoffs, the Sessions view,
-  remote attach. Clients refuse a socket another user serves
+  (`ServerPanes.orphans`). **zmx's per-session paths reach server panes
+  (7g)** through `ZmxRunner.servers` (`ServerSessionRoute`): the host
+  registers each server pane by its zmx-shaped name (`zetty-<8 hex>`), and
+  `ZmxRunner`'s `sessionPIDs`, `send`, `history`/`historyVT`, `kill`,
+  `killAndWait` and `endSessions` answer those names from the server (the
+  shell pid from the holders' files, typing through `zc_send`, which never
+  attaches or resizes, screens through `capture`, ends through `kill` plus a
+  wait for the holder to go). So the foreground probe (tool logos, busy
+  checks), ⟳ / `restart-agent`, `handoff`, hibernate handoffs and the
+  Sessions view work on server panes unchanged; a name the route does not
+  own takes the zmx path as before. Hibernate detaches the panes' streams
+  first (a session ending under a link is never reopened) and forgets them
+  once teardown is done. Not yet: remote attach. Clients refuse a socket another user serves
   (`local::check_own_peer`).
 - `zetty-client` (7d): the app's client library, a `staticlib` behind a C
   ABI whose contract is the hand-written `include/zetty_client.h` (a C

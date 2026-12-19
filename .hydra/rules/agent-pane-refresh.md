@@ -222,3 +222,7 @@ triggers:
   The probe's override-clearing skips panes with a restart in flight: the
   agent quits on purpose mid-restart, and clearing the override there would
   flip the chip back to the spawn account.
+- A server pane (`Surface.onServer`) restarts the same way: every `ZmxRunner`
+  call the job makes (`historyVT`, `send`, `sessionPIDs`) is answered from
+  Zetty's server for a name `ZmxRunner.servers` owns (`zetty-server.md`,
+  "Server panes").
