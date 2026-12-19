@@ -142,7 +142,13 @@ fn peer_uid(s: &UnixStream) -> Option<u32> {
 /// Copies stdin to the server and the server to stdout until the server
 /// closes; stdin's end is passed on as the end of the client's requests.
 pub fn run() -> Result<(), RelayError> {
-    let stream = connect()?;
+    let mut stream = connect()?;
+    // The server learns the connection is relayed (it may not dial on).
+    zetty_proto::write_frame(
+        &mut stream,
+        &zetty_proto::Frame::Control(zetty_proto::Msg::Relayed),
+    )
+    .map_err(|e| refused(format!("cannot reach the server: {e}")))?;
     let mut to_server = stream.try_clone().map_err(|e| refused(e.to_string()))?;
     let upstream = std::thread::spawn(move || {
         let mut stdin = io::stdin().lock();

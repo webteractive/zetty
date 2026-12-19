@@ -71,3 +71,56 @@ fn an_ephemeral_node_signs_in_and_says_who_it_is() {
         std::thread::sleep(Duration::from_secs(1));
     }
 }
+
+/// Two ephemeral nodes on the real tailnet: one dials the other through its
+/// server. Needs ZETTY_E2E_TAILSCALE_AUTH_KEY_FILE (an untagged key, so both
+/// are the key owner's devices). Run by hand, as above.
+#[test]
+#[ignore]
+fn two_ephemeral_nodes_reach_each_other() {
+    use zetty_proto::Msg;
+    use zettyd::client::Conn;
+    let key = std::env::var("ZETTY_E2E_TAILSCALE_AUTH_KEY_FILE").expect("no auth key file");
+    let (a, b) = (server_dir(), server_dir());
+    let start = |d: &Path, name: &str| {
+        Server::start_env(
+            d,
+            &[
+                ("ZETTY_TAILSCALE_AUTH_KEY_FILE", key.as_str()),
+                ("ZETTY_TAILNET_NAME", name),
+            ],
+        )
+    };
+    let (_sa, _sb) = (
+        start(a.path(), "zetty-e2e-a"),
+        start(b.path(), "zetty-e2e-b"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let conn = loop {
+        let mut c = Conn::connect_within(
+            &a.path().join("zettyd.sock"),
+            "e2e",
+            Duration::from_secs(20),
+        )
+        .unwrap();
+        match c
+            .request(Msg::Dial {
+                peer: "zetty-e2e-b".into(),
+            })
+            .unwrap()
+        {
+            Msg::Dialed => break c,
+            other => {
+                assert!(Instant::now() < deadline, "never dialled: {other:?}");
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    };
+    conn.set_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut b_over_tailnet =
+        Conn::over(conn.into_stream(), "e2e", Duration::from_secs(20)).unwrap();
+    assert!(matches!(
+        b_over_tailnet.request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+}

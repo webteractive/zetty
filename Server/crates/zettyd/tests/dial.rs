@@ -1,0 +1,222 @@
+//! Dialling another server through this one, over the loopback stand-in
+//! tailnet (debug builds): three servers, two of them the same user's.
+
+mod common;
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use common::{Server, private_dirs, server_dir};
+use serde_json::{Value, json};
+use zetty_proto::{ErrorCode, Frame, Msg, read_frame, write_frame};
+use zettyd::client::Conn;
+
+const ONE: &str = "192.0.2.10";
+const TWO: &str = "192.0.2.11";
+const THEIRS: &str = "192.0.2.17";
+const T: Duration = Duration::from_secs(10);
+
+fn node(id: &str, host: &str, user: i64) -> Value {
+    json!({"stable_id": id, "host_name": host, "dns_name": format!("{host}.tailnet.example"),
+           "os": "linux", "user_id": user, "tags": [], "addresses": [], "online": true})
+}
+
+struct Net {
+    dir: tempfile::TempDir,
+    net: PathBuf,
+}
+
+impl Net {
+    fn new() -> Net {
+        let dir = server_dir();
+        let net = private_dirs(dir.path(), "net");
+        let whois = json!({
+            ONE: node("n-1", "zetty-one", 7),
+            TWO: node("n-2", "zetty-two", 7),
+            THEIRS: node("n-66", "zetty-theirs", 8),
+            "192.0.2.18": node("n-67", "glens-macbook", 7),
+        });
+        std::fs::write(net.join("whois.json"), whois.to_string()).unwrap();
+        Net { dir, net }
+    }
+
+    fn server(&self, me: &str) -> (Server, PathBuf) {
+        let srv = self.dir.path().join(me);
+        let net = self.net.display().to_string();
+        let s = Server::start_env(
+            &srv,
+            &[
+                ("ZETTY_TEST_TAILNET", net.as_str()),
+                ("ZETTY_TEST_TAILNET_ME", me),
+            ],
+        );
+        // Its listener is up once its socket is there.
+        let sock = self.net.join(format!("{me}-47391.sock"));
+        let deadline = std::time::Instant::now() + T;
+        while !sock.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no tailnet listener for {me}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (s, srv)
+    }
+}
+
+fn conn(srv: &Path) -> Conn {
+    Conn::connect_within(&srv.join("zettyd.sock"), "test", T).unwrap()
+}
+
+/// A connection to `peer`, dialled through `srv`, said hello to.
+fn dial(srv: &Path, peer: &str) -> Conn {
+    let mut c = conn(srv);
+    match c.request(Msg::Dial { peer: peer.into() }).unwrap() {
+        Msg::Dialed => {}
+        other => panic!("not dialled: {other:?}"),
+    }
+    Conn::over(c.into_stream(), "test", T).unwrap()
+}
+
+fn refused(m: Msg) -> String {
+    match m {
+        Msg::Error {
+            code: ErrorCode::Refused,
+            message,
+        } => message,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+#[test]
+fn dial_reaches_another_server_and_its_sessions() {
+    let net = Net::new();
+    let (_one, one) = net.server(ONE);
+    let (_two, _) = net.server(TWO);
+    let mut two = dial(&one, "zetty-two");
+    let edit = |c: &mut Conn, e| match c.request(Msg::Edit { edit: e }).unwrap() {
+        Msg::Edited { applied, .. } => applied,
+        other => panic!("{other:?}"),
+    };
+    let a = edit(
+        &mut two,
+        json!({"type": "new_project", "name": "far", "root": "/tmp", "preserve": true}),
+    );
+    let project = a["project"].as_str().unwrap().to_owned();
+    let a = edit(
+        &mut two,
+        json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"}),
+    );
+    let name = a["created"][0]["session"].as_str().unwrap().to_owned();
+    assert!(matches!(
+        two.request(Msg::Join { name }).unwrap(),
+        Msg::Joined
+    ));
+    let mut pane = Conn::over(two.into_stream(), "test", T).unwrap();
+    assert!(matches!(
+        pane.request(Msg::Attach { cols: 80, rows: 24 }).unwrap(),
+        Msg::Attached { .. }
+    ));
+    pane.send(&Frame::Input(b"echo dialled-$((6*7))\r".to_vec()))
+        .unwrap();
+    let mut seen = String::new();
+    while !seen.contains("dialled-42") {
+        if let Some(Frame::Output(b)) = pane.recv().unwrap() {
+            seen.push_str(&String::from_utf8_lossy(&b));
+        }
+    }
+}
+
+#[test]
+fn dial_refuses_a_peer_that_is_not_ours() {
+    let net = Net::new();
+    let (_one, one) = net.server(ONE);
+    let (_theirs, _) = net.server(THEIRS);
+    let mut c = conn(&one);
+    let why = refused(
+        c.request(Msg::Dial {
+            peer: "zetty-theirs".into(),
+        })
+        .unwrap(),
+    );
+    assert!(why.contains("isn't signed in to Tailscale as you"), "{why}");
+    assert!(matches!(
+        c.request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+}
+
+#[test]
+fn a_dialled_connection_cannot_dial_again() {
+    let net = Net::new();
+    let (_one, one) = net.server(ONE);
+    let (_two, _) = net.server(TWO);
+    let mut two = dial(&one, TWO);
+    let why = refused(
+        two.request(Msg::Dial {
+            peer: "zetty-one".into(),
+        })
+        .unwrap(),
+    );
+    assert!(why.contains("only from this machine"), "{why}");
+}
+
+#[test]
+fn a_relayed_connection_cannot_dial() {
+    let net = Net::new();
+    let (_one, one) = net.server(ONE);
+    let (_two, _) = net.server(TWO);
+    let mut relay = Command::new(env!("CARGO_BIN_EXE_zettyd"))
+        .arg("relay")
+        .env("ZETTY_SERVER_DIR", &one)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (mut to, mut from) = (relay.stdin.take().unwrap(), relay.stdout.take().unwrap());
+    let mut ask = |m: Msg| {
+        write_frame(&mut to, &Frame::Control(m)).unwrap();
+        to.flush().unwrap();
+        match read_frame(&mut from).unwrap() {
+            Some(Frame::Control(m)) => m,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(matches!(
+        ask(Msg::Hello {
+            min: 1,
+            max: 1,
+            client: "test".into()
+        }),
+        Msg::Welcome { .. }
+    ));
+    let why = refused(ask(Msg::Dial {
+        peer: "zetty-two".into(),
+    }));
+    assert!(why.contains("only from this machine"), "{why}");
+    let _ = relay.kill();
+    let _ = relay.wait();
+}
+
+#[test]
+fn peers_lists_zettys_with_their_refusals() {
+    let net = Net::new();
+    let (_one, one) = net.server(ONE);
+    let peers = match conn(&one).request(Msg::Peers).unwrap() {
+        Msg::PeerList { peers } => peers,
+        other => panic!("{other:?}"),
+    };
+    let names: Vec<&str> = peers.iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["zetty-theirs", "zetty-two"], "{peers:?}");
+    assert_eq!(peers[1]["admitted"], true);
+    assert_eq!(peers[1]["address"], TWO);
+    assert_eq!(peers[0]["admitted"], false);
+    assert!(
+        peers[0]["refusal"]
+            .as_str()
+            .unwrap()
+            .contains("isn't signed in to Tailscale as you")
+    );
+}

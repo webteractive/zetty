@@ -24,7 +24,7 @@ use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
 use crate::transport::{self, Transport};
 use crate::workspace::{Change, Workspaces};
 use zetty_model::agents::StatusChange;
-use zetty_model::peers;
+use zetty_model::peers::{self, Node as PeerNode, Status};
 
 /// A holder's Info or Capture reply deadline.
 const HOLDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -179,7 +179,7 @@ pub async fn serve_peer(
             let _ = s.shutdown().await;
         }
         None => {
-            let _ = serve_connection(s, &state).await;
+            let _ = serve_connection(s, &state, Origin::Peer).await;
         }
     }
 }
@@ -211,11 +211,30 @@ async fn send(s: &mut (impl AsyncWrite + Unpin), m: Msg) -> io::Result<()> {
 }
 
 async fn connection(s: UnixStream, state: Arc<State>) {
-    let _ = serve_connection(s, &state).await;
+    let _ = serve_connection(s, &state, Origin::Local).await;
 }
 
-async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<()> {
-    match read_frame_async(&mut s).await? {
+/// Where a connection comes from. Only `Local` may `Dial`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Origin {
+    Local,
+    /// Through `zettyd relay`, over SSH.
+    Relayed,
+    /// A tailnet peer, admitted.
+    Peer,
+}
+
+/// How long dialling a peer may take.
+const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+
+async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin) -> io::Result<()> {
+    let mut origin = origin;
+    let mut first = read_frame_async(&mut s).await?;
+    if origin == Origin::Local && matches!(first, Some(Frame::Control(Msg::Relayed))) {
+        origin = Origin::Relayed;
+        first = read_frame_async(&mut s).await?;
+    }
+    match first {
         Some(Frame::Control(Msg::Hello { min, max, .. })) => match negotiate(min, max) {
             Ok(version) => {
                 send(
@@ -255,11 +274,11 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<(
                     let frame = match incoming {
                         None => break,
                         Some(Incoming::Frame(frame)) => frame,
-                        Some(Incoming::Join(name, rd)) => match join(state, &name).await {
-                            Ok(holder) => {
-                                send(&mut wr, Msg::Joined).await?;
+                        Some(Incoming::Take(take, rd)) => match take_over(state, take, origin).await {
+                            Ok((answer, other)) => {
+                                send(&mut wr, answer).await?;
                                 let client = rd.reunite(wr).map_err(io::Error::other)?;
-                                pipe::splice(client, holder).await;
+                                pipe::splice(client, other).await;
                                 return Ok(());
                             }
                             Err(refusal) => {
@@ -332,14 +351,24 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<(
 /// protocol (nothing after the `Join` is read here).
 enum Incoming {
     Frame(Frame),
-    Join(String, OwnedReadHalf),
+    Take(Take, OwnedReadHalf),
+}
+
+/// A request that hands the connection to someone else.
+enum Take {
+    Join(String),
+    Dial(String),
 }
 
 async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
     while let Ok(Some(frame)) = read_frame_async(&mut rd).await {
         let item = match frame {
             Frame::Control(Msg::Join { name }) => {
-                let _ = tx.send(Incoming::Join(name, rd)).await;
+                let _ = tx.send(Incoming::Take(Take::Join(name), rd)).await;
+                return;
+            }
+            Frame::Control(Msg::Dial { peer }) => {
+                let _ = tx.send(Incoming::Take(Take::Dial(peer), rd)).await;
                 return;
             }
             frame => Incoming::Frame(frame),
@@ -348,6 +377,103 @@ async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
             break;
         }
     }
+}
+
+/// Opens what a `Join` or `Dial` hands the connection to, and the answer
+/// that says so.
+async fn take_over(
+    state: &Arc<State>,
+    take: Take,
+    origin: Origin,
+) -> Result<(Msg, UnixStream), Msg> {
+    match take {
+        Take::Join(name) => Ok((Msg::Joined, join(state, &name).await?)),
+        Take::Dial(peer) => Ok((Msg::Dialed, dial(state, &peer, origin).await?)),
+    }
+}
+
+/// The peer named `wanted` by its name, its DNS name or an address.
+fn find_peer<'a>(status: &'a Status, wanted: &str) -> Option<&'a PeerNode> {
+    let wanted = wanted.trim_end_matches('.');
+    status.peers.iter().find(|p| {
+        p.host_name.eq_ignore_ascii_case(wanted)
+            || p.dns_name
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case(wanted)
+            || p.addresses.iter().any(|a| a == wanted)
+    })
+}
+
+/// Opens a connection to another server on the tailnet, for `Dial`: only
+/// for this machine's own clients, and only to a peer it would admit.
+async fn dial(state: &Arc<State>, peer: &str, origin: Origin) -> Result<UnixStream, Msg> {
+    if origin != Origin::Local {
+        return Err(error(
+            ErrorCode::Refused,
+            "Dial works only from this machine's own clients, not over Tailscale or SSH",
+        ));
+    }
+    let Some(transport) = state.transport.get().cloned() else {
+        return Err(error(
+            ErrorCode::NotFound,
+            "this server is not on a tailnet",
+        ));
+    };
+    let wanted = peer.to_owned();
+    let stream = blocking(move || {
+        let status = transport.status().map_err(io_error)?;
+        let me = status.me.clone().ok_or_else(|| {
+            error(
+                ErrorCode::NotFound,
+                "this server is not signed in to Tailscale",
+            )
+        })?;
+        let node = find_peer(&status, &wanted).ok_or_else(|| {
+            error(
+                ErrorCode::NotFound,
+                format!("no machine {wanted:?} on the tailnet"),
+            )
+        })?;
+        peers::admit(&me, Some(node))
+            .map_err(|r| error(ErrorCode::Refused, r.message(&node.host_name)))?;
+        let address = node.addresses.first().ok_or_else(|| {
+            error(
+                ErrorCode::NotFound,
+                format!("{} has no tailnet address", node.host_name),
+            )
+        })?;
+        transport
+            .dial(address, transport::port(), DIAL_TIMEOUT)
+            .map_err(io_error)
+    })
+    .await??;
+    stream
+        .set_nonblocking(true)
+        .and_then(|()| UnixStream::from_std(stream))
+        .map_err(io_error)
+}
+
+/// The Zettys on the tailnet, admitted or not and why.
+fn peer_list(status: &Status) -> Vec<serde_json::Value> {
+    status
+        .peers
+        .iter()
+        .filter(|p| peers::is_zetty(&p.host_name))
+        .map(|p| {
+            let refusal = match &status.me {
+                Some(me) => peers::admit(me, Some(p)).err(),
+                None => Some(peers::Refusal::Unknown),
+            };
+            serde_json::json!({
+                "name": p.host_name,
+                "address": p.addresses.first(),
+                "os": p.os,
+                "online": p.online,
+                "admitted": refusal.is_none(),
+                "refusal": refusal.map(|r| r.message(&p.host_name)),
+            })
+        })
+        .collect()
 }
 
 /// Opens a connection to the session's holder, for `Join`.
@@ -401,6 +527,16 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             },
         },
         Msg::TailnetLogin => tailnet_login(state).await,
+        Msg::Peers => match state.transport.get().cloned() {
+            None => Msg::PeerList { peers: Vec::new() },
+            Some(t) => match blocking(move || t.status()).await {
+                Ok(Ok(status)) => Msg::PeerList {
+                    peers: peer_list(&status),
+                },
+                Ok(Err(e)) => io_error(e),
+                Err(e) => e,
+            },
+        },
         Msg::TailnetLogout => match state.transport.get().cloned() {
             None => Msg::Tailnet {
                 tailnet: TailnetInfo::off(),

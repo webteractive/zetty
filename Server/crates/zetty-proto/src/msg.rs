@@ -113,6 +113,23 @@ pub enum Msg {
         name: String,
     },
     Joined,
+    /// The Zettys on this server's tailnet, each `{name, address, os,
+    /// online, admitted, refusal}`.
+    Peers,
+    PeerList {
+        peers: Vec<serde_json::Value>,
+    },
+    /// Turns this connection into one to another server on the tailnet
+    /// (`peer`: a name or address from `PeerList`); after `Dialed` the
+    /// client says hello to that server. Only for this machine's own
+    /// clients: a tailnet or relayed connection is refused (no hopping).
+    Dial {
+        peer: String,
+    },
+    Dialed,
+    /// Sent by `zettyd relay` before its client's first byte: the
+    /// connection comes over SSH.
+    Relayed,
     /// This server's Tailscale node: how it stands (read only).
     GetTailnet,
     /// Signs the node in: starts it if it is not running, and answers with
