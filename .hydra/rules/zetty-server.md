@@ -82,6 +82,18 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   divider; the model's `Dir` by how the panes lie, so `--horizontal` is
   `Dir::Vertical`). `--focus` on the pane verbs is an `AppRequest`; without
   an app it is a warning and the verb still succeeds.
+- **Window verbs are the app's**: `view`, `focus`, `tiles`, `edit`,
+  `reload`, `quit`, the Space verbs, `scratch`, `scratch-clear` and
+  `handoff` send `AppRequest { verb, args: {"argv": [...]} }` with the
+  arguments as typed (the app parses them; `--help` stays local) and print
+  the app's `AppDone.output`. Until phase 7 the server refuses them ("no
+  Zetty app is attached to this server", exit 1).
+- **`attach MACHINE:PANE` is `--server MACHINE attach PANE`** and `remote run
+  MACHINE VERB …` is `--server MACHINE VERB …`, both rewritten in `main`
+  before the target is set (with `--server` as well, refused); `attach`
+  refuses a hibernated pane rather than waking it. `remote list` is
+  `servers`; `remote sign-in` sends `TailnetLogin` to this machine's
+  server.
 
 ## Rules that matter
 

@@ -11,6 +11,7 @@ mod layout;
 mod output;
 mod panes;
 mod status;
+mod window;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -156,6 +157,85 @@ enum Command {
         #[arg(long)]
         focus: bool,
     },
+    /// Show a file in the app's viewer (the Zetty app's; refused until one is attached)
+    View {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Switch the app to a pane, tab or project (the Zetty app's; refused until one is attached)
+    Focus {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Tile mode: attach, detach, split and the rest (the Zetty app's; refused until one is attached)
+    Tiles {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Open the config file in an editor (the Zetty app's; refused until one is attached)
+    Edit {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Reload the app's config (the Zetty app's; refused until one is attached)
+    Reload {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Quit the app (the Zetty app's; refused until one is attached)
+    Quit {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Make a sidebar Space (the Zetty app's; refused until one is attached)
+    NewSpace {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Rename a Space (the Zetty app's; refused until one is attached)
+    RenameSpace {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Remove a Space (the Zetty app's; refused until one is attached)
+    RemoveSpace {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Move a project to a Space (the Zetty app's; refused until one is attached)
+    MoveToSpace {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Open a throwaway terminal (the Zetty app's; refused until one is attached)
+    Scratch {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Close the scratch panes (the Zetty app's; refused until one is attached)
+    ScratchClear {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Hand a pane's agent work to a fresh session (the Zetty app's; refused until one is attached)
+    Handoff {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Attach to a pane's session: --pane/--cwd, or MACHINE:PANE on
+    /// another server (as --server MACHINE)
+    Attach {
+        /// PANE, or MACHINE:PANE
+        #[arg(conflicts_with_all = ["pane", "cwd"])]
+        target: Option<String>,
+        #[command(flatten)]
+        pane: drive::PaneArgs,
+    },
+    /// Other machines: list them, sign in to Tailscale, run a verb there
+    Remote {
+        #[command(subcommand)]
+        verb: RemoteVerb,
+    },
     /// Merge the clone's source into it; conflicts are left in the clone
     UpdateClone { name: String },
     /// Land a clone's work in its source: update the clone, then merge it
@@ -244,6 +324,23 @@ enum Command {
     },
     /// Print the version
     Version,
+}
+
+#[derive(Subcommand)]
+enum RemoteVerb {
+    /// This server and the Zettys on its tailnet (as `servers`)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sign this machine's server in to Tailscale
+    SignIn,
+    /// Run a verb on another machine's server (as --server MACHINE VERB …)
+    Run {
+        machine: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        verb: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -368,6 +465,39 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             name,
             focus,
         } => made(clones::clone(project.as_deref(), name)?, focus),
+        Command::View { args } => window::app("view", &args)?,
+        Command::Focus { args } => window::app("focus", &args)?,
+        Command::Tiles { args } => window::app("tiles", &args)?,
+        Command::Edit { args } => window::app("edit", &args)?,
+        Command::Reload { args } => window::app("reload", &args)?,
+        Command::Quit { args } => window::app("quit", &args)?,
+        Command::NewSpace { args } => window::app("new-space", &args)?,
+        Command::RenameSpace { args } => window::app("rename-space", &args)?,
+        Command::RemoveSpace { args } => window::app("remove-space", &args)?,
+        Command::MoveToSpace { args } => window::app("move-to-space", &args)?,
+        Command::Scratch { args } => window::app("scratch", &args)?,
+        Command::ScratchClear { args } => window::app("scratch-clear", &args)?,
+        Command::Handoff { args } => window::app("handoff", &args)?,
+        Command::Attach { target, pane } => {
+            let args = match target {
+                // MACHINE:PANE was handled in main: only PANE is left.
+                Some(t) => drive::PaneArgs {
+                    pane: Some(t.rsplit(':').next().unwrap_or(&t).to_owned()),
+                    cwd: None,
+                },
+                None => pane,
+            };
+            return window::attach(&args);
+        }
+        Command::Remote {
+            verb: RemoteVerb::List { json: as_json },
+        } => return run(Command::Servers { json: as_json }),
+        Command::Remote {
+            verb: RemoteVerb::SignIn,
+        } => println!("{}", window::sign_in()?),
+        Command::Remote {
+            verb: RemoteVerb::Run { .. },
+        } => unreachable!("remote run is handled in main"),
         Command::UpdateClone { name } => println!("{}", clones::sync(&name, "update")?),
         Command::MergeClone { name } => println!("{}", clones::sync(&name, "merge")?),
         Command::PushClone { name } => println!("{}", clones::sync(&name, "push")?),
@@ -526,7 +656,38 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    // `remote run MACHINE VERB …` is `--server MACHINE VERB …`.
+    if let Command::Remote {
+        verb: RemoteVerb::Run { machine, verb },
+    } = &cli.command
+    {
+        if cli.server.is_some() {
+            return fail(&CliError::new(
+                EXIT_ERROR,
+                "name the machine in --server or in remote run, not both",
+            ));
+        }
+        let argv = ["zetty-rs", "--server", machine.as_str()]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(verb.iter().cloned());
+        cli = Cli::parse_from(argv);
+    }
+    // `attach MACHINE:PANE` is `--server MACHINE attach PANE`.
+    if let Command::Attach {
+        target: Some(t), ..
+    } = &cli.command
+        && let Some((machine, _)) = t.rsplit_once(':')
+    {
+        if cli.server.is_some() {
+            return fail(&CliError::new(
+                EXIT_ERROR,
+                "name the machine in --server or in attach, not both",
+            ));
+        }
+        cli.server = Some(machine.to_owned());
+    }
     let server = cli.server.or_else(|| std::env::var("ZETTY_SERVER").ok());
     match server.as_deref().map(client::Target::parse).transpose() {
         Ok(target) => client::set_target(target.unwrap_or(client::Target::Local)),
@@ -537,9 +698,11 @@ fn main() -> ExitCode {
     }
     match run(cli.command) {
         Ok(code) => ExitCode::from(code),
-        Err(e) => {
-            eprintln!("zetty-rs: {}", output::printable(&e.message));
-            ExitCode::from(e.code)
-        }
+        Err(e) => fail(&e),
     }
+}
+
+fn fail(e: &CliError) -> ExitCode {
+    eprintln!("zetty-rs: {}", output::printable(&e.message));
+    ExitCode::from(e.code)
 }

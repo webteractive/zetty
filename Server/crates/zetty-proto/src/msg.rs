@@ -154,6 +154,11 @@ pub enum Msg {
         #[serde(default)]
         args: serde_json::Value,
     },
+    /// The app's answer to an `AppRequest`: what the verb prints.
+    AppDone {
+        #[serde(default)]
+        output: String,
+    },
     GetWorkspace,
     WorkspaceState {
         workspace: serde_json::Value,

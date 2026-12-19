@@ -238,7 +238,10 @@ target/debug/zetty-rs restart-agent --pane ab12; target/debug/zetty-rs accounts;
 target/debug/zetty-rs clone --project api --name fix; target/debug/zetty-rs merge-clone fix  # update-clone, push-clone
 target/debug/zetty-rs remove-project api/fix --fetch   # or --discard: a clone with unsaved work needs one
 target/debug/zetty-rs hooks status    # Claude Code hooks; install/uninstall take --claude-dir DIR
-target/debug/zetty-rs --server ssh:<host> list  # another machine's server, through `zettyd relay` there
+target/debug/zetty-rs attach --pane ab12     # or attach <machine>:ab12 on another server
+target/debug/zetty-rs --server ssh:<host> session list  # another machine's server, through `zettyd relay` there
+target/debug/zetty-rs remote run <machine> status       # the same as --server <machine> status; remote list, remote sign-in
+target/debug/zetty-rs view README.md          # window verbs (view, focus, tiles, spaces, scratch, handoff, ...) go to the app: refused until it attaches
 target/debug/zettyd tailnet status    # the server's Tailscale node (built with --features zettyd/tailnet)
 ```
 

@@ -196,32 +196,6 @@ fn a_local_attach_survives_a_server_restart() {
     assert!(child.wait().unwrap().success());
 }
 
-/// Two servers on the stand-in tailnet; `two` is offline when asked.
-fn tailnet_pair(one_env: &[(&str, &str)], two_online: bool) -> (tempfile::TempDir, Server, Server) {
-    let net = private_dir("zn");
-    let node = |host: &str, online: bool| {
-        serde_json::json!({"stable_id": host, "host_name": host, "dns_name": "", "os": "linux",
-                           "user_id": 7, "tags": [], "addresses": [], "online": online})
-    };
-    let whois = serde_json::json!({"192.0.2.10": node("zetty-one", true), "192.0.2.11": node("zetty-two", two_online)});
-    std::fs::write(net.path().join("whois.json"), whois.to_string()).unwrap();
-    let n = net.path().display().to_string();
-    let mut env = vec![
-        ("ZETTY_TEST_TAILNET", n.as_str()),
-        ("ZETTY_TEST_TAILNET_ME", "192.0.2.10"),
-    ];
-    env.extend_from_slice(one_env);
-    let one = Server::start_env(&env);
-    let two = Server::start_env(&[
-        ("ZETTY_TEST_TAILNET", n.as_str()),
-        ("ZETTY_TEST_TAILNET_ME", "192.0.2.11"),
-    ]);
-    while !net.path().join("192.0.2.11-47391.sock").exists() {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    (net, one, two)
-}
-
 #[test]
 fn a_slow_peer_is_named_and_exits_3() {
     let (_net, one, _two) = tailnet_pair(&[("ZETTY_TEST_TAILNET_DIAL_SECS", "12")], true);
