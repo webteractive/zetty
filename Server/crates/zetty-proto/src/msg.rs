@@ -49,7 +49,7 @@ pub enum Msg {
         written: bool,
     },
     Info,
-    InfoReply(SessionInfo),
+    InfoReply(Box<SessionInfo>),
     Kill,
     Exited {
         status: i32,
@@ -59,7 +59,7 @@ pub enum Msg {
         sessions: Vec<SessionInfo>,
     },
     Create(CreateSession),
-    Created(SessionInfo),
+    Created(Box<SessionInfo>),
     /// For the supervisor: pass `msg` (Info, Capture or Kill) to the named
     /// session's holder and return its answer.
     To {
@@ -115,6 +115,10 @@ pub struct SessionInfo {
     pub holder_pid: i32,
     pub child_pid: i32,
     pub foreground_pgid: Option<i32>,
+    /// The name of the program in front of the terminal, when it is not the
+    /// session's own program (an idle shell has none). Live in `Info` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<String>,
     pub cols: u16,
     pub rows: u16,
     pub cwd: String,

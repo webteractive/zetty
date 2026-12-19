@@ -211,6 +211,15 @@ impl Session {
         (pg > 0).then_some(pg)
     }
 
+    /// The name of the program in front, unless it is the session's own.
+    pub fn foreground_name(&self) -> Option<String> {
+        let pg = self.foreground_pgid()?;
+        if pg == self.child_pid() {
+            return None;
+        }
+        process_name(pg)
+    }
+
     /// SIGHUP to the program's process group.
     pub fn hang_up(&mut self) {
         self.signal_group(libc::SIGHUP);
@@ -306,4 +315,19 @@ fn all_pids() -> Vec<i32> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn process_name(pid: i32) -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: proc_name writes at most the given length into the buffer.
+    let n = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (n > 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn process_name(pid: i32) -> Option<String> {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = comm.trim_end_matches('\n');
+    (!name.is_empty()).then(|| name.to_owned())
 }

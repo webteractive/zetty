@@ -296,6 +296,7 @@ impl Holder {
                 holder_pid: std::process::id() as i32,
                 child_pid: session.child_pid(),
                 foreground_pgid: session.foreground_pgid(),
+                foreground: None,
                 cols: cfg.cols,
                 rows: cfg.rows,
                 cwd: cfg.cwd.display().to_string(),
@@ -561,7 +562,8 @@ impl Holder {
             Msg::Info => {
                 let mut info = self.info.clone();
                 info.foreground_pgid = self.session.foreground_pgid();
-                self.clients[i].msg(Msg::InfoReply(info));
+                info.foreground = self.session.foreground_name();
+                self.clients[i].msg(Msg::InfoReply(Box::new(info)));
             }
             Msg::Kill => {
                 self.session.hang_up_all();

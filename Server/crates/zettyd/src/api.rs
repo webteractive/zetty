@@ -337,7 +337,7 @@ fn create(state: &State, c: CreateSession) -> Msg {
         replay: None,
     };
     match sessions::start(&state.registry, &state.holder_exe, spec) {
-        Ok(info) => Msg::Created(info),
+        Ok(info) => Msg::Created(Box::new(info)),
         // Two creates raced for the name; the holder's bind settled it.
         Err(e) if e.kind() == ErrorKind::Other && e.to_string().contains("is already running") => {
             error(

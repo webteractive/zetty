@@ -24,7 +24,7 @@ fn create(conn: &mut Conn, name: Option<&str>, script: &str) -> Msg {
 
 fn created(conn: &mut Conn, name: Option<&str>, script: &str) -> SessionInfo {
     match create(conn, name, script) {
-        Msg::Created(info) => info,
+        Msg::Created(info) => *info,
         other => panic!("not created: {other:?}"),
     }
 }

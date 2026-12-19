@@ -129,7 +129,7 @@ impl Client {
         self.send(Msg::Info);
         loop {
             match self.recv() {
-                Some(Frame::Control(Msg::InfoReply(i))) => return i,
+                Some(Frame::Control(Msg::InfoReply(i))) => return *i,
                 Some(_) => {}
                 None => panic!("no info reply"),
             }
@@ -568,6 +568,30 @@ fn input_queued_when_the_terminal_closes_does_not_spin_the_holder() {
         used < 1.0,
         "holder used {used:.2}s of CPU in 3s with input queued"
     );
+}
+
+#[test]
+fn info_names_the_foreground_program() {
+    // An interactive shell runs a job in its own group, in front.
+    let (h, _t) = start("exec /bin/sh -i");
+    let mut c = Client::connect(&h);
+    c.input(b"sleep 30\r");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if c.info().foreground.as_deref() == Some("sleep") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "sleep never showed in front");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn an_idle_shell_has_no_foreground_program() {
+    let (h, _t) = start("exec /bin/sh -i");
+    let mut c = Client::connect(&h);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(c.info().foreground, None);
 }
 
 /// Fills the scrollback with cells that each have their own colours, so the

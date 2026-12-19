@@ -87,7 +87,7 @@ impl Registry {
             if let Ok(Msg::InfoReply(info)) = &answer
                 && info.name == name
             {
-                self.insert(info.clone());
+                self.insert((**info).clone());
                 continue;
             }
             // Nobody listening is proof the holder is gone, even when its pid

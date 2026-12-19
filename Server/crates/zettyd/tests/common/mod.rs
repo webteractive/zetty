@@ -67,7 +67,7 @@ pub fn info(dir: &Path, name: &str) -> SessionInfo {
     }
     loop {
         match read_frame(&mut s).unwrap() {
-            Some(Frame::Control(Msg::InfoReply(i))) => return i,
+            Some(Frame::Control(Msg::InfoReply(i))) => return *i,
             Some(_) => {}
             None => panic!("holder closed without answering"),
         }
