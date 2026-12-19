@@ -628,7 +628,9 @@ running, every Mac shows offline, reasons included.
 Other machines' Zetty **servers** (`server:<name>`) are listed after these,
 from this Mac's server rather than the app's node (`zetty-server.md`,
 "Other servers in the app's sidebar"). Their `address` is the peer's name,
-and their panes relay through `zetty-rs`, not `zetty attach`.
+and their panes relay through `zetty-rs`, not `zetty attach`. Servers
+reached over SSH (`server:ssh:<host>`, 7p) are listed the same way, with
+`ssh:<host>` as their address, and need no Tailscale at all.
 
 ## Cache
 

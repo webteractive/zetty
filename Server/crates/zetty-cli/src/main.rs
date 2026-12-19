@@ -330,8 +330,8 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Type into a pane: the text, then each --key, then Enter. A
-    /// hibernated pane's project is woken first.
+    /// Type into a pane: the text, then each --key, then Enter with
+    /// --enter. A hibernated pane's project is woken first.
     Send {
         #[command(flatten)]
         target: drive::PaneArgs,

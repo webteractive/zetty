@@ -816,6 +816,29 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   checked against two hand-run debug servers, one in the test app's
   server directory, on a `ZETTY_TEST_TAILNET` with `zetty-one-server` and
   `zetty-two-server` in its `whois.json`.
+- **SSH servers in the sidebar (7p).** `zetty-server-ssh-hosts` (Settings →
+  Sessions, "SSH servers") names servers reached over SSH, listed while
+  `zetty-server` is on, Other Macs or not; tailnet peers are asked only
+  with Other Macs on (`apply(socket:tailnet:sshHosts:)`). `zc_connect_ssh`
+  runs `ssh -T -o BatchMode=yes -o ConnectTimeout=… -- <host> env
+  PATH="$PATH:$HOME/.local/bin" zettyd relay` on a socket pair and owns
+  that ssh (killed and reaped on `zc_close`): BatchMode, so a poll never
+  waits on a password or host-key question, and such a host shows offline.
+  The pane's relay (`zetty-rs --server ssh:<host> attach`) stays
+  interactive. A host is `[A-Za-z0-9_][A-Za-z0-9._@-]*`, at most 255 bytes
+  (`SSHServerHost.isValid`, `is_ssh_host` in zetty-client): never an
+  option, nothing a shell reads, since the relay line runs through one.
+  The watcher keeps one connection per host between polls (no ssh login
+  every 10 s), drops it when a request fails and tries once afresh, and
+  closes it off main when the host leaves the list or watching stops. A
+  host's row is `server:ssh:<host>`, so `peer(of:)` is `ssh:<host>` and
+  7n's tracker, relay command and `RelayProcesses` teardown apply as they
+  are. A host taken off the list goes at once, its relays with it; closing
+  a view keeps its panes connected, as for any machine (they age out).
+  Checked against the Lima VM through an `ssh` wrapper on the test app's
+  PATH that adds the VM's ssh config: one ssh carried every poll, the
+  relay sized the VM's pane to the app's, and removing the host left no
+  ssh behind.
 - **Tests never sign in to Tailscale.** The app's server tests
   (`ServerFixture`) run `Derived/server/zettyd`, which carries the node
   since 7m: never send it `TailnetLogin` (it starts a real node and asks

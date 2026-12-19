@@ -79,6 +79,11 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   the whole project over; every other pane still uses zmx. While on, it
   also points the installed `zetty` link at the bundled `zetty-rs` (7l),
   and Settings shows the holder's grants and the server's own Tailscale
-  device with Sign In… / Sign Out (7m). The server's rules are in
+  device with Sign In… / Sign Out (7m).
+- **`zetty-server-ssh-hosts = a, me@b`** (default none; Settings →
+  Sessions, "SSH servers", shown while `zetty-server` is on) — Zetty
+  servers listed in the sidebar over SSH (7p). Parsing keeps only valid
+  names (`SSHServerHost.usable`: trimmed, each once), so a bad entry is
+  dropped rather than reaching ssh; the field shows what was kept. The server's rules are in
   `zetty-server.md` ("Server panes", "Switched projects", "The `zetty`
   command", "Reach").
