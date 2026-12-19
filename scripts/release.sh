@@ -123,10 +123,11 @@ if [ "$LOCAL" -eq 0 ]; then
   gh auth status >/dev/null 2>&1 || die "gh is not authenticated — run: gh auth login"
 else
   command -v tailscale >/dev/null 2>&1 || die "tailscale (its CLI) is required to share a local release"
+  # Only the tarballs SHA256SUMS lists, each checked: the folder also
+  # keeps earlier versions' (scripts/local-release-assets.sh).
+  LINUX_ASSETS=
   if [ -n "$LINUX_DIR" ]; then
-    [ -f "$LINUX_DIR/SHA256SUMS" ] || die "no SHA256SUMS in $LINUX_DIR (Server/scripts/package-linux.sh writes one)"
-    ls "$LINUX_DIR"/zetty-server-*-linux-*.tar.gz >/dev/null 2>&1 || die "no zetty-server-*-linux-*.tar.gz in $LINUX_DIR"
-    (cd "$LINUX_DIR" && shasum -a 256 -c SHA256SUMS >/dev/null) || die "the tarballs in $LINUX_DIR do not match their SHA256SUMS"
+    LINUX_ASSETS=$(./scripts/local-release-assets.sh "$LINUX_DIR") || die "the server tarballs in $LINUX_DIR are not ready"
   fi
 fi
 
@@ -188,8 +189,8 @@ if [ "$LOCAL" -eq 1 ]; then
 Local release plan (nothing is committed, tagged, pushed or published)
   version      $CURRENT -> $VERSION   (Project.swift, put back afterwards)
   assets       $DMG
-               $SHA${LINUX_DIR:+
-               the server tarballs and SHA256SUMS in $LINUX_DIR}
+               $SHA
+$(for a in $LINUX_ASSETS; do printf '               %s\n' "$LINUX_DIR/$a"; done)
   notes        $NOTES ($(wc -l < "$NOTES" | tr -d ' ') lines)
   kept in      $LOCAL_ROOT/$VERSION, with $LOCAL_ROOT/release.json
   shared at    $BASE/release.json (tailscale serve, tailnet only)
@@ -264,9 +265,8 @@ if [ "$LOCAL" -eq 1 ]; then
   mkdir -p "$dest"
   cp "$DMG" "$SHA" "$dest/"
   cp "$NOTES" "$dest/notes.md"
-  if [ -n "$LINUX_DIR" ]; then
-    cp "$LINUX_DIR"/zetty-server-*-linux-*.tar.gz "$LINUX_DIR/SHA256SUMS" "$dest/"
-  fi
+  for a in $LINUX_ASSETS; do cp "$LINUX_DIR/$a" "$dest/"; done
+  [ -z "$LINUX_ASSETS" ] || cp "$LINUX_DIR/SHA256SUMS" "$dest/"
   # GitHub's release shape, which both updaters read; the newest local
   # release is the root's release.json.
   /usr/bin/python3 - "$dest" "$BASE/$VERSION" "$TAG" "$LOCAL_ROOT/release.json" <<'PY'
@@ -290,7 +290,8 @@ PY
   echo
   echo "Local release $TAG, from $(git rev-parse --short HEAD) (Project.swift is put back)"
   echo "  feed     $BASE/release.json"
-  echo "  app      open -a <the test copy> --env ZETTY_UPDATE_URL=$BASE/release.json"
+  echo "  app      ZETTY_UPDATE_URL=$BASE/release.json <zetty.app>/Contents/MacOS/zetty"
+  echo "           (or, with no other Zetty running: open -a <zetty.app> --env ZETTY_UPDATE_URL=…)"
   echo "  server   ZETTY_UPDATE_URL=$BASE/release.json zettyd update"
   echo "  stop     scripts/serve-local-releases.sh stop"
   exit 0

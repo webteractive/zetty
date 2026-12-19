@@ -10,7 +10,7 @@ import Testing
 /// A local release (`release.sh --local`) is tested by pointing the app at
 /// its release.json, as `zettyd update` is.
 @Test func zettyUpdateURLPointsAtALocalRelease() {
-    let local = "https://mac.tailnet.example/zetty-releases/release.json"
+    let local = "https://releases.example.com/zetty-releases/release.json"
     #expect(UpdateFeed.endpoint(environment: ["ZETTY_UPDATE_URL": local]).absoluteString == local)
 }
 

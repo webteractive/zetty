@@ -1,0 +1,138 @@
+import Foundation
+import Testing
+
+// The local release's scripts (scripts/release.sh --local,
+// scripts/serve-local-releases.sh), run against temporary folders and a
+// stand-in `tailscale` on PATH, so no test touches the real serve config.
+
+private let scripts = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()   // ZettyCoreTests
+    .deletingLastPathComponent()   // Tests
+    .deletingLastPathComponent()   // repo root
+    .appendingPathComponent("scripts")
+
+private struct Run { let status: Int32; let out: String; let err: String }
+
+private func run(_ script: String, _ args: [String], env: [String: String] = [:]) throws -> Run {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = [scripts.appendingPathComponent(script).path] + args
+    p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSTemporaryDirectory()]
+        .merging(env) { $1 }
+    let out = Pipe(), err = Pipe()
+    p.standardOutput = out
+    p.standardError = err
+    try p.run()
+    let o = out.fileHandleForReading.readDataToEndOfFile()
+    let e = err.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return Run(status: p.terminationStatus, out: String(decoding: o, as: UTF8.self), err: String(decoding: e, as: UTF8.self))
+}
+
+private func tempDir() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zlr-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+private func write(_ text: String, _ url: URL) throws {
+    try text.write(to: url, atomically: true, encoding: .utf8)
+}
+
+/// A server dist folder: `listed` tarballs in SHA256SUMS, `stale` ones beside them.
+private func dist(listed: [String], stale: [String]) throws -> URL {
+    let dir = try tempDir()
+    for name in listed + stale { try write("tarball \(name)\n", dir.appendingPathComponent(name)) }
+    let sums = Process()
+    sums.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
+    sums.arguments = ["-a", "256"] + listed
+    sums.currentDirectoryURL = dir
+    let out = Pipe()
+    sums.standardOutput = out
+    try sums.run()
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    sums.waitUntilExit()
+    try data.write(to: dir.appendingPathComponent("SHA256SUMS"))
+    return dir
+}
+
+/// A stand-in `tailscale`: logs its arguments, names this Mac
+/// mac.example.com, and prints `serveStatus` for `serve status --json`.
+private func stubTailscale(serveStatus: String = "{}") throws -> (path: String, log: URL) {
+    let dir = try tempDir()
+    let log = dir.appendingPathComponent("calls.log")
+    try write(serveStatus, dir.appendingPathComponent("serve-status.json"))
+    let stub = dir.appendingPathComponent("tailscale")
+    try write("""
+        #!/bin/sh
+        echo "$*" >> '\(log.path)'
+        case "$*" in
+            "status --json") echo '{"Self":{"DNSName":"mac.example.com."}}' ;;
+            "serve status --json") cat '\(dir.appendingPathComponent("serve-status.json").path)' ;;
+        esac
+        """, stub)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+    return (dir.path + ":/usr/bin:/bin:/usr/sbin:/sbin", log)
+}
+
+// Server/dist keeps every earlier version's tarball, and package-linux.sh's
+// SHA256SUMS lists only the newest: shipping the rest made `zettyd update`
+// pick the oldest.
+@Test func aLocalReleaseShipsOnlyTheTarballsItsSumsList() throws {
+    let new = ["zetty-server-0.1.0-linux-aarch64.tar.gz", "zetty-server-0.1.0-linux-x86_64.tar.gz"]
+    let dir = try dist(listed: new, stale: ["zetty-server-0.0.9-linux-x86_64.tar.gz"])
+    let r = try run("local-release-assets.sh", [dir.path])
+    #expect(r.status == 0, "\(r.err)")
+    #expect(r.out.split(separator: "\n").map(String.init) == new)
+}
+
+@Test func aTarballThatDoesNotMatchItsSumIsRefused() throws {
+    let name = "zetty-server-0.1.0-linux-x86_64.tar.gz"
+    let dir = try dist(listed: [name], stale: [])
+    try write("changed\n", dir.appendingPathComponent(name))
+    let r = try run("local-release-assets.sh", [dir.path])
+    #expect(r.status != 0)
+    #expect(r.err.contains(name))
+}
+
+// After a restart the pidfile outlives the file server, and its pid may be
+// someone else's process by then.
+@Test func aStalePidfileIsNotTakenForTheFileServer() throws {
+    let root = try tempDir()
+    let other = Process()
+    other.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    other.arguments = ["30"]
+    try other.run()
+    defer { other.terminate() }
+    try write("\(other.processIdentifier)\n", root.appendingPathComponent(".server.pid"))
+    let tailscale = try stubTailscale()
+    let env = ["PATH": tailscale.path, "ZETTY_LOCAL_RELEASES": root.path]
+
+    let status = try run("serve-local-releases.sh", ["status"], env: env)
+    #expect(status.status != 0)
+    #expect(status.out.contains("not sharing"))
+
+    _ = try run("serve-local-releases.sh", ["stop"], env: env)
+    #expect(other.isRunning, "stop killed a process that is not the file server")
+}
+
+// Funnel is set per port: a path added to a funnelled :443 is on the internet.
+@Test func aFunnelledPortIsNotUsedForALocalRelease() throws {
+    let root = try tempDir()
+    let tailscale = try stubTailscale(serveStatus: #"{"AllowFunnel":{"mac.example.com:443":true}}"#)
+    let env = ["PATH": tailscale.path, "ZETTY_LOCAL_RELEASES": root.path,
+               "ZETTY_LOCAL_RELEASES_PORT": String(Int.random(in: 40_000...49_000))]
+    let pidfile = root.appendingPathComponent(".server.pid")
+    defer {
+        if let pid = try? String(contentsOf: pidfile, encoding: .utf8), let n = Int32(pid.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            kill(n, SIGTERM)
+        }
+    }
+
+    let r = try run("serve-local-releases.sh", ["start"], env: env)
+    #expect(r.status != 0)
+    #expect(r.err.contains("Funnel"))
+    let calls = (try? String(contentsOf: tailscale.log, encoding: .utf8)) ?? ""
+    #expect(!calls.contains("serve --bg"))
+    #expect(!FileManager.default.fileExists(atPath: pidfile.path), "the file server started anyway")
+}

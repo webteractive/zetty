@@ -16,8 +16,28 @@ PIDFILE="$ROOT/.server.pid"
 
 die() { printf '%s\n' "serve-local-releases.sh: $*" >&2; exit 1; }
 
+# The pid in the pidfile is the file server's only while that process is
+# still `http.server $PORT`: after a restart it may be anyone's.
 running() {
-    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+    [ -f "$PIDFILE" ] || return 1
+    pid=$(cat "$PIDFILE")
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    case "$(ps -p "$pid" -o command= 2>/dev/null)" in
+        *http.server\ "$PORT"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Funnel is set per port, so a path added to a funnelled :443 would be on
+# the internet, not just the tailnet.
+funnelled() {
+    tailscale serve status --json 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+try:
+    funnel = json.load(sys.stdin).get("AllowFunnel") or {}
+except ValueError:
+    funnel = {}
+sys.exit(0 if any(k.endswith(":443") and v for k, v in funnel.items()) else 1)'
 }
 
 feed() {
@@ -31,7 +51,11 @@ case "${1:-}" in
     start)
         command -v tailscale >/dev/null || die "tailscale (its CLI) is needed"
         [ -d "$ROOT" ] || die "no local releases in $ROOT: cut one with scripts/release.sh --local"
+        if funnelled; then
+            die "port 443 has Funnel on, so the releases would be public: turn it off (tailscale funnel 443 off) or share them another way"
+        fi
         if ! running; then
+            rm -f "$PIDFILE"
             if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
                 die "port $PORT is taken: set ZETTY_LOCAL_RELEASES_PORT"
             fi

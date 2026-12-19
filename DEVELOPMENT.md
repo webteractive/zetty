@@ -323,13 +323,15 @@ To test a release before publishing it, cut a **local release**:
 ```sh
 scripts/release.sh --local --notes notes.md [--linux Server/dist] patch   # nothing committed, tagged or published
 scripts/serve-local-releases.sh start | stop | status                    # share ~/.zetty/local-releases on the tailnet
-open -a /path/to/zetty.app --env ZETTY_UPDATE_URL=<feed>                 # the app offers the local release
+ZETTY_UPDATE_URL=<feed> /path/to/zetty.app/Contents/MacOS/zetty         # the app offers the local release
 ZETTY_UPDATE_URL=<feed> zettyd update                                    # a Linux server updates from it
 ```
 
 It builds and signs exactly what the release would ship, keeps it in
 `~/.zetty/local-releases/<version>/` with a GitHub-shaped `release.json`,
-and shares it on the tailnet only, at the feed URL it prints.
+and shares it on the tailnet only, at the feed URL it prints. `open -a
+<app> --env ZETTY_UPDATE_URL=<feed>` works too, but only with no other
+Zetty running.
 
 ## Diagnostic logs
 

@@ -190,9 +190,12 @@ uncommitted.
 
 - Its files go to `$ZETTY_LOCAL_RELEASES` (default
   `~/.zetty/local-releases`)`/<version>/`: the DMG, its `.sha256`,
-  `notes.md`, the server tarballs and `SHA256SUMS` with `--linux <dir>`
-  (package-linux.sh's `dist/`, checked against its sums first), and a
-  GitHub-shaped `release.json`. The root's `release.json` is the newest.
+  `notes.md`, the server tarballs and `SHA256SUMS` with `--linux <dir>`,
+  and a GitHub-shaped `release.json`. The root's `release.json` is the
+  newest. **Only the tarballs `SHA256SUMS` lists ship**, each checked
+  against its sum (`scripts/local-release-assets.sh`): package-linux.sh
+  never empties `dist/`, and an earlier version's tarball beside the new
+  one sorted first, so `zettyd update` took it.
 - `scripts/serve-local-releases.sh start` (which `--local` runs) shares the
   root on the tailnet only: Tailscale's macOS app cannot serve a folder (its
   sandbox, "Path serving is not supported on macOS"), so a Python file
@@ -201,8 +204,18 @@ uncommitted.
   it (the mount path is stripped). It lasts until `stop` or a restart of the
   Mac; `start` brings it back, `status` prints the feed. Glen's other serve
   config (another port) is left alone.
+- The pidfile counts only while its process is still `http.server <port>`
+  (after a restart the pid may be anyone's, and `stop` would kill it), and
+  `start` refuses when `:443` has Funnel on, which would put the releases
+  on the internet. Both are in `LocalReleaseScriptTests`, against a
+  stand-in `tailscale` on `PATH`.
 - **Updating from it:** both updaters read `ZETTY_UPDATE_URL` (https only
-  in the app, `UpdateFeed`): `open -a <copy> --env ZETTY_UPDATE_URL=<feed>`
-  for the app, `ZETTY_UPDATE_URL=<feed> zettyd update` for a server. The
+  in the app, `UpdateFeed`): `ZETTY_UPDATE_URL=<feed>
+  <zetty.app>/Contents/MacOS/zetty` for the app, or `open -a <zetty.app>
+  --env ZETTY_UPDATE_URL=<feed>` only with no other Zetty running (Launch
+  Services may hand it to the running copy, without the variable), and
+  `ZETTY_UPDATE_URL=<feed> zettyd update` for a server. The app's
+  install-and-relaunch is not tried in the isolated test copy: the
+  relaunch leaves its sandbox. The
   links in `release.json` carry this Mac's tailnet name: never copy one
   into a tracked file.
