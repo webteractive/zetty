@@ -48,7 +48,13 @@ enum Command {
     /// Report an agent's hook to the server, for the pane it runs in. Run by
     /// the harness, with its hook payload on stdin; always succeeds.
     #[command(hide = true)]
-    Hook { harness: String, state: String },
+    Hook {
+        harness: String,
+        /// The state (`claude idle`), or for Codex the program to chain and
+        /// Codex's JSON (`codex [<program> <args>…] <json>`)
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        rest: Vec<String>,
+    },
     /// Install, remove or check the agent hooks in Claude Code's settings
     Hooks {
         #[command(subcommand)]
@@ -417,7 +423,14 @@ fn json<T: serde::Serialize>(v: &T) -> Result<String, CliError> {
 fn run(cmd: Command) -> Result<u8, CliError> {
     match cmd {
         Command::Version => println!("zetty-rs {}", zetty_proto::VERSION),
-        Command::Hook { harness, state } => return Ok(hooks::report(&harness, &state)),
+        Command::Hook { harness, rest } => {
+            return Ok(match (harness.as_str(), rest.as_slice()) {
+                ("codex", _) => hooks::codex(&rest),
+                (_, [state]) => hooks::report(&harness, state),
+                // Never hold up a harness over a malformed hook line.
+                _ => 0,
+            });
+        }
         Command::Hooks { action, claude_dir } => {
             return match action {
                 HooksAction::Install => hooks::install(claude_dir),

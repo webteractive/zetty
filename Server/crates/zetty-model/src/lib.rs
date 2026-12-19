@@ -16,6 +16,7 @@ pub mod clone;
 pub mod keys;
 pub mod paths;
 pub mod peers;
+pub mod setup;
 pub use id::Id;
 pub use tree::{Dir, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};
 pub use workspace::{Applied, Edit, EditError, Project, Tab, Workspace};

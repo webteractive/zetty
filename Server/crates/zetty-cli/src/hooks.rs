@@ -3,12 +3,13 @@
 //! which installs that hook into Claude Code's settings.
 
 use std::io::{IsTerminal, Read};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
-use zetty_model::agents::{AgentState, Harness, quote};
+use zetty_model::agents::{AgentState, Harness};
 use zetty_proto::Msg;
+use zettyd::claude_hooks;
 use zettyd::client::Conn;
 use zettyd::dirs::ServerDirs;
 
@@ -18,22 +19,6 @@ use crate::client::{CliError, EXIT_ERROR};
 const HOOK_TIMEOUT: Duration = Duration::from_secs(1);
 const PAYLOAD_MAX: u64 = 1 << 20;
 
-/// Claude Code's events, the state each reports, and their matcher.
-pub const CLAUDE_EVENTS: [(&str, &str, Option<&str>); 8] = [
-    ("SessionStart", "idle", None),
-    ("UserPromptSubmit", "running", None),
-    ("PreToolUse", "running", None),
-    ("PostToolUse", "running", None),
-    ("PermissionRequest", "needsAttention", None),
-    (
-        "Notification",
-        "needsAttention",
-        Some("permission_prompt|elicitation_dialog"),
-    ),
-    ("Stop", "idle", None),
-    ("SessionEnd", "ended", None),
-];
-
 /// Reports one hook firing. Always succeeds, silently: outside a server
 /// pane, with no server, or with a payload it cannot use, it does nothing.
 pub fn report(harness: &str, state: &str) -> u8 {
@@ -42,8 +27,7 @@ pub fn report(harness: &str, state: &str) -> u8 {
 }
 
 fn try_report(harness: &str, state: &str) -> Option<()> {
-    let pane = std::env::var("ZETTY_PANE").ok().filter(|p| !p.is_empty())?;
-    let state = AgentState::parse(state)?;
+    std::env::var("ZETTY_PANE").ok().filter(|p| !p.is_empty())?;
     let mut payload = String::new();
     if !std::io::stdin().is_terminal() {
         std::io::stdin()
@@ -52,6 +36,43 @@ fn try_report(harness: &str, state: &str) -> Option<()> {
             .ok()?;
     }
     let payload: Map<String, Value> = serde_json::from_str(&payload).unwrap_or_default();
+    send(harness, state, &payload)
+}
+
+/// `zetty-rs hook codex <chain…> <json>`, Codex's `notify`: Codex gives its
+/// JSON as the last argument once a turn ends. Reports the pane idle with
+/// the thread as its session, then runs the program it was chained in front
+/// of (the user's or the app's notify) with that JSON, as the app's hook
+/// does. Always succeeds, silently.
+pub fn codex(args: &[String]) -> u8 {
+    let Some((json, chain)) = args.split_last() else {
+        return 0;
+    };
+    if std::env::var("ZETTY_PANE").is_ok_and(|p| !p.is_empty()) {
+        let given: Map<String, Value> = serde_json::from_str(json).unwrap_or_default();
+        let mut payload = Map::new();
+        for (from, to) in [("thread-id", "session_id"), ("cwd", "cwd")] {
+            if let Some(v) = given.get(from) {
+                payload.insert(to.into(), v.clone());
+            }
+        }
+        let _ = send("codex", "idle", &payload);
+    }
+    if let Some((program, rest)) = chain.split_first() {
+        use std::os::unix::process::CommandExt;
+        // Only returns on failure, which the hook keeps to itself.
+        let _ = std::process::Command::new(program)
+            .args(rest)
+            .arg(json)
+            .exec();
+    }
+    0
+}
+
+/// Sends one report for `$ZETTY_PANE` from a harness's payload.
+fn send(harness: &str, state: &str, payload: &Map<String, Value>) -> Option<()> {
+    let pane = std::env::var("ZETTY_PANE").ok().filter(|p| !p.is_empty())?;
+    let state = AgentState::parse(state)?;
     let text = |k: &str| {
         payload
             .get(k)
@@ -115,205 +136,48 @@ fn claude_dir(given: Option<PathBuf>) -> Result<PathBuf, CliError> {
     Ok(PathBuf::from(home).join(".claude"))
 }
 
-fn our_command(status: &str) -> Result<String, CliError> {
+fn our_program() -> Result<String, CliError> {
     let exe = std::env::current_exe()
         .and_then(|e| e.canonicalize())
         .map_err(|e| CliError::new(EXIT_ERROR, format!("cannot tell where zetty-rs is: {e}")))?;
-    Ok(format!(
-        "{} hook claude {status}",
-        quote(&exe.display().to_string())
-    ))
+    Ok(exe.display().to_string())
 }
 
-/// Whether a hook command is one of ours: `zetty-rs` (or `zetty`), quoted
-/// or not, wherever it lives, then `hook claude`.
-fn is_ours(command: &str) -> bool {
-    let (program, rest) = match command.strip_prefix('\'') {
-        Some(q) => match q.split_once('\'') {
-            Some((p, rest)) => (p, rest),
-            None => return false,
-        },
-        None => command.split_once(' ').unwrap_or((command, "")),
-    };
-    let name = Path::new(program).file_name().and_then(|n| n.to_str());
-    matches!(name, Some("zetty-rs" | "zetty")) && rest.trim_start().starts_with("hook claude ")
-}
-
-fn group_is_ours(group: &Value) -> bool {
-    group["hooks"].as_array().is_some_and(|hooks| {
-        hooks
-            .iter()
-            .any(|h| h["command"].as_str().is_some_and(is_ours))
-    })
-}
-
-fn read_settings(file: &Path) -> Result<Option<Map<String, Value>>, CliError> {
-    match std::fs::read(file) {
-        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(Value::Object(m)) => Ok(Some(m)),
-            _ => Err(CliError::new(
-                EXIT_ERROR,
-                format!("{} is not a JSON object; left as it is", file.display()),
-            )),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(CliError::new(
-            EXIT_ERROR,
-            format!("cannot read {}: {e}", file.display()),
-        )),
-    }
-}
-
-/// Writes the settings back, only if they changed. A `settings.json` that
-/// links elsewhere (kept in a dotfiles repo) stays a link: its target is
-/// replaced in place, keeping its mode, with no backup left beside it.
-fn write_settings(file: &Path, settings: &Map<String, Value>) -> Result<bool, CliError> {
-    let fail = |e: std::io::Error| {
-        CliError::new(EXIT_ERROR, format!("cannot write {}: {e}", file.display()))
-    };
-    let mut bytes = serde_json::to_vec_pretty(settings)
-        .map_err(|e| CliError::new(EXIT_ERROR, e.to_string()))?;
-    bytes.push(b'\n');
-    let linked = std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink());
-    let target = if linked {
-        std::fs::canonicalize(file).map_err(|e| {
-            CliError::new(
-                EXIT_ERROR,
-                format!(
-                    "{} links to a file that cannot be reached: {e}",
-                    file.display()
-                ),
-            )
-        })?
-    } else {
-        file.to_path_buf()
-    };
-    if std::fs::read(&target).is_ok_and(|old| old == bytes) {
-        return Ok(false);
-    }
-    if linked {
-        replace_in_place(&target, &bytes).map_err(fail)?;
-    } else {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir).map_err(fail)?;
-        }
-        zettyd::durable::write(file, &bytes).map_err(fail)?;
-    }
-    Ok(true)
-}
-
-/// Replaces `target` with `bytes` through a temporary file beside it,
-/// keeping its permissions.
-fn replace_in_place(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mode = std::fs::metadata(target)?.permissions();
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = target.with_file_name(format!(".{name}.{}.zetty.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    let written = f
-        .write_all(bytes)
-        .and_then(|()| f.set_permissions(mode))
-        .and_then(|()| f.sync_all())
-        .and_then(|()| std::fs::rename(&tmp, target));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+fn cli_err(e: String) -> CliError {
+    CliError::new(EXIT_ERROR, e)
 }
 
 pub fn install(dir: Option<PathBuf>) -> Result<u8, CliError> {
     let file = claude_dir(dir)?.join("settings.json");
-    let mut settings = read_settings(&file)?.unwrap_or_default();
-    let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
-    let Some(hooks) = hooks.as_object_mut() else {
-        return Err(CliError::new(
-            EXIT_ERROR,
-            format!(
-                "{}: \"hooks\" is not an object; left as it is",
-                file.display()
-            ),
-        ));
+    let changed = claude_hooks::install(&file, &our_program()?).map_err(cli_err)?;
+    let word = if changed {
+        "installed"
+    } else {
+        "already installed"
     };
-    for (event, status, matcher) in CLAUDE_EVENTS {
-        let mut group = json!({"hooks": [{"type": "command", "command": our_command(status)?}]});
-        if let Some(m) = matcher {
-            group["matcher"] = json!(m);
-        }
-        let groups = hooks.entry(event).or_insert_with(|| json!([]));
-        let Some(groups) = groups.as_array_mut() else {
-            continue;
-        };
-        match groups.iter_mut().find(|g| group_is_ours(g)) {
-            Some(ours) => *ours = group,
-            None => groups.push(group),
-        }
-    }
-    let changed = write_settings(&file, &settings)?;
-    println!(
-        "claude hooks {} in {}",
-        if changed {
-            "installed"
-        } else {
-            "already installed"
-        },
-        file.display()
-    );
+    println!("claude hooks {word} in {}", file.display());
     Ok(0)
 }
 
 pub fn uninstall(dir: Option<PathBuf>) -> Result<u8, CliError> {
     let file = claude_dir(dir)?.join("settings.json");
-    let Some(mut settings) = read_settings(&file)? else {
+    if claude_hooks::read_settings(&file)
+        .map_err(cli_err)?
+        .is_none()
+    {
         println!("claude hooks not installed in {}", file.display());
         return Ok(0);
-    };
-    if let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
-        for (event, _, _) in CLAUDE_EVENTS {
-            let Some(groups) = hooks.get_mut(event).and_then(Value::as_array_mut) else {
-                continue;
-            };
-            for g in groups.iter_mut() {
-                if let Some(inner) = g.get_mut("hooks").and_then(Value::as_array_mut) {
-                    inner.retain(|h| !h["command"].as_str().is_some_and(is_ours));
-                }
-            }
-            groups.retain(|g| !g["hooks"].as_array().is_some_and(Vec::is_empty));
-            if groups.is_empty() {
-                hooks.remove(event);
-            }
-        }
-        if hooks.is_empty() {
-            settings.remove("hooks");
-        }
     }
-    write_settings(&file, &settings)?;
+    claude_hooks::uninstall(&file).map_err(cli_err)?;
     println!("claude hooks removed from {}", file.display());
     Ok(0)
 }
 
 pub fn status(dir: Option<PathBuf>) -> Result<u8, CliError> {
     let file = claude_dir(dir)?.join("settings.json");
-    let settings = read_settings(&file)?.unwrap_or_default();
-    let present = CLAUDE_EVENTS
-        .iter()
-        .filter(|(event, _, _)| {
-            settings["hooks"][*event]
-                .as_array()
-                .is_some_and(|gs| gs.iter().any(group_is_ours))
-        })
-        .count();
-    let word = match present {
+    let word = match claude_hooks::installed_events(&file).map_err(cli_err)? {
         0 => "not installed",
-        n if n == CLAUDE_EVENTS.len() => "installed",
+        n if n == claude_hooks::EVENTS.len() => "installed",
         _ => "partly installed (run `zetty-rs hooks install`)",
     };
     println!("claude hooks {word} in {}", file.display());

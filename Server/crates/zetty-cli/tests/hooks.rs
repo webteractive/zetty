@@ -330,3 +330,44 @@ fn install_writes_through_a_symlinked_settings_file() {
         "the linked file was not updated"
     );
 }
+
+#[test]
+fn codex_hook_reports_and_chains() {
+    let s = Server::start();
+    let pane = s.pane();
+    let out_dir = private_dir();
+    let got = out_dir.path().join("got");
+    let payload =
+        json!({"type": "agent-turn-complete", "thread-id": "th-9", "cwd": "/tmp"}).to_string();
+    // The chained program gets its own arguments and then Codex's JSON.
+    let script = format!("printf '%s|%s' \"$1\" \"$2\" > '{}'", got.display());
+    let o = Command::new(CLI)
+        .args([
+            "hook", "codex", "/bin/sh", "-c", &script, "sh", "first", &payload,
+        ])
+        .env("ZETTY_SERVER_DIR", s.dir.path())
+        .env("ZETTY_PANE", &pane)
+        .env_remove("CODEX_HOME")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let agent = s.agent(&pane);
+    assert_eq!(agent["state"], "idle", "{agent}");
+    assert_eq!(agent["harness"], "codex");
+    assert_eq!(agent["session"], "th-9");
+    assert_eq!(
+        std::fs::read_to_string(&got).unwrap(),
+        format!("first|{payload}")
+    );
+    // With nothing to chain, and outside a pane, it only succeeds.
+    let o = Command::new(CLI)
+        .args(["hook", "codex", &payload])
+        .env("ZETTY_SERVER_DIR", "/nonexistent/zetty-test")
+        .env_remove("ZETTY_PANE")
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success() && o.stdout.is_empty() && o.stderr.is_empty(),
+        "{o:?}"
+    );
+}

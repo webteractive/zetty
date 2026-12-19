@@ -27,8 +27,9 @@ reboot, client-owned panes, agents (hook reports, status, resume after a
 reboot, restart in place, accounts per server), and reach (SSH relay, a
 Tailscale node behind the `tailnet` feature, Join and Dial, `--server`),
 the app's `zetty` verbs in `zetty-rs` (below), protocol N/N-1, and the
-per-user service (LaunchAgent / systemd unit). Not yet: updates, Codex
-hooks and the Claude Code mod, hibernate handoffs, the app switching over.
+per-user service (LaunchAgent / systemd unit), and `zettyd setup` (Claude
+hooks, Codex notify, the mod). Not yet: updates, hibernate handoffs, the app
+switching over.
 
 ## Shape
 
@@ -289,8 +290,26 @@ here too). How each is carried out:
   install` merges the Claude Code hook groups into `settings.json`, keeping
   everything else; entries are ours by program name (`zetty-rs`/`zetty`)
   plus `hook claude`, wherever the binary lives. A `settings.json` that is
-  a link (dotfiles) stays one: its target is replaced in place. Nothing installs them
-  unasked; Codex's `notify` hook comes with phase 6.
+  a link (dotfiles) stays one: its target is replaced in place. The file
+  logic is `zettyd::claude_hooks`, shared with `zettyd setup`.
+- **`zettyd setup [--off]`** (`zettyd::setup`, rules in
+  `zetty_model::setup`) installs, for the server's panes: the Claude hooks
+  in `~/.claude` and each Claude account's folder; Codex's `notify` in
+  `~/.codex` and each Codex account's `config.toml`, as
+  `zetty-rs hook codex <the old notify…>` (the app's chaining, so the
+  user's or the app's own notify still runs after ours; the old line kept in
+  `.zetty-server-codex-notify-backup` beside it, not the app's backup); and
+  the mod, copied from `$ZETTY_MOD_DIR` or `<bin>/../share/zetty/mods/` to
+  `~/.zetty/mods/zetty-bridge` (the app's folder too) when the versions
+  differ, the app's copy rules. Folders that do not exist are skipped.
+  `<state>/setup-on` marks it on: `serve` repeats it at start, and
+  `pane_env` (read at each pane start) gives panes `ZETTY_BIN` and the mod
+  in `CLAUDE_CODE_PLUGIN_DIRS`. `--off` takes it all out, the mod's copy too
+  (the app copies it back at its next launch). Nothing installs it unasked.
+- **`zetty-rs hook codex <chain…> <json>`**: Codex passes its JSON last;
+  the hook reports idle with `thread-id` as the session, then execs the
+  chain with the JSON, as the app's hook script does. Writes to a user's
+  config never use `durable::write` (it leaves a `.bak` and sets 0600).
 - **Resume lines** (`claude --resume '<id>'`, `codex resume '<id>'`, after
   `cd '<folder>' &&`) are made only when every part is typeable and has no
   backslash: inside fish's single quotes `\'` is an escape, so POSIX quoting

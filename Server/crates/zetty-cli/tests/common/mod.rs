@@ -47,6 +47,9 @@ impl Server {
             .args(["serve", "--holder"])
             .arg(sibling("zetty-holder"))
             .env("ZETTY_SERVER_DIR", dir.path())
+            // The host's own Zetty (these tests may run in one of its panes).
+            .env_remove("ZETTY_BIN")
+            .env_remove("CLAUDE_CODE_PLUGIN_DIRS")
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .spawn()
@@ -160,7 +163,6 @@ pub fn plain() -> Server {
     Server::start_env(&[("SHELL", "/bin/sh"), ("PS1", "$ ")])
 }
 
-/// Waits for the pane's screen to hold a line equal to `line`.
 /// Waits until a new pane's shell has drawn its prompt. Before that its
 /// login profile may be running something (Ubuntu's runs `locale`), and a
 /// close or hibernate would count the pane as busy.
@@ -178,6 +180,7 @@ pub fn prompt_drawn(s: &Server, pane: &str) {
     }
 }
 
+/// Waits for the pane's screen to hold a line equal to `line`.
 pub fn screen_shows(s: &Server, pane: &str, line: &str) -> String {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {

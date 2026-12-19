@@ -254,6 +254,7 @@ pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>, accounts: &[Account]) -> 
                     .and_then(|id| accounts.iter().find(|a| &a.id == id))
                     .and_then(Account::env),
             )
+            .chain(crate::setup::pane_env())
             .collect(),
         cols: 0,
         rows: 0,

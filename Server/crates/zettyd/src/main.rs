@@ -23,7 +23,7 @@ use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
 
-const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd service install [--bin-dir <dir>] [--no-start] | uninstall | restart | status\n       zettyd --version | -V | version";
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd setup [--off]   (agent hooks and the Claude Code mod for the server's panes)\n       zettyd service install [--bin-dir <dir>] [--no-start] | uninstall | restart | status\n       zettyd --version | -V | version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("zettyd: {msg}");
@@ -42,6 +42,7 @@ fn main() -> ExitCode {
         }
         Some("tailnet") => return tailnet_command(args.get(1).map(String::as_str)),
         Some("service") => return service_command(&args[1..]),
+        Some("setup") => return setup_command(&args[1..]),
         Some("relay") => {
             return match zettyd::relay::run() {
                 Ok(()) => ExitCode::SUCCESS,
@@ -71,6 +72,53 @@ fn main() -> ExitCode {
     match run(holder) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),
+    }
+}
+
+/// `zettyd setup [--off]`.
+fn setup_command(args: &[String]) -> ExitCode {
+    let off = match args {
+        [] => false,
+        [flag] if flag == "--off" => true,
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let made = StateDirs::resolve().and_then(|dirs| {
+        let accounts = AccountStore::load(dirs.accounts.clone())?;
+        zettyd::setup::Setup::new(dirs.root, accounts.all())
+    });
+    let setup = match made {
+        Ok(s) => s,
+        Err(e) => return fail(e),
+    };
+    if !off && setup.mod_source.is_none() {
+        eprintln!(
+            "zettyd: no Claude Code mod beside this zettyd; set ZETTY_MOD_DIR to install one"
+        );
+    }
+    let report = if off { setup.off() } else { setup.on() };
+    for line in &report.done {
+        println!("{line}");
+    }
+    if report.done.is_empty() && report.failed.is_empty() {
+        println!(
+            "{}",
+            if off {
+                "setup is off"
+            } else {
+                "already set up"
+            }
+        );
+    }
+    for e in &report.failed {
+        eprintln!("zettyd: {e}");
+    }
+    if report.failed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
 
@@ -210,6 +258,22 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     let state_dirs = StateDirs::resolve()?;
     let _ = durable::sweep_temps(&state_dirs.root, Duration::from_secs(60));
     let accounts = Arc::new(AccountStore::load(state_dirs.accounts.clone())?);
+    // Before any pane starts, recovered ones included.
+    if let (Ok(bin), Ok(setup)) = (
+        zettyd::setup::bin_dir(),
+        zettyd::setup::Setup::new(state_dirs.root.clone(), accounts.all()),
+    ) {
+        zettyd::setup::init_panes(state_dirs.root.clone(), bin, setup.home.clone());
+        // Once set up, kept set up: a new account's folder, a harness
+        // installed since, a newer mod.
+        if zettyd::setup::marker(&state_dirs.root).exists() {
+            std::thread::spawn(move || {
+                for e in setup.on().failed {
+                    eprintln!("zettyd: setup: {e}");
+                }
+            });
+        }
+    }
     let workspace = Workspaces::load(&state_dirs, accounts.clone())?;
     let recovered = recover(
         &registry,
