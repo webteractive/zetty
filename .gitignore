@@ -48,3 +48,5 @@ Mods/*/tsconfig.json
 Server/target/
 Server/.ghostty-src/
 Server/.ghostty/
+Server/.ghostty-arm64/
+Server/.ghostty-x86_64/

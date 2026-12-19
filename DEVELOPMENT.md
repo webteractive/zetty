@@ -42,9 +42,12 @@ works, so read them before a substantial change whether or not you use one.
   `Derived/zmx/`, and the build bundles it at `Contents/Helpers/zmx`. Later
   builds reuse the cache; a checksum mismatch fails the build.
 
-The libghostty terminal core comes as a prebuilt Swift package
-([libghostty-spm](https://github.com/Lakr233/libghostty-spm)) — no Zig
-toolchain or submodule build.
+The app's terminal core comes as a prebuilt Swift package
+([libghostty-spm](https://github.com/Lakr233/libghostty-spm)). Zetty's own
+session server (`Server/`, below) is built with the app, so the app build
+also needs **Rust** ([rustup](https://rustup.rs); `Server/rust-toolchain.toml`
+picks the release) and **Zig** (`mise install`), which builds the server's
+libghostty-vt once.
 
 ## Build and install
 
@@ -86,6 +89,13 @@ phase compiles into `Derived/tailnet/libzettytailnet.a` for each architecture
 so a Go security release reaches the app without waiting for Homebrew: the
 `go` command fetches that toolchain once (verified against sum.golang.org)
 and caches it, which needs the network on the first build after a bump.
+
+The "Build the server" phase (`scripts/build-server.sh $ARCHS`, skipped
+when nothing in `Server/` changed) builds `zettyd`, `zetty-holder` and the
+`zetty-client` library into `Derived/server`. A Debug build is this Mac's
+architecture only; a Release build is universal, which needs the Intel Rust
+target once (`cd Server && rustup target add x86_64-apple-darwin`) and
+cross-builds libghostty-vt into `Server/.ghostty-x86_64`.
 
 The bridge's own test signs a throwaway device in and out of your tailnet with
 the e2e auth key (see "Testing Other Macs across two Macs" below) and skips

@@ -4,6 +4,10 @@
 # (GHOSTTY_DIR in .cargo/config.toml). Cargo then fetches and builds nothing
 # itself. A no-op once that release is installed.
 #
+# With an architecture (arm64 or x86_64) it cross-builds for that macOS
+# architecture into Server/.ghostty-<arch> instead, for the app's universal
+# build (scripts/build-server.sh), and leaves Server/.ghostty alone.
+#
 # Needs Zig 0.17 (mise.toml): Zig 0.15.2 cannot link against the macOS 26.4
 # SDK (ziglang/zig#31669), which is what the crates.io release of
 # libghostty-vt (0.2.2) needs.
@@ -14,6 +18,13 @@ REPO=https://github.com/ghostty-org/ghostty.git
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/.ghostty-src"
 PREFIX="$ROOT/.ghostty"
+TARGET_FLAG=
+case "${1:-}" in
+    "") ;;
+    arm64) PREFIX="$ROOT/.ghostty-arm64"; TARGET_FLAG=-Dtarget=aarch64-macos ;;
+    x86_64) PREFIX="$ROOT/.ghostty-x86_64"; TARGET_FLAG=-Dtarget=x86_64-macos ;;
+    *) echo "error: fetch-ghostty.sh builds for arm64 or x86_64, not $1" >&2; exit 1 ;;
+esac
 
 if [ -f "$PREFIX/.ghostty-commit" ] && [ "$(cat "$PREFIX/.ghostty-commit")" = "$COMMIT" ]; then
     exit 0
@@ -29,6 +40,6 @@ fi
 rm -rf "$PREFIX"
 # Baseline CPU: the library may run on older CPUs than this build host.
 (cd "$SRC" && zig build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dcpu=baseline \
-    -Demit-xcframework=false -Dapp-runtime=none --prefix "$PREFIX")
+    -Demit-xcframework=false -Dapp-runtime=none $TARGET_FLAG --prefix "$PREFIX")
 printf '%s\n' "$COMMIT" > "$PREFIX/.ghostty-commit"
 echo "libghostty-vt $TAG installed in $PREFIX"
