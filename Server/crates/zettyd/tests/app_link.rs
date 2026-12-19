@@ -224,3 +224,28 @@ fn a_reply_from_elsewhere_is_ignored() {
         Msg::Status { .. }
     ));
 }
+
+#[test]
+fn the_link_takes_no_other_requests() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut a = app(&s);
+    match a.request(Msg::GetStatus).unwrap() {
+        Msg::Error { message, .. } => assert!(message.contains("link"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    match a
+        .request(Msg::Join {
+            name: "p-000000000000".into(),
+        })
+        .unwrap()
+    {
+        Msg::Error { message, .. } => assert!(message.contains("link"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    // Still the app, still answering.
+    let asked = ask(&s, "view");
+    let (id, ..) = next_call(&mut a);
+    reply(&mut a, id, "ok", None);
+    assert!(matches!(asked.join().unwrap(), Msg::AppDone { .. }));
+}

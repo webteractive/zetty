@@ -68,7 +68,7 @@ pub fn focus(sup: &mut Conn, pane: &str) {
         verb: "focus".into(),
         args: json!({ "pane": pane }),
     };
-    if let Err(e) = request(sup, req) {
+    if let Err(e) = crate::window::wait_for_the_app(sup).and_then(|()| request(sup, req)) {
         eprintln!(
             "zetty-rs: warning: not focused: {}",
             crate::output::printable(&e.message)

@@ -6,13 +6,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 use zetty_proto::{ErrorCode, Msg};
 
-/// How long a caller waits for the app.
-pub const APP_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+pub use zetty_proto::APP_CALL_TIMEOUT;
 
 type Answer = Result<String, String>;
 

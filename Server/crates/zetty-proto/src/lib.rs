@@ -18,3 +18,8 @@ pub use version::{
 /// This build: the version, plus the commit and its date when built from a
 /// git checkout. Every Zetty server binary reports it for `--version`.
 pub const VERSION: &str = env!("ZETTY_VERSION");
+
+/// How long the server waits for the attached app to answer an
+/// `AppRequest`; a client waiting on one waits a little longer, so it
+/// hears the server's answer rather than its own timeout.
+pub const APP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);

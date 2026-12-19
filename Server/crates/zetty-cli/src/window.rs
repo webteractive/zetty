@@ -12,9 +12,21 @@ use crate::drive::{self, PaneArgs};
 /// says so.
 pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
     let mut sup = client::supervisor()?;
+    wait_for_the_app(&sup)?;
+    let mut args = json!({ "argv": argv });
+    // Where it was asked from, so the app can read a relative path and
+    // "this pane"; another machine's are no use to it.
+    if client::is_local() {
+        if let Ok(cwd) = std::env::current_dir() {
+            args["cwd"] = json!(cwd);
+        }
+        if let Ok(pane) = std::env::var("ZETTY_PANE") {
+            args["pane"] = json!(pane);
+        }
+    }
     let req = Msg::AppRequest {
         verb: verb.into(),
-        args: json!({ "argv": argv }),
+        args,
     };
     match request(&mut sup, req)? {
         Msg::AppDone { output } => {
@@ -23,6 +35,15 @@ pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
         }
         other => Err(unexpected(&other)),
     }
+}
+
+/// Waits past the server's own wait for the app, so a slow app is the
+/// server's answer, never this connection's timeout.
+pub fn wait_for_the_app(sup: &zettyd::client::Conn) -> Result<(), CliError> {
+    sup.set_timeout(Some(
+        zetty_proto::APP_CALL_TIMEOUT + std::time::Duration::from_secs(5),
+    ))?;
+    Ok(())
 }
 
 /// `attach`: the session of the pane `args` names.

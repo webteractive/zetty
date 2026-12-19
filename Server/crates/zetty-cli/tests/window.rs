@@ -137,6 +137,7 @@ fn help_after_a_window_verbs_arguments_stays_here() {
 fn stand_in_app(
     s: &Server,
     answer: (&'static str, Option<&'static str>),
+    delay: Duration,
 ) -> std::thread::JoinHandle<(String, serde_json::Value)> {
     use zetty_proto::{Frame, Msg};
     let mut app = zettyd::client::Conn::connect(&s.socket(), "test").unwrap();
@@ -147,6 +148,7 @@ fn stand_in_app(
     std::thread::spawn(move || {
         loop {
             if let Some(Frame::Control(Msg::AppCall { id, verb, args, .. })) = app.recv().unwrap() {
+                std::thread::sleep(delay);
                 app.send(&Frame::Control(Msg::AppReply {
                     id,
                     output: answer.0.into(),
@@ -164,18 +166,39 @@ fn stand_in_app(
 #[test]
 fn a_window_verb_prints_what_the_app_says() {
     let s = plain();
-    let app = stand_in_app(&s, ("shown README.md\n", None));
-    let out = ok(s.run(&["view", "README.md"]));
-    assert_eq!(out, "shown README.md\n");
+    let app = stand_in_app(&s, ("shown README.md\n", None), Duration::ZERO);
+    let here = private_dir("zw");
+    let o = s
+        .cli()
+        .current_dir(here.path())
+        .env("ZETTY_PANE", "0a1b2c3d")
+        .args(["view", "README.md"])
+        .output()
+        .unwrap();
+    assert_eq!(ok(o), "shown README.md\n");
     let (verb, args) = app.join().unwrap();
     assert_eq!(verb, "view");
-    assert_eq!(args, serde_json::json!({"argv": ["README.md"]}));
+    // Where it was asked from, so the app can read a relative path and
+    // "this pane".
+    let cwd = std::fs::canonicalize(here.path()).unwrap();
+    assert_eq!(
+        args,
+        serde_json::json!({"argv": ["README.md"], "cwd": cwd, "pane": "0a1b2c3d"})
+    );
+}
+
+#[test]
+fn a_slow_app_is_waited_for() {
+    let s = plain();
+    let app = stand_in_app(&s, ("done\n", None), Duration::from_secs(12));
+    assert_eq!(ok(s.run(&["reload"])), "done\n");
+    app.join().unwrap();
 }
 
 #[test]
 fn an_app_refusal_exits_1() {
     let s = plain();
-    let app = stand_in_app(&s, ("", Some("no editor is set")));
+    let app = stand_in_app(&s, ("", Some("no editor is set")), Duration::ZERO);
     let o = s.run(&["edit", "README.md"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(

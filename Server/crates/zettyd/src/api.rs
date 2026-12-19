@@ -59,6 +59,13 @@ impl Drop for AppGuard {
     }
 }
 
+fn link_only() -> Msg {
+    error(
+        ErrorCode::Unsupported,
+        "the app link takes only replies: send other requests on another connection",
+    )
+}
+
 fn origin_word(origin: Origin) -> &'static str {
     match origin {
         Origin::Local => "local",
@@ -323,6 +330,13 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                     let frame = match incoming {
                         None => break,
                         Some(Incoming::Frame(frame)) => frame,
+                        Some(Incoming::Take(_, rd)) if state.app.is_app(conn) => {
+                            send(&mut wr, link_only()).await?;
+                            let (tx, rx) = mpsc::channel::<Incoming>(16);
+                            requests = rx;
+                            reading.0 = tokio::spawn(read_requests(rd, tx));
+                            continue;
+                        }
                         Some(Incoming::Take(take, rd)) => match take_over(state, take, origin).await {
                             Ok((answer, other)) => {
                                 send(&mut wr, answer).await?;
@@ -346,6 +360,9 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             state.app.reply(conn, id, output, error);
                             continue;
                         }
+                        // The link is the app's own connection: calls must
+                        // never queue behind a request of the app's.
+                        _ if state.app.is_app(conn) => link_only(),
                         Frame::Control(Msg::AttachApp) if origin != Origin::Local => error(
                             ErrorCode::Refused,
                             "only this machine's Zetty app can attach",
@@ -357,10 +374,6 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             }
                             Err(refusal) => refusal,
                         },
-                        Frame::Control(Msg::AppRequest { .. }) if state.app.is_app(conn) => error(
-                            ErrorCode::Unsupported,
-                            "the Zetty app cannot ask itself for a window verb",
-                        ),
                         Frame::Control(Msg::AppRequest { verb, args }) => {
                             state.app.call(verb, args, origin_word(origin)).await
                         }

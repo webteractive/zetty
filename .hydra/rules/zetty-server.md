@@ -142,8 +142,20 @@ here too). How each is carried out:
   reply counts only from the connection the call went to. The app's
   connection ending fails its unanswered calls at once ("went away");
   a call unanswered after `APP_CALL_TIMEOUT` (60 s) fails, and its late
-  reply is dropped. The app cannot send `AppRequest` itself. The app's
-  side (Swift) comes with the switch-over.
+  reply is dropped. The link is a dedicated connection: once attached it
+  takes only `AppReply` (anything else, `Join` and `Dial` included, is
+  refused), so a call never queues behind a request of the app's. The CLI
+  waits `APP_CALL_TIMEOUT` + 5 s (zetty-proto's), so a slow app is the
+  server's answer, not the CLI's socket timeout; a local caller adds `cwd`
+  and `pane` (`$ZETTY_PANE`) to `args` (`--focus` sends `{"pane": …}`).
+  **For the Swift side** (with the switch-over): open the link on its own
+  socket with CLOEXEC (a pane child holding it would keep a relaunched app
+  out, `Exists`); send `quit`'s `AppReply` before closing; never block the
+  thread that answers calls on a request of the app's own; apply
+  `RemoteRunPolicy` and the serving opt-in to `relayed` and `peer` calls
+  (no `--self`, no default pane, no relative paths), as today. A call
+  that reached the app before its caller gave up (Ctrl-C, timeout) is
+  still carried out.
 - **A pane is addressed** by `--pane <prefix>`, `--cwd <path>`, or
   `$ZETTY_PANE` on the local server; several matches are an error listing
   every one, never the first (`panes::resolve`).
