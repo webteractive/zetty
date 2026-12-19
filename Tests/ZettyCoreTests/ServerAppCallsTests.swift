@@ -50,3 +50,11 @@ import Testing
     #expect(ServerAppCalls.plan(verb: "quit", argv: ["--help"], cwd: nil, pane: nil, origin: "local")
         == .run(arguments: ["quit", "--help"], cwd: nil, surface: nil, answerFirst: false))
 }
+
+/// `zetty-rs` puts its own name before an error; the app's command's own
+/// prefix would make it say "zetty-rs: Zetty: …".
+@Test func anErrorDropsTheCommandsOwnPrefix() {
+    #expect(ServerAppCalls.errorText(stderr: "Zetty: no pane matches id \"zz\"\n") == "no pane matches id \"zz\"")
+    #expect(ServerAppCalls.errorText(stderr: "  plain words \n") == "plain words")
+    #expect(ServerAppCalls.errorText(stderr: "\n") == nil)
+}

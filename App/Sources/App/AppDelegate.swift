@@ -78,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// plain shell); only panes made since may start on the server
     /// (`ServerPanes.backend`).
     private var existingPanes = ServerPanes.ExistingPanes([])
+    /// This app attached to its server, for `zetty-rs`'s window verbs.
+    private let serverAppLink = ServerAppLinkRunner()
     /// Sends switched projects' layouts to the server (`Project.serverOwned`).
     private lazy var serverProjects = ServerProjectSync(directory: appSupportDirectory)
     private var appConfig = AppConfig()
@@ -284,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverService.onStatus = { [weak self] line in self?.settingsWindowController?.showServerStatus(line) }
         serverService.apply(enabled: appConfig.serverEnabled,
                             socket: appConfig.serverEnabled ? serverPanes.socket : "")
+        serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
 
         // Agent needs-attention notifications (two levels, config-gated).
         UNUserNotificationCenter.current().delegate = self
@@ -947,7 +950,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         applyRemoteConfig()                                                   // zetty-serve / zetty-remote-machines
         serverService.apply(enabled: appConfig.serverEnabled,
-                            socket: appConfig.serverEnabled ? serverPanes.socket : "")                 // zetty-server
+                            socket: appConfig.serverEnabled ? serverPanes.socket : "")
+        serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)                 // zetty-server
     }
 
     /// ⌘K's Show/Hide Hibernating in Sidebar: saves the key, applies it live,

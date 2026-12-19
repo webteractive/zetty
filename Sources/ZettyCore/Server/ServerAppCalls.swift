@@ -32,6 +32,14 @@ public enum ServerAppCalls {
                     answerFirst: verb == "quit" && !asksHelp)
     }
 
+    /// What a failed verb printed, as the caller's error: trimmed, without
+    /// the command's own "Zetty: " (`zetty-rs` names itself); nil if empty.
+    public static func errorText(stderr: String) -> String? {
+        var text = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("Zetty: ") { text.removeFirst("Zetty: ".count) }
+        return text.isEmpty ? nil : text
+    }
+
     /// The caller's `$ZETTY_PANE` (the server's id: 32 hex digits, or a
     /// UUID) as the app's `ZETTY_SURFACE`; nil for anything else.
     public static func surface(fromPane pane: String?) -> String? {

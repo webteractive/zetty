@@ -45,7 +45,7 @@ setting), and new panes of an opted-in project on the server (7f, "Server
 panes" below), at parity with zmx panes (7g), and the permissions screen
 (7h, "Permissions" below), and the server updating with the app (7i), and
 switching a whole project over and back from the app (7j, "Switched
-projects" below). Not yet: the rest of phase 7 (Tailscale, Other Macs and
+projects" below), and the app answering `zetty-rs`'s window verbs (7k). Not yet: the rest of phase 7 (Tailscale, Other Macs and
 accounts moving to the server, the Rust `zetty`, zmx leaving the app).
 
 ## Shape
@@ -297,14 +297,19 @@ here too). How each is carried out:
   waits `APP_CALL_TIMEOUT` + 5 s (zetty-proto's), so a slow app is the
   server's answer, not the CLI's socket timeout; a local caller adds `cwd`
   and `pane` (`$ZETTY_PANE`) to `args` (`--focus` sends `{"pane": …}`).
-  **For the Swift side** (with the switch-over): open the link on its own
-  socket with CLOEXEC (a pane child holding it would keep a relaunched app
-  out, `Exists`); send `quit`'s `AppReply` before closing; never block the
-  thread that answers calls on a request of the app's own; apply
-  `RemoteRunPolicy` and the serving opt-in to `relayed` and `peer` calls
-  (no `--self`, no default pane, no relative paths), as today. A call
-  that reached the app before its caller gave up (Ctrl-C, timeout) is
-  still carried out.
+  **The Swift side (7k)**: with `zetty-server` on, `ServerAppLinkRunner`
+  holds the link (`zc_app_link_*`, `ServerAppLink`; CLOEXEC, its own
+  thread, reattaching 1 s after it drops and every 5 s while refused) and
+  runs each call as this app's own executable in CLI mode, `zetty <verb>
+  <argv…>` from the caller's `cwd` with `ZETTY_SURFACE` from its pane
+  (`ServerAppCalls`: the 32-hex id as a UUID), so a window verb is today's
+  command against this app's control socket, byte for byte. Its stdout is
+  the reply; a failure's stderr (without "Zetty: ") the error; 55 s at
+  most. `quit` is answered before it runs. Only `local` calls run:
+  `relayed` and `peer` ones are refused, since Other Macs keep their own
+  path and `RemoteRunPolicy` until Tailscale moves into the server. Calls
+  run on a concurrent queue. A call that reached the app before its caller
+  gave up (Ctrl-C, timeout) is still carried out.
 - **A pane is addressed** by `--pane <prefix>`, `--cwd <path>`, or
   `$ZETTY_PANE` on the local server; several matches are an error listing
   every one, never the first (`panes::resolve`).
