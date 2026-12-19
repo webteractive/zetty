@@ -62,3 +62,33 @@ private var snapshot: [String: Any] { ["projects": [[String: Any]]()] }
     #expect(RelayProcesses.target(of: [rs, "--server", "ssh:me@box", "attach", "--pane", "ab12cd34"])
         == "ssh:me@box:ab12cd34")
 }
+
+// The rows shown are the last poll's, filtered by the current settings: a
+// host taken off and put back (a typo fixed) shows again at once, though
+// the poll that follows brings nothing new.
+@Test func aHostPutBackShowsAgainWithoutANewPoll() {
+    let now = Date()
+    var rows = ServerPeerRows()
+    rows.set(tailnet: false, sshHosts: ["a", "b"])
+    rows.received(["a", "b"].map { ServerPeerMachines.machine(sshHost: $0, status: snapshot, now: now) })
+    #expect(rows.shown.map(\.name) == ["a", "b"])
+    rows.set(tailnet: false, sshHosts: ["a"])
+    #expect(rows.shown.map(\.name) == ["a"])
+    rows.set(tailnet: false, sshHosts: ["a", "b"])
+    #expect(rows.shown.map(\.name) == ["a", "b"])
+}
+
+@Test func tailnetServersComeBackWhenOtherMacsIsTurnedOnAgain() {
+    let now = Date()
+    var rows = ServerPeerRows()
+    rows.set(tailnet: true, sshHosts: ["a"])
+    rows.received([
+        ServerPeerMachines.machine(peer: "zetty-one-server", online: true, admitted: true, refusal: nil,
+                                   status: snapshot, now: now),
+        ServerPeerMachines.machine(sshHost: "a", status: snapshot, now: now),
+    ])
+    rows.set(tailnet: false, sshHosts: ["a"])
+    #expect(rows.shown.map(\.name) == ["a"])
+    rows.set(tailnet: true, sshHosts: ["a"])
+    #expect(rows.shown.count == 2)
+}

@@ -10,15 +10,17 @@ import ZettyServer
 /// through this Mac's server, which checks who it is; an SSH server keeps
 /// one connection (one ssh) between polls. A missed poll does not take a
 /// server offline (`ServerPeerTracker`); a host taken off the list goes at
-/// once. `onChange` runs on main.
+/// once, and one put back returns at once (`ServerPeerRows`). `onChange`
+/// runs on main.
 final class ServerPeersWatcher {
     private static let timeout: TimeInterval = 5
 
     private let state = TrackerBox()
     private var poller: ServerPoller<[RemoteMachine]>!
     private let onChange: ([RemoteMachine]) -> Void
-    /// What was last shown, so a narrower list can show at once (main).
-    private var shown: [RemoteMachine] = []
+    /// The last poll and the settings in force, so a change of settings
+    /// shows at once, either way (main).
+    private var rows = ServerPeerRows()
 
     init(onChange: @escaping ([RemoteMachine]) -> Void) {
         self.onChange = onChange
@@ -29,7 +31,7 @@ final class ServerPeersWatcher {
             // would redraw every 10 s.
             same: { Self.seenless($0) == Self.seenless($1) },
             poll: { socket in state.poll(socket: socket) },
-            onChange: { [weak self] machines in self?.show(machines) })
+            onChange: { [weak self] machines in self?.received(machines) })
     }
 
     /// Watches the server at `socket` (its tailnet peers only with
@@ -39,21 +41,16 @@ final class ServerPeersWatcher {
         let hosts = socket == nil ? [] : sshHosts
         state.set(tailnet: tailnet, sshHosts: hosts)
         poller.apply(socket: socket)
-        // Rows the new settings rule out go now, not at the next poll.
-        let kept = shown.filter { Self.allowed($0, tailnet: tailnet, sshHosts: hosts) }
-        if kept != shown { show(kept) }
+        // Rows the new settings rule out go now, and rows they let back in
+        // come back now, not at the next poll that brings something new.
+        let before = rows.shown
+        rows.set(tailnet: tailnet, sshHosts: hosts)
+        if rows.shown != before { onChange(rows.shown) }
     }
 
-    private func show(_ machines: [RemoteMachine]) {
-        let (tailnet, hosts) = state.settings()
-        shown = machines.filter { Self.allowed($0, tailnet: tailnet, sshHosts: hosts) }
-        onChange(shown)
-    }
-
-    private static func allowed(_ machine: RemoteMachine, tailnet: Bool, sshHosts: [String]) -> Bool {
-        guard let peer = ServerPeerMachines.peer(of: machine) else { return false }
-        if peer.hasPrefix("ssh:") { return sshHosts.contains(String(peer.dropFirst("ssh:".count))) }
-        return tailnet
+    private func received(_ machines: [RemoteMachine]) {
+        rows.received(machines)
+        onChange(rows.shown)
     }
 
     private static func seenless(_ list: [RemoteMachine]) -> [RemoteMachine] {
@@ -72,15 +69,23 @@ final class ServerPeersWatcher {
         private var connections: [String: ServerConnection] = [:]
 
         func set(tailnet: Bool, sshHosts: [String]) {
-            let dropped: [ServerConnection] = lock.withLock {
+            lock.withLock {
                 self.tailnet = tailnet
                 self.sshHosts = sshHosts
+            }
+            // Freeing a connection ends its ssh (kill and reap), so the
+            // unlisted ones are taken out of the cache off main, and main
+            // never holds one that could be the last reference.
+            DispatchQueue.global(qos: .utility).async { self.closeUnlisted() }
+        }
+
+        private func closeUnlisted() {
+            let gone: [ServerConnection] = lock.withLock {
                 let gone = connections.filter { !sshHosts.contains($0.key) }
                 for host in gone.keys { connections[host] = nil }
                 return Array(gone.values)
             }
-            // Freeing one ends its ssh (kill and reap): never on main.
-            if !dropped.isEmpty { DispatchQueue.global(qos: .utility).async { _ = dropped } }
+            withExtendedLifetime(gone) {}
         }
 
         func settings() -> (tailnet: Bool, sshHosts: [String]) {
