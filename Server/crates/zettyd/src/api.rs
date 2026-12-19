@@ -713,6 +713,18 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             Some(_) => error(ErrorCode::NotFound, "that project is not being hibernated"),
             None => error(ErrorCode::BadName, format!("not a project id: {project}")),
         },
+        Msg::GetPermissions => {
+            let exe = state.holder_exe.clone();
+            blocking(move || crate::permissions::get(&exe))
+                .await
+                .unwrap_or_else(|e| e)
+        }
+        Msg::RequestPermission { kind } => {
+            let exe = state.holder_exe.clone();
+            blocking(move || crate::permissions::request(&exe, &kind))
+                .await
+                .unwrap_or_else(|e| e)
+        }
         Msg::GetAccounts => state.workspace.accounts().msg(),
         Msg::AddAccount {
             harness,

@@ -242,3 +242,14 @@ fn kept(s: &Server, pane: &str) -> bool {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn permissions_prints_a_row_per_grant() {
+    let s = Server::start();
+    let rows = ok(s.run(&["permissions"]));
+    for title in ["Full Disk Access", "Accessibility", "Screen Recording"] {
+        assert!(rows.contains(title), "{rows}");
+    }
+    let json: Value = serde_json::from_str(&ok(s.run(&["permissions", "--json"]))).unwrap();
+    assert_eq!(json["grants"].as_array().unwrap().len(), 3);
+}

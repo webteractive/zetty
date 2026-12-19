@@ -172,6 +172,39 @@ pub fn accounts(as_json: bool) -> Result<String, CliError> {
     })
 }
 
+/// `permissions`: the holder identity's grants, after asking for one when
+/// `kind` names it.
+pub fn permissions(kind: Option<&str>, as_json: bool) -> Result<String, CliError> {
+    let mut sup = client::supervisor()?;
+    let ask = match kind {
+        Some(kind) => Msg::RequestPermission { kind: kind.into() },
+        None => Msg::GetPermissions,
+    };
+    let report = match request(&mut sup, ask)? {
+        Msg::Permissions { report } => report,
+        other => return Err(unexpected(&other)),
+    };
+    if as_json {
+        return Ok(serde_json::to_string_pretty(&report)
+            .map_err(|e| CliError::new(EXIT_ERROR, e.to_string()))?
+            + "\n");
+    }
+    if report["supported"] == false {
+        return Ok("No grants needed here (not macOS).\n".into());
+    }
+    let mut out = String::new();
+    for g in report["grants"].as_array().into_iter().flatten() {
+        let title = match g["kind"].as_str().unwrap_or("") {
+            "full_disk" => "Full Disk Access",
+            "accessibility" => "Accessibility",
+            "screen_recording" => "Screen Recording",
+            other => other,
+        };
+        out += &format!("{title:<18}{}\n", g["status"].as_str().unwrap_or("unknown"));
+    }
+    Ok(out)
+}
+
 /// `run`: becomes the account's harness, with its config directory, here.
 pub fn run(name: &str, args: &[String]) -> Result<(), CliError> {
     if !client::is_local() {

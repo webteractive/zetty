@@ -69,6 +69,14 @@ impl Drop for Actions {
 /// Starts a holder with `args` (its command line without `--ready-fd`) and
 /// waits for its ready line. Returns its pid and what it reported.
 pub fn spawn_holder(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32, SessionInfo)> {
+    let (pid, line) = spawn_disclaimed(holder_exe, args)?;
+    parse_ready(pid, &line)
+}
+
+/// Starts `holder_exe` with `args` as a holder is started (disclaimed, its
+/// own session, nothing inherited but the ready pipe) and returns its pid
+/// and the line it wrote to the ready pipe. Killed if it writes none in time.
+pub fn spawn_disclaimed(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32, String)> {
     let (read_end, write_end) = nix::unistd::pipe().map_err(io::Error::from)?;
     for fd in [&read_end, &write_end] {
         nix::fcntl::fcntl(
@@ -198,7 +206,7 @@ pub fn spawn_holder(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32, Se
     crate::reap::adopt(pid);
 
     match read_ready(read_end, READY_TIMEOUT) {
-        Ok(line) => parse_ready(pid, &line),
+        Ok(line) => Ok((pid, line)),
         Err(e) => {
             unsafe { libc::kill(pid, libc::SIGKILL) };
             Err(e)

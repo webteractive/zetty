@@ -235,6 +235,7 @@ here too). How each is carried out:
 | `hibernate` | `Busy`, then `Hibernate` / `CancelHibernate` | busy panes refused without `--force` (`--self`'s pane is not counted); prints `compacting N agents; …`, or for `--self` only `compact` / `none`; `--cancel` |
 | `wake`, `restart-agent` | `Wake`, `RestartAgent` | resume, `--fresh` or `--shell`; a turn in progress refuses a restart |
 | `accounts`, `run` | `GetAccounts` | `run` execs the harness here; local only |
+| `permissions [--request KIND]` | `GetPermissions`, `RequestPermission` | the holder identity's Full Disk Access, Accessibility and Screen Recording, read (and asked for) by a holder zettyd starts disclaimed; `--request` may show macOS's prompt |
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
 | `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
 | `view`, `focus`, `tiles`, `edit`, `reload`, `quit`, Space verbs, `scratch`, `scratch-clear`, `handoff` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one |

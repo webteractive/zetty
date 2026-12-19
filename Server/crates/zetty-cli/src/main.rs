@@ -305,6 +305,17 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Show the macOS grants pane programs get (the server's holder
+    /// identity), or ask for one
+    Permissions {
+        /// Ask for a grant: full_disk, accessibility or screen_recording
+        /// (may show macOS's prompt)
+        #[arg(long, value_name = "KIND")]
+        request: Option<String>,
+        /// Print the report as JSON for scripts
+        #[arg(long)]
+        json: bool,
+    },
     /// List this server's agent accounts
     Accounts {
         /// Print {"accounts":[...]} for scripts
@@ -572,6 +583,10 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             println!("{}", agent_verbs::restart_agent(&target, force)?)
         }
         Command::Accounts { json: as_json } => print!("{}", agent_verbs::accounts(as_json)?),
+        Command::Permissions {
+            request: kind,
+            json: as_json,
+        } => print!("{}", agent_verbs::permissions(kind.as_deref(), as_json)?),
         Command::Run { account, args } => agent_verbs::run(&account, &args)?,
         Command::Send {
             target,

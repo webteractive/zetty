@@ -338,6 +338,21 @@ pub enum Msg {
         token: String,
     },
     Claimed,
+    /// The macOS grants of the holder identity (Full Disk Access,
+    /// Accessibility, Screen Recording), read by a holder the server starts
+    /// for it. Answered with `Permissions`.
+    GetPermissions,
+    /// Asks for one grant (`full_disk`, `accessibility`,
+    /// `screen_recording`) as the holder identity, which may show macOS's
+    /// prompt. Answered with `Permissions`, read after asking.
+    RequestPermission {
+        kind: String,
+    },
+    /// `{"supported": bool, "grants": [{"kind", "status"}…]}`, a status
+    /// being `granted`, `missing` or `unknown`.
+    Permissions {
+        report: serde_json::Value,
+    },
     /// Answered with the current `WorkspaceChanged`; from then on every
     /// change is pushed to this connection, in `seq` order.
     Subscribe,
