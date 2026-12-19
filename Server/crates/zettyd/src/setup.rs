@@ -61,10 +61,13 @@ fn home() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("HOME is not set"))
 }
 
-/// The folder zettyd runs from, which holds `zetty-rs` too.
+/// The folder zettyd runs from, which holds `zetty-rs` too; an installed
+/// version's through `current`, so hooks and units outlive an update.
 pub fn bin_dir() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    Ok(exe.parent().map(PathBuf::from).unwrap_or_default())
+    Ok(crate::update::stable_bin(
+        exe.parent().unwrap_or(Path::new("")),
+    ))
 }
 
 impl Setup {

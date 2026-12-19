@@ -266,6 +266,13 @@ it. Try it with `ZETTY_SERVICE_LABEL=<a test label>` and `ZETTY_SERVER_DIR`
 set, or through its gated test (`ZETTY_E2E_SERVICE=1 cargo test -p zettyd
 --test service real_`), which cleans up after itself.
 
+On Linux, `Server/scripts/package-linux.sh` builds the server tarball and
+its `SHA256SUMS` into `Server/dist/`; unpacked, its `install.sh` installs
+it for the user (versions under `~/.local/share/zetty`, a systemd user
+service, `zettyd setup`), and `zettyd update --from <tarball>` (with
+`SHA256SUMS` beside it) moves an install to another build. Try both in the
+VM, never on a machine you use.
+
 Linux runs in a throwaway Lima VM. `limactl start --name zetty-server
 template:ubuntu`, then inside it clone the repo to the VM's own disk (the
 mounted checkout's `.ghostty` is the macOS build), install rustup, mise and

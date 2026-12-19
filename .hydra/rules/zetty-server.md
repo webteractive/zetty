@@ -27,9 +27,9 @@ reboot, client-owned panes, agents (hook reports, status, resume after a
 reboot, restart in place, accounts per server), and reach (SSH relay, a
 Tailscale node behind the `tailnet` feature, Join and Dial, `--server`),
 the app's `zetty` verbs in `zetty-rs` (below), protocol N/N-1, and the
-per-user service (LaunchAgent / systemd unit), and `zettyd setup` (Claude
-hooks, Codex notify, the mod). Not yet: updates, hibernate handoffs, the app
-switching over.
+per-user service (LaunchAgent / systemd unit), `zettyd setup` (Claude
+hooks, Codex notify, the mod), and the Linux tarball, installer and `zettyd
+update`. Not yet: hibernate handoffs, the app switching over.
 
 ## Shape
 
@@ -486,6 +486,31 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   real run is opt-in: `ZETTY_E2E_SERVICE=1 cargo test -p zettyd --test
   service real_` (macOS from a made-up home; Linux must use the real
   `~/.config/systemd/user`, under the label `zettyd-e2e`, removed after).
+
+## Install and update (Linux)
+
+- `Server/scripts/package-linux.sh` (on Linux) builds
+  `dist/zetty-server-<v>-linux-<arch>.tar.gz` (`zetty-server-<v>/` with
+  `bin/`, `share/zetty/mods/zetty-bridge/`, the notices, `licenses/`,
+  `install.sh`) and `dist/SHA256SUMS`, `--release --locked` with the
+  `tailnet` feature. The release attaches both; if the app's release
+  already has a `SHA256SUMS`, the server's line goes into that one file.
+- `install.sh` puts it at `${XDG_DATA_HOME:-~/.local/share}/zetty/versions/<v>`
+  with `current -> versions/<v>`, links `~/.local/bin/{zettyd,zetty-rs}`
+  to `current/bin`, then runs `zettyd setup` and `zettyd service install
+  --bin-dir <data>/zetty/current/bin` (setup first: the service's first
+  start repeats it, and two at once race on the same files).
+- `zettyd update [--from TARBALL] [--check]` reads the latest release
+  (`ZETTY_UPDATE_URL` overrides the GitHub API URL; `file://` for tests),
+  or a tarball with `SHA256SUMS` beside it. Through `curl`, `sha256sum` and
+  `tar`, no crates. Nothing changes until the tarball matches its sum,
+  unpacks and its `bin/zettyd --version` says that version; then `current`
+  flips by renaming a new link over it, the service restarts (holders
+  stay), and only the new and previous versions are kept. macOS refuses:
+  the server updates with the app.
+- **Hooks, the mod and units name `current/bin`, never `versions/<v>/bin`**
+  (`update::stable_bin`, used by `setup::bin_dir`): Linux's `current_exe`
+  resolves the link, and a versioned path dies with the next prune.
 
 ## libghostty-vt and Zig
 

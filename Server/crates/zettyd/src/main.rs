@@ -23,7 +23,7 @@ use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
 
-const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd setup [--off]   (agent hooks and the Claude Code mod for the server's panes)\n       zettyd service install [--bin-dir <dir>] [--no-start] | uninstall | restart | status\n       zettyd --version | -V | version";
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd setup [--off]   (agent hooks and the Claude Code mod for the server's panes)\n       zettyd update [--from <tarball>] [--check]   (Linux; the app updates it on macOS)\n       zettyd service install [--bin-dir <dir>] [--no-start] | uninstall | restart | status\n       zettyd --version | -V | version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("zettyd: {msg}");
@@ -43,6 +43,7 @@ fn main() -> ExitCode {
         Some("tailnet") => return tailnet_command(args.get(1).map(String::as_str)),
         Some("service") => return service_command(&args[1..]),
         Some("setup") => return setup_command(&args[1..]),
+        Some("update") => return update_command(&args[1..]),
         Some("relay") => {
             return match zettyd::relay::run() {
                 Ok(()) => ExitCode::SUCCESS,
@@ -71,6 +72,30 @@ fn main() -> ExitCode {
     }
     match run(holder) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+/// `zettyd update [--from FILE] [--check]`.
+fn update_command(args: &[String]) -> ExitCode {
+    let mut from: Option<PathBuf> = None;
+    let mut check = false;
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--from" => match rest.next() {
+                Some(f) => from = Some(PathBuf::from(f)),
+                None => return fail("--from needs a tarball"),
+            },
+            "--check" => check = true,
+            other => return fail(format!("unknown argument {other:?}\n{USAGE}")),
+        }
+    }
+    match zettyd::update::update(from.as_deref(), check) {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
         Err(e) => fail(e),
     }
 }
@@ -142,8 +167,8 @@ fn service_command(args: &[String]) -> ExitCode {
             }
             let bin = match bin {
                 Some(b) => b,
-                None => match std::env::current_exe() {
-                    Ok(exe) => exe.parent().map(PathBuf::from).unwrap_or_default(),
+                None => match zettyd::setup::bin_dir() {
+                    Ok(dir) => dir,
                     Err(e) => return fail(e),
                 },
             };

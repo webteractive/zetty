@@ -32,5 +32,6 @@ pub mod status;
 #[cfg(feature = "tailnet")]
 pub mod tailnet;
 pub mod transport;
+pub mod update;
 pub mod wake;
 pub mod workspace;
