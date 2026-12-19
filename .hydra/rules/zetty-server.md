@@ -45,8 +45,31 @@ setting), and new panes of an opted-in project on the server (7f, "Server
 panes" below), at parity with zmx panes (7g), and the permissions screen
 (7h, "Permissions" below), and the server updating with the app (7i), and
 switching a whole project over and back from the app (7j, "Switched
-projects" below), and the app answering `zetty-rs`'s window verbs (7k). Not yet: the rest of phase 7 (Tailscale, Other Macs and
-accounts moving to the server, the Rust `zetty`, zmx leaving the app).
+projects" below), and the app answering `zetty-rs`'s window verbs (7k),
+and `zetty` being the bundled `zetty-rs` while the setting is on (7l,
+"The `zetty` command" below). Not yet: the rest of phase 7 (the server's
+Tailscale node in the app, Other Macs through the server). Glen's rulings
+(2026-12-19): the server keeps a tailnet node of its own (the app's device
+and Keychain item stay untouched); `zetty` is zetty-rs only while the
+setting is on; zmx stays bundled as the fallback whenever it is off.
+
+## The `zetty` command (7l)
+
+- The app bundles `zetty-rs` in `Contents/Helpers` (`build-server.sh`,
+  signed `co.webteractive.zetty.cli`). While `zetty-server` is on,
+  `~/.local/bin/zetty` points at it (`CLILinkTarget`); `CLILink.follow()`
+  repoints a link that is this build's, in either form, whenever the
+  setting is applied, and never makes one the user did not install.
+- A `zetty-rs` inside an app bundle (`handoff.rs`: its canonical path is
+  `<x>.app/Contents/Helpers/zetty-rs`) `exec`s `<x>.app/Contents/MacOS/zetty`
+  with the same arguments for every call that is local (no `--server`
+  before a `--`, `ZETTY_SERVER` unset or `local`) and not one of its own
+  verbs (`session`, `servers`, `permissions`, `hooks`, `import-project`,
+  `export-project`). So every verb behaves exactly as the app's command,
+  `zmx` included, and app-owned projects stay visible: zetty-rs alone only
+  sees the server's workspace. A missing app is exit 3, naming its path.
+  Anywhere else (Linux, `target/`) it never hands off.
+- `ZETTY_BIN` (hooks, the mod) stays the app's binary.
 
 ## Shape
 

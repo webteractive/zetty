@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Zetty's session server (Server/) for the app: zettyd, zetty-holder
+# Builds Zetty's session server (Server/) for the app: zettyd, zetty-holder, zetty-rs
 # and the zetty-client static library, for the given architectures (Xcode's
 # $ARCHS, e.g. "arm64" or "arm64 x86_64"), into Derived/server, plus the
 # client's header and a module map for Swift (module ZettyClientC).
@@ -36,7 +36,7 @@ STAMP_INPUT="$(cd "$SRC" && { cat "$ROOT/scripts/build-server.sh" Cargo.toml Car
   find crates -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.h' -o -name '*.c' \) -not -path '*/tests/*' | sort | xargs cat; } \
   | shasum -a 256 | cut -d' ' -f1) $ARCHS_LIST $(cd "$SRC" && rustc -V)"
 if [ -z "$CHECK" ] && [ -f "$OUT/stamp" ] && [ "$(cat "$OUT/stamp")" = "$STAMP_INPUT" ] \
-  && [ -f "$OUT/zettyd" ] && [ -f "$OUT/zetty-holder" ] && [ -f "$OUT/libzetty_client.a" ]; then
+  && [ -f "$OUT/zettyd" ] && [ -f "$OUT/zetty-holder" ] && [ -f "$OUT/zetty-rs" ] && [ -f "$OUT/libzetty_client.a" ]; then
   echo "server: up to date"
   exit 0
 fi
@@ -64,7 +64,7 @@ unset SDKROOT LD CC CXX
 export MACOSX_DEPLOYMENT_TARGET=14.0
 
 mkdir -p "$OUT"
-DAEMONS=() HOLDERS=() LIBS=()
+DAEMONS=() HOLDERS=() CLIS=() LIBS=()
 for arch in $ARCHS_LIST; do
   t="$(triple "$arch")"
   if [ "$arch" = "$HOST_ARCH" ]; then
@@ -75,13 +75,15 @@ for arch in $ARCHS_LIST; do
     ghostty="$SRC/.ghostty-$arch"
   fi
   (cd "$SRC" && GHOSTTY_DIR="$ghostty" cargo build -q --release --locked \
-    -p zettyd -p zetty-holder -p zetty-client --target "$t")
+    -p zettyd -p zetty-holder -p zetty-cli -p zetty-client --target "$t")
   DAEMONS+=("$SRC/target/$t/release/zettyd")
   HOLDERS+=("$SRC/target/$t/release/zetty-holder")
+  CLIS+=("$SRC/target/$t/release/zetty-rs")
   LIBS+=("$SRC/target/$t/release/libzetty_client.a")
 done
 lipo -create "${DAEMONS[@]}" -output "$OUT/zettyd"
 lipo -create "${HOLDERS[@]}" -output "$OUT/zetty-holder"
+lipo -create "${CLIS[@]}" -output "$OUT/zetty-rs"
 lipo -create "${LIBS[@]}" -output "$OUT/libzetty_client.a"
 mkdir -p "$OUT/include"
 cp "$SRC/crates/zetty-client/include/zetty_client.h" "$OUT/include/"

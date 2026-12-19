@@ -80,14 +80,18 @@ codesign --force --options runtime --timestamp=none --identifier co.webteractive
 // holder's identity, not the app's (zetty-server.md), so the holder carries
 // the app's privacy entitlements, without which the hardened runtime refuses
 // a pane program Apple Events, the microphone or the camera unasked
-// (releasing.md). Nothing runs them unless zetty-server is on.
+// (releasing.md). zetty-rs is the `zetty` command while the server is on: it
+// hands the app's verbs to the app's own binary. Nothing runs them unless
+// zetty-server is on.
 let bundleServer = """
 set -euo pipefail
 DEST="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
 mkdir -p "${DEST}"
 ditto "${SRCROOT}/Derived/server/zettyd" "${DEST}/zettyd"
 ditto "${SRCROOT}/Derived/server/zetty-holder" "${DEST}/zetty-holder"
+ditto "${SRCROOT}/Derived/server/zetty-rs" "${DEST}/zetty-rs"
 codesign --force --options runtime --timestamp=none --identifier co.webteractive.zetty.server --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "${DEST}/zettyd"
+codesign --force --options runtime --timestamp=none --identifier co.webteractive.zetty.cli --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "${DEST}/zetty-rs"
 codesign --force --options runtime --timestamp=none --identifier co.webteractive.zetty.session --entitlements "${SRCROOT}/App/Zetty.entitlements" --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "${DEST}/zetty-holder"
 """
 

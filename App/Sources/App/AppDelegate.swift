@@ -287,6 +287,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverService.apply(enabled: appConfig.serverEnabled,
                             socket: appConfig.serverEnabled ? serverPanes.socket : "")
         serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
+        CLILink.serverOn = appConfig.serverEnabled
+        CLILink.follow()
+        refreshCLIStatus()
 
         // Agent needs-attention notifications (two levels, config-gated).
         UNUserNotificationCenter.current().delegate = self
@@ -951,7 +954,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyRemoteConfig()                                                   // zetty-serve / zetty-remote-machines
         serverService.apply(enabled: appConfig.serverEnabled,
                             socket: appConfig.serverEnabled ? serverPanes.socket : "")
-        serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)                 // zetty-server
+        serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
+        CLILink.serverOn = appConfig.serverEnabled
+        CLILink.follow()
+        refreshCLIStatus()                 // zetty-server
     }
 
     /// ⌘K's Show/Hide Hibernating in Sidebar: saves the key, applies it live,

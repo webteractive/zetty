@@ -18,7 +18,9 @@ The app hosts a Unix control socket (`~/.zetty/zetty.sock`, 0600,
 line-JSON — `ControlWire` in `ZettyCore/CLI/`) and the `zetty` CLI drives
 it. **The app binary doubles as the CLI** when invoked with a recognized
 command (`main.swift` branches before AppKit starts); Settings (⌘,) →
-Command Line installs a symlink at `~/.local/bin/zetty`. A standalone
+Command Line installs a symlink at `~/.local/bin/zetty` (to the bundled
+`zetty-rs` while `zetty-server` is on, which hands every verb the app
+serves back to this binary; `CLILink`, `CLILinkTarget`). A standalone
 executable also builds via `swift build` (`.build/debug/zetty`). All CLI
 logic is shared in `ControlCLI` (ZettyCore, pure Foundation).
 

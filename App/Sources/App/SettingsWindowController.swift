@@ -1862,7 +1862,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - Command Line
 
     /// Syncs the CLI install state (symlink at ~/.local/bin/zetty → this
-    /// build's app binary, which runs in CLI mode when given a command).
+    /// build's app binary, which runs in CLI mode when given a command, or
+    /// its zetty-rs while zetty-server is on).
     private func refreshCLI() {
         switch CLILink.status() {
         case .current:
