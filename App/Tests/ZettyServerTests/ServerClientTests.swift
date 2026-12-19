@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import ZettyServer
+@testable import ZettyServer
 
 /// A real zettyd from Derived/server (scripts/build-server.sh) in a private
 /// directory, with its own home and `/bin/sh` for shells. `stop()` ends it and
@@ -170,4 +170,33 @@ final class Events: @unchecked Sendable {
         #expect(events.count == seen)
         stream.close()
     }
+
+    /// A close must wait for a call already inside the library: freeing the
+    /// handle under it is a use-after-free. The hook holds `input` between
+    /// taking the handle and calling into C while another thread closes.
+    @Test func closeWaitsForACallInFlight() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        try s.create("cat", ["/bin/cat"])
+        let stream = try ServerStream.attach(
+            socket: s.serverSocket, client: "test", session: "cat", cols: 80, rows: 24
+        ) { _ in }
+        let entered = DispatchSemaphore(value: 0)
+        stream.beforeCall = {
+            entered.signal()
+            usleep(400_000)
+        }
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            _ = stream.input(Data("x".utf8))
+            done.signal()
+        }
+        entered.wait()
+        let start = Date()
+        stream.close()
+        let waited = Date().timeIntervalSince(start)
+        #expect(waited > 0.3, "close returned after \(waited) s, while input was still in flight")
+        #expect(done.wait(timeout: .now() + 2) == .success)
+        #expect(!stream.input(Data("y".utf8)))
+    }
 }
+

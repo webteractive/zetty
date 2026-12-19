@@ -19,6 +19,8 @@ owning **tabs** and nested **split panes**. See [`README.md`](README.md).
 - `App/Sources/App/**` — AppKit app: `AppDelegate`, `TerminalViewController`,
   `SidebarView`, `TabBarView`, `SurfaceNodeView`, `PaneActions`, `Theme.swift`.
 - `App/Sources/ZettyGhostty/**` — libghostty bridge: `SurfaceRegistry`, `Ghostty`.
+- `App/Sources/ZettyServer/**` — the app's client for Zetty's own session
+  server (`Server/`, Rust): `ServerConnection`, `ServerStream`.
 
 ## Build / run
 
@@ -149,5 +151,5 @@ Rule files are in `.hydra/rules`.
 | changing tab titles, tool logos, or the foreground-process probe · adding a bundled logo for a tool | `Sources/ZettyCore/Model/TabTitle.swift` · `Sources/ZettyCore/Session/ForegroundProcess.swift` · `Sources/ZettyCore/Agents/*ForegroundProcessProbe.swift` · `App/Sources/App/AgentIcons.swift` · `App/Resources/AgentLogos/**` | tab-identity.md |
 | adding a package, bundled file, font, logo set or script to the app · bumping libghostty | `THIRD_PARTY_NOTICES.md` · `licenses/**` · `App/Resources/**` · `Package.swift` | third-party-notices.md |
 | changing tile mode, tile views, or tile profiles | `Sources/ZettyCore/Tiles/**` · `App/Sources/App/Tiles/**` · `zetty tiles` | tile-mode.md |
-| changing Zetty's own session server (zettyd), its holders or the zetty-rs command · replacing zmx with Zetty's server | `Server/**` · `Bridge/tailnet/**` · `zettyd ` · `zetty-rs ` · `zetty-holder ` · `Server/scripts/fetch-ghostty.sh` | zetty-server.md |
+| changing Zetty's own session server (zettyd), its holders or the zetty-rs command · replacing zmx with Zetty's server | `Server/**` · `Bridge/tailnet/**` · `App/Sources/ZettyServer/**` · `App/Tests/ZettyServerTests/**` · `App/Sources/App/ServerServiceRunner.swift` · `Sources/ZettyCore/Server/**` · `scripts/build-server.sh` · `zettyd ` · `zetty-rs ` · `zetty-holder ` · `Server/scripts/fetch-ghostty.sh` | zetty-server.md |
 <!-- hydra:rules:end -->

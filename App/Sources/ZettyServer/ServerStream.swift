@@ -35,11 +35,20 @@ private let deliver: zc_on_event = { ctx, kind, bytes, len in
 /// first may arrive before the factory returns. `input` can block while the
 /// session is not reading: keep it off the main thread. `close()` waits for
 /// a running callback, so a callback must never wait on a thread that
-/// closes its stream.
+/// closes its stream. The callback retains what it captures until `close()`:
+/// capturing the stream itself strongly keeps it alive for good.
 public final class ServerStream: @unchecked Sendable {
-    private let lock = NSLock()
+    /// Guards `stream`, `closing` and `inFlight`, and signals when the last
+    /// call in flight returns.
+    private let state = NSCondition()
     private var stream: OpaquePointer?
+    private var closing = false
+    /// Calls inside the library now; `close()` frees the handle only at 0.
+    private var inFlight = 0
     private let sink: Unmanaged<EventSink>
+    /// Test seam: runs inside `input` after it has taken the handle and
+    /// before it calls into the library.
+    var beforeCall: (@Sendable () -> Void)?
 
     private init(
         _ open: (zc_on_event, UnsafeMutableRawPointer, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> OpaquePointer?,
@@ -84,7 +93,9 @@ public final class ServerStream: @unchecked Sendable {
     /// been closed.
     @discardableResult
     public func input(_ data: Data) -> Bool {
-        guard let stream = current else { return false }
+        guard let stream = enter() else { return false }
+        defer { leave() }
+        beforeCall?()
         return data.withUnsafeBytes { raw in
             zc_stream_input(stream, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }
@@ -93,32 +104,53 @@ public final class ServerStream: @unchecked Sendable {
     /// Tells the session its new size.
     @discardableResult
     public func resize(cols: UInt16, rows: UInt16) -> Bool {
-        guard let stream = current else { return false }
+        guard let stream = enter() else { return false }
+        defer { leave() }
         return zc_stream_resize(stream, cols, rows)
     }
 
     /// Stops the stream from any thread without freeing it: a blocked
     /// `input` returns false at once, and no end event follows.
     public func interrupt() {
-        guard let stream = current else { return }
+        guard let stream = enter() else { return }
+        defer { leave() }
         _ = zc_stream_interrupt(stream)
     }
 
-    /// Ends the stream; once it returns, no event is delivered. Safe to call
-    /// more than once. Call it after every other call on this stream has
-    /// returned (`interrupt()` first to unblock one).
+    /// Ends the stream; once it returns, no event is delivered and no call is
+    /// inside the library. Safe from any thread, more than once, and while
+    /// other threads are in `input` or `resize`: it stops them (they return
+    /// false), waits for them, then frees the handle. Not from inside this
+    /// stream's own callback while another thread is in `input` on a stalled
+    /// session, which it would wait for.
     public func close() {
-        lock.lock()
-        let stream = self.stream
+        state.lock()
+        guard !closing, let stream else {
+            state.unlock()
+            return
+        }
+        closing = true
+        // Safe beside calls in flight (the header's interrupt contract):
+        // unblocks a stalled input so the wait below ends.
+        _ = zc_stream_interrupt(stream)
+        while inFlight > 0 { state.wait() }
         self.stream = nil
-        lock.unlock()
-        guard let stream else { return }
+        state.unlock()
         zc_stream_close(stream)
         sink.release()
     }
 
-    private var current: OpaquePointer? {
-        lock.lock(); defer { lock.unlock() }
+    /// The handle for one call, counted, or nil once closing.
+    private func enter() -> OpaquePointer? {
+        state.lock(); defer { state.unlock() }
+        guard !closing, let stream else { return nil }
+        inFlight += 1
         return stream
+    }
+
+    private func leave() {
+        state.lock(); defer { state.unlock() }
+        inFlight -= 1
+        if inFlight == 0 { state.broadcast() }
     }
 }

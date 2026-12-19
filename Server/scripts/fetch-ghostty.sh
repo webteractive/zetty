@@ -7,6 +7,9 @@
 # With an architecture (arm64 or x86_64) it cross-builds for that macOS
 # architecture into Server/.ghostty-<arch> instead, for the app's universal
 # build (scripts/build-server.sh), and leaves Server/.ghostty alone.
+# With --check first, it builds nothing: exit 0 when the library is
+# installed or could be built here, else one error line naming what to
+# install (package.sh --preflight, before a release bumps anything).
 #
 # Needs Zig 0.17 (mise.toml): Zig 0.15.2 cannot link against the macOS 26.4
 # SDK (ziglang/zig#31669), which is what the crates.io release of
@@ -19,6 +22,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/.ghostty-src"
 PREFIX="$ROOT/.ghostty"
 TARGET_FLAG=
+CHECK=
+if [ "${1:-}" = --check ]; then CHECK=1; shift; fi
 case "${1:-}" in
     "") ;;
     arm64) PREFIX="$ROOT/.ghostty-arm64"; TARGET_FLAG=-Dtarget=aarch64-macos ;;
@@ -29,6 +34,18 @@ esac
 if [ -f "$PREFIX/.ghostty-commit" ] && [ "$(cat "$PREFIX/.ghostty-commit")" = "$COMMIT" ]; then
     exit 0
 fi
+
+# The Zig mise.toml pins, never another one on PATH: Homebrew's 0.16 fails
+# inside Ghostty's build script with a Zig backtrace.
+ZIG_WANT=$(sed -n 's/^zig *= *"\(.*\)"/\1/p' "$ROOT/mise.toml")
+ZIG=$(cd "$ROOT" && mise which zig 2>/dev/null || command -v zig || true)
+ZIG_GOT=$([ -n "$ZIG" ] && "$ZIG" version 2>/dev/null || true)
+if [ "$ZIG_GOT" != "$ZIG_WANT" ]; then
+    echo "error: Zig $ZIG_WANT is needed to build libghostty-vt${ZIG_GOT:+ (found $ZIG_GOT)}: cd Server && mise install" >&2
+    exit 1
+fi
+command -v git >/dev/null || { echo "error: git is needed to fetch Ghostty" >&2; exit 1; }
+[ -z "$CHECK" ] || exit 0
 if [ ! -f "$SRC/.ghostty-commit" ] || [ "$(cat "$SRC/.ghostty-commit")" != "$COMMIT" ]; then
     rm -rf "$SRC"
     git clone --quiet --filter=blob:none --no-checkout "$REPO" "$SRC"
@@ -39,7 +56,7 @@ fi
 
 rm -rf "$PREFIX"
 # Baseline CPU: the library may run on older CPUs than this build host.
-(cd "$SRC" && zig build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dcpu=baseline \
+(cd "$SRC" && "$ZIG" build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dcpu=baseline \
     -Demit-xcframework=false -Dapp-runtime=none $TARGET_FLAG --prefix "$PREFIX")
 printf '%s\n' "$COMMIT" > "$PREFIX/.ghostty-commit"
 echo "libghostty-vt $TAG installed in $PREFIX"

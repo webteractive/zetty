@@ -17,12 +17,18 @@ final class ServerServiceRunner: @unchecked Sendable {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
     }
 
-    /// zettyd's launchd label: `ZETTY_SERVICE_LABEL` (the isolated test app
-    /// sets its own), else the real one.
-    static var label: String {
-        let env = ProcessInfo.processInfo.environment["ZETTY_SERVICE_LABEL"] ?? ""
-        return env.isEmpty ? "co.webteractive.zetty.server" : env
-    }
+    /// Which server this copy installs: the real one, or under another home
+    /// (the isolated test app) a label and folders of its own
+    /// (`ServerService.identity`).
+    static let identity: ServerServiceIdentity = {
+        let accountHome = getpwuid(getuid()).flatMap { $0.pointee.pw_dir.map { String(cString: $0) } }
+            ?? NSHomeDirectory()
+        return ServerService.identity(
+            home: NSHomeDirectory(), accountHome: accountHome,
+            environment: ProcessInfo.processInfo.environment)
+    }()
+
+    static var label: String { identity.label }
 
     /// Where `zettyd service install` writes the LaunchAgent. `NSHomeDirectory()`
     /// honors `CFFIXED_USER_HOME`, and zettyd gets the same home.
@@ -62,7 +68,7 @@ final class ServerServiceRunner: @unchecked Sendable {
         process.arguments = args
         var env = ProcessInfo.processInfo.environment
         env["HOME"] = NSHomeDirectory()
-        env["ZETTY_SERVICE_LABEL"] = Self.label
+        env.merge(Self.identity.environment) { _, ours in ours }
         process.environment = env
         let pipe = Pipe()
         process.standardOutput = pipe

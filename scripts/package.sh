@@ -12,7 +12,8 @@
 #
 # Usage:
 #   scripts/package.sh              sign, notarize, staple, verify
-#   scripts/package.sh --preflight  only check the identity and notary profile
+#   scripts/package.sh --preflight  only check the identity, notary profile and
+#                                   what the universal server build needs
 #   scripts/package.sh --adhoc      ad-hoc signed and NOT notarized: for a
 #                                   machine without the certificate; never ship it
 set -eu
@@ -35,9 +36,11 @@ esac
 die() { printf '%s\n' "error: $*" >&2; exit 1; }
 
 # Checked before anything builds: release.sh runs this ahead of its version
-# bump, so a missing certificate or profile stops it before it pushes.
+# bump, so a missing certificate, profile or server toolchain (the Intel Rust
+# target, the pinned Zig) stops it before it pushes.
 preflight() {
   resolve_sign_identity release || die "$SIGN_IDENTITY_ERROR"
+  scripts/build-server.sh --check arm64 x86_64 >/dev/null || exit 1
   xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
     || die "notary keychain profile '$NOTARY_PROFILE' is missing or rejected — run: xcrun notarytool store-credentials $NOTARY_PROFILE"
 }
@@ -93,7 +96,7 @@ if [ "$MODE" = release ]; then
   # Inside out: each nested framework or dylib first, the app last, since the
   # app's seal records the signatures of what it contains. Re-signing with
   # App/Zetty.entitlements alone also drops Xcode's get-task-allow, which
-  # notarization refuses; the helper gets no entitlements at all.
+  # notarization refuses; zmx and zettyd get no entitlements, the holder the app's.
   sign() { codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$@"; }
   for nested in "$APP"/Contents/Frameworks/*; do
     if [ -e "$nested" ]; then sign "$nested"; fi

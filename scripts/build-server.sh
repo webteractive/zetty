@@ -6,10 +6,14 @@
 # Skips the build when the sources and architectures haven't changed.
 # Needs Rust (rustup) and, for an architecture other than this Mac's, the
 # Rust target and Zig (mise) to cross-build libghostty-vt (DEVELOPMENT.md).
+# With --check first, it builds nothing and says what is missing, if
+# anything (package.sh --preflight runs it before a release bumps).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/Server"
 OUT="$ROOT/Derived/server"
+CHECK=
+if [ "${1:-}" = --check ]; then CHECK=1; shift; fi
 ARCHS_LIST="${*:-$(uname -m)}"
 HOST_ARCH="$(uname -m)"
 
@@ -28,10 +32,10 @@ triple() {
 }
 for arch in $ARCHS_LIST; do triple "$arch" >/dev/null; done
 
-STAMP_INPUT="$(cd "$SRC" && { cat Cargo.toml Cargo.lock .cargo/config.toml scripts/fetch-ghostty.sh; \
+STAMP_INPUT="$(cd "$SRC" && { cat "$ROOT/scripts/build-server.sh" Cargo.toml Cargo.lock .cargo/config.toml scripts/fetch-ghostty.sh; \
   find crates -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.h' -o -name '*.c' \) -not -path '*/tests/*' | sort | xargs cat; } \
   | shasum -a 256 | cut -d' ' -f1) $ARCHS_LIST $(cd "$SRC" && rustc -V)"
-if [ -f "$OUT/stamp" ] && [ "$(cat "$OUT/stamp")" = "$STAMP_INPUT" ] \
+if [ -z "$CHECK" ] && [ -f "$OUT/stamp" ] && [ "$(cat "$OUT/stamp")" = "$STAMP_INPUT" ] \
   && [ -f "$OUT/zettyd" ] && [ -f "$OUT/zetty-holder" ] && [ -f "$OUT/libzetty_client.a" ]; then
   echo "server: up to date"
   exit 0
@@ -42,6 +46,17 @@ for arch in $ARCHS_LIST; do
   t="$(triple "$arch")"
   printf '%s\n' "$INSTALLED" | grep -qx "$t" || die "run rustup target add $t in Server/"
 done
+if [ -n "$CHECK" ]; then
+  for arch in $ARCHS_LIST; do
+    if [ "$arch" = "$HOST_ARCH" ]; then
+      "$SRC/scripts/fetch-ghostty.sh" --check
+    else
+      "$SRC/scripts/fetch-ghostty.sh" --check "$arch"
+    fi
+  done
+  echo "server: can build for $ARCHS_LIST"
+  exit 0
+fi
 
 # Xcode's environment would leak into cargo's C builds; keep the deployment
 # target the app's.

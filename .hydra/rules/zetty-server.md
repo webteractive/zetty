@@ -2,6 +2,11 @@
 paths:
     - "Server/**"
     - "Bridge/tailnet/**"
+    - "App/Sources/ZettyServer/**"
+    - "App/Tests/ZettyServerTests/**"
+    - "App/Sources/App/ServerServiceRunner.swift"
+    - "Sources/ZettyCore/Server/**"
+    - "scripts/build-server.sh"
 commands:
     - "zettyd "
     - "zetty-rs "
@@ -98,9 +103,15 @@ setting). Not yet: the app's panes on the server, and the rest of phase 7.
   (`co.webteractive.zetty.server`) and `zetty-holder`
   (`co.webteractive.zetty.session`, with the app's privacy entitlements:
   macOS charges a disclaimed pane program to it). `zetty-server`
-  (`configuration.md`) installs that `zettyd` as the LaunchAgent; the
-  isolated test app sets `ZETTY_SERVICE_LABEL` and `ZETTY_SERVER_DIR` of
-  its own before trying it (`isolated-test-app.md`).
+  (`configuration.md`) installs that `zettyd` as the LaunchAgent; a copy
+  run under another home (the isolated test app) gets a label and folders
+  of its own (`ServerService.identity`, `isolated-test-app.md`), and with
+  the setting off only a unit running an app's helpers is removed, never
+  one installed by hand. `build-server.sh --check` (run by `package.sh
+  --preflight`, before a release bumps) names a missing Rust target or the
+  wrong Zig (only `Server/mise.toml`'s pin builds libghostty-vt; Homebrew's
+  0.16 fails with a Zig backtrace) without building. The self-updater
+  requires `ZettyServer.framework` and both helpers in a staged bundle.
 - `zetty-client` (7d): the app's client library, a `staticlib` behind a C
   ABI whose contract is the hand-written `include/zetty_client.h` (a C
   program built against it with `cc -Werror` runs in the tests, so a

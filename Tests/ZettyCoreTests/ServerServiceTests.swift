@@ -45,3 +45,37 @@ private let bundled = "/Applications/zetty.app/Contents/Helpers"
     #expect(ServerService.installedBin(plist: plist) == bundled)
     #expect(ServerService.installedBin(plist: "not a plist") == nil)
 }
+
+/// A unit `zettyd service install` wrote by hand (not from an app) is not
+/// the app's to remove while the setting is off.
+@Test func leavesAHandInstalledServerAlone() {
+    #expect(ServerService.action(enabled: false, installedBin: "/Users/me/.local/bin", bundledBin: bundled) == .none)
+    #expect(ServerService.action(enabled: false, installedBin: "/Old/zetty.app/Contents/Helpers", bundledBin: bundled) == .uninstall)
+}
+
+@Test func theRealHomeUsesTheRealLabel() {
+    let id = ServerService.identity(home: "/Users/me", accountHome: "/Users/me", environment: [:])
+    #expect(id.label == "co.webteractive.zetty.server")
+    #expect(id.environment.isEmpty)
+}
+
+/// The isolated test app (CFFIXED_USER_HOME) must never replace the real
+/// server: its own label, and server and state folders inside its home.
+@Test func anotherHomeGetsItsOwnLabelAndFolders() {
+    let id = ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me", environment: [:])
+    #expect(id.label != "co.webteractive.zetty.server")
+    #expect(id.label.hasPrefix("co.webteractive.zetty.server."))
+    #expect(id.environment["ZETTY_SERVER_DIR"]?.hasPrefix("/tmp/zti/") == true)
+    #expect(id.environment["ZETTY_STATE_DIR"]?.hasPrefix("/tmp/zti/") == true)
+    #expect(id.environment["ZETTY_SERVICE_LABEL"] == id.label)
+    // Stable, so a relaunch finds what it installed.
+    #expect(ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me", environment: [:]).label == id.label)
+    #expect(ServerService.identity(home: "/tmp/zti2", accountHome: "/Users/me", environment: [:]).label != id.label)
+}
+
+@Test func anExplicitLabelWins() {
+    let env = ["ZETTY_SERVICE_LABEL": "x.test", "ZETTY_SERVER_DIR": "/tmp/s"]
+    let id = ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me", environment: env)
+    #expect(id.label == "x.test")
+    #expect(id.environment["ZETTY_SERVER_DIR"] == "/tmp/s")
+}

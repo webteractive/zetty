@@ -57,9 +57,21 @@ final class SelfUpdateScriptTests: XCTestCase {
     }
 
     func testRequiredPathsCoverTheExecutableAndTheGhosttyFramework() {
-        XCTAssertEqual(SelfUpdateScript.requiredBundlePaths, [
+        XCTAssertEqual(Array(SelfUpdateScript.requiredBundlePaths.prefix(2)), [
             "Contents/MacOS/zetty",
             "Contents/Frameworks/ZettyGhostty.framework/Versions/A/ZettyGhostty",
         ])
+    }
+
+    /// The app cannot launch without ZettyServer.framework, and the server's
+    /// helpers ship beside zmx (zetty-server.md).
+    func testRequiredPathsCoverTheServerFrameworkAndHelpers() {
+        for path in [
+            "Contents/Frameworks/ZettyServer.framework/Versions/A/ZettyServer",
+            "Contents/Helpers/zettyd",
+            "Contents/Helpers/zetty-holder",
+        ] {
+            XCTAssertTrue(SelfUpdateScript.requiredBundlePaths.contains(path), path)
+        }
     }
 }

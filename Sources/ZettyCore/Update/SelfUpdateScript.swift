@@ -25,6 +25,10 @@ public enum SelfUpdateScript {
     public static let requiredBundlePaths = [
         "Contents/MacOS/zetty",
         "Contents/Frameworks/ZettyGhostty.framework/Versions/A/ZettyGhostty",
+        // Loaded at launch since the app carries the server (zetty-server.md).
+        "Contents/Frameworks/ZettyServer.framework/Versions/A/ZettyServer",
+        "Contents/Helpers/zettyd",
+        "Contents/Helpers/zetty-holder",
     ]
 
     public static func render(
@@ -45,7 +49,7 @@ public enum SelfUpdateScript {
         BACKUP="$TARGET.zetty-previous"
 
         complete() {
-            [ -x "$1/\(requiredBundlePaths[0])" ] && [ -f "$1/\(requiredBundlePaths[1])" ]
+            [ -x "$1/\(requiredBundlePaths[0])" ]\(requiredBundlePaths.dropFirst().map { " && [ -f \"$1/\($0)\" ]" }.joined())
         }
 
         finish() {

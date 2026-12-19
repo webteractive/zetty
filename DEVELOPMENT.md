@@ -46,8 +46,10 @@ The app's terminal core comes as a prebuilt Swift package
 ([libghostty-spm](https://github.com/Lakr233/libghostty-spm)). Zetty's own
 session server (`Server/`, below) is built with the app, so the app build
 also needs **Rust** ([rustup](https://rustup.rs); `Server/rust-toolchain.toml`
-picks the release) and **Zig** (`mise install`), which builds the server's
-libghostty-vt once.
+picks the release) and **Zig 0.17** (`cd Server && mise install`; another
+Zig on PATH is refused by name), which builds the server's libghostty-vt
+once. That first build also needs the network: it clones Ghostty's vt
+release and cargo fetches the server's crates.
 
 ## Build and install
 
