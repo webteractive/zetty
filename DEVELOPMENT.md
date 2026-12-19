@@ -216,6 +216,7 @@ cd Server
 mise install                          # Zig 0.17 (mise.toml); Rust comes from rust-toolchain.toml
 mise exec -- scripts/fetch-ghostty.sh # builds libghostty-vt into Server/.ghostty, once
 cargo test --locked                   # everything; starts real zettyd and holders
+cargo test -p zetty-client            # the app's client library, its C header included (needs cc)
 cargo deny check                      # after any Cargo.lock change
 cargo clippy --all-targets -- -D warnings
 cargo test --locked --features zettyd/tailnet   # links the Tailscale node: needs Go (brew install go)

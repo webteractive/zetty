@@ -19,7 +19,7 @@ triggers:
 
 ## Status
 
-Phases 1 to 6 and 7a to 7c are built: a standalone server beside today's app, which
+Phases 1 to 6 and 7a to 7d are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
@@ -32,8 +32,9 @@ hooks, Codex notify, the mod), and the Linux tarball, installer and `zettyd
 update`, hibernate with handoffs (7a) and the app link that forwards the
 window verbs to an attached app (7b), and the server's half of switching
 a project over and back (7c: the app's project format, panes that live in
-zmx or the app, `import-project` / `export-project`). Not yet: the app's
-half of switching over (the rest of phase 7).
+zmx or the app, `import-project` / `export-project`), and the app's client
+library behind a C ABI (7d, `zetty-client`, not linked by the app yet). Not
+yet: the app's half of switching over (the rest of phase 7).
 
 ## Shape
 
@@ -80,6 +81,22 @@ half of switching over (the rest of phase 7).
   pane's session is `p-` and 12 hex digits of its id; a split inherits the
   owner of the pane it splits. View state (focus, zoom, sidebar order, Spaces)
   stays in each app.
+- `zetty-client` (7d): the app's client library, a `staticlib` behind a C
+  ABI whose contract is the hand-written `include/zetty_client.h` (a C
+  program built against it with `cc -Werror` runs in the tests, so a
+  header that drifts fails them). Messages cross as the protocol's own
+  `Msg` JSON, so a new message needs no new function. `zc_connect` /
+  `zc_request` (blocking, serialized per connection, 65 s by default,
+  `zc_set_timeout`); `zc_subscribe` (the current `WorkspaceChanged`, then
+  every change) and `zc_attach` (`Resolve`, then the holder's socket
+  directly, so a server restart does not cut it) each run one reader
+  thread, the only thread that calls the stream's callback (kind 0 a
+  control `Msg`, 1 output, 2 the end: once, always last). After
+  `zc_stream_close` returns no callback runs (it joins the reader);
+  called from inside the callback it returns at once. A close is not an
+  end. NULL handles and strings are errors, never crashes. Local servers
+  only for now: attaching another machine's pane comes with the
+  switch-over.
 - `zetty-cli` (binary `zetty-rs`, to become `zetty` at the switch-over):
   the app's `zetty` verbs on top, raw sessions by name under `zetty-rs
   session …`; a pane is named by `--pane <prefix>`, `--cwd` or
