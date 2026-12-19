@@ -1,0 +1,84 @@
+import Foundation
+
+/// The app's server panes: one session per pane, named by the app
+/// (`ServerPanes.sessionName`), opened on demand and ended on close. Every
+/// call blocks on the server: keep them off the main thread.
+public enum ServerPane {
+    private static let client = "zetty-app"
+
+    /// Attaches to session `name`, creating it first (the server's login
+    /// shell, in `cwd` with `env`) when the server has none by that name.
+    public static func open(
+        socket: String, name: String, cwd: String, env: [String: String],
+        cols: UInt16, rows: UInt16,
+        onEvent: @escaping @Sendable (ServerEvent) -> Void
+    ) throws -> ServerStream {
+        let conn = try ServerConnection(socket: socket, client: client)
+        let found = try conn.request(["type": "resolve", "name": name])
+        if found["type"] as? String != "resolved" {
+            guard found["code"] as? String == "not_found" else { throw replyError(found) }
+            let created = try conn.request([
+                "type": "create", "name": name, "cwd": cwd, "command": [] as [String],
+                "env": env.sorted { $0.key < $1.key }.map { [$0.key, $0.value] },
+                "cols": Int(cols), "rows": Int(rows),
+            ])
+            // `exists`: another open of the same pane won the race.
+            guard created["type"] as? String == "created" || created["code"] as? String == "exists" else {
+                throw replyError(created)
+            }
+        }
+        return try ServerStream.attach(
+            socket: socket, client: client, session: name, cols: cols, rows: rows, onEvent: onEvent)
+    }
+
+    /// Ends each session; one already gone, or a server not running, is
+    /// not an error.
+    public static func kill(socket: String, names: [String]) {
+        guard !names.isEmpty, let conn = try? ServerConnection(socket: socket, client: client) else { return }
+        for name in names {
+            _ = try? conn.request(["type": "to", "name": name, "msg": ["type": "kill"]])
+        }
+    }
+
+    /// The session's screen and scrollback, as text or VT sequences.
+    public static func capture(socket: String, name: String, vt: Bool) throws -> String {
+        let conn = try ServerConnection(socket: socket, client: client)
+        let reply = try conn.request(["type": "to", "name": name, "msg": ["type": "capture", "vt": vt]])
+        guard reply["type"] as? String == "captured", let text = reply["text"] as? String else {
+            throw replyError(reply)
+        }
+        return text
+    }
+
+    /// Every session the server runs.
+    public static func sessions(socket: String) throws -> [String] {
+        let reply = try ServerConnection(socket: socket, client: client).request(["type": "list"])
+        guard let list = reply["sessions"] as? [[String: Any]] else { throw replyError(reply) }
+        return list.compactMap { $0["name"] as? String }
+    }
+
+    /// The sessions of every pane in the server's own workspace (projects
+    /// the server owns), which the app must never end as orphans.
+    public static func workspaceSessions(socket: String) throws -> Set<String> {
+        let reply = try ServerConnection(socket: socket, client: client).request(["type": "get_workspace"])
+        guard let workspace = reply["workspace"] else { throw replyError(reply) }
+        var found = Set<String>()
+        collectSessions(workspace, into: &found)
+        return found
+    }
+
+    /// Every pane's `session` in the workspace JSON, at any depth (tabs,
+    /// split trees, hibernated projects).
+    private static func collectSessions(_ value: Any, into found: inout Set<String>) {
+        if let object = value as? [String: Any] {
+            if let session = object["session"] as? String, object["id"] != nil { found.insert(session) }
+            for child in object.values { collectSessions(child, into: &found) }
+        } else if let array = value as? [Any] {
+            for child in array { collectSessions(child, into: &found) }
+        }
+    }
+
+    private static func replyError(_ reply: [String: Any]) -> ServerError {
+        ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
+    }
+}
