@@ -16,7 +16,7 @@ use zettyd::checkpoint;
 use zettyd::dirs::ServerDirs;
 use zettyd::durable;
 use zettyd::owners::{self, Owners};
-use zettyd::recovery::recover;
+use zettyd::recovery::{self, recover};
 use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
@@ -143,6 +143,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
             }
         );
     }
+    let resumes = recovered.resumes;
     let snapshots = state_dirs.snapshots.clone();
     let state = Arc::new(State {
         registry: Arc::new(registry),
@@ -158,6 +159,17 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         let listener = tokio::net::UnixListener::from_std(listener)?;
         tokio::spawn(checkpoint::run(state.clone(), snapshots));
         tokio::spawn(agents::run_probes(state.clone()));
+        for resume in resumes {
+            let holders = state.registry.holders().to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = recovery::type_resume(&holders, &resume) {
+                    eprintln!(
+                        "zettyd: could not resume the agent in {}: {e}",
+                        resume.session
+                    );
+                }
+            });
+        }
         let unclaimed = owners::owning_tokens(&state.workspace.workspace());
         state.owners.expire_unclaimed(&state, unclaimed);
         serve(listener, state).await;

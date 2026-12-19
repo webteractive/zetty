@@ -391,3 +391,96 @@ fn snapshots_outlive_a_workspace_that_could_not_be_read() {
         "the screens of a workspace set aside were deleted"
     );
 }
+
+/// A shell whose PATH starts with a fake `claude` that prints how it was
+/// called and waits, so no real harness ever runs in a test. It skips login
+/// profiles (macOS's path_helper would put system folders first).
+fn fake_harness(dir: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = private_dirs(dir, "fakebin");
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\necho \"fake-claude args=$* cfg=${CLAUDE_CONFIG_DIR-unset}.\"\nexec sleep 30\n",
+    )
+    .unwrap();
+    let shell = bin.join("shell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\nPATH='{}':$PATH\nexport PATH\nexec /bin/sh -i\n",
+            bin.display()
+        ),
+    )
+    .unwrap();
+    for f in [&claude, &shell] {
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    shell.display().to_string()
+}
+
+/// Runs a pane whose agent reported `config`, reboots, and returns what the
+/// rebuilt pane shows after up to `secs`, or once it shows `expect`.
+fn reboot_with_agent(
+    config: Option<&str>,
+    extra: &[(&str, &str)],
+    expect: &str,
+    secs: u64,
+) -> String {
+    let dir = server_dir();
+    let shell = fake_harness(dir.path());
+    let mut env = vec![("SHELL", shell.as_str()), ("ZETTY_BOOT_ID", "boot-a")];
+    env.extend_from_slice(extra);
+    let mut s = Server::start_env(dir.path(), &env);
+    let mut c = s.conn();
+    let (_, name) = project_with_tab(&mut c);
+    if let Some(config) = config {
+        let ws = workspace(&mut c);
+        let pane = ws["projects"][0]["tabs"][0]["root"]["pane"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let report = json!({"pane": pane, "harness": "claude", "state": "running", "at": 1.0,
+                            "session": "conv-9", "cwd": "/tmp", "config": config});
+        assert!(matches!(
+            c.request(Msg::AgentReport { report }).unwrap(),
+            Msg::Reported
+        ));
+    }
+    kill_everything(&mut c);
+    drop(c);
+    s.kill();
+    env[1] = ("ZETTY_BOOT_ID", "boot-b");
+    let s = Server::start_env(dir.path(), &env);
+    let mut c = s.conn();
+    assert!(session(&mut c, &name).is_some(), "the pane was not rebuilt");
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let t = capture(&mut c, &name);
+        if t.contains(expect) || Instant::now() > deadline {
+            return t;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn an_agent_pane_resumes_its_conversation_after_a_reboot() {
+    let t = reboot_with_agent(Some(""), &[], "fake-claude args=--resume conv-9", 10);
+    assert!(t.contains("fake-claude args=--resume conv-9"), "{t}");
+}
+
+#[test]
+fn resume_runs_under_the_panes_account() {
+    let t = reboot_with_agent(Some("/tmp/acct-x"), &[], "cfg=/tmp/acct-x.", 10);
+    assert!(t.contains("cfg=/tmp/acct-x."), "{t}");
+    // The default login, even when the server's own environment names one.
+    let t = reboot_with_agent(Some(""), &[("CLAUDE_CONFIG_DIR", "/tmp/wrong")], "cfg=", 10);
+    assert!(t.contains("cfg=unset."), "{t}");
+}
+
+#[test]
+fn a_pane_without_a_conversation_comes_back_as_a_shell() {
+    let t = reboot_with_agent(None, &[], "fake-claude", 5);
+    assert!(!t.contains("fake-claude"), "{t}");
+}
