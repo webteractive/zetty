@@ -93,8 +93,10 @@ so a Go security release reaches the app without waiting for Homebrew: the
 and caches it, which needs the network on the first build after a bump.
 
 The "Build the server" phase (`scripts/build-server.sh $ARCHS`, skipped
-when nothing in `Server/` changed) builds `zettyd`, `zetty-holder`, `zetty-rs`
-and the `zetty-client` library into `Derived/server`. A Debug build is this Mac's
+when nothing in `Server/` or `Bridge/tailnet` changed) builds `zettyd` (with
+its Tailscale node, the `tailnet` feature, so Go is needed here too),
+`zetty-holder`, `zetty-rs` and the `zetty-client` library into
+`Derived/server`. A Debug build is this Mac's
 architecture only; a Release build is universal, which needs the Intel Rust
 target once (`cd Server && rustup target add x86_64-apple-darwin`) and
 cross-builds libghostty-vt into `Server/.ghostty-x86_64`.

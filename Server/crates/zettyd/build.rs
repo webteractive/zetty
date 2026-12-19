@@ -78,6 +78,13 @@ fn main() {
         .env("CGO_ENABLED", "1");
     if os == "macos" {
         build.env("MACOSX_DEPLOYMENT_TARGET", "14.0");
+        // cgo's compiler must find the SDK without Xcode's environment
+        // (build-server.sh clears SDKROOT and CC) and build for the target,
+        // as scripts/build-tailnet-bridge.sh does for the app's bridge.
+        if std::env::var_os("CC").is_none() {
+            let clang_arch = if arch == "amd64" { "x86_64" } else { "arm64" };
+            build.env("CC", format!("xcrun --sdk macosx clang -arch {clang_arch}"));
+        }
     }
     let status = build.status().expect("go build did not run");
     assert!(status.success(), "go build of Bridge/tailnet failed");

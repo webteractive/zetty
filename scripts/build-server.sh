@@ -4,8 +4,10 @@
 # $ARCHS, e.g. "arm64" or "arm64 x86_64"), into Derived/server, plus the
 # client's header and a module map for Swift (module ZettyClientC).
 # Skips the build when the sources and architectures haven't changed.
-# Needs Rust (rustup) and, for an architecture other than this Mac's, the
-# Rust target and Zig (mise) to cross-build libghostty-vt (DEVELOPMENT.md).
+# Needs Rust (rustup), Go (zettyd links its Tailscale node, Bridge/tailnet,
+# through the tailnet feature) and, for an architecture other than this
+# Mac's, the Rust target and Zig (mise) to cross-build libghostty-vt
+# (DEVELOPMENT.md).
 # With --check first, it builds nothing and says what is missing, if
 # anything (package.sh --preflight runs it before a release bumps).
 set -euo pipefail
@@ -22,6 +24,7 @@ PATH="$HOME/.cargo/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/loca
 export PATH
 die() { echo "error: $*" >&2; exit 1; }
 command -v cargo >/dev/null || die "Rust is needed to build Zetty's server (https://rustup.rs)"
+command -v go >/dev/null || die "Go is needed to build Zetty's server's Tailscale node (brew install go)"
 
 triple() {
   case "$1" in
@@ -33,8 +36,9 @@ triple() {
 for arch in $ARCHS_LIST; do triple "$arch" >/dev/null; done
 
 STAMP_INPUT="$(cd "$SRC" && { cat "$ROOT/scripts/build-server.sh" Cargo.toml Cargo.lock .cargo/config.toml scripts/fetch-ghostty.sh; \
-  find crates -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.h' -o -name '*.c' \) -not -path '*/tests/*' | sort | xargs cat; } \
-  | shasum -a 256 | cut -d' ' -f1) $ARCHS_LIST $(cd "$SRC" && rustc -V)"
+  find crates -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.h' -o -name '*.c' \) -not -path '*/tests/*' | sort | xargs cat; \
+  find ../Bridge/tailnet -type f \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' -o -name '*.h' \) -not -name '*_test.go' | sort | xargs cat; } \
+  | shasum -a 256 | cut -d' ' -f1) $ARCHS_LIST $(cd "$SRC" && rustc -V) $(go version)"
 if [ -z "$CHECK" ] && [ -f "$OUT/stamp" ] && [ "$(cat "$OUT/stamp")" = "$STAMP_INPUT" ] \
   && [ -f "$OUT/zettyd" ] && [ -f "$OUT/zetty-holder" ] && [ -f "$OUT/zetty-rs" ] && [ -f "$OUT/libzetty_client.a" ]; then
   echo "server: up to date"
@@ -75,7 +79,7 @@ for arch in $ARCHS_LIST; do
     ghostty="$SRC/.ghostty-$arch"
   fi
   (cd "$SRC" && GHOSTTY_DIR="$ghostty" cargo build -q --release --locked \
-    -p zettyd -p zetty-holder -p zetty-cli -p zetty-client --target "$t")
+    -p zettyd -p zetty-holder -p zetty-cli -p zetty-client --features zettyd/tailnet --target "$t")
   DAEMONS+=("$SRC/target/$t/release/zettyd")
   HOLDERS+=("$SRC/target/$t/release/zetty-holder")
   CLIS+=("$SRC/target/$t/release/zetty-rs")
