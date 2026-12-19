@@ -288,3 +288,99 @@ fn serve_repeats_setup_when_it_is_on() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+#[test]
+fn a_multi_line_notify_is_replaced_whole_and_notify_level_is_kept() {
+    let h = Home::new();
+    let original =
+        "notify_level = 3\nnotify = [\n  \"notify-send\",\n  \"codex\", # mine\n]\n[tui]\n";
+    std::fs::write(h.home().join(".codex/config.toml"), original).unwrap();
+    h.setup(&[]);
+    assert_eq!(
+        h.read("home/.codex/config.toml"),
+        format!(
+            "notify_level = 3\n{}\n[tui]\n",
+            our_notify(r#", "notify-send", "codex""#)
+        )
+    );
+    h.setup(&["--off"]);
+    assert_eq!(
+        h.read("home/.codex/config.toml"),
+        "notify_level = 3\nnotify = [ \"notify-send\", \"codex\" ]\n[tui]\n"
+    );
+}
+
+#[test]
+fn ours_inside_the_apps_chain_is_moved_not_stacked() {
+    let h = Home::new();
+    // The app wrapped our line after we installed it.
+    let wrapped = format!(
+        r#"notify = [ "/Users/me/.zetty/hooks/zetty-hook.py", "codex", "{}", "hook", "codex", "/apps/Sky.app/bin" ]"#,
+        zetty_rs()
+    );
+    std::fs::write(h.home().join(".codex/config.toml"), format!("{wrapped}\n")).unwrap();
+    h.setup(&[]);
+    let app_and_user = r#", "/Users/me/.zetty/hooks/zetty-hook.py", "codex", "/apps/Sky.app/bin""#;
+    assert_eq!(
+        h.read("home/.codex/config.toml"),
+        format!("{}\n", our_notify(app_and_user))
+    );
+    h.setup(&[]);
+    assert_eq!(
+        h.read("home/.codex/config.toml")
+            .matches("zetty-rs")
+            .count(),
+        1
+    );
+    h.setup(&["--off"]);
+    assert_eq!(
+        h.read("home/.codex/config.toml"),
+        "notify = [ \"/Users/me/.zetty/hooks/zetty-hook.py\", \"codex\", \"/apps/Sky.app/bin\" ]\n"
+    );
+}
+
+#[test]
+fn a_notify_it_cannot_read_is_left_alone_and_reported() {
+    let h = Home::new();
+    let original = "notify = [ \"a\\u0041\", 7 ]\n";
+    std::fs::write(h.home().join(".codex/config.toml"), original).unwrap();
+    let o = h.zettyd(&["setup"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("notify"),
+        "{o:?}"
+    );
+    assert_eq!(h.read("home/.codex/config.toml"), original);
+}
+
+/// Where the app has installed its own hooks it uses the same mod folder
+/// and plugin-folder entry, so `--off` takes out only our hooks and leaves
+/// those to the app (a running Claude would lose its module otherwise).
+#[test]
+fn setup_off_leaves_the_mod_to_the_app() {
+    let h = Home::new();
+    std::fs::create_dir_all(h.home().join(".zetty/hooks")).unwrap();
+    std::fs::write(
+        h.home().join(".zetty/hooks/zetty-hook.py"),
+        "#!/usr/bin/env python3\n",
+    )
+    .unwrap();
+    std::fs::write(
+        h.home().join(".claude/settings.json"),
+        "{\"env\":{\"CLAUDE_CODE_PLUGIN_DIRS\":\"/mine\"}}",
+    )
+    .unwrap();
+    h.setup(&[]);
+    h.setup(&["--off"]);
+    let installed = h.home().join(".zetty/mods/zetty-bridge");
+    assert!(installed.join(".claude-plugin/plugin.json").is_file());
+    let settings = h.read("home/.claude/settings.json");
+    assert!(
+        settings.contains(&installed.display().to_string()),
+        "{settings}"
+    );
+    assert!(
+        !settings.contains("zetty-rs"),
+        "our hooks are out: {settings}"
+    );
+}

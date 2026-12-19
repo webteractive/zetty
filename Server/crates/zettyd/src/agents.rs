@@ -411,9 +411,8 @@ fn restart_in(
         Err(e) => Err(format!("{what}: {e}")),
     };
     let type_in = |text: &str| -> Result<(), String> {
-        let mut conn =
-            Conn::connect_within(&socket_path(holders, session), "zettyd", PROBE_TIMEOUT)
-                .map_err(|e| e.to_string())?;
+        let mut conn = Conn::to_holder(&socket_path(holders, session), "zettyd", PROBE_TIMEOUT)
+            .map_err(|e| e.to_string())?;
         conn.send(&Frame::Input(text.as_bytes().to_vec()))
             .map_err(|e| e.to_string())
     };

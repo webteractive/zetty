@@ -19,10 +19,6 @@ use zetty_model::setup::{
 
 use crate::claude_hooks;
 
-/// Beside each Codex `config.toml`: the `notify` line ours replaced. Not
-/// the app's backup file, so each puts back its own.
-const CODEX_BACKUP: &str = ".zetty-server-codex-notify-backup";
-
 pub fn marker(state_root: &Path) -> PathBuf {
     state_root.join("setup-on")
 }
@@ -91,6 +87,11 @@ impl Setup {
         self.bin.join("zetty-rs").display().to_string()
     }
 
+    /// The app's hook script, which the app installs beside its mod.
+    fn app_is_set_up(&self) -> bool {
+        self.home.join(".zetty/hooks/zetty-hook.py").is_file()
+    }
+
     fn mod_path(&self) -> PathBuf {
         installed_mod(&self.home)
     }
@@ -137,10 +138,13 @@ impl Setup {
         r
     }
 
-    /// Takes all of it out, the mod's copy included (the app copies it back
-    /// at its next launch if it uses it).
+    /// Takes all of it out. The mod's copy and its plugin-folder entries go
+    /// too, unless the app is set up here (its hook script is in place): it
+    /// uses the same folder and entry, and a Claude it started would lose
+    /// its module.
     pub fn off(&self) -> Report {
         let mut r = Report::default();
+        let app_uses_mod = self.app_is_set_up();
         for dir in self.folders(Harness::Claude, ".claude") {
             let file = dir.join("settings.json");
             r.note(
@@ -148,13 +152,15 @@ impl Setup {
                     changed.then(|| format!("claude hooks out of {}", file.display()))
                 }),
             );
-            r.note(settings_mod(&file, &self.mod_path(), false));
+            if !app_uses_mod {
+                r.note(settings_mod(&file, &self.mod_path(), false));
+            }
         }
         for dir in self.folders(Harness::Codex, ".codex") {
             r.note(codex_off(&dir));
         }
         let installed = self.mod_path();
-        if installed.exists() {
+        if installed.exists() && !app_uses_mod {
             r.note(
                 std::fs::remove_dir_all(&installed)
                     .map(|()| Some(format!("removed {}", installed.display())))
@@ -211,34 +217,32 @@ fn codex_on(dir: &Path, program: &str) -> Result<Option<String>, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
     };
-    match codex_install(&text, &[program, "hook", "codex"]) {
+    let installed = codex_install(&text, &[program, "hook", "codex"])
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    match installed {
         CodexInstall::AlreadyInstalled => Ok(None),
-        CodexInstall::Updated { text, backup } => {
-            // The backup first: a config changed without it could not be
-            // put back.
-            if let Some(backup) = backup {
-                write_keeping_link(&dir.join(CODEX_BACKUP), backup.as_bytes())?;
-            }
+        CodexInstall::Updated(text) => {
             write_keeping_link(&file, text.as_bytes())?;
             Ok(Some(format!("codex notify in {}", file.display())))
         }
     }
 }
 
+/// Our hook comes out of the chain wherever it sits, and the rest of the
+/// chain stays: no backup to restore, so the app wrapping ours (or ours
+/// wrapping the app's) never leaves either behind.
 fn codex_off(dir: &Path) -> Result<Option<String>, String> {
     let file = dir.join("config.toml");
     let Ok(text) = std::fs::read_to_string(&file) else {
         return Ok(None);
     };
-    let backup_file = dir.join(CODEX_BACKUP);
-    let backup = std::fs::read_to_string(&backup_file).unwrap_or_default();
-    let restored = codex_uninstall(&text, &backup);
-    let changed = restored != text;
-    if changed {
-        write_keeping_link(&file, restored.as_bytes())?;
+    match codex_uninstall(&text).map_err(|e| format!("{}: {e}", file.display()))? {
+        Some(restored) => {
+            write_keeping_link(&file, restored.as_bytes())?;
+            Ok(Some(format!("codex notify out of {}", file.display())))
+        }
+        None => Ok(None),
     }
-    let _ = std::fs::remove_file(&backup_file);
-    Ok(changed.then(|| format!("codex notify out of {}", file.display())))
 }
 
 /// A user's file: through a temporary file, keeping an existing file's mode

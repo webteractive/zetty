@@ -138,3 +138,20 @@ fn two_apart_are_refused_with_both_ranges() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Holders outlive the builds that started them, so whoever greets one
+/// offers every version since the first: a supervisor two bumps on still
+/// reaches a holder from before both.
+#[test]
+fn a_holder_from_two_bumps_back_is_still_reached() {
+    use zetty_proto::{HOLDERS, PROTOCOL, holder_window, negotiate_with, supported};
+    let old_holder = supported(1);
+    let hello = holder_window(3);
+    assert_eq!(
+        negotiate_with(&old_holder, *hello.start(), *hello.end()),
+        Ok(1)
+    );
+    let peers = supported(3);
+    assert!(negotiate_with(&old_holder, *peers.start(), *peers.end()).is_err());
+    assert_eq!(HOLDERS, holder_window(PROTOCOL));
+}

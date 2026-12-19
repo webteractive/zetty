@@ -7,7 +7,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use zetty_proto::{Frame, Msg, PROTOCOL, ProtoError, SUPPORTED, read_frame, write_frame};
+use zetty_proto::{Frame, HOLDERS, Msg, PROTOCOL, ProtoError, SUPPORTED, read_frame, write_frame};
 
 /// How long a reply may take before a request gives up, by default.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -74,9 +74,29 @@ impl Conn {
         Conn::over(UnixStream::connect(path)?, client, timeout)
     }
 
-    /// Says hello over a stream already open: a joined or dialled
-    /// connection, whose next peer is a holder or another server.
+    /// Connects to a holder: offers every version a holder may still
+    /// speak (`HOLDERS`), not only this build's window.
+    pub fn to_holder(path: &Path, client: &str, timeout: Duration) -> io::Result<Conn> {
+        Conn::greet(UnixStream::connect(path)?, client, timeout, &HOLDERS)
+    }
+
+    /// Says hello to a holder over a stream already open (a joined one).
+    pub fn over_to_holder(stream: UnixStream, client: &str, timeout: Duration) -> io::Result<Conn> {
+        Conn::greet(stream, client, timeout, &HOLDERS)
+    }
+
+    /// Says hello over a stream already open: a dialled connection, whose
+    /// next peer is another server.
     pub fn over(stream: UnixStream, client: &str, timeout: Duration) -> io::Result<Conn> {
+        Conn::greet(stream, client, timeout, &SUPPORTED)
+    }
+
+    fn greet(
+        stream: UnixStream,
+        client: &str,
+        timeout: Duration,
+        offer: &std::ops::RangeInclusive<u16>,
+    ) -> io::Result<Conn> {
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
         let mut conn = Conn {
@@ -84,8 +104,8 @@ impl Conn {
             version: PROTOCOL,
         };
         conn.send(&Frame::Control(Msg::Hello {
-            min: *SUPPORTED.start(),
-            max: *SUPPORTED.end(),
+            min: *offer.start(),
+            max: *offer.end(),
             client: client.to_owned(),
         }))?;
         match conn.recv()? {

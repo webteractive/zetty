@@ -11,7 +11,9 @@ mod version;
 
 pub use frame::{Frame, MAX_FRAME, ProtoError, read_frame, write_frame};
 pub use msg::{CreateSession, ErrorCode, Msg, SessionInfo, TailnetInfo};
-pub use version::{PROTOCOL, SUPPORTED, negotiate, negotiate_with, supported, valid_name};
+pub use version::{
+    HOLDERS, PROTOCOL, SUPPORTED, holder_window, negotiate, negotiate_with, supported, valid_name,
+};
 
 /// This build: the version, plus the commit and its date when built from a
 /// git checkout. Every Zetty server binary reports it for `--version`.

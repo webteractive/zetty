@@ -178,7 +178,7 @@ pub fn type_resume(holders: &Path, resume: &Resume) -> Result<(), String> {
             _ => std::thread::sleep(Duration::from_millis(250)),
         }
     }
-    let mut conn = Conn::connect_within(
+    let mut conn = Conn::to_holder(
         &socket_path(holders, &resume.session),
         "zettyd",
         Duration::from_secs(1),

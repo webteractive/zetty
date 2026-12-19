@@ -31,47 +31,27 @@ pub fn toml_string(s: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodexInstall {
-    /// The new text, and the line to keep for uninstall: the original
-    /// `notify` line ("" when there was none), or `None` to keep the backup
-    /// already saved (our line was there, under another path).
-    Updated {
-        text: String,
-        backup: Option<String>,
-    },
+    Updated(String),
     AlreadyInstalled,
 }
 
-/// Codex runs one `notify` program, so ours goes first and the line's old
-/// elements follow, for the hook to run after reporting. `ours` is the
+/// Codex runs one `notify` program, so ours goes first and the rest of the
+/// chain follows, for the hook to run after reporting. `ours` is the
 /// program and the arguments before the chain (`zetty-rs hook codex`).
-pub fn codex_install(config: &str, ours: &[&str]) -> CodexInstall {
+/// Ours already in the chain (under another path, or wrapped by the app)
+/// is moved to the front, never added twice. A `notify` it cannot read is
+/// an error, and the config is left as it is.
+pub fn codex_install(config: &str, ours: &[&str]) -> Result<CodexInstall, String> {
     let mut lines: Vec<String> = config.split('\n').map(str::to_owned).collect();
-    let prefix = format!(
-        "notify = [ {}",
-        ours.iter()
-            .map(|s| toml_string(s))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    match top_level_notify(&lines) {
-        Some(i) => {
-            if lines[i].starts_with(&prefix) && is_ours(&lines[i]) {
-                return CodexInstall::AlreadyInstalled;
+    let ours: Vec<String> = ours.iter().map(|s| (*s).to_owned()).collect();
+    match find_notify(&lines)? {
+        Some(found) => {
+            let chain = without_ours(&found.elements);
+            let new = format!("{}{}", notify_line(&[ours, chain].concat()), found.after);
+            if found.first == found.last && lines[found.first] == new {
+                return Ok(CodexInstall::AlreadyInstalled);
             }
-            let (inner, backup) = match ours_tail(&lines[i]) {
-                // Ours under another path: swap the head, keep the chain.
-                Some(tail) => (tail, None),
-                None => (array_inner(&lines[i]), Some(lines[i].clone())),
-            };
-            lines[i] = if inner.is_empty() {
-                format!("{prefix} ]")
-            } else {
-                format!("{prefix}, {inner} ]")
-            };
-            CodexInstall::Updated {
-                text: lines.join("\n"),
-                backup,
-            }
+            lines.splice(found.first..=found.last, [new]);
         }
         None => {
             let at = lines
@@ -79,66 +59,121 @@ pub fn codex_install(config: &str, ours: &[&str]) -> CodexInstall {
                 .position(|l| l.trim_start().starts_with('['))
                 // Before the file's final newline, not after it.
                 .unwrap_or(lines.len() - usize::from(lines.last().is_some_and(|l| l.is_empty())));
-            lines.insert(at, format!("{prefix} ]"));
-            CodexInstall::Updated {
-                text: lines.join("\n"),
-                backup: Some(String::new()),
-            }
+            lines.insert(at, notify_line(&ours));
         }
     }
+    Ok(CodexInstall::Updated(lines.join("\n")))
 }
 
-/// Puts the saved line back (or removes ours when there was none).
-/// Unchanged when our line is not there.
-pub fn codex_uninstall(config: &str, backup: &str) -> String {
-    let mut lines: Vec<&str> = config.split('\n').collect();
-    let Some(i) = lines.iter().position(|l| is_notify(l) && is_ours(l)) else {
-        return config.to_owned();
+/// Takes our hook out of the chain and keeps everything else in it; a
+/// chain left empty loses its `notify` line. `None` when ours is not there.
+pub fn codex_uninstall(config: &str) -> Result<Option<String>, String> {
+    let mut lines: Vec<String> = config.split('\n').map(str::to_owned).collect();
+    let Some(found) = find_notify(&lines)? else {
+        return Ok(None);
     };
-    if backup.is_empty() {
-        lines.remove(i);
-    } else {
-        lines[i] = backup;
+    let chain = without_ours(&found.elements);
+    if chain.len() == found.elements.len() {
+        return Ok(None);
     }
-    lines.join("\n")
+    if chain.is_empty() {
+        lines.drain(found.first..=found.last);
+    } else {
+        let new = format!("{}{}", notify_line(&chain), found.after);
+        lines.splice(found.first..=found.last, [new]);
+    }
+    Ok(Some(lines.join("\n")))
 }
 
 pub fn codex_is_installed(config: &str) -> bool {
-    config.split('\n').any(|l| is_notify(l) && is_ours(l))
+    let lines: Vec<String> = config.split('\n').map(str::to_owned).collect();
+    matches!(find_notify(&lines), Ok(Some(f)) if without_ours(&f.elements).len() != f.elements.len())
 }
 
-fn is_notify(line: &str) -> bool {
-    let t = line.trim();
-    t.starts_with("notify") && t.contains('=')
+fn notify_line(elements: &[String]) -> String {
+    let all: Vec<String> = elements.iter().map(|s| toml_string(s)).collect();
+    format!("notify = [ {} ]", all.join(", "))
 }
 
-fn top_level_notify(lines: &[String]) -> Option<usize> {
-    for (i, l) in lines.iter().enumerate() {
-        if l.trim_start().starts_with('[') {
-            return None;
+/// The top-level `notify` array: the lines it spans, its strings, and what
+/// follows its closing bracket on the last line (a comment).
+struct Notify {
+    first: usize,
+    last: usize,
+    elements: Vec<String>,
+    after: String,
+}
+
+/// What follows `notify =` on a line; `None` for any other key, such as
+/// `notify_level`.
+fn notify_value(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("notify")?;
+    rest.trim_start().strip_prefix('=')
+}
+
+fn find_notify(lines: &[String]) -> Result<Option<Notify>, String> {
+    let Some(first) = lines
+        .iter()
+        .take_while(|l| !l.trim_start().starts_with('['))
+        .position(|l| notify_value(l).is_some())
+    else {
+        return Ok(None);
+    };
+    let unreadable = || {
+        format!(
+            "cannot read the notify setting on line {}; left as it is",
+            first + 1
+        )
+    };
+    let value = notify_value(&lines[first]).unwrap_or_default();
+    let mut text = value
+        .trim_start()
+        .strip_prefix('[')
+        .ok_or_else(unreadable)?
+        .to_owned();
+    let mut last = first;
+    let mut elements = Vec::new();
+    loop {
+        let mut rest = text.as_str();
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() || rest.starts_with('#') {
+                break;
+            }
+            if let Some(after) = rest.strip_prefix(']') {
+                return Ok(Some(Notify {
+                    first,
+                    last,
+                    elements,
+                    after: after.to_owned(),
+                }));
+            }
+            if let Some(r) = rest.strip_prefix(',') {
+                rest = r;
+                continue;
+            }
+            let (s, r) = toml_str(rest).ok_or_else(unreadable)?;
+            elements.push(s);
+            rest = r;
         }
-        if is_notify(l) {
-            return Some(i);
-        }
-    }
-    None
-}
-
-fn array_inner(line: &str) -> String {
-    match (line.find('['), line.rfind(']')) {
-        (Some(l), Some(r)) if l < r => line[l + 1..r].trim().to_owned(),
-        _ => String::new(),
+        last += 1;
+        text = lines.get(last).ok_or_else(unreadable)?.clone();
     }
 }
 
-/// The first TOML basic string in `s`, unescaped, and what follows it.
-fn first_string(s: &str) -> Option<(String, &str)> {
-    let s = s.trim_start().strip_prefix('"')?;
+/// A TOML basic string (`"…"`, with only the `\"` and `\\` escapes) or
+/// literal string (`'…'`) at the start of `s`, and what follows it.
+fn toml_str(s: &str) -> Option<(String, &str)> {
+    if let Some(body) = s.strip_prefix('\'') {
+        let end = body.find('\'')?;
+        return Some((body[..end].to_owned(), &body[end + 1..]));
+    }
+    let body = s.strip_prefix('"')?;
     let mut out = String::new();
-    let mut chars = s.char_indices();
+    let mut chars = body.char_indices();
     while let Some((i, c)) = chars.next() {
         match c {
-            '"' => return Some((out, &s[i + 1..])),
+            '"' => return Some((out, &body[i + 1..])),
             '\\' => match chars.next()?.1 {
                 '"' => out.push('"'),
                 '\\' => out.push('\\'),
@@ -150,29 +185,24 @@ fn first_string(s: &str) -> Option<(String, &str)> {
     None
 }
 
-/// A `notify` line whose program is a `zetty-rs` and whose next arguments
-/// are `hook`, `codex`: ours, whatever folder it is in.
-fn is_ours(line: &str) -> bool {
-    ours_tail(line).is_some()
-}
-
-/// For our line, the chained elements after `zetty-rs hook codex`.
-fn ours_tail(line: &str) -> Option<String> {
-    let inner = array_inner(line);
-    let (program, rest) = first_string(&inner)?;
-    let name = std::path::Path::new(&program).file_name()?.to_str()?;
-    if name != "zetty-rs" {
-        return None;
+/// The chain without our `<…/zetty-rs> hook codex`, wherever it sits.
+fn without_ours(elements: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(elements.len());
+    let mut i = 0;
+    while i < elements.len() {
+        let ours = std::path::Path::new(&elements[i])
+            .file_name()
+            .is_some_and(|n| n == "zetty-rs")
+            && elements.get(i + 1).is_some_and(|e| e == "hook")
+            && elements.get(i + 2).is_some_and(|e| e == "codex");
+        if ours {
+            i += 3;
+        } else {
+            out.push(elements[i].clone());
+            i += 1;
+        }
     }
-    let rest = rest.trim_start().strip_prefix(',')?;
-    let (hook, rest) = first_string(rest)?;
-    let rest = rest.trim_start().strip_prefix(',')?;
-    let (codex, rest) = first_string(rest)?;
-    if hook != "hook" || codex != "codex" {
-        return None;
-    }
-    let rest = rest.trim_start();
-    Some(rest.strip_prefix(',').unwrap_or(rest).trim().to_owned())
+    out
 }
 
 /// `existing` with `mod_path` last, or taken out when `enabled` is false;
@@ -240,36 +270,37 @@ mod tests {
     #[test]
     fn codex_notify_matches_the_app() {
         let original = r#"notify = [ "/apps/Sky.app/bin", "turn-ended" ]"#;
-        let CodexInstall::Updated { text, backup } = codex_install(original, &OURS) else {
+        let Ok(CodexInstall::Updated(text)) = codex_install(original, &OURS) else {
             panic!()
         };
-        assert_eq!(backup.as_deref(), Some(original));
         assert_eq!(
             text,
             r#"notify = [ "/opt/zetty/bin/zetty-rs", "hook", "codex", "/apps/Sky.app/bin", "turn-ended" ]"#
         );
         assert!(codex_is_installed(&text));
-        assert_eq!(codex_uninstall(&text, original), original);
+        assert_eq!(codex_uninstall(&text).unwrap().as_deref(), Some(original));
 
         let cfg = "model = \"gpt-5\"\n[tui]\ntheme = \"dark\"";
-        let CodexInstall::Updated { text, backup } = codex_install(cfg, &OURS) else {
+        let Ok(CodexInstall::Updated(text)) = codex_install(cfg, &OURS) else {
             panic!()
         };
-        assert_eq!(backup.as_deref(), Some(""));
         assert!(text.contains(r#"notify = [ "/opt/zetty/bin/zetty-rs", "hook", "codex" ]"#));
-        assert_eq!(codex_install(&text, &OURS), CodexInstall::AlreadyInstalled);
-        let restored = codex_uninstall(&text, "");
+        assert_eq!(
+            codex_install(&text, &OURS),
+            Ok(CodexInstall::AlreadyInstalled)
+        );
+        let restored = codex_uninstall(&text).unwrap().unwrap();
         assert!(!codex_is_installed(&restored));
         assert_eq!(restored, cfg);
+        assert_eq!(codex_uninstall(&restored), Ok(None));
     }
 
     #[test]
     fn a_moved_zetty_rs_is_swapped_not_chained() {
         let old = r#"notify = [ "/old/zetty-rs", "hook", "codex", "/apps/Sky", "x" ]"#;
-        let CodexInstall::Updated { text, backup } = codex_install(old, &OURS) else {
+        let Ok(CodexInstall::Updated(text)) = codex_install(old, &OURS) else {
             panic!()
         };
-        assert_eq!(backup, None, "the saved backup stays");
         assert_eq!(
             text,
             r#"notify = [ "/opt/zetty/bin/zetty-rs", "hook", "codex", "/apps/Sky", "x" ]"#
@@ -278,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_path_with_quotes_stays_valid_toml() {
-        let CodexInstall::Updated { text, .. } =
+        let Ok(CodexInstall::Updated(text)) =
             codex_install("", &[r#"/a "b"\c/zetty-rs"#, "hook", "codex"])
         else {
             panic!()
@@ -288,6 +319,23 @@ mod tests {
             "{text}"
         );
         assert!(codex_is_installed(&text));
+    }
+
+    #[test]
+    fn literal_strings_and_trailing_comments_are_read() {
+        let Ok(CodexInstall::Updated(text)) =
+            codex_install("notify = ['/bin/x', \"y\"] # keep\n", &OURS)
+        else {
+            panic!()
+        };
+        assert_eq!(
+            text,
+            "notify = [ \"/opt/zetty/bin/zetty-rs\", \"hook\", \"codex\", \"/bin/x\", \"y\" ] # keep\n"
+        );
+        assert!(
+            codex_install("notify = [ \"a\"\n", &OURS).is_err(),
+            "no closing bracket"
+        );
     }
 
     #[test]

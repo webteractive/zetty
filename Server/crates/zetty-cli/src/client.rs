@@ -252,7 +252,7 @@ pub fn holder(name: &str) -> Result<Conn, CliError> {
             Msg::Resolved { socket } => PathBuf::from(socket),
             other => return Err(unexpected(&other)),
         };
-        return Conn::connect(&socket, CLIENT).map_err(not_answering);
+        return Conn::to_holder(&socket, CLIENT, DEFAULT_TIMEOUT).map_err(not_answering);
     }
     match request(
         &mut sup,
@@ -263,7 +263,7 @@ pub fn holder(name: &str) -> Result<Conn, CliError> {
         Msg::Joined => {}
         other => return Err(unexpected(&other)),
     }
-    Conn::over(sup.into_stream(), CLIENT, DEFAULT_TIMEOUT).map_err(not_answering)
+    Conn::over_to_holder(sup.into_stream(), CLIENT, DEFAULT_TIMEOUT).map_err(not_answering)
 }
 
 pub fn unexpected(m: &Msg) -> CliError {

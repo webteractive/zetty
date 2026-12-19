@@ -267,3 +267,69 @@ fn update_check_changes_nothing() {
     assert_eq!(i.versions(), ["1.0.0"]);
     assert!(i.calls().is_empty());
 }
+
+/// The app's releases carry the server: tagged with the app's version,
+/// the tarball named with the server's, and not every release has one.
+#[cfg(target_os = "linux")]
+#[test]
+fn update_finds_the_server_in_the_newest_release_that_has_one() {
+    let i = Install::new();
+    i.release("1.1.0", true, false);
+    let feed = i.root.join("release/latest.json");
+    let mut with_server: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&feed).unwrap()).unwrap();
+    with_server["tag_name"] = "v0.1.63".into();
+    let app_only = serde_json::json!({
+        "tag_name": "v0.1.64",
+        "assets": [{"name": "Zetty-0.1.64.dmg", "browser_download_url": "file:///nowhere.dmg"}],
+    });
+    std::fs::write(
+        &feed,
+        serde_json::json!([app_only, with_server]).to_string(),
+    )
+    .unwrap();
+    let out = ok(i.update(&[]));
+    assert!(out.contains("1.1.0"), "{out}");
+    assert_eq!(i.current(), "versions/1.1.0");
+}
+
+/// A setup step that fails (a `settings.json` that is not a JSON object)
+/// still leaves the service installed, and says what did not finish.
+#[cfg(target_os = "linux")]
+#[test]
+fn install_sh_installs_the_service_even_when_setup_fails() {
+    let i = Install::new();
+    let unpacked = i.root.join("unpacked");
+    std::fs::create_dir_all(unpacked.join("bin")).unwrap();
+    let calls = i.root.join("calls");
+    let zettyd = format!(
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+         --version) echo 'zettyd 2.0.0 (abc1234, 2026-12-19)' ;;\n\
+         setup) echo 'zettyd: settings.json is not a JSON object' >&2; exit 1 ;;\n\
+         *) echo \"zettyd $*\" >> '{}' ;;\n\
+         esac\n",
+        calls.display()
+    );
+    for exe in ["zettyd", "zetty-rs", "zetty-holder"] {
+        let p = unpacked.join("bin").join(exe);
+        std::fs::write(&p, &zettyd).unwrap();
+        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/install.sh");
+    std::fs::copy(&script, unpacked.join("install.sh")).unwrap();
+    let o = Command::new("sh")
+        .arg(unpacked.join("install.sh"))
+        .env("HOME", i.home())
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(i.calls().contains("zettyd service install"), "{o:?}");
+    assert!(
+        err.contains("settings.json") && err.contains("zettyd setup"),
+        "{err}"
+    );
+    assert_eq!(i.current(), "versions/2.0.0");
+}

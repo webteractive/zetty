@@ -30,7 +30,7 @@ fn alive(pid: i32) -> bool {
 
 /// One request to a holder, with a reply deadline.
 pub fn holder_call(holders: &Path, name: &str, msg: Msg, timeout: Duration) -> io::Result<Msg> {
-    let mut conn = Conn::connect_within(&socket_path(holders, name), "zettyd", timeout)?;
+    let mut conn = Conn::to_holder(&socket_path(holders, name), "zettyd", timeout)?;
     conn.request(msg)
 }
 

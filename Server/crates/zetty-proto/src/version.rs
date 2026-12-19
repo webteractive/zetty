@@ -17,6 +17,17 @@ pub const fn supported(protocol: u16) -> RangeInclusive<u16> {
     RangeInclusive::new(oldest, protocol)
 }
 
+/// What whoever greets a holder offers: every version since the first.
+/// Holders outlive the builds that started them (an update never restarts
+/// one), so a supervisor any number of bumps on must still reach them;
+/// every build keeps speaking each of these to a holder.
+pub const HOLDERS: RangeInclusive<u16> = holder_window(PROTOCOL);
+
+/// `HOLDERS` for a build at `protocol`.
+pub const fn holder_window(protocol: u16) -> RangeInclusive<u16> {
+    RangeInclusive::new(1, protocol)
+}
+
 /// The highest version both sides speak, or the refusal to send back.
 pub fn negotiate(peer_min: u16, peer_max: u16) -> Result<u16, Msg> {
     negotiate_with(&SUPPORTED, peer_min, peer_max)

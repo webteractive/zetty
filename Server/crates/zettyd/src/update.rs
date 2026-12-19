@@ -13,7 +13,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const RELEASES: &str = "https://api.github.com/repos/webteractive/zetty/releases/latest";
+/// The app's releases, newest first. Each is tagged with the app's version;
+/// the server tarball in it carries the server's own, and a release made
+/// without one is passed over.
+pub const RELEASES: &str = "https://api.github.com/repos/webteractive/zetty/releases?per_page=30";
 
 /// `${XDG_DATA_HOME:-~/.local/share}/zetty`.
 pub fn data_root() -> io::Result<PathBuf> {
@@ -108,32 +111,41 @@ struct Source {
     local: bool,
 }
 
+/// The newest release with a server tarball for this machine. The feed is
+/// GitHub's list of releases, or one release on its own.
 fn latest() -> Result<Source, String> {
     let url = std::env::var("ZETTY_UPDATE_URL").unwrap_or_else(|_| RELEASES.to_owned());
     let body = fetch(&url, None)?;
-    let release: serde_json::Value = serde_json::from_slice(&body)
-        .map_err(|e| format!("the release at {url} is not JSON: {e}"))?;
-    let tag = release["tag_name"].as_str().unwrap_or_default();
-    let version = tag.strip_prefix('v').unwrap_or(tag).to_owned();
-    if !valid_version(&version) {
-        return Err(format!(
-            "the latest release has no usable version ({tag:?})"
-        ));
-    }
-    let asset = |name: &str| {
-        release["assets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|a| a["name"] == name)
-            .and_then(|a| a["browser_download_url"].as_str())
-            .map(str::to_owned)
-            .ok_or_else(|| format!("release {tag} has no {name}"))
+    let feed: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|e| format!("the releases at {url} are not JSON: {e}"))?;
+    let releases = match feed.as_array() {
+        Some(list) => list.iter().collect(),
+        None => vec![&feed],
     };
-    Ok(Source {
-        tarball: asset(&tarball_name(&version))?,
-        sums: asset("SHA256SUMS")?,
+    releases.into_iter().find_map(server_in).ok_or_else(|| {
+        format!(
+            "no release at {url} has a server for this machine ({})",
+            tarball_name("<version>")
+        )
+    })
+}
+
+/// The server tarball in one release, and the sums beside it.
+fn server_in(release: &serde_json::Value) -> Option<Source> {
+    let assets = release["assets"].as_array()?;
+    let url = |a: &serde_json::Value| a["browser_download_url"].as_str().map(str::to_owned);
+    let (version, tarball) = assets.iter().find_map(|a| {
+        let version = version_of(a["name"].as_str()?)?;
+        Some((version, url(a)?))
+    })?;
+    let sums = assets
+        .iter()
+        .find(|a| a["name"] == "SHA256SUMS")
+        .and_then(url)?;
+    Some(Source {
         version,
+        tarball,
+        sums,
         local: false,
     })
 }

@@ -31,11 +31,17 @@ for b in zettyd zetty-rs; do
     ln -sfn "$data/current/bin/$b" "$HOME/.local/bin/$b"
 done
 # Setup first: the service's first start repeats it, and two at once
-# would race over the same files.
-"$data/current/bin/zettyd" setup
+# would race over the same files. A step of it failing (an agent's
+# settings file it cannot read) does not hold the service back.
+setup_ok=true
+"$data/current/bin/zettyd" setup || setup_ok=false
 "$data/current/bin/zettyd" service install --bin-dir "$data/current/bin"
 echo "installed the Zetty server $version; its CLI is ~/.local/bin/zetty-rs"
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) echo "add ~/.local/bin to PATH to run zetty-rs and zettyd by name" ;;
 esac
+if [ "$setup_ok" = false ]; then
+    echo "install.sh: the service is running, but setup did not finish (above); fix that, then run: zettyd setup" >&2
+    exit 1
+fi

@@ -39,7 +39,10 @@ update`. Not yet: hibernate handoffs, the app switching over.
   own version and the one before, so a machine one release behind still
   works; `PROTOCOL` rises only for a change an older build cannot read; a
   refusal reaches the client as `client::VersionMismatch`, which the CLI
-  turns into which machine to update, exit 1); a message a build does not know
+  turns into which machine to update, exit 1; whoever greets a **holder**
+  (`Conn::to_holder`, `over_to_holder`) offers `HOLDERS`, every version
+  since 1, because holders outlive updates: each build must keep speaking
+  all of them to a holder); a message a build does not know
   decodes as `Msg::Unknown` and is answered `Unsupported`, never by closing
   the connection (a newer client on an older server); `valid_name`
   (`^[A-Za-z0-9._-]{1,64}$`, not `.`/`..`); `local` (socket and meta file
@@ -297,15 +300,21 @@ here too). How each is carried out:
   in `~/.claude` and each Claude account's folder; Codex's `notify` in
   `~/.codex` and each Codex account's `config.toml`, as
   `zetty-rs hook codex <the old notify…>` (the app's chaining, so the
-  user's or the app's own notify still runs after ours; the old line kept in
-  `.zetty-server-codex-notify-backup` beside it, not the app's backup); and
+  user's or the app's own notify still runs after ours). The whole array is
+  read, across lines and with comments (`notify_level` is another key);
+  ours is found anywhere in it (the app may wrap it) and moved to the front,
+  never stacked, and `--off` takes just ours out of the chain, so no backup
+  file is kept. A `notify` it cannot read is left alone and reported; and
   the mod, copied from `$ZETTY_MOD_DIR` or `<bin>/../share/zetty/mods/` to
   `~/.zetty/mods/zetty-bridge` (the app's folder too) when the versions
   differ, the app's copy rules. Folders that do not exist are skipped.
   `<state>/setup-on` marks it on: `serve` repeats it at start, and
   `pane_env` (read at each pane start) gives panes `ZETTY_BIN` and the mod
-  in `CLAUDE_CODE_PLUGIN_DIRS`. `--off` takes it all out, the mod's copy too
-  (the app copies it back at its next launch). Nothing installs it unasked.
+  in `CLAUDE_CODE_PLUGIN_DIRS`. `--off` takes it all out, the mod's copy and
+  its plugin-folder entries too, unless the app is set up here (its
+  `~/.zetty/hooks/zetty-hook.py` exists): the app uses the same folder and
+  entry, and a Claude it started would lose its module. Nothing installs it
+  unasked.
 - **`zetty-rs hook codex <chain…> <json>`**: Codex passes its JSON last;
   the hook reports idle with `thread-id` as the session, then execs the
   chain with the JSON, as the app's hook script does. Writes to a user's
@@ -501,9 +510,14 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   with `current -> versions/<v>`, links `~/.local/bin/{zettyd,zetty-rs}`
   to `current/bin`, then runs `zettyd setup` and `zettyd service install
   --bin-dir <data>/zetty/current/bin` (setup first: the service's first
-  start repeats it, and two at once race on the same files).
-- `zettyd update [--from TARBALL] [--check]` reads the latest release
-  (`ZETTY_UPDATE_URL` overrides the GitHub API URL; `file://` for tests),
+  start repeats it, and two at once race on the same files). A setup step
+  failing still installs the service, then exits 1 naming `zettyd setup`.
+- `zettyd update [--from TARBALL] [--check]` reads the app's releases,
+  newest first, and takes the newest with a `zetty-server-<v>-linux-<arch>`
+  tarball and a `SHA256SUMS`: releases are tagged with the app's version,
+  the tarball carries the server's, and an app-only release is passed over
+  (`ZETTY_UPDATE_URL` overrides the GitHub API URL, a list of releases or
+  one release; `file://` for tests),
   or a tarball with `SHA256SUMS` beside it. Through `curl`, `sha256sum` and
   `tar`, no crates. Nothing changes until the tarball matches its sum,
   unpacks and its `bin/zettyd --version` says that version; then `current`
