@@ -141,8 +141,9 @@ impl Workspaces {
 
     /// After a reboot, before the server serves: every pane of an awake
     /// project that lived in zmx or the app is the server's (recovery has
-    /// started it). Saved at once; an error leaves the marks for the next
-    /// reboot, and the panes running here meanwhile.
+    /// started it). Saved at once. On a save error the marks are cleared in
+    /// memory only: readers still see them until the next edit, which saves
+    /// them cleared.
     pub fn bring_home(&mut self) -> io::Result<usize> {
         let ws = self.current.get_mut();
         let moved = ws.bring_home();

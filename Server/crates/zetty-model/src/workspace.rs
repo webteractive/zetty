@@ -254,13 +254,20 @@ impl Workspace {
         moved
     }
 
-    /// Every id `project` brings that the workspace has already.
+    /// An id `project` brings that the workspace has already, or that it
+    /// brings twice itself: two panes with one id would share one holder.
     fn clash(&self, project: &Project) -> Option<Id> {
         let mut ids = vec![project.id];
         let mut sessions = Vec::new();
         for t in &project.tabs {
+            if ids.contains(&t.id) {
+                return Some(t.id);
+            }
             ids.push(t.id);
             for pane in t.root.panes() {
+                if ids.contains(&pane.id) || sessions.contains(&&pane.session) {
+                    return Some(pane.id);
+                }
                 ids.push(pane.id);
                 sessions.push(&pane.session);
             }
@@ -478,6 +485,11 @@ impl Workspace {
             Edit::ImportProject { mut project } => {
                 if let Some(id) = self.clash(&project) {
                     return Err(EditError::Exists(id));
+                }
+                // A ratio that is not a number saves as null, and a file
+                // that does not load sets the whole workspace aside.
+                for t in &mut project.tabs {
+                    t.root.fit_ratios().map_err(EditError::Invalid)?;
                 }
                 if project.hibernated {
                     for t in &mut project.tabs {

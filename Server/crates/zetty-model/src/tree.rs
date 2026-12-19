@@ -107,6 +107,26 @@ impl Node {
         }
     }
 
+    /// Clamps every split's ratio into `RATIO_MIN..=RATIO_MAX`; one that
+    /// is not a finite number is an error.
+    pub fn fit_ratios(&mut self) -> Result<(), String> {
+        if let Node::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } = self
+        {
+            if !ratio.is_finite() {
+                return Err(format!("a split ratio is not a number: {ratio}"));
+            }
+            *ratio = ratio.clamp(RATIO_MIN, RATIO_MAX);
+            first.fit_ratios()?;
+            second.fit_ratios()?;
+        }
+        Ok(())
+    }
+
     pub fn panes_mut(&mut self) -> Vec<&mut Pane> {
         match self {
             Node::Pane(p) => vec![p],

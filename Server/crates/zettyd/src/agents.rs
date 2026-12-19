@@ -333,10 +333,6 @@ impl Drop for RestartGuard<'_> {
     }
 }
 
-/// Quits the pane's agent, waits for the shell to be back in front, and
-/// types the line that resumes the same conversation. Nothing is done
-/// unless the program in front is that agent, and nothing typed if it does
-/// not quit; one restart per pane at a time.
 /// Why the server cannot reach a pane in zmx or the app.
 pub fn lives_elsewhere(e: &zetty_model::Elsewhere) -> &'static str {
     match e {
@@ -349,6 +345,10 @@ pub fn lives_elsewhere(e: &zetty_model::Elsewhere) -> &'static str {
     }
 }
 
+/// Quits the pane's agent, waits for the shell to be back in front, and
+/// types the line that resumes the same conversation. Nothing is done
+/// unless the program in front is that agent, and nothing typed if it does
+/// not quit; one restart per pane at a time.
 pub async fn restart(state: &Arc<State>, pane: &str, force: bool) -> Msg {
     let Ok(pane) = serde_json::from_value::<Id>(serde_json::Value::String(pane.to_owned())) else {
         return error(ErrorCode::Unsupported, format!("not a pane id: {pane}"));
