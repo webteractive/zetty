@@ -160,6 +160,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         workspace,
         owners: Owners::new(owners::grace()),
         agents: Agents::default(),
+        transport: zettyd::transport::from_env()?,
     });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -178,6 +179,11 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
                     );
                 }
             });
+        }
+        if let Some(t) = state.transport.clone()
+            && let Err(e) = zettyd::api::listen_on(state.clone(), t)
+        {
+            eprintln!("zettyd: not listening on the tailnet: {e}");
         }
         let unclaimed = owners::owning_tokens(&state.workspace.workspace());
         state.owners.expire_unclaimed(&state, unclaimed);

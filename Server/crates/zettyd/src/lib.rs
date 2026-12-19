@@ -9,6 +9,8 @@ pub mod checkpoint;
 pub mod client;
 pub mod dirs;
 pub mod durable;
+#[cfg(debug_assertions)]
+pub mod loopback;
 pub mod owners;
 pub mod pipe;
 pub mod recovery;
@@ -17,4 +19,5 @@ pub mod relay;
 pub mod sessions;
 pub mod spawn;
 pub mod state;
+pub mod transport;
 pub mod workspace;

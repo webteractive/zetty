@@ -20,8 +20,10 @@ use crate::owners::Owners;
 use crate::pipe;
 use crate::registry::{Registry, holder_call, nobody_listening};
 use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
+use crate::transport::{self, Transport};
 use crate::workspace::{Change, Workspaces};
 use zetty_model::agents::StatusChange;
+use zetty_model::peers;
 
 /// A holder's Info or Capture reply deadline.
 const HOLDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,6 +34,8 @@ pub struct State {
     pub workspace: Workspaces,
     pub owners: Owners,
     pub agents: Agents,
+    /// This server's tailnet node, when it runs one.
+    pub transport: Option<Arc<dyn Transport>>,
 }
 
 /// Releases a connection's claim when the connection ends, however it ends.
@@ -67,6 +71,70 @@ pub async fn serve(listener: UnixListener, state: Arc<State>) {
             continue;
         }
         tokio::spawn(connection(stream, state.clone()));
+    }
+}
+
+/// Listens on the transport's node and serves each peer it admits.
+pub fn listen_on(state: Arc<State>, transport: Arc<dyn Transport>) -> io::Result<()> {
+    let listener = transport.listen(transport::port())?;
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        loop {
+            match listener.accept() {
+                Ok((stream, addr)) => {
+                    runtime.spawn(serve_peer(stream, addr, transport.clone(), state.clone()));
+                }
+                Err(e) => {
+                    eprintln!("zettyd: stopped listening on the tailnet: {e}");
+                    return;
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+/// A tailnet peer: asked who it is before a byte it sent is read, then
+/// served as a local client, or told why not and closed.
+pub async fn serve_peer(
+    stream: std::os::unix::net::UnixStream,
+    addr: String,
+    transport: Arc<dyn Transport>,
+    state: Arc<State>,
+) {
+    let asked = addr.clone();
+    let verdict = tokio::time::timeout(
+        transport::WHOIS_TIMEOUT,
+        tokio::task::spawn_blocking(move || {
+            Ok::<_, io::Error>((transport.me()?, transport.whois(&asked)?))
+        }),
+    )
+    .await;
+    let refusal = match verdict {
+        Ok(Ok(Ok((me, peer)))) => peers::admit(&me, peer.as_ref()).err().map(|r| {
+            let name = peer
+                .map(|p| p.host_name)
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| addr.clone());
+            r.message(&name)
+        }),
+        Ok(Ok(Err(e))) => Some(format!("Tailscale could not say who {addr} is: {e}")),
+        _ => Some(format!("Tailscale did not say who {addr} is in time")),
+    };
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let Ok(mut s) = UnixStream::from_std(stream) else {
+        return;
+    };
+    match refusal {
+        Some(why) => {
+            let _ = send(&mut s, error(ErrorCode::Refused, why)).await;
+            let _ = s.shutdown().await;
+        }
+        None => {
+            let _ = serve_connection(s, &state).await;
+        }
     }
 }
 

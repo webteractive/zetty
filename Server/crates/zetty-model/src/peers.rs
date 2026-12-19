@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 /// One machine on the tailnet, as Tailscale's status and whois describe it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct Node {
     pub stable_id: String,
     /// The host name the device reports for itself (`Hostinfo.Hostname`).

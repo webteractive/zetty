@@ -1,0 +1,130 @@
+//! A stand-in tailnet for tests, in debug builds only (a release build has
+//! no such code): `ZETTY_TEST_TAILNET=<dir>` and `ZETTY_TEST_TAILNET_ME=<addr>`.
+//! Each node listens on `<dir>/<addr>-<port>.sock`; `<dir>/whois.json` maps
+//! addresses to nodes (the string "error" makes WhoIs fail); a dialler
+//! sends its address as a first line, which the listener takes as the
+//! peer's address.
+
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde_json::Value;
+use zetty_model::peers::{Node, Status};
+
+use crate::transport::{Listener, Transport};
+
+pub struct Loopback {
+    dir: PathBuf,
+    me: String,
+}
+
+pub fn from_env() -> io::Result<Option<Loopback>> {
+    let Some(dir) = std::env::var_os("ZETTY_TEST_TAILNET").filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let me = std::env::var("ZETTY_TEST_TAILNET_ME").map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "ZETTY_TEST_TAILNET needs ZETTY_TEST_TAILNET_ME",
+        )
+    })?;
+    Ok(Some(Loopback {
+        dir: PathBuf::from(dir),
+        me,
+    }))
+}
+
+impl Loopback {
+    fn table(&self) -> io::Result<HashMap<String, Value>> {
+        let raw = std::fs::read(self.dir.join("whois.json"))?;
+        serde_json::from_slice(&raw).map_err(io::Error::other)
+    }
+
+    fn socket(&self, addr: &str, port: u16) -> PathBuf {
+        self.dir.join(format!("{addr}-{port}.sock"))
+    }
+}
+
+impl Transport for Loopback {
+    fn me(&self) -> io::Result<Node> {
+        self.whois(&self.me)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "this node is not in whois.json")
+        })
+    }
+
+    fn listen(&self, port: u16) -> io::Result<Box<dyn Listener>> {
+        let path = self.socket(&self.me, port);
+        let _ = std::fs::remove_file(&path);
+        Ok(Box::new(LoopbackListener(UnixListener::bind(path)?)))
+    }
+
+    fn whois(&self, addr: &str) -> io::Result<Option<Node>> {
+        match self.table()?.remove(addr) {
+            None => Ok(None),
+            Some(Value::String(s)) if s == "error" => Err(io::Error::other("whois failed")),
+            Some(v) => serde_json::from_value(v)
+                .map(Some)
+                .map_err(io::Error::other),
+        }
+    }
+
+    fn dial(&self, addr: &str, port: u16, timeout: Duration) -> io::Result<UnixStream> {
+        let mut s = UnixStream::connect(self.socket(addr, port))?;
+        s.set_write_timeout(Some(timeout))?;
+        writeln!(s, "{}", self.me)?;
+        s.set_write_timeout(None)?;
+        Ok(s)
+    }
+
+    fn status(&self) -> io::Result<Status> {
+        let me = self.me()?;
+        let mut peers: Vec<Node> = self
+            .table()?
+            .into_iter()
+            .filter(|(addr, _)| *addr != self.me)
+            .filter_map(|(addr, v)| {
+                let mut n: Node = serde_json::from_value(v).ok()?;
+                if n.addresses.is_empty() {
+                    n.addresses.push(addr);
+                }
+                Some(n)
+            })
+            .collect();
+        peers.sort_by_key(|p| p.host_name.to_lowercase());
+        Ok(Status {
+            backend: "Running".into(),
+            me: Some(me),
+            peers,
+            login_name: None,
+        })
+    }
+}
+
+struct LoopbackListener(UnixListener);
+
+impl Listener for LoopbackListener {
+    fn accept(&self) -> io::Result<(UnixStream, String)> {
+        loop {
+            let (mut s, _) = self.0.accept()?;
+            // The dialler's address, a byte at a time: nothing past the
+            // line may be taken from the peer's protocol.
+            s.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut addr = Vec::new();
+            let mut b = [0u8; 1];
+            let ok = loop {
+                match s.read(&mut b) {
+                    Ok(1) if b[0] == b'\n' => break true,
+                    Ok(1) if addr.len() < 64 => addr.push(b[0]),
+                    _ => break false,
+                }
+            };
+            s.set_read_timeout(None)?;
+            if ok {
+                return Ok((s, String::from_utf8_lossy(&addr).into_owned()));
+            }
+        }
+    }
+}

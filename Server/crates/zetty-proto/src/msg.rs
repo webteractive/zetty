@@ -190,4 +190,9 @@ pub enum ErrorCode {
     Exists,
     Unsupported,
     Internal,
+    /// A tailnet peer that may not connect, told why before it is closed.
+    Refused,
+    /// A code from a newer peer.
+    #[serde(other)]
+    Other,
 }
