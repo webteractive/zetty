@@ -910,6 +910,13 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   flips by renaming a new link over it, the service restarts (holders
   stay), and only the new and previous versions are kept. macOS refuses:
   the server updates with the app.
+- **A session the server starts itself gets `xterm-256color` where the box
+  has no Ghostty terminfo** (`pty::default_term_in`): the holder looks where
+  ncurses does (`$TERMINFO`, `~/.terminfo`, `$TERMINFO_DIRS`, the system
+  directories, by letter or hex) and keeps `xterm-ghostty` only when found.
+  A Linux install ships none, and with `xterm-ghostty` there `clear`, vim
+  and less refused to run ("unknown terminal type", found on the VM in
+  7p). The app's own panes pass TERM and TERMINFO themselves.
 - **Hooks, the mod and units name `current/bin`, never `versions/<v>/bin`**
   (`update::stable_bin`, used by `setup::bin_dir`): Linux's `current_exe`
   resolves the link, and a versioned path dies with the next prune.
