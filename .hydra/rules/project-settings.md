@@ -21,10 +21,11 @@ model in `ZettyCore/Settings/` (`ProjectSettings` · `ProjectSettingsFile` ·
 `~/Library/Application Support/zetty/project-settings.json` keyed by
 **canonical rootPath** (survives remove/re-add; a moved directory orphans its
 settings — accepted for v1). Precedence: project override → global config →
-default. One per-project switch is NOT in that file: **Server Panes** (shown
-only with `zetty-server` on) is `ProjectRuntime.newPanesOnServer`, saved in
-the workspace, since it says which path this machine's new panes take
-(zetty-server.md, "Server panes"). App wiring: `AppDelegate.resolvedSettings(for:)` +
+default. Two per-project switches are NOT in that file: **Server Panes** and
+**Server Project** (shown only with `zetty-server` on) are
+`ProjectRuntime.newPanesOnServer` and `serverOwned`, saved in the
+workspace, since they say which path this machine's panes take
+(zetty-server.md, "Server panes", "Switched projects"). App wiring: `AppDelegate.resolvedSettings(for:)` +
 `updateProjectSettings(_:for:)`; per-pane preserve decision inside
 `applySessionPreservation`'s provider via `WorkspaceModel.project(containing:)`
 (affects NEW panes only); notification gating at the fire site

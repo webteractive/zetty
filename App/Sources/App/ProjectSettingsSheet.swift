@@ -57,6 +57,11 @@ final class ProjectSettingsSheet: NSObject {
     private let onSaveServerPanes: ((Bool) -> Void)?
     private let serverPanesCheck = NSButton(
         checkboxWithTitle: "Start new panes on Zetty's server (preview)", target: nil, action: nil)
+    /// Switched onto the server (`Project.serverOwned`), shown with Server Panes.
+    private let initialServerOwned: Bool?
+    private let onSaveServerOwned: ((Bool) -> Void)?
+    private let serverOwnedCheck = NSButton(
+        checkboxWithTitle: "Zetty's server keeps this project's layout (preview)", target: nil, action: nil)
 
     // Master switch: show the new-pane agent chooser at all.
     private let agentPromptCheck = NSButton(
@@ -82,6 +87,8 @@ final class ProjectSettingsSheet: NSObject {
         onSaveHomeDirectory: ((String) -> Void)? = nil,
         serverPanes: Bool? = nil,
         onSaveServerPanes: ((Bool) -> Void)? = nil,
+        serverOwned: Bool? = nil,
+        onSaveServerOwned: ((Bool) -> Void)? = nil,
         onSave: @escaping (ProjectSettings) -> Void
     ) {
         let sheet = ProjectSettingsSheet(
@@ -91,7 +98,8 @@ final class ProjectSettingsSheet: NSObject {
             window: window, initialTab: initialTab, homeDirectory: homeDirectory,
             accounts: accounts,
             onSaveHomeDirectory: onSaveHomeDirectory,
-            serverPanes: serverPanes, onSaveServerPanes: onSaveServerPanes, onSave: onSave)
+            serverPanes: serverPanes, onSaveServerPanes: onSaveServerPanes,
+            serverOwned: serverOwned, onSaveServerOwned: onSaveServerOwned, onSave: onSave)
         active = sheet
         window.beginSheet(sheet.panel)
     }
@@ -118,8 +126,13 @@ final class ProjectSettingsSheet: NSObject {
         onSaveHomeDirectory: ((String) -> Void)?,
         serverPanes: Bool?,
         onSaveServerPanes: ((Bool) -> Void)?,
+        serverOwned: Bool?,
+        onSaveServerOwned: ((Bool) -> Void)?,
         onSave: @escaping (ProjectSettings) -> Void
     ) {
+        self.initialServerOwned = serverOwned
+        self.onSaveServerOwned = onSaveServerOwned
+        serverOwnedCheck.state = serverOwned == true ? .on : .off
         self.initialServerPanes = serverPanes
         self.onSaveServerPanes = onSaveServerPanes
         serverPanesCheck.state = serverPanes == true ? .on : .off
@@ -395,6 +408,9 @@ final class ProjectSettingsSheet: NSObject {
         if initialServerPanes != nil {
             generalRows.append(row("Server Panes", serverPanesCheck))
         }
+        if initialServerOwned != nil {
+            generalRows.append(row("Server Project", serverOwnedCheck))
+        }
         generalRows += [
             row("Auto-hibernate", autoHibernateControl),
             row("Notifications", notifyControl),
@@ -572,6 +588,9 @@ final class ProjectSettingsSheet: NSObject {
         }
         if let initialServerPanes, (serverPanesCheck.state == .on) != initialServerPanes {
             onSaveServerPanes?(serverPanesCheck.state == .on)
+        }
+        if let initialServerOwned, (serverOwnedCheck.state == .on) != initialServerOwned {
+            onSaveServerOwned?(serverOwnedCheck.state == .on)
         }
         onSave(edited)
     }

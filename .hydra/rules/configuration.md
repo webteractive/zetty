@@ -75,5 +75,6 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   Applied at launch and on every reload (`ServerServiceRunner`, the decision
   in `ServerService`). Off with nothing installed, it runs nothing at all.
   While on, Project Settings shows **Server Panes**, which starts a
-  project's new panes on the server; every other pane still uses zmx. The
-  server's rules are in `zetty-server.md` ("Server panes").
+  project's new panes on the server, and **Server Project**, which switches
+  the whole project over; every other pane still uses zmx. The server's
+  rules are in `zetty-server.md` ("Server panes", "Switched projects").

@@ -4,7 +4,12 @@ internal import ZettyClientC
 /// What the server or the client library said went wrong.
 public struct ServerError: Error, CustomStringConvertible, Sendable {
     public let message: String
-    public init(message: String) { self.message = message }
+    /// The server's error code (`not_found`, `exists`, …), when it sent one.
+    public let code: String?
+    public init(message: String, code: String? = nil) {
+        self.message = message
+        self.code = code
+    }
     public var description: String { message }
 }
 

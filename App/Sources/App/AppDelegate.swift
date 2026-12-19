@@ -78,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// plain shell); only panes made since may start on the server
     /// (`ServerPanes.backend`).
     private var existingPanes = ServerPanes.ExistingPanes([])
+    /// Sends switched projects' layouts to the server (`Project.serverOwned`).
+    private let serverProjects = ServerProjectSync()
     private var appConfig = AppConfig()
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
@@ -259,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // Session preservation must be threaded before the view loads (the
         // launch command is consulted when each pane spawns).
+        if appConfig.serverEnabled { adoptRebuiltServerPanes(tvc) }
         existingPanes = ServerPanes.ExistingPanes(Set(tvc.workspace.projects.flatMap {
             $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
         }))
@@ -1344,7 +1347,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onSaveServerPanes: { [weak self] on in
                 project.newPanesOnServer = on
                 self?.scheduleSave()
-            }
+            },
+            serverOwned: appConfig.serverEnabled && !project.isScratch && !project.isHome
+                ? project.serverOwned : nil,
+            onSaveServerOwned: { [weak self] on in self?.setServerOwned(on, project) }
         ) { [weak self] edited in
             self?.updateProjectSettings(edited, for: project)
         }
@@ -3271,6 +3277,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace.activeTileViewIndex = tvc.activeTileViewIndex
         workspace.tileModeActive = tvc.isTileMode
         try? workspaceStore.save(workspace)
+        syncServerProjects(workspace, tvc)
+    }
+
+    // MARK: - Switched projects (7j)
+
+    /// A switched project as the server is sent it: the saved project, with
+    /// whether it preserves its sessions as this app decides it.
+    private func serverCopy(of project: ProjectRuntime, in tvc: TerminalViewController,
+                            saved: Workspace? = nil) -> Project? {
+        let workspace = saved ?? SessionSnapshot.workspace(from: tvc.currentWorkspace)
+        guard var copy = workspace.projects.first(where: { $0.id == project.id }) else { return nil }
+        copy.preserveSessions = resolvedSettings(for: project).preserveSessions
+        return copy
+    }
+
+    /// Where each pane of a switched project lives: a pane there since launch
+    /// and not on the server is in zmx (`ServerPanes.backend`'s rule).
+    private func serverMarks(for project: Project) -> [String: [String: String]] {
+        ServerPanes.elsewhere(of: project) { [existingPanes] id in
+            existingPanes.contains(id) ? ZmxBinaries.binary(for: SessionPersistence.sessionName(for: id)) : nil
+        }
+    }
+
+    /// Switches `project` onto the server, or back, from Project Settings.
+    /// Nothing changes unless the server agrees.
+    private func setServerOwned(_ on: Bool, _ project: ProjectRuntime) {
+        guard let tvc = terminalViewController else { return }
+        let socket = serverPanes.socket
+        let finish: @MainActor (Error?) -> Void = { [weak self] error in
+            guard let self else { return }
+            if let error {
+                let alert = NSAlert()
+                alert.messageText = on ? "Couldn't switch “\(project.name)” to Zetty's server"
+                                       : "Couldn't take “\(project.name)” back from Zetty's server"
+                alert.informativeText = "\(error)"
+                alert.runModal()
+                return
+            }
+            project.serverOwned = on
+            // Switching back: a server pane stays until it restarts, then
+            // comes back on zmx, so new panes start there too.
+            project.newPanesOnServer = on
+            self.scheduleSave()
+        }
+        if on {
+            guard let copy = serverCopy(of: project, in: tvc) else { return }
+            serverProjects.switchOn(socket: socket, project: copy, elsewhere: serverMarks(for: copy), done: finish)
+        } else {
+            serverProjects.switchOff(socket: socket, project: project.id, done: finish)
+        }
+    }
+
+    /// After each save: the server gets every switched project that changed,
+    /// and a hibernated one's panes wake on the server.
+    private func syncServerProjects(_ saved: Workspace, _ tvc: TerminalViewController) {
+        guard appConfig.serverEnabled else { return }
+        var switched: [Project] = []
+        var marks: [UUID: [String: [String: String]]] = [:]
+        for project in tvc.workspace.projects where project.serverOwned {
+            if project.isHibernated {
+                existingPanes.forget(project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) })
+            }
+            guard let copy = serverCopy(of: project, in: tvc, saved: saved) else { continue }
+            switched.append(copy)
+            marks[copy.id] = serverMarks(for: copy)
+        }
+        serverProjects.sync(socket: serverPanes.socket, switched: switched, marks: marks)
+    }
+
+    /// After a reboot the server rebuilt each switched project's panes, zmx
+    /// ones included: attach those on the server, not on a new zmx session.
+    private func adoptRebuiltServerPanes(_ tvc: TerminalViewController) {
+        let switched = tvc.workspace.projects.filter { $0.serverOwned && !$0.isHibernated }
+        guard !switched.isEmpty else { return }
+        let serverLive = Set(ServerPane.holderPIDs(socket: serverPanes.socket).keys)
+        for project in switched {
+            let surfaces = project.tabList.trees.flatMap { $0.layout.surfaces }
+            for id in ServerPanes.adoptedAfterRestart(surfaces, zmxLive: ZmxBinaries.launchScan,
+                                                      serverLive: serverLive) {
+                _ = tvc.updateSurfaceAnywhere(id) { $0.onServer = true }
+            }
+        }
     }
 
     func applicationSupportsSecureRestorableState(_: NSApplication) -> Bool {

@@ -46,10 +46,11 @@ import Testing
 
     @Test func replaceOfAnUnknownProjectThrowsTheServersError() throws {
         let s = try ServerFixture(); defer { s.stop() }
-        #expect(throws: ServerError.self) {
+        let error = #expect(throws: ServerError.self) {
             try ServerProjects.replace(socket: s.serverSocket, project: project([paneA]),
                                        elsewhere: marks([paneA]), timeout: 5)
         }
+        #expect(error?.code == "not_found", "\(String(describing: error))")
     }
 
     @Test func importToAStoppedServerIsUnreachable() throws {

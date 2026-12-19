@@ -238,14 +238,14 @@ private func launch(_ shell: String, app extra: [String: String] = [:], integrat
             first: .leaf(onServer), second: .leaf(Surface(id: deadZmx, workingDir: "/tmp"))))
     var project = Project(name: "p", rootPath: "/tmp", preserveSessions: true,
                           sessions: [Session(title: "p", tabs: [Tab(title: "", layout: Layout(root: tree))])])
-    let marks = ServerPanes.elsewhere(of: project, zmxLive: { $0 == zmx }, zmxBinary: "/A/zmx")
+    let marks = ServerPanes.elsewhere(of: project, zmx: { $0 == zmx ? "/A/zmx" : nil })
     #expect(marks == [
         zmx.uuidString: ["kind": "zmx", "session": SessionPersistence.sessionName(for: zmx), "binary": "/A/zmx"],
         deadZmx.uuidString: ["kind": "app"],
     ])
 
     project.preserveSessions = false
-    let unpreserved = ServerPanes.elsewhere(of: project, zmxLive: { _ in true }, zmxBinary: "/A/zmx")
+    let unpreserved = ServerPanes.elsewhere(of: project, zmx: { _ in "/A/zmx" })
     #expect(unpreserved[zmx.uuidString] == ["kind": "app"])
     #expect(unpreserved[server.uuidString] == nil)
 }
@@ -258,4 +258,20 @@ private func launch(_ shell: String, app extra: [String: String] = [:], integrat
     existing.forget([a])
     #expect(!existing.contains(a))
     #expect(existing.contains(b))
+}
+
+/// After a reboot the server rebuilds a switched project's panes, zmx ones
+/// included (their zmx sessions died with the Mac): the app attaches to
+/// those instead of starting a zmx session beside them.
+@Test func aRebuiltPaneIsAdoptedFromTheServer() {
+    let rebuilt = UUID(), zmxAlive = UUID(), neither = UUID(), server = UUID()
+    var onServer = Surface(id: server, workingDir: "/tmp")
+    onServer.onServer = true
+    let surfaces = [Surface(id: rebuilt, workingDir: "/tmp"), Surface(id: zmxAlive, workingDir: "/tmp"),
+                    Surface(id: neither, workingDir: "/tmp"), onServer]
+    let serverLive: Set<String> = Set([rebuilt, zmxAlive, server].map(ServerPanes.sessionName(for:)))
+    let zmxLive: Set<String> = [SessionPersistence.sessionName(for: zmxAlive)]
+    #expect(ServerPanes.adoptedAfterRestart(surfaces, zmxLive: zmxLive, serverLive: serverLive) == [rebuilt])
+    // No launch scan, no knowing which zmx sessions are gone: adopt nothing.
+    #expect(ServerPanes.adoptedAfterRestart(surfaces, zmxLive: nil, serverLive: serverLive).isEmpty)
 }

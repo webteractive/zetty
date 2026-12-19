@@ -133,19 +133,35 @@ public enum ServerPanes {
         public mutating func forget(_ gone: [UUID]) { ids.subtract(gone) }
     }
 
-    /// Where each pane of a project switching over lives, for
-    /// `ImportProject`'s `elsewhere` (keys are the surface UUIDs as the app
+    /// Where each pane of a switched project lives, for `ImportProject` and
+    /// `ReplaceProject`'s `elsewhere` (keys are the surface UUIDs as the app
     /// writes them). A server pane is the server's own and is left out; a
-    /// preserving project's pane with a live zmx session stays in zmx; any
-    /// other pane is the app's, so the server starts nothing for it.
-    public static func elsewhere(of project: Project, zmxLive: (UUID) -> Bool,
-                                 zmxBinary: String) -> [String: [String: String]] {
+    /// preserving project's pane in zmx (`zmx` answers its binary) stays
+    /// there; any other pane is the app's, so the server starts nothing for it.
+    public static func elsewhere(of project: Project,
+                                 zmx: (UUID) -> String?) -> [String: [String: String]] {
         var marks: [String: [String: String]] = [:]
         for surface in project.sessions.flatMap(\.tabs).flatMap(\.layout.surfaces) where !surface.onServer {
-            marks[surface.id.uuidString] = project.preserveSessions && zmxLive(surface.id)
-                ? ["kind": "zmx", "session": SessionPersistence.sessionName(for: surface.id), "binary": zmxBinary]
-                : ["kind": "app"]
+            if project.preserveSessions, let binary = zmx(surface.id) {
+                marks[surface.id.uuidString] = ["kind": "zmx", "binary": binary,
+                                                "session": SessionPersistence.sessionName(for: surface.id)]
+            } else {
+                marks[surface.id.uuidString] = ["kind": "app"]
+            }
         }
         return marks
+    }
+
+    /// A switched project's panes the server rebuilt while their zmx
+    /// sessions were gone (a reboot): the app attaches them on the server
+    /// rather than start a zmx session beside each. Nothing without a launch
+    /// scan of zmx (`zmxLive` nil), when a live session cannot be told apart.
+    public static func adoptedAfterRestart(_ surfaces: [Surface], zmxLive: Set<String>?,
+                                           serverLive: Set<String>) -> [UUID] {
+        guard let zmxLive else { return [] }
+        return surfaces.filter {
+            !$0.onServer && !zmxLive.contains(SessionPersistence.sessionName(for: $0.id))
+                && serverLive.contains(sessionName(for: $0.id))
+        }.map(\.id)
     }
 }

@@ -43,9 +43,10 @@ library behind a C ABI (7d, `zetty-client`), and the app carrying the server
 (7e: built with the app, bundled, `ZettyServer.framework`, the `zetty-server`
 setting), and new panes of an opted-in project on the server (7f, "Server
 panes" below), at parity with zmx panes (7g), and the permissions screen
-(7h, "Permissions" below), and the server updating with the app (7i). Not
-yet: switching a whole project over, and the
-rest of phase 7.
+(7h, "Permissions" below), and the server updating with the app (7i), and
+switching a whole project over and back from the app (7j, "Switched
+projects" below). Not yet: the rest of phase 7 (Tailscale, Other Macs and
+accounts moving to the server, the Rust `zetty`, zmx leaving the app).
 
 ## Shape
 
@@ -124,6 +125,27 @@ rest of phase 7.
   wrong Zig (only `Server/mise.toml`'s pin builds libghostty-vt; Homebrew's
   0.16 fails with a Zig backtrace) without building. The self-updater
   requires `ZettyServer.framework` and both helpers in a staged bundle.
+- **Switched projects (7j).** Project Settings → **Server Project**
+  (`Project.serverOwned`, saved in the workspace like Server Panes; not for
+  Home or scratch) sends `ImportProject` with each pane's place
+  (`ServerPanes.elsewhere`: a pane there since launch and not on the server
+  is in zmx, the rest the app's) and turns on Server Panes; nothing changes
+  unless the server agrees. **The app keeps editing its own layout** (a
+  ruling: the spec has the server own it; the app drawing the server's
+  workspace is later work): after each save `ServerProjectSync` sends
+  every switched project whose JSON changed (`ReplaceProject`, which starts
+  and ends nothing; the app opens and closes its panes), imports one the
+  server lost (`not_found`), and releases one removed. A send that fails is
+  logged and retried at the next save; the app keeps working. A switched
+  project's panes are forgotten from `ExistingPanes` once it hibernates, so
+  they wake on the server. **After a reboot** the server rebuilds every
+  pane of a switched project, zmx ones too: at launch the app attaches a
+  pane on the server when its zmx session is gone and its server session
+  runs (`ServerPanes.adoptedAfterRestart`, from the zmx launch scan and the
+  holders' files). Switching back releases it (`ExportProject` with
+  `release`, every session running) and turns Server Panes off: a server
+  pane stays there until it ends. An edit another client makes to a
+  switched project while the app runs is overwritten by the app's next send.
 - **Server panes (7f).** With `zetty-server` on, Project Settings →
   **Server Panes** (`ProjectRuntime.newPanesOnServer`, saved in the
   workspace, not the settings file: it is this machine's state) starts the

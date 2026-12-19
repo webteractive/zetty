@@ -32,7 +32,8 @@ public enum ServerProjects {
             socket: socket, client: client,
             ["type": "export_project", "project": id, "release": true], timeout: timeout)
         guard reply["type"] as? String == "exported", let project = reply["project"] as? [String: Any] else {
-            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
+            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)",
+                              code: reply["code"] as? String)
         }
         return project
     }
@@ -40,7 +41,8 @@ public enum ServerProjects {
     private static func edited(socket: String, _ msg: [String: Any], timeout: TimeInterval) throws {
         let reply = try ServerUnreachable.asking(socket: socket, client: client, msg, timeout: timeout)
         guard reply["type"] as? String == "edited" else {
-            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
+            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)",
+                              code: reply["code"] as? String)
         }
     }
 }
