@@ -89,6 +89,22 @@ pub enum Msg {
         /// The `zetty_model::Applied`: panes whose sessions started or ended.
         applied: serde_json::Value,
     },
+    /// What a pane's agent reports (a hook firing): an `AgentReport` of
+    /// zetty-model. Answered with `Reported`.
+    AgentReport {
+        report: serde_json::Value,
+    },
+    Reported,
+    /// Every pane's agent status, as `{ "<pane id>": PaneAgent }`.
+    GetAgents,
+    Agents {
+        agents: serde_json::Value,
+    },
+    /// Pushed to subscribers when what a pane's agent shows changes.
+    AgentStatus {
+        pane: String,
+        agent: serde_json::Value,
+    },
     /// Says which client this connection is, after the hello. Panes owned by
     /// that client end once no connection has claimed it for a grace period;
     /// a reconnect with the same token is the same client.

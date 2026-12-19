@@ -100,6 +100,30 @@ pub struct AgentReport {
     pub config: Option<String>,
 }
 
+/// What the workspace keeps of a pane's agent: what resuming it needs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentInfo {
+    pub harness: Harness,
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// "" for the default login, a config dir for an account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<String>,
+}
+
+impl PaneAgent {
+    /// What to keep of it, once the harness has said which conversation it is.
+    pub fn info(&self) -> Option<AgentInfo> {
+        Some(AgentInfo {
+            harness: self.harness.clone(),
+            session: self.session.clone()?,
+            cwd: self.cwd.clone(),
+            config: self.config.clone(),
+        })
+    }
+}
+
 /// What clients are shown for a pane's agent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaneAgent {

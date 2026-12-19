@@ -2,6 +2,7 @@
 //! holder process, finds them again after its own restart, and answers
 //! clients that want a list, a new session or a holder's socket.
 
+pub mod agents;
 pub mod api;
 pub mod checkpoint;
 pub mod client;

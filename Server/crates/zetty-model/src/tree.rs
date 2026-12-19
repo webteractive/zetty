@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agents::AgentInfo;
 use crate::id::Id;
 
 pub const RATIO_MIN: f32 = 0.05;
@@ -37,6 +38,10 @@ pub struct Pane {
     pub account: Option<String>,
     #[serde(default)]
     pub owner: Owner,
+    /// The agent last running in the pane, kept so it can be resumed after
+    /// a reboot; cleared when the agent ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentInfo>,
 }
 
 impl Pane {
@@ -49,6 +54,7 @@ impl Pane {
             session,
             account: None,
             owner,
+            agent: None,
         }
     }
 }

@@ -14,10 +14,12 @@ use zetty_proto::{
     CreateSession, ErrorCode, Frame, MAX_FRAME, Msg, negotiate, read_frame, valid_name, write_frame,
 };
 
+use crate::agents::{self, Agents};
 use crate::owners::Owners;
 use crate::registry::{Registry, holder_call, nobody_listening};
 use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
 use crate::workspace::{Change, Workspaces};
+use zetty_model::agents::StatusChange;
 
 /// A holder's Info or Capture reply deadline.
 const HOLDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,6 +29,7 @@ pub struct State {
     pub holder_exe: Arc<PathBuf>,
     pub workspace: Workspaces,
     pub owners: Owners,
+    pub agents: Agents,
 }
 
 /// Releases a connection's claim when the connection ends, however it ends.
@@ -134,6 +137,7 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<(
     };
     let writer = async move {
         let mut changes: Option<broadcast::Receiver<Change>> = None;
+        let mut statuses: Option<broadcast::Receiver<StatusChange>> = None;
         let mut last_seq = 0u64;
         loop {
             tokio::select! {
@@ -149,6 +153,7 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<(
                         }
                         Frame::Control(Msg::Subscribe) => {
                             changes = Some(state.workspace.subscribe());
+                            statuses = Some(state.agents.subscribe());
                             let now = state.workspace.current();
                             last_seq = now.seq;
                             now.msg()
@@ -161,7 +166,17 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<(
                     };
                     send(&mut wr, reply).await?;
                 }
-                change = next_change(&mut changes) => {
+                status = next(&mut statuses) => match status {
+                    Ok(c) => send(&mut wr, agents::status_msg(&c)).await?,
+                    // Fell behind: every status again.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        for m in state.agents.all_msgs() {
+                            send(&mut wr, m).await?;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => statuses = None,
+                },
+                change = next(&mut changes) => {
                     let change = match change {
                         Ok(c) => c,
                         // Fell behind: the latest state says it all.
@@ -192,9 +207,9 @@ impl Drop for AbortOnDrop {
     }
 }
 
-async fn next_change(
-    changes: &mut Option<broadcast::Receiver<Change>>,
-) -> Result<Change, broadcast::error::RecvError> {
+async fn next<T: Clone>(
+    changes: &mut Option<broadcast::Receiver<T>>,
+) -> Result<T, broadcast::error::RecvError> {
     match changes {
         Some(rx) => rx.recv().await,
         None => std::future::pending().await,
@@ -225,6 +240,10 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 Err(e) => e,
             },
             Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
+        },
+        Msg::AgentReport { report } => agents::report(state, report).await,
+        Msg::GetAgents => Msg::Agents {
+            agents: state.agents.all(),
         },
         Msg::List => Msg::Sessions {
             sessions: state.registry.list(),

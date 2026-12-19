@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use zettyd::agents::{self, Agents};
 use zettyd::api::{State, serve};
 use zettyd::checkpoint;
 use zettyd::dirs::ServerDirs;
@@ -140,6 +141,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         holder_exe: Arc::new(holder_exe),
         workspace,
         owners: Owners::new(owners::grace()),
+        agents: Agents::default(),
     });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -147,6 +149,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     rt.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener)?;
         tokio::spawn(checkpoint::run(state.clone(), snapshots));
+        tokio::spawn(agents::run_probes(state.clone()));
         let unclaimed = owners::owning_tokens(&state.workspace.workspace());
         state.owners.expire_unclaimed(&state, unclaimed);
         serve(listener, state).await;

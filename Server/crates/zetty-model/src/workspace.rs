@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agents::AgentInfo;
 use crate::id::Id;
 use crate::tree::{Dir, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};
 
@@ -98,6 +99,11 @@ pub enum Edit {
     SetHibernated {
         project: Id,
         hibernated: bool,
+    },
+    /// Keeps (or with none, forgets) the agent a pane runs.
+    SetAgent {
+        pane: Id,
+        agent: Option<AgentInfo>,
     },
 }
 
@@ -298,6 +304,12 @@ impl Workspace {
                     .ratio_around(pane)
                     .ok_or(EditError::NoSplit(pane))?;
                 *r = ratio.clamp(RATIO_MIN, RATIO_MAX);
+            }
+            Edit::SetAgent { pane, agent } => {
+                let (pi, ti) = self.locate(pane)?;
+                if let Some(p) = self.projects[pi].tabs[ti].root.find_mut(pane) {
+                    p.agent = agent;
+                }
             }
             Edit::SetCwd { pane, cwd } => {
                 let (pi, ti) = self.locate(pane)?;
