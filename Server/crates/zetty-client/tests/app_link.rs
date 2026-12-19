@@ -1,0 +1,121 @@
+//! The app link through the C ABI: the app's side of `AttachApp`.
+
+mod common;
+
+use std::ptr::null_mut;
+use std::time::{Duration, Instant};
+
+use common::*;
+use zetty_client::*;
+
+fn open(s: &Server) -> Result<*mut ZcAppLink, String> {
+    let mut error = null_mut();
+    let link = unsafe {
+        zc_app_link_open(
+            cstr(&s.socket().display().to_string()).as_ptr(),
+            cstr("test-app").as_ptr(),
+            &mut error,
+        )
+    };
+    if link.is_null() {
+        Err(take(error))
+    } else {
+        Ok(link)
+    }
+}
+
+fn next(link: *mut ZcAppLink) -> Result<serde_json::Value, String> {
+    let mut error = null_mut();
+    let call = unsafe { zc_app_link_next(link, &mut error) };
+    if call.is_null() {
+        return Err(take(error));
+    }
+    Ok(serde_json::from_str(&take(call)).unwrap())
+}
+
+#[test]
+fn a_call_reaches_the_link_and_its_reply_the_caller() {
+    let s = Server::start();
+    let link = open(&s).unwrap();
+    let socket = s.socket();
+    let caller = std::thread::spawn(move || {
+        let c = connect(&socket).unwrap();
+        let reply = request(
+            c,
+            r#"{"type":"app_request","verb":"focus","args":{"argv":["--pane","ab"]}}"#,
+        );
+        unsafe { zc_close(c) };
+        reply.unwrap()
+    });
+    let call = next(link).unwrap();
+    assert_eq!(call["type"], "app_call", "{call}");
+    assert_eq!(call["verb"], "focus");
+    assert_eq!(call["args"]["argv"][1], "ab");
+    assert_eq!(call["origin"], "local");
+    let id = call["id"].as_u64().unwrap();
+    assert!(unsafe { zc_app_link_reply(link, id, cstr("focused\n").as_ptr(), std::ptr::null()) });
+    let answer = caller.join().unwrap();
+    assert_eq!(answer["type"], "app_done", "{answer}");
+    assert_eq!(answer["output"], "focused\n");
+    unsafe { zc_app_link_close(link) };
+}
+
+#[test]
+fn an_error_reply_reaches_the_caller() {
+    let s = Server::start();
+    let link = open(&s).unwrap();
+    let socket = s.socket();
+    let caller = std::thread::spawn(move || {
+        let c = connect(&socket).unwrap();
+        let reply = request(
+            c,
+            r#"{"type":"app_request","verb":"view","args":{"argv":[]}}"#,
+        );
+        unsafe { zc_close(c) };
+        reply.unwrap()
+    });
+    let id = next(link).unwrap()["id"].as_u64().unwrap();
+    assert!(unsafe {
+        zc_app_link_reply(link, id, cstr("").as_ptr(), cstr("no such file").as_ptr())
+    });
+    let answer = caller.join().unwrap();
+    assert_eq!(answer["type"], "error", "{answer}");
+    assert!(
+        answer["message"].as_str().unwrap().contains("no such file"),
+        "{answer}"
+    );
+    unsafe { zc_app_link_close(link) };
+}
+
+#[test]
+fn a_second_link_is_refused() {
+    let s = Server::start();
+    let first = open(&s).unwrap();
+    let e = open(&s).unwrap_err();
+    assert!(e.contains("attached"), "{e}");
+    unsafe { zc_app_link_close(first) };
+}
+
+#[test]
+fn interrupt_ends_a_blocked_next() {
+    let s = Server::start();
+    let link = open(&s).unwrap() as usize;
+    let waiter = std::thread::spawn(move || next(link as *mut ZcAppLink));
+    std::thread::sleep(Duration::from_millis(300));
+    let start = Instant::now();
+    assert!(unsafe { zc_app_link_interrupt(link as *mut ZcAppLink) });
+    assert!(waiter.join().unwrap().is_err());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    unsafe { zc_app_link_close(link as *mut ZcAppLink) };
+}
+
+#[test]
+fn next_ends_when_the_server_goes() {
+    let s = Server::start();
+    let link = open(&s).unwrap() as usize;
+    let waiter = std::thread::spawn(move || next(link as *mut ZcAppLink));
+    std::thread::sleep(Duration::from_millis(300));
+    drop(s);
+    assert!(waiter.join().unwrap().is_err());
+    unsafe { zc_app_link_close(link as *mut ZcAppLink) };
+}

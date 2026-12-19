@@ -20,7 +20,9 @@ use std::time::Duration;
 use zetty_proto::Msg;
 use zettyd::client::Conn;
 
+mod app_link;
 mod stream;
+pub use app_link::*;
 pub use stream::*;
 
 /// How long a request waits for its reply unless `zc_set_timeout` says

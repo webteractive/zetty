@@ -1,0 +1,161 @@
+//! The app's side of the server's app link (`AttachApp`): the window verbs
+//! any client asks this server for arrive here as `AppCall`s, and the app
+//! answers each with `AppReply`. One connection of its own: it takes no
+//! other request once attached.
+
+use std::ffi::c_char;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::sync::Mutex;
+
+use zetty_proto::{Frame, Msg, write_frame};
+use zettyd::client::Conn;
+
+use crate::{arg, c_string, fail, open};
+
+/// An attached app link. `next` and `reply` may run on different threads.
+pub struct ZcAppLink {
+    reader: Mutex<Conn>,
+    writer: Mutex<UnixStream>,
+    /// The same socket, shut down from any thread (`zc_app_link_interrupt`).
+    socket: UnixStream,
+}
+
+/// Attaches to the server at `socket` as this machine's app. NULL with
+/// `*error` when the server is not there or another app is attached.
+///
+/// # Safety
+/// `socket` and `client` are NULL or NUL-terminated; `error` is NULL or
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_app_link_open(
+    socket: *const c_char,
+    client: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut ZcAppLink {
+    let made = arg(socket, "socket path")
+        .and_then(|s| Ok((s, arg(client, "client name")?)))
+        .and_then(|(s, c)| open(s, c))
+        .and_then(|mut conn| {
+            conn.set_timeout(Some(std::time::Duration::from_secs(10)))
+                .map_err(|e| e.to_string())?;
+            match conn.request(Msg::AttachApp) {
+                Ok(Msg::AppAttached) => {}
+                Ok(Msg::Error { message, .. }) => return Err(message),
+                Ok(other) => return Err(format!("unexpected reply: {other:?}")),
+                Err(e) => return Err(format!("no reply: {e}")),
+            }
+            // Calls come whenever someone asks: wait for them for good.
+            conn.set_timeout(None).map_err(|e| e.to_string())?;
+            let writer = conn.stream().try_clone().map_err(|e| e.to_string())?;
+            let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
+            Ok(ZcAppLink {
+                reader: Mutex::new(conn),
+                writer: Mutex::new(writer),
+                socket,
+            })
+        });
+    match made {
+        Ok(link) => Box::into_raw(Box::new(link)),
+        Err(why) => fail(error, &why),
+    }
+}
+
+/// Blocks for the next call and returns it as JSON (`{"type":"app_call",
+/// "id","verb","args","origin"}`). NULL with `*error` once the link has
+/// ended: the server went away, or `zc_app_link_interrupt`.
+///
+/// # Safety
+/// `link` is NULL or from `zc_app_link_open` and not closed; `error` is NULL
+/// or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_app_link_next(
+    link: *mut ZcAppLink,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    if link.is_null() {
+        return fail(error, "no link given");
+    }
+    // SAFETY: a live handle from zc_app_link_open.
+    let link = unsafe { &*link };
+    let mut conn = link.reader.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        match conn.recv() {
+            Ok(Some(Frame::Control(call @ Msg::AppCall { .. }))) => {
+                return match serde_json::to_string(&call) {
+                    Ok(json) => c_string(&json),
+                    Err(e) => fail(error, &e.to_string()),
+                };
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return fail(error, "the server closed the link"),
+            Err(e) => return fail(error, &format!("the link ended: {e}")),
+        }
+    }
+}
+
+/// Answers call `id`: what the verb printed, or with `error_text` (NULL for
+/// none) why it failed. False once the link has ended.
+///
+/// # Safety
+/// `link` is NULL or from `zc_app_link_open` and not closed; `output` and
+/// `error_text` are NULL or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_app_link_reply(
+    link: *mut ZcAppLink,
+    id: u64,
+    output: *const c_char,
+    error_text: *const c_char,
+) -> bool {
+    if link.is_null() {
+        return false;
+    }
+    // SAFETY: a live handle from zc_app_link_open.
+    let link = unsafe { &*link };
+    let output = if output.is_null() {
+        ""
+    } else {
+        arg(output, "output").unwrap_or("")
+    };
+    let error = if error_text.is_null() {
+        None
+    } else {
+        arg(error_text, "error").ok().map(str::to_owned)
+    };
+    let frame = Frame::Control(Msg::AppReply {
+        id,
+        output: output.to_owned(),
+        error,
+    });
+    let mut writer = link.writer.lock().unwrap_or_else(|e| e.into_inner());
+    write_frame(&mut *writer, &frame).is_ok()
+}
+
+/// Ends the link without freeing it: a `zc_app_link_next` blocked in
+/// another thread returns NULL at once. Never blocks. False for NULL.
+///
+/// # Safety
+/// `link` is NULL or from `zc_app_link_open` and not closed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_app_link_interrupt(link: *mut ZcAppLink) -> bool {
+    if link.is_null() {
+        return false;
+    }
+    // SAFETY: a live handle from zc_app_link_open.
+    let _ = unsafe { &*link }.socket.shutdown(Shutdown::Both);
+    true
+}
+
+/// Closes the link (the server fails any call it had not answered). NULL
+/// is ignored. Call once nothing is inside `zc_app_link_next`.
+///
+/// # Safety
+/// `link` is NULL or from `zc_app_link_open`, closed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_app_link_close(link: *mut ZcAppLink) {
+    if !link.is_null() {
+        // SAFETY: from Box::into_raw in zc_app_link_open, closed once.
+        let link = unsafe { Box::from_raw(link) };
+        let _ = link.socket.shutdown(Shutdown::Both);
+    }
+}

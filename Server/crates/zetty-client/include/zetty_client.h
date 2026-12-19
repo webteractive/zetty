@@ -107,6 +107,30 @@ bool zc_stream_interrupt(ZcStream *stream);
  * an end: no kind 2 follows it. */
 void zc_stream_close(ZcStream *stream);
 
+/* The app link: this machine's Zetty app attaches (one at a time) and is
+ * sent the window verbs any client asks the server for. NULL with *error
+ * when the server is not there or another app is attached. */
+typedef struct ZcAppLink ZcAppLink;
+ZcAppLink *zc_app_link_open(const char *socket, const char *client, char **error);
+
+/* Blocks for the next call: {"type":"app_call","id","verb","args","origin"}.
+ * NULL with *error once the link has ended (the server went, or
+ * zc_app_link_interrupt). */
+char *zc_app_link_next(ZcAppLink *link, char **error);
+
+/* Answers call `id` with what the verb printed, or with `error_text` (NULL
+ * for none) why it failed. May run alongside zc_app_link_next. False once
+ * the link has ended. */
+bool zc_app_link_reply(ZcAppLink *link, uint64_t id, const char *output,
+                       const char *error_text);
+
+/* Ends the link without freeing it: a blocked zc_app_link_next returns NULL
+ * at once. Never blocks. */
+bool zc_app_link_interrupt(ZcAppLink *link);
+
+/* Frees the link; call once nothing is inside zc_app_link_next. */
+void zc_app_link_close(ZcAppLink *link);
+
 #ifdef __cplusplus
 }
 #endif
