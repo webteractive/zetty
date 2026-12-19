@@ -5,6 +5,7 @@
 //! exited, or someone killed it), and a running session is never replaced.
 
 use zetty_model::Workspace;
+use zetty_model::accounts::Account;
 
 use crate::checkpoint::snapshot_path;
 use crate::durable;
@@ -25,6 +26,7 @@ pub fn recover(
     registry: &Registry,
     holder_exe: &std::path::Path,
     ws: &Workspace,
+    accounts: &[Account],
     dirs: &StateDirs,
 ) -> Recovered {
     // Neither failure below may stop the server from starting: every
@@ -48,7 +50,7 @@ pub fn recover(
             }
             let snap = snapshot_path(&dirs.snapshots, &pane.session);
             let replay = snap.exists().then_some(snap);
-            match sessions::start(registry, holder_exe, pane_spec(pane, replay)) {
+            match sessions::start(registry, holder_exe, pane_spec(pane, replay, accounts)) {
                 Ok(_) => done.started += 1,
                 Err(e) => {
                     done.failed += 1;

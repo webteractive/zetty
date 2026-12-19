@@ -10,6 +10,7 @@ mod id;
 mod tree;
 mod workspace;
 
+pub mod accounts;
 pub mod agents;
 pub use id::Id;
 pub use tree::{Dir, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};

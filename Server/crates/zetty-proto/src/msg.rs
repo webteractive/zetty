@@ -105,6 +105,20 @@ pub enum Msg {
         pane: String,
         agent: serde_json::Value,
     },
+    /// This server's agent accounts (`Account`s of zetty-model).
+    GetAccounts,
+    Accounts {
+        accounts: serde_json::Value,
+    },
+    AddAccount {
+        harness: String,
+        name: String,
+        config_dir: String,
+    },
+    /// Refused while any pane uses the account.
+    RemoveAccount {
+        id: String,
+    },
     /// Says which client this connection is, after the hello. Panes owned by
     /// that client end once no connection has claimed it for a grace period;
     /// a reconnect with the same token is the same client.

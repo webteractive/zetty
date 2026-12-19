@@ -71,6 +71,9 @@ pub enum Edit {
         project: Id,
         cwd: String,
         owner: Owner,
+        /// The account its sessions run under (a split inherits it).
+        #[serde(default)]
+        account: Option<String>,
     },
     CloseTab {
         tab: Id,
@@ -99,6 +102,11 @@ pub enum Edit {
     SetHibernated {
         project: Id,
         hibernated: bool,
+    },
+    /// The account a pane's sessions run under, from its next start.
+    SetAccount {
+        pane: Id,
+        account: Option<String>,
     },
     /// Keeps (or with none, forgets) the agent a pane runs.
     SetAgent {
@@ -237,9 +245,11 @@ impl Workspace {
                 project,
                 cwd,
                 owner,
+                account,
             } => {
                 let p = self.project_mut(project)?;
-                let pane = Pane::new(cwd, owner);
+                let mut pane = Pane::new(cwd, owner);
+                pane.account = account;
                 p.tabs.push(Tab {
                     id: Id::random(),
                     title: String::new(),
@@ -265,12 +275,13 @@ impl Workspace {
             Edit::Split { pane, dir, cwd } => {
                 let (pi, ti) = self.locate(pane)?;
                 let p = &mut self.projects[pi];
-                let owner = p.tabs[ti]
+                let (owner, account) = p.tabs[ti]
                     .root
                     .find(pane)
-                    .map(|x| x.owner.clone())
+                    .map(|x| (x.owner.clone(), x.account.clone()))
                     .unwrap_or_default();
-                let new = Pane::new(cwd, owner);
+                let mut new = Pane::new(cwd, owner);
+                new.account = account;
                 p.tabs[ti].root.split(pane, dir, new.clone());
                 if !p.hibernated {
                     out.created.push(new);
@@ -304,6 +315,12 @@ impl Workspace {
                     .ratio_around(pane)
                     .ok_or(EditError::NoSplit(pane))?;
                 *r = ratio.clamp(RATIO_MIN, RATIO_MAX);
+            }
+            Edit::SetAccount { pane, account } => {
+                let (pi, ti) = self.locate(pane)?;
+                if let Some(p) = self.projects[pi].tabs[ti].root.find_mut(pane) {
+                    p.account = account;
+                }
             }
             Edit::SetAgent { pane, agent } => {
                 let (pi, ti) = self.locate(pane)?;

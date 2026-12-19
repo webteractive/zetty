@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use zettyd::accounts::AccountStore;
 use zettyd::agents::{self, Agents};
 use zettyd::api::{State, serve};
 use zettyd::checkpoint;
@@ -122,8 +123,15 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
 
     let state_dirs = StateDirs::resolve()?;
     let _ = durable::sweep_temps(&state_dirs.root, Duration::from_secs(60));
-    let workspace = Workspaces::load(&state_dirs)?;
-    let recovered = recover(&registry, &holder_exe, &workspace.workspace(), &state_dirs);
+    let accounts = Arc::new(AccountStore::load(state_dirs.accounts.clone())?);
+    let workspace = Workspaces::load(&state_dirs, accounts.clone())?;
+    let recovered = recover(
+        &registry,
+        &holder_exe,
+        &workspace.workspace(),
+        &accounts.all(),
+        &state_dirs,
+    );
     if recovered.rebooted {
         eprintln!(
             "zettyd: after a reboot, rebuilt {} pane(s){}",

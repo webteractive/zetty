@@ -12,6 +12,7 @@ pub struct StateDirs {
     pub workspace: PathBuf,
     pub snapshots: PathBuf,
     pub boot: PathBuf,
+    pub accounts: PathBuf,
 }
 
 fn home() -> io::Result<PathBuf> {
@@ -54,6 +55,7 @@ impl StateDirs {
             workspace: root.join("workspace.json"),
             snapshots: root.join("snapshots"),
             boot: root.join("boot-id"),
+            accounts: root.join("accounts.json"),
             root,
         };
         ensure_private_dir(&dirs.root)?;

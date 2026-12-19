@@ -9,9 +9,11 @@ use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, broadcast};
+use zetty_model::accounts::Account;
 use zetty_model::{Applied, Edit, EditError, Pane, Workspace};
 use zetty_proto::{ErrorCode, Msg, SessionInfo};
 
+use crate::accounts::AccountStore;
 use crate::durable::{self, Source};
 use crate::registry::Registry;
 use crate::sessions::{self, SessionSpec};
@@ -45,6 +47,7 @@ pub struct Workspaces {
     changes: broadcast::Sender<Change>,
     file: PathBuf,
     set_aside: bool,
+    accounts: Arc<AccountStore>,
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
@@ -67,7 +70,7 @@ impl Workspaces {
     /// and the server starts empty: an empty workspace ends no session, it
     /// only stops listing them. A file that cannot be read (permissions, a
     /// disk error) or comes from a newer server is refused, never replaced.
-    pub fn load(dirs: &StateDirs) -> io::Result<Workspaces> {
+    pub fn load(dirs: &StateDirs, accounts: Arc<AccountStore>) -> io::Result<Workspaces> {
         let file = dirs.workspace.clone();
         let newer = Cell::new(None);
         let parse = |b: &[u8]| {
@@ -132,7 +135,12 @@ impl Workspaces {
             changes,
             file,
             set_aside,
+            accounts,
         })
+    }
+
+    pub fn accounts(&self) -> &Arc<AccountStore> {
+        &self.accounts
     }
 
     /// Whether the saved workspace could not be read and was set aside: its
@@ -180,14 +188,16 @@ impl Workspaces {
             .iter()
             .filter_map(|p| registry.get(&p.session))
             .collect();
-        let (reg, exe, created) = (
+        let (reg, exe, created, accounts) = (
             registry.clone(),
             holder_exe.clone(),
             applied.created.clone(),
+            self.accounts.all(),
         );
-        let started = tokio::task::spawn_blocking(move || start_all(&reg, &exe, &created))
-            .await
-            .map_err(|e| error(ErrorCode::Internal, e.to_string()))?;
+        let started =
+            tokio::task::spawn_blocking(move || start_all(&reg, &exe, &created, &accounts))
+                .await
+                .map_err(|e| error(ErrorCode::Internal, e.to_string()))?;
         let started = match started {
             Ok(names) => names,
             Err((names, e)) => {
@@ -225,8 +235,9 @@ impl Workspaces {
     }
 }
 
-/// The session a pane runs: the server's login shell in the pane's folder.
-pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>) -> SessionSpec {
+/// The session a pane runs: the server's login shell in the pane's folder,
+/// under the pane's account if it has one.
+pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>, accounts: &[Account]) -> SessionSpec {
     let cwd = if std::path::Path::new(&pane.cwd).is_dir() {
         pane.cwd.clone()
     } else {
@@ -236,7 +247,14 @@ pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>) -> SessionSpec {
         name: pane.session.clone(),
         cwd,
         command: Vec::new(),
-        env: vec![("ZETTY_PANE".into(), pane.id.to_string())],
+        env: std::iter::once(("ZETTY_PANE".to_owned(), pane.id.to_string()))
+            .chain(
+                pane.account
+                    .as_ref()
+                    .and_then(|id| accounts.iter().find(|a| &a.id == id))
+                    .and_then(Account::env),
+            )
+            .collect(),
         cols: 0,
         rows: 0,
         replay,
@@ -249,12 +267,13 @@ fn start_all(
     registry: &Registry,
     exe: &std::path::Path,
     panes: &[Pane],
+    accounts: &[Account],
 ) -> Result<Vec<SessionInfo>, (Vec<SessionInfo>, io::Error)> {
     let mut started = Vec::new();
     for pane in panes {
         // A session left over under this pane's name (a wake right after a
         // hibernate, before the old one finished ending) goes first.
-        match sessions::replace(registry, exe, pane_spec(pane, None)) {
+        match sessions::replace(registry, exe, pane_spec(pane, None, accounts)) {
             Ok(info) => started.push(info),
             Err(e) => return Err((started, e)),
         }

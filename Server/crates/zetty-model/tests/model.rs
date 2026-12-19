@@ -15,6 +15,7 @@ fn ws_with_tab() -> (Workspace, Id, Id, Id) {
             project,
             cwd: "/tmp/p".into(),
             owner: Owner::Server,
+            account: None,
         })
         .unwrap();
     let pane = a.created[0].id;
@@ -139,7 +140,8 @@ fn unknown_ids_are_errors_not_panics() {
         ws.apply(Edit::NewTab {
             project: nobody,
             cwd: "/".into(),
-            owner: Owner::Server
+            owner: Owner::Server,
+            account: None,
         }),
         Err(EditError::NotFound(_))
     ));
@@ -193,6 +195,7 @@ fn panes_inherit_their_tabs_owner_on_split() {
             project,
             cwd: "/".into(),
             owner: Owner::Client("tok".into()),
+            account: None,
         })
         .unwrap();
     let a = ws

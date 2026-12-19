@@ -228,6 +228,9 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             workspace: (*state.workspace.current().workspace).clone(),
         },
         Msg::Edit { edit } => match serde_json::from_value::<zetty_model::Edit>(edit) {
+            Ok(edit) if unknown_account(state, &edit) => {
+                error(ErrorCode::NotFound, "no such account on this server")
+            }
             Ok(edit) => match state
                 .workspace
                 .edit(&state.registry, &state.holder_exe, edit)
@@ -242,6 +245,20 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
         },
         Msg::AgentReport { report } => agents::report(state, report).await,
+        Msg::GetAccounts => state.workspace.accounts().msg(),
+        Msg::AddAccount {
+            harness,
+            name,
+            config_dir,
+        } => state.workspace.accounts().add(&harness, &name, &config_dir),
+        Msg::RemoveAccount { id } => {
+            let in_use = state
+                .workspace
+                .workspace()
+                .panes()
+                .any(|(_, _, p)| p.account.as_deref() == Some(id.as_str()));
+            state.workspace.accounts().remove(&id, in_use)
+        }
         Msg::GetAgents => Msg::Agents {
             agents: state.agents.all(),
         },
@@ -309,6 +326,16 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             format!("the supervisor does not take {}", kind(&other)),
         ),
     }
+}
+
+/// An edit naming an account this server does not have.
+fn unknown_account(state: &State, edit: &zetty_model::Edit) -> bool {
+    let named = match edit {
+        zetty_model::Edit::NewTab { account, .. }
+        | zetty_model::Edit::SetAccount { account, .. } => account.as_deref(),
+        _ => None,
+    };
+    named.is_some_and(|id| state.workspace.accounts().get(id).is_none())
 }
 
 fn kind(m: &Msg) -> String {
