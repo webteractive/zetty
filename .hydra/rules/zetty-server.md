@@ -857,8 +857,17 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
 - `Server/scripts/package-linux.sh` (on Linux) builds
   `dist/zetty-server-<v>-linux-<arch>.tar.gz` (`zetty-server-<v>/` with
   `bin/`, `share/zetty/mods/zetty-bridge/`, the notices, `licenses/`,
-  `install.sh`) and `dist/SHA256SUMS`, `--release --locked` with the
-  `tailnet` feature. The release attaches both; if the app's release
+  `install.sh`) and `dist/SHA256SUMS` (every tarball of that version in
+  `dist/`), `--release --locked`, the `tailnet` feature on zettyd alone (a
+  second cargo build: one shared build would put the Go bridge in zetty-rs
+  and the holder too, and the script refuses one that does). `x86_64` or
+  `aarch64` cross-builds the other arch: that target's gcc and libc from
+  apt (`gcc-x86-64-linux-gnu libc6-dev-amd64-cross`), its Rust target,
+  libghostty-vt from `fetch-ghostty.sh <arch>-linux`, and `TARGET_CC`,
+  which zettyd's `build.rs` hands to cgo. The version comes from `cargo
+  pkgid`, since a cross-built zettyd does not run there. Copying the tree
+  into the VM from macOS needs `COPYFILE_DISABLE=1 tar`, or `._*` files
+  land in the tarball. The release attaches both; if the app's release
   already has a `SHA256SUMS`, the server's line goes into that one file.
 - `install.sh` puts it at `${XDG_DATA_HOME:-~/.local/share}/zetty/versions/<v>`
   with `current -> versions/<v>`, links `~/.local/bin/{zettyd,zetty-rs}`

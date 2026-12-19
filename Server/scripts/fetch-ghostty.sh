@@ -6,7 +6,9 @@
 #
 # With an architecture (arm64 or x86_64) it cross-builds for that macOS
 # architecture into Server/.ghostty-<arch> instead, for the app's universal
-# build (scripts/build-server.sh), and leaves Server/.ghostty alone.
+# build (scripts/build-server.sh), and leaves Server/.ghostty alone; with
+# x86_64-linux or aarch64-linux, for that Linux into .ghostty-<arch>-linux
+# (package-linux.sh's cross build).
 # With --check first, it builds nothing: exit 0 when the library is
 # installed or could be built here, else one error line naming what to
 # install (package.sh --preflight, before a release bumps anything).
@@ -28,7 +30,9 @@ case "${1:-}" in
     "") ;;
     arm64) PREFIX="$ROOT/.ghostty-arm64"; TARGET_FLAG=-Dtarget=aarch64-macos ;;
     x86_64) PREFIX="$ROOT/.ghostty-x86_64"; TARGET_FLAG=-Dtarget=x86_64-macos ;;
-    *) echo "error: fetch-ghostty.sh builds for arm64 or x86_64, not $1" >&2; exit 1 ;;
+    x86_64-linux) PREFIX="$ROOT/.ghostty-x86_64-linux"; TARGET_FLAG=-Dtarget=x86_64-linux-gnu ;;
+    aarch64-linux) PREFIX="$ROOT/.ghostty-aarch64-linux"; TARGET_FLAG=-Dtarget=aarch64-linux-gnu ;;
+    *) echo "error: fetch-ghostty.sh builds for arm64, x86_64, x86_64-linux or aarch64-linux, not $1" >&2; exit 1 ;;
 esac
 
 if [ -f "$PREFIX/.ghostty-commit" ] && [ "$(cat "$PREFIX/.ghostty-commit")" = "$COMMIT" ]; then

@@ -37,6 +37,7 @@ fn go() -> PathBuf {
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_TAILNET");
     println!("cargo:rerun-if-env-changed=GO");
+    println!("cargo:rerun-if-env-changed=TARGET_CC");
     if std::env::var_os("CARGO_FEATURE_TAILNET").is_none() {
         return;
     }
@@ -85,6 +86,13 @@ fn main() {
             let clang_arch = if arch == "amd64" { "x86_64" } else { "arm64" };
             build.env("CC", format!("xcrun --sdk macosx clang -arch {clang_arch}"));
         }
+    }
+    // A Linux cross build (package-linux.sh) names the target's C compiler
+    // in TARGET_CC, as the cc crate reads it; cgo needs it too.
+    if os == "linux"
+        && let Some(cc) = std::env::var_os("TARGET_CC")
+    {
+        build.env("CC", cc);
     }
     let status = build.status().expect("go build did not run");
     assert!(status.success(), "go build of Bridge/tailnet failed");

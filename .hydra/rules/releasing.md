@@ -172,6 +172,7 @@ users, mirroring the same changes documented in `README.md`.
 **The server's Linux tarballs are not released yet.** Once the switch-over
 to Zetty's own server ships, each release attaches
 `zetty-server-<version>-linux-{x86_64,aarch64}.tar.gz` (built on Linux by
-`Server/scripts/package-linux.sh`) with their lines in the release's
+`Server/scripts/package-linux.sh`, the other arch with `x86_64`/`aarch64`
+as a cross build) with their lines in the release's
 `SHA256SUMS`, which `zettyd update` checks before it changes anything. Not
 wired into `release.sh`; `zetty-server.md` has the layout.
