@@ -779,7 +779,11 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   `Dial`, past the server's own worst case). Everything a server sends is
   printed with control characters as `?`: a peer's device name is another
   user's text.
-- **Tests never sign in to Tailscale.** The real node's e2e tests are
+- **Tests never sign in to Tailscale.** The app's server tests
+  (`ServerFixture`) run `Derived/server/zettyd`, which carries the node
+  since 7m: never send it `TailnetLogin` (it starts a real node and asks
+  Tailscale for a sign-in page); `GetTailnet` and `TailnetLogout` start
+  none. The real node's e2e tests are
   `#[ignore]` and need `ZETTY_E2E_TAILSCALE_AUTH_KEY_FILE` (an untagged,
   reusable, ephemeral key): `cargo test --features tailnet -p zettyd --test
   tailnet_node -- --ignored`. Without a saved sign-in nothing touches the
