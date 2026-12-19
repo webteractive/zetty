@@ -12,6 +12,7 @@ mod workspace;
 
 pub mod accounts;
 pub mod agents;
+pub mod app_format;
 pub mod clone;
 pub mod handoff;
 pub mod keys;
@@ -20,6 +21,6 @@ pub mod peers;
 pub mod prompt_box;
 pub mod setup;
 pub use id::Id;
-pub use tree::{Dir, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};
+pub use tree::{Dir, Elsewhere, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};
 pub use workspace::{Applied, Edit, EditError, Project, Tab, Workspace};
 pub use zetty_proto::valid_name as valid_session_name;

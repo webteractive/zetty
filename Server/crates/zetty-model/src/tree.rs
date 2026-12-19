@@ -28,6 +28,18 @@ pub enum Owner {
     Client(String),
 }
 
+/// Where a pane taken from the app still lives until it next restarts or
+/// hibernates. The server never starts, ends, probes or types into it: the
+/// app keeps it, and says when it has moved (`Edit::MoveToServer`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Elsewhere {
+    /// A zmx session of the app's: its name and the zmx that runs it.
+    Zmx { session: String, binary: String },
+    /// A pane the app runs itself (preserve-sessions off).
+    App,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pane {
     pub id: Id,
@@ -42,6 +54,9 @@ pub struct Pane {
     /// a reboot; cleared when the agent ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentInfo>,
+    /// Set while the pane still lives in zmx or the app (see `Elsewhere`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<Elsewhere>,
 }
 
 impl Pane {
@@ -55,12 +70,16 @@ impl Pane {
             account: None,
             owner,
             agent: None,
+            elsewhere: None,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+// A tab's tree holds a few panes, never many: boxing each pane would cost
+// every match in the server for a few hundred bytes.
+#[allow(clippy::large_enum_variant)]
 pub enum Node {
     Pane(Pane),
     Split {

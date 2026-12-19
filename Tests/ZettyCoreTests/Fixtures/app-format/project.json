@@ -1,0 +1,87 @@
+{
+  "id" : "6F1C2A90-3B4D-4E5F-8A7B-9C0D1E2F3A4B",
+  "name" : "thing",
+  "rootPath" : "/Users/me/code/thing",
+  "sortOrder" : 3,
+  "preserveSessions" : true,
+  "isHibernated" : false,
+  "isHome" : false,
+  "keptAwake" : false,
+  "lastUsedAt" : 787000000.5,
+  "sessions" : [
+    {
+      "id" : "0A1B2C3D-4E5F-4061-8273-8495A6B7C8D9",
+      "title" : "thing",
+      "activeTabIndex" : 1,
+      "tabs" : [
+        {
+          "id" : "11111111-2222-4333-8444-555555555555",
+          "title" : "editor",
+          "focusedSurfaceID" : "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+          "layout" : {
+            "root" : {
+              "split" : {
+                "direction" : "vertical",
+                "ratio" : 0.62,
+                "first" : {
+                  "leaf" : {
+                    "_0" : {
+                      "id" : "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+                      "workingDir" : "/Users/me/code/thing",
+                      "currentDirectory" : "/Users/me/code/thing/src",
+                      "accountID" : "@default",
+                      "lastTitle" : "vim",
+                      "fileTreeVisible" : true,
+                      "fileTreeWidth" : 240
+                    }
+                  }
+                },
+                "second" : {
+                  "split" : {
+                    "direction" : "horizontal",
+                    "ratio" : 0.5,
+                    "first" : {
+                      "leaf" : {
+                        "_0" : {
+                          "id" : "BBBBBBBB-CCCC-4DDD-8EEE-FFFFFFFFFFFF",
+                          "workingDir" : "/Users/me/code/thing",
+                          "accountID" : "claude-work",
+                          "fileTreeVisible" : false
+                        }
+                      }
+                    },
+                    "second" : {
+                      "leaf" : {
+                        "_0" : {
+                          "id" : "CCCCCCCC-DDDD-4EEE-8FFF-000000000000",
+                          "workingDir" : "/Users/me/code/thing",
+                          "fileTreeVisible" : false,
+                          "runningAccountID" : "codex-home"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "id" : "22222222-3333-4444-8555-666666666666",
+          "title" : "",
+          "layout" : {
+            "root" : {
+              "leaf" : {
+                "_0" : {
+                  "id" : "DDDDDDDD-EEEE-4FFF-8000-111111111111",
+                  "workingDir" : "/Users/me/code/thing",
+                  "fileTreeVisible" : false
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
