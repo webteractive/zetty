@@ -105,6 +105,13 @@ pub enum Msg {
         pane: String,
         agent: serde_json::Value,
     },
+    /// Quits the pane's agent and resumes its conversation in the same
+    /// pane, keeping the session and its scrollback. Answered with
+    /// `Restarted` once the resume line is typed.
+    RestartAgent {
+        pane: String,
+    },
+    Restarted,
     /// This server's agent accounts (`Account`s of zetty-model).
     GetAccounts,
     Accounts {

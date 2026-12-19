@@ -3,15 +3,19 @@
 //! there, and status changes go out to subscribers. The conversation (what
 //! resuming needs) is saved with the workspace, only when it changes.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
-use zetty_model::agents::{AgentBoard, AgentReport, AgentState, StatusChange};
+use zetty_model::agents::{AgentBoard, AgentReport, AgentState, Harness, StatusChange};
 use zetty_model::{Edit, Id};
-use zetty_proto::{ErrorCode, Msg};
+use zetty_proto::local::socket_path;
+use zetty_proto::{ErrorCode, Frame, Msg};
 
 use crate::api::State;
+use crate::client::Conn;
+use crate::recovery;
 use crate::registry::holder_call;
 
 /// How often each pane with an agent is probed (the app's tick).
@@ -199,4 +203,98 @@ async fn probe_round(state: &Arc<State>) {
             settle(state, pane, change).await;
         }
     }
+}
+
+/// How long an agent gets to quit before a restart gives up: inside a
+/// client's default reply timeout (`client::DEFAULT_TIMEOUT`), so the
+/// refusal reaches it.
+pub const QUIT_WITHIN: Duration = Duration::from_secs(8);
+
+/// How a harness is made to quit inside its pane, keeping the session.
+enum Quit {
+    /// SIGTERM to the agent's own process (Claude quits as on `/exit`).
+    Terminate,
+    /// Typed into its input box, cleared first (Codex has no clean signal).
+    Typed(&'static str),
+}
+
+/// Quits the pane's agent, waits for the shell to be back in front, and
+/// types the line that resumes the same conversation. Nothing is typed if
+/// the agent does not quit.
+pub async fn restart(state: &Arc<State>, pane: &str) -> Msg {
+    let Ok(pane) = serde_json::from_value::<Id>(serde_json::Value::String(pane.to_owned())) else {
+        return error(ErrorCode::Unsupported, format!("not a pane id: {pane}"));
+    };
+    let ws = state.workspace.workspace();
+    let Some((project, _, p)) = ws.find_pane(pane) else {
+        return error(ErrorCode::NotFound, format!("no pane {pane}"));
+    };
+    if project.hibernated {
+        return error(ErrorCode::Unsupported, "the pane's project is hibernated");
+    }
+    let Some(agent) = &p.agent else {
+        return error(
+            ErrorCode::Unsupported,
+            "no agent conversation to resume in this pane",
+        );
+    };
+    let quit = match agent.harness {
+        Harness::Claude => Quit::Terminate,
+        Harness::Codex => Quit::Typed("\u{15}/quit\r"),
+        Harness::Other(ref h) => {
+            return error(ErrorCode::Unsupported, format!("{h} cannot be restarted"));
+        }
+    };
+    let Some(line) = recovery::resume_for(p, &state.workspace.accounts().all()) else {
+        return error(
+            ErrorCode::Unsupported,
+            "this conversation cannot be resumed safely",
+        );
+    };
+    let (holders, session) = (state.registry.holders().to_path_buf(), p.session.clone());
+    match tokio::task::spawn_blocking(move || restart_in(&holders, &session, &quit, &line)).await {
+        Ok(Ok(())) => Msg::Restarted,
+        Ok(Err(e)) => error(ErrorCode::Internal, e),
+        Err(e) => error(ErrorCode::Internal, e.to_string()),
+    }
+}
+
+fn restart_in(holders: &Path, session: &str, quit: &Quit, line: &str) -> Result<(), String> {
+    let info = |what: &str| match holder_call(holders, session, Msg::Info, PROBE_TIMEOUT) {
+        Ok(Msg::InfoReply(i)) => Ok(i),
+        Ok(other) => Err(format!("{what}: unexpected answer {other:?}")),
+        Err(e) => Err(format!("{what}: {e}")),
+    };
+    let type_in = |text: &str| -> Result<(), String> {
+        let mut conn =
+            Conn::connect_within(&socket_path(holders, session), "zettyd", PROBE_TIMEOUT)
+                .map_err(|e| e.to_string())?;
+        conn.send(&Frame::Input(text.as_bytes().to_vec()))
+            .map_err(|e| e.to_string())
+    };
+    let now = info("the session did not answer")?;
+    if now.foreground.is_some() {
+        match quit {
+            Quit::Terminate => {
+                let Some(pg) = now
+                    .foreground_pgid
+                    .filter(|&pg| pg > 1 && pg != now.child_pid)
+                else {
+                    return Err("could not tell which process is the agent".into());
+                };
+                // SAFETY: a signal to the agent's own process, the leader
+                // of the job in front of the pane's terminal.
+                unsafe { libc::kill(pg, libc::SIGTERM) };
+            }
+            Quit::Typed(text) => type_in(text)?,
+        }
+        let deadline = Instant::now() + QUIT_WITHIN;
+        while info("the session stopped answering")?.foreground.is_some() {
+            if Instant::now() > deadline {
+                return Err("the agent did not quit; nothing was typed".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    type_in(&format!("{line}\r"))
 }

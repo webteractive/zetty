@@ -245,6 +245,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
         },
         Msg::AgentReport { report } => agents::report(state, report).await,
+        Msg::RestartAgent { pane } => agents::restart(state, &pane).await,
         Msg::GetAccounts => state.workspace.accounts().msg(),
         Msg::AddAccount {
             harness,

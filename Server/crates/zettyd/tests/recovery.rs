@@ -80,20 +80,6 @@ fn capture(conn: &mut Conn, name: &str) -> String {
     }
 }
 
-/// Makes `rel` under `dir` the way zettyd would: private, whatever the umask
-/// (Ubuntu's leaves new directories group-writable, which zettyd refuses).
-fn private_dirs(dir: &Path, rel: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let target = dir.join(rel);
-    std::fs::create_dir_all(&target).unwrap();
-    let mut p = target.clone();
-    while p != dir {
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
-        p.pop();
-    }
-    target
-}
-
 fn snapshot(dir: &Path, name: &str) -> PathBuf {
     dir.join("state/snapshots").join(format!("{name}.vt"))
 }
@@ -266,7 +252,7 @@ fn a_pane_without_a_snapshot_is_rebuilt_as_a_plain_shell() {
 #[test]
 fn stale_checkpoint_temps_are_swept() {
     let dir = server_dir();
-    let snaps = private_dirs(dir.path(), "state/snapshots");
+    let snaps = common::private_dirs(dir.path(), "state/snapshots");
     let stale = snaps.join(".p-aaaaaaaaaaaa.vt.99999.tmp");
     std::fs::write(&stale, b"half").unwrap();
     let _s = Server::start_env(dir.path(), &[FAST]);
@@ -304,7 +290,7 @@ fn a_snapshot_survives_a_second_reboot_before_the_next_checkpoint() {
 #[test]
 fn a_server_that_cannot_save_the_boot_id_still_starts() {
     let dir = server_dir();
-    private_dirs(dir.path(), "state/boot-id/in-the-way");
+    common::private_dirs(dir.path(), "state/boot-id/in-the-way");
     let s = Server::start(dir.path());
     assert!(matches!(
         s.conn().request(Msg::List).unwrap(),
@@ -364,7 +350,7 @@ fn a_workspace_that_cannot_be_read_is_left_alone() {
 #[test]
 fn a_newer_workspace_is_refused_even_when_it_does_not_parse() {
     let dir = server_dir();
-    let state = private_dirs(dir.path(), "state");
+    let state = common::private_dirs(dir.path(), "state");
     let file = state.join("workspace.json");
     std::fs::write(
         &file,
@@ -378,7 +364,7 @@ fn a_newer_workspace_is_refused_even_when_it_does_not_parse() {
 #[test]
 fn snapshots_outlive_a_workspace_that_could_not_be_read() {
     let dir = server_dir();
-    private_dirs(dir.path(), "state/snapshots");
+    common::private_dirs(dir.path(), "state/snapshots");
     let state = dir.path().join("state");
     std::fs::write(state.join("workspace.json"), b"{ torn").unwrap();
     std::fs::write(state.join("workspace.json.bak"), b"{ torn too").unwrap();
@@ -392,33 +378,6 @@ fn snapshots_outlive_a_workspace_that_could_not_be_read() {
     );
 }
 
-/// A shell whose PATH starts with a fake `claude` that prints how it was
-/// called and waits, so no real harness ever runs in a test. It skips login
-/// profiles (macOS's path_helper would put system folders first).
-fn fake_harness(dir: &Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
-    let bin = private_dirs(dir, "fakebin");
-    let claude = bin.join("claude");
-    std::fs::write(
-        &claude,
-        "#!/bin/sh\necho \"fake-claude args=$* cfg=${CLAUDE_CONFIG_DIR-unset}.\"\nexec sleep 30\n",
-    )
-    .unwrap();
-    let shell = bin.join("shell");
-    std::fs::write(
-        &shell,
-        format!(
-            "#!/bin/sh\nPATH='{}':$PATH\nexport PATH\nexec /bin/sh -i\n",
-            bin.display()
-        ),
-    )
-    .unwrap();
-    for f in [&claude, &shell] {
-        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    shell.display().to_string()
-}
-
 /// Runs a pane whose agent reported `config`, reboots, and returns what the
 /// rebuilt pane shows after up to `secs`, or once it shows `expect`.
 fn reboot_with_agent(
@@ -428,7 +387,7 @@ fn reboot_with_agent(
     secs: u64,
 ) -> String {
     let dir = server_dir();
-    let shell = fake_harness(dir.path());
+    let shell = common::fake_harness(dir.path(), false);
     let mut env = vec![("SHELL", shell.as_str()), ("ZETTY_BOOT_ID", "boot-a")];
     env.extend_from_slice(extra);
     let mut s = Server::start_env(dir.path(), &env);

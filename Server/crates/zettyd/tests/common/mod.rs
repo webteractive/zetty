@@ -175,3 +175,47 @@ impl Drop for Server {
         }
     }
 }
+
+/// Makes `rel` under `dir` the way zettyd would: private, whatever the umask
+/// (Ubuntu's leaves new directories group-writable, which zettyd refuses).
+pub fn private_dirs(dir: &Path, rel: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let target = dir.join(rel);
+    std::fs::create_dir_all(&target).unwrap();
+    let mut p = target.clone();
+    while p != dir {
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        p.pop();
+    }
+    target
+}
+
+/// A shell whose PATH starts with a fake `claude` that prints how it was
+/// called and waits (ending on SIGTERM unless `ignores_term`), so no real harness ever runs in a test. It skips login
+/// profiles (macOS's path_helper would put system folders first).
+pub fn fake_harness(dir: &Path, ignores_term: bool) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = private_dirs(dir, "fakebin");
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\n{}echo \"fake-claude args=$* cfg=${{CLAUDE_CONFIG_DIR-unset}}.\"\nexec sleep 30\n",
+            if ignores_term { "trap '' TERM\n" } else { "" }
+        ),
+    )
+    .unwrap();
+    let shell = bin.join("shell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\nPATH='{}':$PATH\nexport PATH\nexec /bin/sh -i\n",
+            bin.display()
+        ),
+    )
+    .unwrap();
+    for f in [&claude, &shell] {
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    shell.display().to_string()
+}
