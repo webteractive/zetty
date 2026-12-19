@@ -3,10 +3,14 @@
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use zetty_proto::{ErrorCode, Msg};
-use zettyd::client::Conn;
+use zettyd::client::{Conn, DEFAULT_TIMEOUT};
 use zettyd::dirs::ServerDirs;
 
 /// Exit codes: 0 ok, then these.
@@ -42,8 +46,120 @@ impl From<io::Error> for CliError {
 
 const CLIENT: &str = concat!("zetty-rs ", env!("CARGO_PKG_VERSION"));
 
-/// Connects to the supervisor of this machine's server directory.
+/// How long ssh may take to connect and the relay to answer.
+const SSH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Which server the command talks to (`--server`, or `ZETTY_SERVER`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// This machine's.
+    Local,
+    /// `ssh:<host>`: through `ssh -T <host> zettyd relay`.
+    Ssh(String),
+    /// A tailnet peer, by name or address: dialled by this machine's server.
+    Peer(String),
+}
+
+impl Target {
+    pub fn parse(s: &str) -> Result<Target, CliError> {
+        let s = s.trim();
+        if s.is_empty() || s == "local" {
+            return Ok(Target::Local);
+        }
+        match s.strip_prefix("ssh:") {
+            // A leading "-" would reach ssh as an option.
+            Some(host) if host.is_empty() || host.starts_with('-') => {
+                Err(CliError::new(EXIT_ERROR, format!("not an ssh host: {s:?}")))
+            }
+            Some(host) => Ok(Target::Ssh(host.to_owned())),
+            None => Ok(Target::Peer(s.to_owned())),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Target::Local => "local".into(),
+            Target::Ssh(host) => format!("ssh:{host}"),
+            Target::Peer(p) => p.clone(),
+        }
+    }
+}
+
+static TARGET: OnceLock<Target> = OnceLock::new();
+
+/// Sets the server every later connection goes to; once, from `main`.
+pub fn set_target(target: Target) {
+    let _ = TARGET.set(target);
+}
+
+fn target() -> &'static Target {
+    TARGET.get_or_init(|| Target::Local)
+}
+
+/// Connects to the target server's supervisor.
 pub fn supervisor() -> Result<Conn, CliError> {
+    match target() {
+        Target::Local => local(),
+        Target::Ssh(host) => over_ssh(host),
+        Target::Peer(peer) => dial(peer),
+    }
+}
+
+fn unreachable(target: &Target, why: impl fmt::Display) -> CliError {
+    CliError::new(
+        EXIT_NO_SERVER,
+        format!("cannot reach the server {}: {why}", target.label()),
+    )
+}
+
+/// Runs `ssh -T <host> zettyd relay` with one end of a socket pair as its
+/// stdin and stdout, and says hello over the other. ssh's own messages (a
+/// password prompt, an unknown host) reach this terminal as they are.
+fn over_ssh(host: &str) -> Result<Conn, CliError> {
+    let target = Target::Ssh(host.to_owned());
+    let (mine, theirs) = UnixStream::pair()?;
+    let theirs_out = theirs.try_clone()?;
+    let mut ssh = Command::new("ssh")
+        .args(["-T", host, "zettyd", "relay"])
+        .stdin(Stdio::from(OwnedFd::from(theirs)))
+        .stdout(Stdio::from(OwnedFd::from(theirs_out)))
+        .spawn()
+        .map_err(|e| unreachable(&target, format!("cannot run ssh: {e}")))?;
+    match Conn::over(mine, CLIENT, SSH_TIMEOUT) {
+        Ok(conn) => {
+            conn.set_timeout(Some(DEFAULT_TIMEOUT))?;
+            // ssh ends when this process closes its end.
+            Ok(conn)
+        }
+        Err(e) => {
+            let _ = ssh.kill();
+            let why = match ssh.wait().ok().and_then(|s| s.code()) {
+                Some(3) => "zettyd is not running there".to_owned(),
+                Some(255) => "ssh could not connect".to_owned(),
+                Some(code) => format!("the relay ended with status {code} ({e})"),
+                None => e.to_string(),
+            };
+            Err(unreachable(&target, why))
+        }
+    }
+}
+
+/// Asks this machine's server to dial `peer`, then says hello to it.
+fn dial(peer: &str) -> Result<Conn, CliError> {
+    let target = Target::Peer(peer.to_owned());
+    let mut conn = local()?;
+    match conn.request(Msg::Dial {
+        peer: peer.to_owned(),
+    })? {
+        Msg::Dialed => Conn::over(conn.into_stream(), CLIENT, DEFAULT_TIMEOUT)
+            .map_err(|e| unreachable(&target, e)),
+        Msg::Error { message, .. } => Err(unreachable(&target, message)),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// Connects to the supervisor of this machine's server directory.
+pub fn local() -> Result<Conn, CliError> {
     let dirs = ServerDirs::resolve()?;
     Conn::connect(&dirs.socket, CLIENT).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => CliError::new(
@@ -69,19 +185,20 @@ pub fn request(conn: &mut Conn, msg: Msg) -> Result<Msg, CliError> {
     }
 }
 
-/// Asks the supervisor for `name`'s holder socket, then connects to it.
+/// A connection to `name`'s holder, through its server (`Join`): one path
+/// for this machine's sessions and another's.
 pub fn holder(name: &str) -> Result<Conn, CliError> {
     let mut sup = supervisor()?;
-    let socket = match request(
+    match request(
         &mut sup,
-        Msg::Resolve {
+        Msg::Join {
             name: name.to_owned(),
         },
     )? {
-        Msg::Resolved { socket } => PathBuf::from(socket),
+        Msg::Joined => {}
         other => return Err(unexpected(&other)),
-    };
-    Conn::connect(&socket, CLIENT).map_err(|e| {
+    }
+    Conn::over(sup.into_stream(), CLIENT, DEFAULT_TIMEOUT).map_err(|e| {
         CliError::new(
             EXIT_NO_SESSION,
             format!("session {name} is not answering: {e}"),

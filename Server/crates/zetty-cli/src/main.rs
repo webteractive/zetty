@@ -19,9 +19,13 @@ use client::{CliError, EXIT_ERROR, request, unexpected};
     name = "zetty-rs",
     version = zetty_proto::VERSION,
     about = "Start, list and attach to sessions kept by Zetty's session server (zettyd).",
-    after_help = "Exit codes: 0 ok, 1 error, 2 no such session, 3 zettyd not running.\nZETTY_SERVER_DIR picks another server directory."
+    after_help = "Exit codes: 0 ok, 1 error, 2 no such session, 3 zettyd not running or not reachable.\nZETTY_SERVER_DIR picks another server directory; ZETTY_SERVER another server."
 )]
 struct Cli {
+    /// The server to talk to: ssh:<host> (through `zettyd relay` there), a
+    /// tailnet peer's name or address, or local (default: $ZETTY_SERVER, else local)
+    #[arg(long, global = true, value_name = "TARGET")]
+    server: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -83,6 +87,12 @@ enum Command {
         #[arg(long, global = true)]
         claude_dir: Option<std::path::PathBuf>,
     },
+    /// List this server and the Zettys on its tailnet
+    Servers {
+        /// Print {"servers":[...]} for scripts
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the version
     Version,
 }
@@ -121,6 +131,20 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 HooksAction::Uninstall => hooks::uninstall(claude_dir),
                 HooksAction::Status => hooks::status(claude_dir),
             };
+        }
+        Command::Servers { json: as_json } => {
+            let mut sup = client::local()?;
+            let peers = match request(&mut sup, Msg::Peers)? {
+                Msg::PeerList { peers } => peers,
+                other => return Err(unexpected(&other)),
+            };
+            if as_json {
+                let mut servers = vec![serde_json::json!({"name": "local", "local": true})];
+                servers.extend(peers);
+                println!("{}", json(&serde_json::json!({ "servers": servers }))?);
+            } else {
+                print!("{}", output::server_table(&peers));
+            }
         }
         Command::List { json: as_json } => {
             let mut sup = client::supervisor()?;
@@ -212,6 +236,14 @@ fn run(cmd: Command) -> Result<u8, CliError> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let server = cli.server.or_else(|| std::env::var("ZETTY_SERVER").ok());
+    match server.as_deref().map(client::Target::parse).transpose() {
+        Ok(target) => client::set_target(target.unwrap_or(client::Target::Local)),
+        Err(e) => {
+            eprintln!("zetty-rs: {e}");
+            return ExitCode::from(e.code);
+        }
+    }
     match run(cli.command) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {

@@ -2,6 +2,32 @@
 
 use zetty_proto::SessionInfo;
 
+/// Rows under a header, each column as wide as its widest cell; the last
+/// column is left ragged.
+fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
+    let header = header.map(String::from);
+    let mut widths = header.clone().map(|h| h.chars().count());
+    for r in rows {
+        for (w, cell) in widths.iter_mut().zip(r) {
+            *w = (*w).max(cell.chars().count());
+        }
+    }
+    let mut out = String::new();
+    for r in std::iter::once(&header).chain(rows) {
+        let mut line = String::new();
+        for (i, (cell, w)) in r.iter().zip(widths).enumerate() {
+            if i + 1 == N {
+                line.push_str(cell);
+            } else {
+                line.push_str(&format!("{cell:<w$}  "));
+            }
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
 /// An aligned table of sessions, or what to do when there are none, then a
 /// pointer to the JSON form.
 pub fn session_table(sessions: &[SessionInfo]) -> String {
@@ -21,26 +47,37 @@ pub fn session_table(sessions: &[SessionInfo]) -> String {
                 ]
             })
             .collect();
-        let header = ["NAME", "PID", "SIZE", "COMMAND", "CWD"].map(String::from);
-        let mut widths = header.clone().map(|h| h.chars().count());
-        for r in &rows {
-            for (w, cell) in widths.iter_mut().zip(r) {
-                *w = (*w).max(cell.chars().count());
-            }
-        }
-        for r in std::iter::once(&header).chain(&rows) {
-            let mut line = String::new();
-            for (i, (cell, w)) in r.iter().zip(widths).enumerate() {
-                if i + 1 == r.len() {
-                    line.push_str(cell);
-                } else {
-                    line.push_str(&format!("{cell:<w$}  "));
-                }
-            }
-            out.push_str(line.trim_end());
-            out.push('\n');
-        }
+        out.push_str(&table(["NAME", "PID", "SIZE", "COMMAND", "CWD"], &rows));
     }
     out.push_str("For scripts: zetty-rs list --json\n");
+    out
+}
+
+/// This server, then the Zettys on its tailnet (`PeerList` entries), each
+/// with how to reach it or why it would be refused.
+pub fn server_table(peers: &[serde_json::Value]) -> String {
+    let text = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_owned();
+    let mut rows = vec![[
+        "local".to_owned(),
+        String::new(),
+        String::new(),
+        "this machine".to_owned(),
+    ]];
+    for p in peers {
+        let state = if p["admitted"] == true {
+            if p["online"] == true {
+                "reach with --server "
+            } else {
+                "offline; --server "
+            }
+            .to_owned()
+                + &text(p, "name")
+        } else {
+            format!("refused: {}", text(p, "refusal"))
+        };
+        rows.push([text(p, "name"), text(p, "address"), text(p, "os"), state]);
+    }
+    let mut out = table(["NAME", "ADDRESS", "OS", "STATE"], &rows);
+    out.push_str("For scripts: zetty-rs servers --json\n");
     out
 }

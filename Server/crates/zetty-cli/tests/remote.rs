@@ -1,0 +1,153 @@
+//! `--server`: the same verbs against another machine's server, over SSH
+//! (a fake `ssh` that runs this machine's `zettyd relay`) or a tailnet peer
+//! (the loopback stand-in, debug builds).
+
+mod common;
+
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use common::*;
+
+/// A directory holding a fake `ssh`: `ssh [options] <host> zettyd relay`
+/// runs this machine's relay; host `nowhere` cannot be resolved.
+fn fake_ssh() -> tempfile::TempDir {
+    let dir = private_dir("zs");
+    let script = format!(
+        "#!/bin/sh\n\
+         eval host=\\${{$(($# - 2))}}\n\
+         eval a=\\${{$(($# - 1))}}\n\
+         eval b=\\${{$#}}\n\
+         [ \"$a $b\" = \"zettyd relay\" ] || {{ echo \"fake ssh: unexpected $*\" >&2; exit 64; }}\n\
+         [ \"$host\" = nowhere ] && {{ echo 'ssh: Could not resolve hostname nowhere' >&2; exit 255; }}\n\
+         exec '{}' relay\n",
+        sibling("zettyd").display()
+    );
+    let path = dir.path().join("ssh");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+fn with_ssh(s: &Server, ssh: &Path, server: &str) -> Command {
+    let mut c = s.cli();
+    let path = format!(
+        "{}:{}",
+        ssh.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    c.env("PATH", path).args(["--server", server]);
+    c
+}
+
+fn new_session(s: &Server, name: &str) {
+    ok(s.run(&["new", "--name", name, "--", "sh"]));
+}
+
+#[test]
+fn list_over_ssh() {
+    let s = Server::start();
+    new_session(&s, "far");
+    let ssh = fake_ssh();
+    let out = ok(with_ssh(&s, ssh.path(), "ssh:box")
+        .args(["list", "--json"])
+        .output()
+        .unwrap());
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["sessions"][0]["name"], "far", "{out}");
+}
+
+#[test]
+fn attach_over_ssh_types_and_reads() {
+    let s = Server::start();
+    new_session(&s, "far");
+    let ssh = fake_ssh();
+    let mut child = with_ssh(&s, ssh.path(), "ssh:box")
+        .args(["attach", "far"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = stdout.read(&mut buf) {
+            if n == 0
+                || tx
+                    .send(String::from_utf8_lossy(&buf[..n]).into_owned())
+                    .is_err()
+            {
+                break;
+            }
+        }
+    });
+    stdin.write_all(b"echo over-ssh-$((6*7))\r").unwrap();
+    let mut seen = String::new();
+    while !seen.contains("over-ssh-42") {
+        seen.push_str(&rx.recv_timeout(Duration::from_secs(10)).expect(&seen));
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn list_on_a_tailnet_peer() {
+    let net = private_dir("zn");
+    let node = |host: &str| {
+        serde_json::json!({"stable_id": host, "host_name": host, "dns_name": "", "os": "linux",
+                           "user_id": 7, "tags": [], "addresses": [], "online": true})
+    };
+    let whois =
+        serde_json::json!({"192.0.2.10": node("zetty-one"), "192.0.2.11": node("zetty-two")});
+    std::fs::write(net.path().join("whois.json"), whois.to_string()).unwrap();
+    let n = net.path().display().to_string();
+    let env = |me: &'static str| {
+        [
+            ("ZETTY_TEST_TAILNET", n.clone()),
+            ("ZETTY_TEST_TAILNET_ME", me.to_owned()),
+        ]
+    };
+    let start = |me| {
+        let e = env(me);
+        Server::start_env(&[(e[0].0, e[0].1.as_str()), (e[1].0, e[1].1.as_str())])
+    };
+    let one = start("192.0.2.10");
+    let two = start("192.0.2.11");
+    new_session(&two, "on-two");
+    let listener: PathBuf = net.path().join("192.0.2.11-47391.sock");
+    while !listener.exists() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = ok(one.run(&["--server", "zetty-two", "list", "--json"]));
+    assert!(out.contains("on-two"), "{out}");
+    let servers = ok(one.run(&["servers"]));
+    assert!(
+        servers.contains("zetty-two") && servers.contains("local"),
+        "{servers}"
+    );
+}
+
+#[test]
+fn an_unreachable_server_is_named_in_the_error() {
+    let s = Server::start();
+    let ssh = fake_ssh();
+    let failed = |o: Output, name: &str| {
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(3), "{err}");
+        assert!(err.contains(name), "{err}");
+    };
+    failed(
+        with_ssh(&s, ssh.path(), "ssh:nowhere")
+            .arg("list")
+            .output()
+            .unwrap(),
+        "ssh:nowhere",
+    );
+    failed(s.run(&["--server", "zetty-gone", "list"]), "zetty-gone");
+}
