@@ -140,6 +140,7 @@ pub fn wake(name: &str, fresh: bool, shell: bool) -> Result<String, CliError> {
 pub fn restart_agent(args: &PaneArgs, force: bool) -> Result<String, CliError> {
     let mut sup = client::supervisor()?;
     let pane = drive::find(&mut sup, args)?;
+    pane.reachable()?;
     match request(
         &mut sup,
         Msg::RestartAgent {

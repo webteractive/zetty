@@ -251,7 +251,7 @@ fn busy_and_restart_agent_name_where_it_lives() {
     let s = Server::start(dir.path());
     let mut c = s.conn();
     edit(&mut c, import_edit(&project(dir.path())));
-    let busy = match c
+    let mut ask = || match c
         .request(Msg::Busy {
             panes: vec![A.into(), B.into(), D.into()],
         })
@@ -260,6 +260,13 @@ fn busy_and_restart_agent_name_where_it_lives() {
         Msg::BusyPanes { busy } => busy,
         other => panic!("{other:?}"),
     };
+    // B's login shell may still run its profile's programs at first.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut busy = ask();
+    while busy.len() > 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        busy = ask();
+    }
     assert_eq!(
         busy,
         vec![

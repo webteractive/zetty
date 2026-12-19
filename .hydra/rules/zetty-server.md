@@ -19,7 +19,7 @@ triggers:
 
 ## Status
 
-Phases 1 to 6, 7a and 7b are built: a standalone server beside today's app, which
+Phases 1 to 6 and 7a to 7c are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
@@ -30,8 +30,10 @@ the app's `zetty` verbs in `zetty-rs` (below), protocol N/N-1, and the
 per-user service (LaunchAgent / systemd unit), `zettyd setup` (Claude
 hooks, Codex notify, the mod), and the Linux tarball, installer and `zettyd
 update`, hibernate with handoffs (7a) and the app link that forwards the
-window verbs to an attached app (7b). Not yet: the app switching over
-(the rest of phase 7).
+window verbs to an attached app (7b), and the server's half of switching
+a project over and back (7c: the app's project format, panes that live in
+zmx or the app, `import-project` / `export-project`). Not yet: the app's
+half of switching over (the rest of phase 7).
 
 ## Shape
 
@@ -119,8 +121,9 @@ here too). How each is carried out:
 
 | Verbs | Server message | Notes |
 | --- | --- | --- |
-| `status` | `GetStatus` | the app's `StatusSnapshot` keys, `cloneOf` included |
-| `send`, `capture` | holder `Input` / `Capture` | `send` wakes a hibernated pane first |
+| `status` | `GetStatus` | the app's `StatusSnapshot` keys, `cloneOf` included; a pane in zmx or the app shows `‹zmx›` / `‹app›` (`elsewhere` in `--json`) |
+| `send`, `capture` | holder `Input` / `Capture` | `send` wakes a hibernated pane first; these, `attach` and `restart-agent` refuse a pane in zmx or the app, saying where it lives |
+| `import-project FILE [--zmx BINARY]`, `export-project NAME [--release]` | `ImportProject`, `ExportProject` | the app's project format; see Switching a project |
 | `new-tab`, `split`, `break`, `add-project`, `new-project` | `Edit`, `OpenProject` | print the new pane; `--focus` asks the app |
 | `close`, `remove-project` | `Busy`, then `Edit` / `RemoveClone` | busy panes refused without `--force` |
 | `hibernate` | `Busy`, then `Hibernate` / `CancelHibernate` | busy panes refused without `--force` (`--self`'s pane is not counted); prints `compacting N agents; …`, or for `--self` only `compact` / `none`; `--cancel` |
@@ -291,6 +294,24 @@ here too). How each is carried out:
   restarting them. An id the workspace has already (project, tab, pane or
   session name) is `Exists`. A removed pane that lived elsewhere ends no
   holder, whatever runs under its name.
+- **Switching a project** (7c, `switch.rs`, zetty-model `app_format`):
+  `ImportProject { project, elsewhere, client }` takes one of the app's
+  `workspace.json` projects (Swift's Codable shape: `{"leaf":{"_0":…}}`,
+  `{"split":{…}}`, upper-case UUIDs) with its ids, a surface's UUID
+  becoming its pane's id; every session's tabs become the project's tabs;
+  cwd is `currentDirectory` else `workingDir`; `accountID` `@default` is
+  no account and `runningAccountID` is ignored; the app's `vertical`
+  divider is `Dir::Horizontal`. `elsewhere` maps a surface id to
+  `{"kind":"zmx","session","binary"}` or `{"kind":"app"}` (a pane named
+  that is not in the project is `NotFound`); `client` owns the panes of a
+  project that does not preserve its sessions. `ExportProject { project,
+  release }` answers `Exported` in the app's format (one session titled
+  with the project's name; only what the server holds, so the app merges
+  its own view state back), and with `release` takes it out. The CLI's
+  `--zmx BINARY` marks every pane as the app's zmx session
+  `zetty-<first 8 hex>`. The fixture both sides read is
+  `Tests/ZettyCoreTests/Fixtures/app-format/project.json`
+  (`ServerAppFormatTests.swift` decodes it with the app's types).
 - **Replays keep text and colours only** (`replay::text_and_colours`), so a
   saved screen cannot leave the alternate screen, mouse reporting or a title
   set in the new session. A dim `── restored ──` line follows it.

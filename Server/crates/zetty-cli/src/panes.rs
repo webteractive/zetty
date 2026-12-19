@@ -26,6 +26,29 @@ pub struct PaneRef {
     pub cwd: String,
     /// Whether the server keeps an agent's conversation for it.
     pub agent: bool,
+    /// Where it lives until it moves here, when not on this server.
+    pub elsewhere: Option<zetty_model::Elsewhere>,
+}
+
+impl PaneRef {
+    /// Refused, with where it lives, for a pane in zmx or the app: the
+    /// server has no session of it to type into, read or attach.
+    pub fn reachable(&self) -> Result<(), CliError> {
+        let place = match &self.elsewhere {
+            None => return Ok(()),
+            Some(zetty_model::Elsewhere::Zmx { session, .. }) => {
+                format!("in zmx (session {session})")
+            }
+            Some(zetty_model::Elsewhere::App) => "in the app".to_owned(),
+        };
+        Err(CliError::new(
+            EXIT_ERROR,
+            format!(
+                "pane {} lives {place} until it next restarts or hibernates: reach it with the app's zetty",
+                self.short
+            ),
+        ))
+    }
 }
 
 /// The 8-hex short id `zetty` shows for a pane.
@@ -63,6 +86,7 @@ pub fn resolve(
                 hibernated: project.hibernated,
                 cwd: p.cwd.clone(),
                 agent: p.agent.is_some(),
+                elsewhere: p.elsewhere.clone(),
             }
         })
         .collect();

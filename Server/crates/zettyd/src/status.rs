@@ -99,6 +99,12 @@ pub async fn snapshot(state: &Arc<State>) -> Value {
                             if let Some(account) = &pane.account {
                                 v["account"] = json!(account);
                             }
+                            if let Some(e) = &pane.elsewhere {
+                                v["elsewhere"] = json!(match e {
+                                    zetty_model::Elsewhere::Zmx { .. } => "zmx",
+                                    zetty_model::Elsewhere::App => "app",
+                                });
+                            }
                             v
                         })
                         .collect();

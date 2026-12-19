@@ -11,6 +11,7 @@ mod layout;
 mod output;
 mod panes;
 mod status;
+mod switch;
 mod window;
 
 use std::process::ExitCode;
@@ -149,6 +150,23 @@ enum Command {
         /// work needs one of the two)
         #[arg(long)]
         discard: bool,
+    },
+    /// Take a project from the app's format (one of workspace.json's
+    /// projects, as a file) into this server, ids kept: for switching a
+    /// project over
+    ImportProject {
+        file: std::path::PathBuf,
+        /// Its panes still live in the app's zmx (this binary) until they
+        /// next restart or hibernate
+        #[arg(long, value_name = "BINARY")]
+        zmx: Option<String>,
+    },
+    /// Print a project in the app's format: for switching it back
+    ExportProject {
+        name: String,
+        /// Also take it out of this server's workspace (its sessions go on)
+        #[arg(long)]
+        release: bool,
     },
     /// Copy a project into a clone on its own git branch, under
     /// $ZETTY_CLONES_DIR or ~/.zetty/clones; prints its first pane
@@ -482,6 +500,12 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             fetch,
             discard,
         } => layout::remove_project(&name, force, fetch, discard)?,
+        Command::ImportProject { file, zmx } => {
+            print!("{}", switch::import(&file, zmx.as_deref())?)
+        }
+        Command::ExportProject { name, release } => {
+            print!("{}", switch::export(&name, release)?)
+        }
         Command::Clone {
             project,
             name,

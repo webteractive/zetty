@@ -50,6 +50,7 @@ pub fn wait_for_the_app(sup: &zettyd::client::Conn) -> Result<(), CliError> {
 pub fn attach(args: &PaneArgs) -> Result<u8, CliError> {
     let mut sup = client::supervisor()?;
     let pane = drive::find(&mut sup, args)?;
+    pane.reachable()?;
     if pane.hibernated {
         return Err(CliError::new(
             EXIT_ERROR,

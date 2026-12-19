@@ -700,6 +700,14 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             handoff,
             own,
         } => crate::hibernate::hibernate(state, &project, handoff, own).await,
+        Msg::ImportProject {
+            project,
+            elsewhere,
+            client,
+        } => crate::switch::import(state, project, elsewhere, client).await,
+        Msg::ExportProject { project, release } => {
+            crate::switch::export(state, &project, release).await
+        }
         Msg::CancelHibernate { project } => match zetty_model::Id::parse(&project) {
             Some(id) if state.hibernations.cancel(id) => Msg::HibernateCancelled,
             Some(_) => error(ErrorCode::NotFound, "that project is not being hibernated"),

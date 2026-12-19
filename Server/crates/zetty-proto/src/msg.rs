@@ -288,6 +288,29 @@ pub enum Msg {
     CancelHibernate {
         project: String,
     },
+    /// A project in the app's format (one of `workspace.json`'s projects),
+    /// switched over to this server with its ids. `elsewhere` maps a pane
+    /// (the app's surface id) to where it still lives, a zetty-model
+    /// `Elsewhere`; `client` owns the panes of a project that does not
+    /// preserve its sessions. Answered with `Edited`.
+    ImportProject {
+        project: serde_json::Value,
+        #[serde(default)]
+        elsewhere: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
+    },
+    /// A project (by id) in the app's format; `release` also takes it out
+    /// of this server's workspace, its sessions going on. Answered with
+    /// `Exported`.
+    ExportProject {
+        project: String,
+        #[serde(default)]
+        release: bool,
+    },
+    Exported {
+        project: serde_json::Value,
+    },
     HibernateCancelled,
     /// How many panes are having their agent typed back in.
     Woke {

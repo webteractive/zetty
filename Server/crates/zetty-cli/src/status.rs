@@ -63,6 +63,9 @@ pub fn lines(status: &Value) -> Vec<String> {
                 if let Some(account) = s(pane, "account") {
                     fields.push(format!("·{account}·"));
                 }
+                if let Some(place) = s(pane, "elsewhere") {
+                    fields.push(format!("‹{place}›"));
+                }
                 if let Some(handoff) = s(pane, "handoff") {
                     fields.push(format!("‹handoff: {handoff}›"));
                 }

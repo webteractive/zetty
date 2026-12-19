@@ -32,6 +32,7 @@ pub mod setup;
 pub mod spawn;
 pub mod state;
 pub mod status;
+pub mod switch;
 #[cfg(feature = "tailnet")]
 pub mod tailnet;
 pub mod transcripts;

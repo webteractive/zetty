@@ -189,6 +189,7 @@ pub fn send(
     }
     let mut sup = client::supervisor()?;
     let pane = find(&mut sup, args)?;
+    pane.reachable()?;
     wake(&mut sup, &pane)?;
     let mut holder = client::holder(&pane.session)?;
     for (i, (gap, bytes)) in writes.into_iter().enumerate() {
@@ -204,6 +205,7 @@ pub fn send(
 pub fn capture(args: &PaneArgs, lines: Option<usize>) -> Result<String, CliError> {
     let mut sup = client::supervisor()?;
     let pane = find(&mut sup, args)?;
+    pane.reachable()?;
     if pane.hibernated {
         return Err(CliError::new(
             EXIT_ERROR,

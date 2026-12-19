@@ -100,6 +100,35 @@ pub struct AppSurface {
 /// The app's sentinel for "the default login" (`AgentAccountSupport`).
 const DEFAULT_ACCOUNT: &str = "@default";
 
+/// A surface's (or any) id, as the app writes it or as 32 hex digits.
+pub fn id_of(s: &str) -> Result<Id, String> {
+    parse_uuid(s, "pane")
+}
+
+/// The app's zmx session for a surface: `zetty-` and the first 8 hex
+/// digits of its id (`SessionPersistence.sessionName`).
+pub fn zmx_session(id: Id) -> String {
+    format!("zetty-{}", &id.to_string()[..8])
+}
+
+/// Every surface id in `app`, in order.
+pub fn surfaces(app: &AppProject) -> Vec<String> {
+    fn walk(n: &AppNode, out: &mut Vec<String>) {
+        match n {
+            AppNode::Leaf { surface } => out.push(surface.id.clone()),
+            AppNode::Split { first, second, .. } => {
+                walk(first, out);
+                walk(second, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for t in app.sessions.iter().flat_map(|s| &s.tabs) {
+        walk(&t.layout.root, &mut out);
+    }
+    out
+}
+
 fn parse_uuid(s: &str, what: &str) -> Result<Id, String> {
     let hex: String = s.chars().filter(|c| *c != '-').collect();
     Id::parse(&hex.to_ascii_lowercase()).ok_or_else(|| format!("not a {what} id: {s:?}"))
