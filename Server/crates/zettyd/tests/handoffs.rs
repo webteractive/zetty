@@ -12,44 +12,8 @@ use serde_json::{Value, json};
 use zetty_proto::{Frame, Msg};
 use zettyd::client::Conn;
 
-/// `FAKE_MODE`: `compacts` (default), `draft` (a draft in its box),
-/// `busy` (shows a compaction running and never finishes).
-const FAKE_CLAUDE: &str = r#"#!/usr/bin/perl
-use utf8;
-binmode(STDOUT, ':utf8');
-$| = 1;
-my $mode = $ENV{FAKE_MODE} // 'compacts';
-if (open(my $starts, '>>', "$ENV{HOME}/claude-starts.log")) { print $starts "@ARGV\n"; close $starts; }
-my $t = "$ENV{HOME}/.claude/projects/-tmp/$ENV{FAKE_SESSION}.jsonl";
-system('stty raw -echo');
-my $rule = "─" x 24;
-my $busy = 0;
-sub draw {
-  my $in = $mode eq 'draft' ? 'half typed' : '';
-  print "\r\n✳ Compacting conversation… (3s)" if $busy;
-  print "\r\n$rule\r\n❯ $in\r\n$rule\r\n";
-}
-draw();
-my $buf = '';
-while (sysread(STDIN, my $c, 4096)) {
-  $buf .= $c;
-  $buf =~ s/\x1b\[[0-9;]*[A-Za-z~]//g;
-  $buf =~ s/\x1b//g;
-  next unless $buf =~ /\r/;
-  if ($buf =~ m{^/compact}) {
-    if (open(my $log, '>>', "/tmp/fake-claude-typed-$ENV{FAKE_SESSION}")) { print $log "$buf\n"; close $log; }
-    if ($mode eq 'compacts') {
-      open(my $f, '>>', $t) or die;
-      print $f "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
-      close $f;
-    } elsif ($mode eq 'busy') {
-      $busy = 1;
-    }
-  }
-  $buf = '';
-  draw();
-}
-"#;
+/// See the script's header for its modes.
+const FAKE_CLAUDE: &str = include_str!("fixtures/fake-claude.pl");
 
 const CHAT: &str = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n\
 {\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[]}}\n";
@@ -347,11 +311,9 @@ fn wake_cancels_a_hibernate_in_progress() {
         Msg::Hibernating { compacting: 1, .. }
     ));
     wait_for("the request to be typed", 15, || {
-        Path::new(&format!(
-            "/tmp/fake-claude-typed-conv-0-{}",
-            &w.panes[0].0[..8]
-        ))
-        .exists()
+        w.home
+            .join(format!("fake-claude-typed-conv-0-{}", &w.panes[0].0[..8]))
+            .exists()
     });
     assert_eq!(w.handoff_states(), [Some("writing".to_owned())]);
     let project = w.project.clone();
@@ -370,10 +332,6 @@ fn wake_cancels_a_hibernate_in_progress() {
     std::thread::sleep(Duration::from_secs(2));
     assert!(!w.hibernated());
     assert!(w.records().is_empty());
-    let _ = std::fs::remove_file(format!(
-        "/tmp/fake-claude-typed-conv-0-{}",
-        &w.panes[0].0[..8]
-    ));
 }
 
 #[test]
@@ -398,10 +356,6 @@ fn closing_a_pane_cancels_it() {
     assert_eq!(w.handoff_states()[0], None, "no longer writing");
     assert!(!w.hibernated());
     assert!(w.records().is_empty());
-    let _ = std::fs::remove_file(format!(
-        "/tmp/fake-claude-typed-conv-0-{}",
-        &w.panes[0].0[..8]
-    ));
 }
 
 #[test]
@@ -460,10 +414,6 @@ fn a_restarted_server_forgets_a_preparation() {
     assert!(!w.hibernated());
     assert!(w.records().is_empty());
     assert_eq!(w.handoff_states(), [None]);
-    let _ = std::fs::remove_file(format!(
-        "/tmp/fake-claude-typed-conv-0-{}",
-        &w.panes[0].0[..8]
-    ));
 }
 
 #[test]

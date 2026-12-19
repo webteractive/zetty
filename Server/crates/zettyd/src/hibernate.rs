@@ -204,39 +204,57 @@ pub async fn hibernate(
             );
         }
     };
-    lock(&h.failures).remove(&id);
-    let home = home();
-    let mut jobs = Vec::new();
-    let mut own_answer = own.map(|_| "none".to_owned());
-    if handoff {
-        for (pane, session, agent) in agents {
-            if Some(pane) == own {
-                if compact::needs_handoff(&home, &agent) {
-                    let from = compact::transcript_end(&home, &agent).unwrap_or(0);
-                    own_answer = Some("compact".into());
-                    jobs.push(Job::Own { pane, agent, from });
-                }
-            } else {
-                let mid_turn = state.agents.state_of(pane) == Some(AgentState::Running);
-                jobs.push(Job::Pane {
-                    pane,
-                    session,
-                    agent,
-                    mid_turn,
-                });
-            }
-        }
-    }
+    let agents: Vec<(AgentPane, bool)> = agents
+        .into_iter()
+        .map(|a| {
+            let running = state.agents.state_of(a.0) == Some(AgentState::Running);
+            (a, running)
+        })
+        .collect();
+    // Reading transcripts: off the async threads.
+    let Ok(jobs) = tokio::task::spawn_blocking(move || jobs_for(agents, own, handoff)).await else {
+        return error(ErrorCode::Internal, "the handoff jobs could not be planned");
+    };
     let compacting = jobs.len() as u32;
+    let own_answer = own.map(|_| {
+        if jobs.iter().any(|j| matches!(j, Job::Own { .. })) {
+            "compact".to_owned()
+        } else {
+            "none".to_owned()
+        }
+    });
     let awaiting: BTreeSet<Id> = jobs.iter().map(Job::pane).collect();
     let cancelled = Arc::new(AtomicBool::new(false));
-    lock(&h.running).insert(
-        id,
-        Running {
-            prep: Preparation::new(id, panes, awaiting),
-            cancelled: cancelled.clone(),
-        },
-    );
+    {
+        let mut running = lock(&h.running);
+        if running.contains_key(&id) {
+            return error(
+                ErrorCode::Unsupported,
+                format!(
+                    "project \"{name}\" is already being hibernated; its handoffs are being written"
+                ),
+            );
+        }
+        lock(&h.failures).remove(&id);
+        running.insert(
+            id,
+            Running {
+                prep: Preparation::new(id, panes, awaiting),
+                cancelled: cancelled.clone(),
+            },
+        );
+    }
+    if jobs.is_empty() && own.is_none() {
+        // Nothing to wait on: put away before answering.
+        run(state.clone(), id, jobs, cancelled).await;
+        if let Some((_, reason)) = lock(&h.failures).get(&id) {
+            return error(ErrorCode::Internal, format!("not hibernated: {reason}"));
+        }
+        return Msg::Hibernating {
+            compacting: 0,
+            own: None,
+        };
+    }
     let st = state.clone();
     tokio::spawn(async move {
         if own.is_some() {
@@ -249,6 +267,32 @@ pub async fn hibernate(
         compacting,
         own: own_answer,
     }
+}
+
+/// One job per agent with a conversation to hand off; an agent with
+/// nothing in its conversation yet is left out.
+fn jobs_for(agents: Vec<(AgentPane, bool)>, own: Option<Id>, handoff: bool) -> Vec<Job> {
+    if !handoff {
+        return Vec::new();
+    }
+    let home = home();
+    agents
+        .into_iter()
+        .filter(|((_, _, agent), _)| compact::needs_handoff(&home, agent))
+        .map(|((pane, session, agent), mid_turn)| {
+            if Some(pane) == own {
+                let from = compact::transcript_end(&home, &agent).unwrap_or(0);
+                Job::Own { pane, agent, from }
+            } else {
+                Job::Pane {
+                    pane,
+                    session,
+                    agent,
+                    mid_turn,
+                }
+            }
+        })
+        .collect()
 }
 
 enum Job {

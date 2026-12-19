@@ -249,16 +249,25 @@ enum Command {
     MergeClone { name: String },
     /// Update the clone, then push its branch to origin for a pull request
     PushClone { name: String },
-    /// Hibernate a project: its sessions end, its layout stays. Agent
-    /// conversations are kept and resumed on wake
+    /// Hibernate a project: each agent compacts its conversation into a
+    /// handoff, then its sessions end and its layout stays. Wake resumes
+    /// the agents from their handoffs
     Hibernate {
         name: String,
         /// Even when its panes are running something
         #[arg(long)]
         force: bool,
-        /// Say nothing about kept conversations
+        /// End the sessions now, without handoffs
         #[arg(long)]
         no_handoff: bool,
+        /// The pane asking, whose agent compacts its own conversation:
+        /// prints `compact` (go ahead) or `none`
+        #[arg(long = "self", value_name = "PANE")]
+        asking: Option<String>,
+        /// Stop a hibernate still writing its handoffs; the project stays
+        /// awake
+        #[arg(long, conflicts_with_all = ["force", "no_handoff", "asking"])]
+        cancel: bool,
     },
     /// Wake a hibernated project, resuming its agents' conversations
     Wake {
@@ -518,7 +527,20 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             name,
             force,
             no_handoff,
-        } => agent_verbs::hibernate(&name, force, no_handoff)?,
+            asking,
+            cancel,
+        } => print!(
+            "{}",
+            agent_verbs::hibernate(
+                &name,
+                &agent_verbs::HibernateArgs {
+                    force,
+                    no_handoff,
+                    asking: asking.as_deref(),
+                    cancel,
+                },
+            )?
+        ),
         Command::Wake { name, fresh, shell } => {
             println!("{}", agent_verbs::wake(&name, fresh, shell)?)
         }

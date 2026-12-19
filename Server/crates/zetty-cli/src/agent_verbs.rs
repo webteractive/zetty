@@ -11,24 +11,92 @@ use crate::drive::{self, PaneArgs};
 use crate::layout;
 use crate::output::printable;
 
-pub fn hibernate(name: &str, force: bool, no_handoff: bool) -> Result<(), CliError> {
+/// What `hibernate` asked of the server.
+pub struct HibernateArgs<'a> {
+    pub force: bool,
+    pub no_handoff: bool,
+    /// The pane asking (a prefix of its id): not gated, never typed into.
+    pub asking: Option<&'a str>,
+    pub cancel: bool,
+}
+
+/// Starts a hibernate; the agents compact first, so the project is put away
+/// later, unless none has anything to hand off. Prints what it started:
+/// for `--self`, only `compact` or `none`, the asking pane's next step.
+pub fn hibernate(name: &str, args: &HibernateArgs) -> Result<String, CliError> {
     let mut sup = client::supervisor()?;
     let ws = drive::workspace(&mut sup)?;
     let p = layout::project(&ws, Some(name))?;
+    if args.cancel {
+        // Sent as is: `request` would make "not being hibernated" a
+        // missing session.
+        return match sup.request(Msg::CancelHibernate {
+            project: p.id.to_string(),
+        })? {
+            Msg::HibernateCancelled => Ok(format!("cancelled; {} stays awake\n", p.name)),
+            Msg::Error {
+                code: zetty_proto::ErrorCode::NotFound,
+                ..
+            } => Err(CliError::new(
+                EXIT_ERROR,
+                format!("{} is not being hibernated", p.name),
+            )),
+            Msg::Error { message, .. } => Err(CliError::new(EXIT_ERROR, message)),
+            other => Err(unexpected(&other)),
+        };
+    }
     let panes: Vec<_> = p.tabs.iter().flat_map(|t| t.root.panes()).collect();
+    let own = match args.asking {
+        None => None,
+        Some(prefix) => {
+            let found: Vec<_> = panes
+                .iter()
+                .filter(|q| !prefix.is_empty() && q.id.to_string().starts_with(prefix))
+                .collect();
+            match found.as_slice() {
+                [one] => Some(one.id.to_string()),
+                _ => {
+                    return Err(CliError::new(
+                        EXIT_ERROR,
+                        format!("pane {prefix} is not one of {}'s panes", p.name),
+                    ));
+                }
+            }
+        }
+    };
     layout::gate(
         &mut sup,
-        panes.iter().map(|q| q.id.to_string()).collect(),
-        force,
+        panes
+            .iter()
+            .map(|q| q.id.to_string())
+            .filter(|q| Some(q) != own.as_ref())
+            .collect(),
+        args.force,
     )?;
     let kept = panes.iter().filter(|q| q.agent.is_some()).count();
-    let edit = json!({"type": "set_hibernated", "project": p.id.to_string(), "hibernated": true});
-    match request(&mut sup, Msg::Edit { edit })? {
-        Msg::Edited { .. } => {}
+    let asking = own.is_some();
+    let msg = Msg::Hibernate {
+        project: p.id.to_string(),
+        handoff: !args.no_handoff,
+        own,
+    };
+    let (compacting, own) = match request(&mut sup, msg)? {
+        Msg::Hibernating { compacting, own } => (compacting, own),
         other => return Err(unexpected(&other)),
+    };
+    if asking {
+        return Ok(format!("{}\n", own.as_deref().unwrap_or("none")));
     }
-    if kept > 0 && !no_handoff {
-        // Until the app is attached there are no handoffs to write.
+    if compacting > 0 {
+        return Ok(format!(
+            "compacting {compacting} {}; the project is put away when {} finish{}\n",
+            if compacting == 1 { "agent" } else { "agents" },
+            if compacting == 1 { "it" } else { "they" },
+            if compacting == 1 { "es" } else { "" },
+        ));
+    }
+    if kept > 0 && !args.no_handoff {
+        // Nothing to hand off, but the conversations are kept.
         eprintln!(
             "zetty-rs: kept {kept} agent {}; wake resumes {}",
             if kept == 1 {
@@ -39,7 +107,7 @@ pub fn hibernate(name: &str, force: bool, no_handoff: bool) -> Result<(), CliErr
             if kept == 1 { "it" } else { "them" }
         );
     }
-    Ok(())
+    Ok(String::new())
 }
 
 pub fn wake(name: &str, fresh: bool, shell: bool) -> Result<String, CliError> {

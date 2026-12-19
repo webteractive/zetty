@@ -19,7 +19,7 @@ triggers:
 
 ## Status
 
-Phases 1 to 6 are built: a standalone server beside today's app, which
+Phases 1 to 6 and 7a are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
@@ -29,7 +29,8 @@ Tailscale node behind the `tailnet` feature, Join and Dial, `--server`),
 the app's `zetty` verbs in `zetty-rs` (below), protocol N/N-1, and the
 per-user service (LaunchAgent / systemd unit), `zettyd setup` (Claude
 hooks, Codex notify, the mod), and the Linux tarball, installer and `zettyd
-update`. Not yet: hibernate handoffs, the app switching over.
+update`, and hibernate with handoffs (7a, below). Not yet: the app
+switching over (the rest of phase 7).
 
 ## Shape
 
@@ -120,7 +121,8 @@ here too). How each is carried out:
 | `status` | `GetStatus` | the app's `StatusSnapshot` keys, `cloneOf` included |
 | `send`, `capture` | holder `Input` / `Capture` | `send` wakes a hibernated pane first |
 | `new-tab`, `split`, `break`, `add-project`, `new-project` | `Edit`, `OpenProject` | print the new pane; `--focus` asks the app |
-| `close`, `remove-project`, `hibernate` | `Busy`, then `Edit` / `RemoveClone` | busy panes refused without `--force` |
+| `close`, `remove-project` | `Busy`, then `Edit` / `RemoveClone` | busy panes refused without `--force` |
+| `hibernate` | `Busy`, then `Hibernate` / `CancelHibernate` | busy panes refused without `--force` (`--self`'s pane is not counted); prints `compacting N agents; …`, or for `--self` only `compact` / `none`; `--cancel` |
 | `wake`, `restart-agent` | `Wake`, `RestartAgent` | resume, `--fresh` or `--shell`; a turn in progress refuses a restart |
 | `accounts`, `run` | `GetAccounts` | `run` execs the harness here; local only |
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
@@ -342,20 +344,46 @@ here too). How each is carried out:
   An agent that does not quit is left as it was and nothing is typed.
   Refused (`Refused`, the app's `agentMidTurn` words) while the board says
   `running` or `needsAttention`, unless `force`.
-- **Hibernate keeps the conversation; `Wake` gives it back.** Hibernate is
-  `SetHibernated` (the CLI's busy check first, an agent in front counting
-  as busy); the pane's `agent` stays, since the probe never confirms an end
-  in a hibernated project. `Wake { project, mode }`: `resume` types each
-  agent pane's resume line, `fresh` its harness alone (`start_line`, same
-  login and folder), once the new shell has drawn (`type_resume`, in the
-  background); `shell` forgets the conversations and starts nothing. No
-  handoffs until the app is attached (phase 7): `zetty-rs hibernate` says
-  once that the conversations are kept, `--no-handoff` keeps quiet.
+- **Hibernate keeps the conversation; `Wake` gives it back.** The CLI's
+  busy check comes first (an agent in front counts as busy; `--self`'s
+  pane does not). The pane's `agent` stays, since the probe never confirms
+  an end in a hibernated project. `Wake { project, mode }`: `resume` types
+  each agent pane's resume line, `fresh` its harness alone (`start_line`,
+  same login and folder), once the new shell has drawn (`type_resume`, in
+  the background); `shell` forgets the conversations and starts nothing.
   `Wake` first drops the board's record of each agent pane and any end it
   reported (`Agents::forget`), as a reboot does: until the started harness
   reports, the probe leaves the pane alone, or a shell slow to start (a
   heavy zsh rc) reads as the agent's end and the conversation is forgotten
   (`wake_keeps_the_conversation_through_a_slow_shell`).
+- **Hibernate handoffs** (`hibernate.rs`, `compact.rs`, the rules in
+  zetty-model's `handoff` and `prompt_box`, the app's behavior in
+  `hibernation-handoffs.md`). `Hibernate { project, handoff, own }` answers
+  at once with `Hibernating { compacting, own }`; each agent pane whose
+  conversation has a reply (`needs_handoff`) gets a blocking job, all at
+  once: read its prompt box through the holder (`Capture{vt}`), type the
+  harness's compaction (`/compact <instructions>`, the app's keys and
+  timings, `Timing::APP`) only into an empty box, interrupting a running
+  Codex turn first, and wait for the transcript's marker (`compact_boundary`
+  / `context_compacted`). The asking pane (`own`, `--self`) is never read
+  or typed into: its mod compacts it, and its transcript is watched from
+  where it ended before the reply (`transcript_end`); its job starts 0.5 s
+  after the reply. All compacted: records go to `<state>/handoffs/<pane>.json`
+  (0600, `durable::write`; any failure removes them all, "its record could
+  not be saved"), then `SetHibernated`. One failure leaves the project awake
+  and the pane's status `handoff: failed`; `writing` while preparing, `ready`
+  for a hibernated pane with a record. `CancelHibernate`, `Wake` and any
+  change to the project's panes call it off; nothing is written before the
+  put-away, so a server restarted mid-preparation leaves the project awake.
+  No work (no agents, `--no-handoff`, nothing to hand off) puts the project
+  away before the answer. Wake from a record: `resume` types the resume
+  line plus the wake line (`WAKE_LINE`), or starts afresh if the
+  conversation is gone (`conversation_exists`; an unreadable store counts
+  as there); `fresh` and `shell` as without one. A record is used once:
+  removed after its line is typed (or tried), and by `shell` at once.
+  `ZETTY_HANDOFF_TIMING=test` shortens the timings for tests. Not here yet
+  (the app's): the one-pane wake with a chooser, cancelling on typing,
+  `hibernate-after`, stopping Codex's background terminals.
 - **`zetty-rs run ACCOUNT`** execs the account's harness on this machine
   with its config folder set; it refuses `--server`.
 - **Accounts are per server** (`accounts.json` in the state directory):
@@ -369,7 +397,10 @@ here too). How each is carried out:
   harness) first on `PATH` and runs `sh -i` without login profiles
   (macOS's `path_helper` would put system folders first); an `ENV` rc
   stands in for slow startup files. `FakeHolder` stands in for an older
-  holder. `ZETTY_PROBE_SECS` speeds up the probe.
+  holder. The handoff tests use `zettyd/tests/fixtures/fake-claude.pl`
+  (shared with zetty-cli's), which draws Claude's box and, asked to
+  `/compact`, writes the marker, keeps a draft, or compacts forever, in a
+  temp `HOME`; compaction itself is tested on a scripted `Pane`. `ZETTY_PROBE_SECS` speeds up the probe.
 
 ## Clones
 

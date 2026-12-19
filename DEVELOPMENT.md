@@ -233,7 +233,7 @@ target/debug/zetty-rs send --pane ab12 echo hi --enter   # --key Escape/C-c/...;
 target/debug/zetty-rs capture --pane ab12 --lines 20
 target/debug/zetty-rs new-project ~/code/thing --git  # also add-project, new-tab, split, break
 target/debug/zetty-rs close --pane ab12 [--tab] [--force]  # remove-project NAME too; busy panes refuse
-target/debug/zetty-rs hibernate NAME [--force]; target/debug/zetty-rs wake NAME [--fresh|--shell]
+target/debug/zetty-rs hibernate NAME [--force] [--no-handoff] [--self PANE] [--cancel]; target/debug/zetty-rs wake NAME [--fresh|--shell]
 target/debug/zetty-rs restart-agent --pane ab12; target/debug/zetty-rs accounts; target/debug/zetty-rs run ACCOUNT
 target/debug/zetty-rs clone --project api --name fix; target/debug/zetty-rs merge-clone fix  # update-clone, push-clone
 target/debug/zetty-rs remove-project api/fix --fetch   # or --discard: a clone with unsaved work needs one
