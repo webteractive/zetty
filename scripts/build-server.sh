@@ -78,8 +78,14 @@ for arch in $ARCHS_LIST; do
     "$SRC/scripts/fetch-ghostty.sh" "$arch"
     ghostty="$SRC/.ghostty-$arch"
   fi
+  # Two builds: cargo unifies features across one, and zetty-cli and
+  # zetty-client link zettyd's library, so a shared build would put the
+  # server's Tailscale bridge in zetty-rs and in ZettyServer.framework,
+  # where it would take over the app's own node. Only zettyd gets it.
   (cd "$SRC" && GHOSTTY_DIR="$ghostty" cargo build -q --release --locked \
-    -p zettyd -p zetty-holder -p zetty-cli -p zetty-client --features zettyd/tailnet --target "$t")
+    -p zetty-holder -p zetty-cli -p zetty-client --target "$t")
+  (cd "$SRC" && GHOSTTY_DIR="$ghostty" cargo build -q --release --locked \
+    -p zettyd --features tailnet --target "$t")
   DAEMONS+=("$SRC/target/$t/release/zettyd")
   HOLDERS+=("$SRC/target/$t/release/zetty-holder")
   CLIS+=("$SRC/target/$t/release/zetty-rs")
@@ -89,6 +95,11 @@ lipo -create "${DAEMONS[@]}" -output "$OUT/zettyd"
 lipo -create "${HOLDERS[@]}" -output "$OUT/zetty-holder"
 lipo -create "${CLIS[@]}" -output "$OUT/zetty-rs"
 lipo -create "${LIBS[@]}" -output "$OUT/libzetty_client.a"
+for f in zetty-rs zetty-holder libzetty_client.a; do
+  if nm -U "$OUT/$f" 2>/dev/null | grep -q '_zt_start'; then
+    die "$f carries the server's Tailscale bridge; only zettyd may"
+  fi
+done
 mkdir -p "$OUT/include"
 cp "$SRC/crates/zetty-client/include/zetty_client.h" "$OUT/include/"
 cat > "$OUT/include/module.modulemap" <<'EOF'

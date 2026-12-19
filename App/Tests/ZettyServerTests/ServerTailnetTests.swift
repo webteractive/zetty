@@ -3,8 +3,8 @@ import Testing
 @testable import ZettyServer
 
 @Suite(.serialized) struct ServerTailnetTests {
-    /// The test server is built without its Tailscale node and was never
-    /// signed in: it runs none.
+    /// The test server carries its Tailscale node (the bundled build) but
+    /// was never signed in: it runs none.
     @Test func aServerWithNoNodeIsOff() throws {
         let s = try ServerFixture(); defer { s.stop() }
         let info = try ServerTailnet.status(socket: s.serverSocket, timeout: 5)

@@ -49,7 +49,7 @@ final class ServerTailnetView: NSStackView {
             intro.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
             line.widthAnchor.constraint(lessThanOrEqualToConstant: 330),
         ])
-        show(nil, name: nil, address: nil, problem: nil)
+        show(nil, name: nil, address: nil, authURL: nil, problem: nil)
     }
 
     @available(*, unavailable)
@@ -67,7 +67,7 @@ final class ServerTailnetView: NSStackView {
         pollUntil = max(pollUntil, Date().addingTimeInterval(seconds))
         guard !isHidden, window != nil, !reading else { return }
         guard let socket = socketProvider?() else {
-            show(nil, name: nil, address: nil, problem: nil)
+            show(nil, name: nil, address: nil, authURL: nil, problem: nil)
             return
         }
         reading = true
@@ -76,7 +76,8 @@ final class ServerTailnetView: NSStackView {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.reading = false
-                self.show(info?.state, name: info?.name, address: info?.address, problem: info?.error)
+                self.show(info?.state, name: info?.name, address: info?.address, authURL: info?.authURL,
+                          problem: info?.error)
                 if Date() < self.pollUntil, info?.isRunning != true {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.refresh() }
                 }
@@ -84,9 +85,9 @@ final class ServerTailnetView: NSStackView {
         }
     }
 
-    private func show(_ state: String?, name: String?, address: String?, problem: String?) {
+    private func show(_ state: String?, name: String?, address: String?, authURL: String?, problem: String?) {
         self.state = state
-        var text = ServerTailnetLine.text(state: state, name: name, address: address)
+        var text = ServerTailnetLine.text(state: state, name: name, address: address, authURL: authURL)
         if let problem, !problem.isEmpty { text += " (\(problem))" }
         line.stringValue = text
         let offered = ServerTailnetLine.button(state: state)
