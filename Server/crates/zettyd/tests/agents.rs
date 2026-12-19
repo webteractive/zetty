@@ -220,3 +220,57 @@ fn statuses_are_pushed_only_when_they_change() {
         .count();
     assert_eq!(pushed, 2);
 }
+
+fn report_conversation(c: &mut Conn, pane: &str) {
+    let conv = json!({"pane": pane, "harness": "claude", "state": "running", "at": now(),
+                      "session": "conv-1", "cwd": "/tmp", "config": ""});
+    assert!(matches!(
+        c.request(Msg::AgentReport { report: conv }).unwrap(),
+        Msg::Reported
+    ));
+}
+
+#[test]
+fn an_old_holder_does_not_end_the_agent() {
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[FAST_PROBE]);
+    let mut c = s.conn();
+    let (pane, session) = pane(&mut c);
+    report_conversation(&mut c, &pane);
+    let mut old = match c
+        .request(Msg::To {
+            name: session.clone(),
+            msg: Box::new(Msg::Info),
+        })
+        .unwrap()
+    {
+        Msg::InfoReply(i) => *i,
+        other => panic!("{other:?}"),
+    };
+    // Stopped, not killed: the session stays registered, as a live old holder's would.
+    unsafe { libc::kill(old.holder_pid, libc::SIGSTOP) };
+    // An older holder: a program in front, its name not sent.
+    old.foreground_pgid = Some(old.child_pid + 1);
+    old.foreground = None;
+    let socket = zetty_proto::local::socket_path(&dir.path().join("holders"), &session);
+    let _fake = common::FakeHolder::start(&socket, old);
+    std::thread::sleep(Duration::from_millis(3500));
+    assert_eq!(agent_state(&mut c, &pane).as_deref(), Some("running"));
+}
+
+#[test]
+fn a_reported_end_is_forgotten_once_the_shell_is_back() {
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[FAST_PROBE]);
+    let mut c = s.conn();
+    let (pane, _) = pane(&mut c);
+    report_conversation(&mut c, &pane);
+    send_report(&mut c, &pane, "ended");
+    let mut saved = || match c.request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => {
+            workspace["projects"][0]["tabs"][0]["root"]["pane"]["agent"].clone()
+        }
+        other => panic!("{other:?}"),
+    };
+    wait_for("the conversation forgotten", 6, || saved().is_null());
+}

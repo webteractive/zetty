@@ -4,7 +4,6 @@
 //! Only after a reboot. A session gone without one ended (its program
 //! exited, or someone killed it), and a running session is never replaced.
 
-use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -14,6 +13,7 @@ use zetty_model::{Pane, Workspace};
 use zetty_proto::local::socket_path;
 use zetty_proto::{Frame, Msg};
 
+use crate::agents;
 use crate::checkpoint::snapshot_path;
 use crate::client::Conn;
 use crate::durable;
@@ -42,8 +42,12 @@ pub struct Resume {
 }
 
 /// How long a rebuilt shell gets to draw its prompt before the resume line
-/// is typed anyway.
+/// is typed anyway (if the shell is in front).
 pub const READY_WITHIN: Duration = Duration::from_secs(4);
+
+/// How long a resume waits for the shell to be in front before the pane is
+/// left as a plain shell.
+pub const RESUME_WITHIN: Duration = Duration::from_secs(10);
 
 pub fn recover(
     registry: &Registry,
@@ -124,35 +128,55 @@ pub fn resume_for(pane: &Pane, accounts: &[Account]) -> Option<String> {
     typeable(&line).then_some(line)
 }
 
-/// Types a resume line into its pane once the shell has drawn (its screen
-/// unchanged across two looks), or after `READY_WITHIN`. Nothing is typed
-/// if a program other than the shell is in front by then.
-pub fn type_resume(holders: &Path, resume: &Resume) -> io::Result<bool> {
-    let ask = |msg| holder_call(holders, &resume.session, msg, Duration::from_secs(1));
-    let deadline = Instant::now() + READY_WITHIN;
-    let mut last: Option<String> = None;
-    std::thread::sleep(Duration::from_millis(300));
-    while Instant::now() < deadline {
-        let screen = match ask(Msg::Capture { vt: false })? {
-            Msg::Captured { text } => text,
-            _ => String::new(),
-        };
-        if !screen.trim().is_empty() && last.as_ref() == Some(&screen) {
+/// Types a resume line into its pane once the shell has drawn: its screen
+/// has changed from the replayed one and then held still, or
+/// `READY_WITHIN` has passed. Then only while the shell is in front: a
+/// startup program (an update prompt) would read the line itself. Err says
+/// why the pane was left as a plain shell.
+pub fn type_resume(holders: &Path, resume: &Resume) -> Result<(), String> {
+    let ask = |msg| {
+        holder_call(holders, &resume.session, msg, Duration::from_secs(1))
+            .map_err(|e| e.to_string())
+    };
+    let capture = || match ask(Msg::Capture { vt: false })? {
+        Msg::Captured { text } => Ok(text),
+        other => Err(format!("unexpected answer {other:?}")),
+    };
+    let started = Instant::now();
+    let baseline = capture()?;
+    let mut last = baseline.clone();
+    let mut drawn = false;
+    while started.elapsed() < READY_WITHIN {
+        std::thread::sleep(Duration::from_millis(200));
+        let screen = capture()?;
+        drawn |= screen != baseline;
+        if drawn && screen == last {
             break;
         }
-        last = Some(screen);
-        std::thread::sleep(Duration::from_millis(200));
+        last = screen;
     }
-    if let Msg::InfoReply(info) = ask(Msg::Info)?
-        && info.foreground.is_some()
-    {
-        return Ok(false);
+    loop {
+        let front = match ask(Msg::Info)? {
+            Msg::InfoReply(info) => agents::front(&info),
+            _ => agents::Front::Unknown,
+        };
+        match front {
+            agents::Front::Shell => break,
+            _ if started.elapsed() > RESUME_WITHIN => {
+                return Err(match front {
+                    agents::Front::Program(Some(name)) => format!("{name} was in front"),
+                    _ => "the shell never came to the front".into(),
+                });
+            }
+            _ => std::thread::sleep(Duration::from_millis(250)),
+        }
     }
     let mut conn = Conn::connect_within(
         &socket_path(holders, &resume.session),
         "zettyd",
         Duration::from_secs(1),
-    )?;
-    conn.send(&Frame::Input(format!("{}\r", resume.line).into_bytes()))?;
-    Ok(true)
+    )
+    .map_err(|e| e.to_string())?;
+    conn.send(&Frame::Input(format!("{}\r", resume.line).into_bytes()))
+        .map_err(|e| e.to_string())
 }

@@ -164,20 +164,70 @@ fn read_settings(file: &Path) -> Result<Option<Map<String, Value>>, CliError> {
     }
 }
 
-/// Writes the settings back, only if they changed.
+/// Writes the settings back, only if they changed. A `settings.json` that
+/// links elsewhere (kept in a dotfiles repo) stays a link: its target is
+/// replaced in place, keeping its mode, with no backup left beside it.
 fn write_settings(file: &Path, settings: &Map<String, Value>) -> Result<bool, CliError> {
+    let fail = |e: std::io::Error| {
+        CliError::new(EXIT_ERROR, format!("cannot write {}: {e}", file.display()))
+    };
     let mut bytes = serde_json::to_vec_pretty(settings)
         .map_err(|e| CliError::new(EXIT_ERROR, e.to_string()))?;
     bytes.push(b'\n');
-    if std::fs::read(file).is_ok_and(|old| old == bytes) {
+    let linked = std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink());
+    let target = if linked {
+        std::fs::canonicalize(file).map_err(|e| {
+            CliError::new(
+                EXIT_ERROR,
+                format!(
+                    "{} links to a file that cannot be reached: {e}",
+                    file.display()
+                ),
+            )
+        })?
+    } else {
+        file.to_path_buf()
+    };
+    if std::fs::read(&target).is_ok_and(|old| old == bytes) {
         return Ok(false);
     }
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| CliError::new(EXIT_ERROR, e.to_string()))?;
+    if linked {
+        replace_in_place(&target, &bytes).map_err(fail)?;
+    } else {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(fail)?;
+        }
+        zettyd::durable::write(file, &bytes).map_err(fail)?;
     }
-    zettyd::durable::write(file, &bytes)
-        .map_err(|e| CliError::new(EXIT_ERROR, format!("cannot write {}: {e}", file.display())))?;
     Ok(true)
+}
+
+/// Replaces `target` with `bytes` through a temporary file beside it,
+/// keeping its permissions.
+fn replace_in_place(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mode = std::fs::metadata(target)?.permissions();
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = target.with_file_name(format!(".{name}.{}.zetty.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let written = f
+        .write_all(bytes)
+        .and_then(|()| f.set_permissions(mode))
+        .and_then(|()| f.sync_all())
+        .and_then(|()| std::fs::rename(&tmp, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 pub fn install(dir: Option<PathBuf>) -> Result<u8, CliError> {

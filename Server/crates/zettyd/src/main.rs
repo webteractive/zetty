@@ -162,9 +162,9 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         for resume in resumes {
             let holders = state.registry.holders().to_path_buf();
             tokio::task::spawn_blocking(move || {
-                if let Err(e) = recovery::type_resume(&holders, &resume) {
+                if let Err(why) = recovery::type_resume(&holders, &resume) {
                     eprintln!(
-                        "zettyd: could not resume the agent in {}: {e}",
+                        "zettyd: left {} as a plain shell, its agent not resumed: {why}",
                         resume.session
                     );
                 }

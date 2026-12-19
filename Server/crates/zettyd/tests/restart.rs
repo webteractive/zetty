@@ -77,14 +77,35 @@ fn wait_for_screen(c: &mut Conn, session: &str, what: &str, times: usize) {
 
 /// Starts the fake agent in the pane and has it report its conversation.
 fn run_agent(s: &Server, c: &mut Conn, pane: &str, session: &str) {
-    type_into(s, session, "claude\r");
-    wait_for_screen(c, session, "fake-claude args=", 1);
-    let report = json!({"pane": pane, "harness": "claude", "state": "running", "at": 1.0,
+    run_harness(s, c, pane, session, "claude");
+}
+
+fn run_harness(s: &Server, c: &mut Conn, pane: &str, session: &str, harness: &str) {
+    type_into(s, session, &format!("{harness}\r"));
+    wait_for_screen(c, session, &format!("fake-{harness} args="), 1);
+    report_agent(c, pane, harness);
+}
+
+fn report_agent(c: &mut Conn, pane: &str, harness: &str) {
+    let report = json!({"pane": pane, "harness": harness, "state": "running", "at": 1.0,
                         "session": "conv-1", "cwd": "/tmp", "config": ""});
     assert!(matches!(
         c.request(Msg::AgentReport { report }).unwrap(),
         Msg::Reported
     ));
+}
+
+fn info(c: &mut Conn, session: &str) -> zetty_proto::SessionInfo {
+    match c
+        .request(Msg::To {
+            name: session.into(),
+            msg: Box::new(Msg::Info),
+        })
+        .unwrap()
+    {
+        Msg::InfoReply(i) => *i,
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -136,4 +157,115 @@ fn restart_without_a_conversation_is_refused() {
         Msg::Error { code, .. } => assert_eq!(code, ErrorCode::NotFound),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn restart_quits_and_resumes_codex() {
+    let dir = server_dir();
+    let (s, pane, session) = server_with_pane(dir.path(), false);
+    let mut c = s.conn();
+    run_harness(&s, &mut c, &pane, &session, "codex");
+    match c.request(Msg::RestartAgent { pane }).unwrap() {
+        Msg::Restarted => {}
+        other => panic!("{other:?}: {}", screen(&mut c, &session)),
+    }
+    wait_for_screen(&mut c, &session, "fake-codex args=resume conv-1", 1);
+}
+
+#[test]
+fn two_restarts_at_once_resume_once() {
+    let dir = server_dir();
+    let (s, pane, session) = server_with_pane(dir.path(), false);
+    let mut c = s.conn();
+    run_agent(&s, &mut c, &pane, &session);
+    let (a, b) = std::thread::scope(|t| {
+        let ask = || {
+            let mut c = s.conn();
+            let pane = pane.clone();
+            move || c.request(Msg::RestartAgent { pane }).unwrap()
+        };
+        let a = t.spawn(ask());
+        let b = t.spawn(ask());
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let restarted = [&a, &b]
+        .iter()
+        .filter(|m| matches!(m, Msg::Restarted))
+        .count();
+    let busy = [&a, &b]
+        .iter()
+        .filter(|m| {
+            matches!(
+                m,
+                Msg::Error {
+                    code: ErrorCode::Exists,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!((restarted, busy), (1, 1), "{a:?} / {b:?}");
+    std::thread::sleep(Duration::from_millis(800));
+    let shown = screen(&mut c, &session);
+    assert_eq!(
+        shown.matches("claude --resume").count(),
+        1,
+        "the resume line was typed twice: {shown}"
+    );
+}
+
+#[test]
+fn restart_leaves_another_program_alone() {
+    let dir = server_dir();
+    let (s, pane, session) = server_with_pane(dir.path(), false);
+    let mut c = s.conn();
+    // The agent's record outlives it (it died without a SessionEnd), and
+    // the user is now running something else.
+    report_agent(&mut c, &pane, "claude");
+    type_into(&s, &session, "sleep 30\r");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let i = info(&mut c, &session);
+        if i.foreground_pgid.is_some_and(|pg| pg != i.child_pid) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "sleep never came to the front");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let front = info(&mut c, &session).foreground_pgid;
+    match c.request(Msg::RestartAgent { pane }).unwrap() {
+        Msg::Error { .. } => {}
+        other => panic!("restarted over another program: {other:?}"),
+    }
+    assert_eq!(
+        info(&mut c, &session).foreground_pgid,
+        front,
+        "the program in front was signalled"
+    );
+    assert!(!screen(&mut c, &session).contains("--resume"));
+}
+
+#[test]
+fn restart_types_nothing_into_an_old_holder() {
+    let dir = server_dir();
+    let (s, pane, session) = server_with_pane(dir.path(), false);
+    let mut c = s.conn();
+    report_agent(&mut c, &pane, "claude");
+    let mut old = info(&mut c, &session);
+    // Stopped, not killed: the session stays registered, as a live old holder's would.
+    unsafe { libc::kill(old.holder_pid, libc::SIGSTOP) };
+    // An older holder: a program in front, its name not sent.
+    old.foreground_pgid = Some(old.child_pid + 1);
+    old.foreground = None;
+    let socket = zetty_proto::local::socket_path(&dir.path().join("holders"), &session);
+    let fake = common::FakeHolder::start(&socket, old);
+    match c.request(Msg::RestartAgent { pane }).unwrap() {
+        Msg::Error { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        fake.typed(),
+        "",
+        "typed into a pane whose program it could not name"
+    );
 }

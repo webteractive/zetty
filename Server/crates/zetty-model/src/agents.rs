@@ -276,7 +276,10 @@ pub fn valid_session_id(s: &str) -> bool {
 
 /// The line that resumes a conversation in a pane's shell, or None when it
 /// cannot be made safely. `set` pins an account's login, `unset` the
-/// default one.
+/// default one. Every part must be typeable and free of backslashes (inside
+/// fish's single quotes `\'` and `\\` are escapes, so POSIX quoting would
+/// not hold there); nothing is ever dropped to make a line, since a resume
+/// in another folder or under another login finds no conversation.
 pub fn resume_line(
     harness: &Harness,
     session: &str,
@@ -284,7 +287,11 @@ pub fn resume_line(
     set: &[(String, String)],
     unset: &[String],
 ) -> Option<String> {
-    if !valid_session_id(session) {
+    let safe = |s: &str| typeable(s) && !s.contains('\\');
+    if !valid_session_id(session) || !safe(cwd) {
+        return None;
+    }
+    if !set.iter().all(|(k, v)| shell_name(k) && safe(v)) || !unset.iter().all(|k| shell_name(k)) {
         return None;
     }
     let resume = match harness {
@@ -292,21 +299,13 @@ pub fn resume_line(
         Harness::Codex => format!("codex resume {}", quote(session)),
         Harness::Other(_) => return None,
     };
-    let cd = if typeable(cwd) {
-        format!("cd {} && ", quote(cwd))
-    } else {
-        String::new()
-    };
-    let mut assigns: Vec<_> = set
-        .iter()
-        .filter(|(k, v)| shell_name(k) && !v.chars().any(|c| (c as u32) < 0x20 || c == '\u{7f}'))
-        .collect();
+    let mut assigns: Vec<_> = set.iter().collect();
     assigns.sort();
     let mut login: String = assigns
         .iter()
         .map(|(k, v)| format!("{k}={} ", quote(v)))
         .collect();
-    let mut removals: Vec<_> = unset.iter().filter(|k| shell_name(k)).collect();
+    let mut removals: Vec<_> = unset.iter().collect();
     removals.sort();
     removals.dedup();
     if !removals.is_empty() {
@@ -315,10 +314,11 @@ pub fn resume_line(
             login.push_str(&format!("-u {k} "));
         }
     }
-    Some(format!("{cd}{login}{resume}"))
+    Some(format!("cd {} && {login}{resume}", quote(cwd)))
 }
 
-/// Single-quoted for a POSIX shell.
+/// Single-quoted for a POSIX shell (not safe for fish with a backslash in
+/// `s`: `resume_line` refuses those).
 pub fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }

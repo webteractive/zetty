@@ -668,3 +668,27 @@ fn input_survives_a_close_with_an_unread_reply() {
     let mut c = Client::connect(&h);
     capture_until(&mut c, false, "unread-reply");
 }
+
+#[test]
+fn the_foreground_tool_is_named_from_its_command_line() {
+    use zetty_holder::session::tool_name;
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        tool_name(&v(&["claude", "--resume", "x"])).as_deref(),
+        Some("claude")
+    );
+    assert_eq!(
+        tool_name(&v(&["/usr/bin/perl", "/tmp/fakebin/claude"])).as_deref(),
+        Some("claude")
+    );
+    assert_eq!(
+        tool_name(&v(&["node", "--no-warnings", "/opt/codex/bin/codex.js"])).as_deref(),
+        Some("codex.js")
+    );
+    assert_eq!(
+        tool_name(&v(&["python3.11"])).as_deref(),
+        Some("python3.11")
+    );
+    assert_eq!(tool_name(&v(&["-zsh"])).as_deref(), Some("zsh"));
+    assert_eq!(tool_name(&[]), None);
+}

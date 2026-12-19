@@ -173,41 +173,62 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   a stale running or waiting status ages to idle unless the agent is in
   front. It lives in memory; statuses are pushed (`AgentStatus`) only when
   what shows changes, and `GetAgents` answers them all.
-- **Presence comes from the pty**: a holder's `Info` names the program in
-  front of its terminal (`foreground`; none when the shell is). zettyd asks
-  every 2 s for each awake pane with a live agent; two answers with the
-  shell in front end the agent and outrank every earlier report.
+- **Presence comes from the pty**: zettyd reads what is in front from the
+  process group a holder's `Info` sends (`agents::front`): the shell, a
+  program, or **unknown** (no group: never read as either, so a failed read
+  or an older holder never ends an agent or gets typed into). The name
+  (`foreground`) only names it, from the leader's argv by the app's
+  `toolName` rule (a native Claude's process is named after its version;
+  an interpreter's tool is its script). zettyd asks every 2 s for each
+  awake pane with a live agent; two answers with the shell in front end
+  the agent and outrank every earlier report.
 - **What resume needs is saved, once**: when a pane's agent first names its
   conversation (or it changes) the workspace keeps `Pane.agent` (harness,
-  id, folder, login) through `Edit::SetAgent`; an ended agent clears it, so
-  a reboot resumes only agents that were running. No save per hook.
+  id, folder, login) through `Edit::SetAgent`. No save per hook. An end
+  clears it only once the probe sees the shell back in front twice: a
+  shutdown's SIGTERM runs Claude's SessionEnd hook too, and that
+  conversation must still resume (final review, 2026-12-19).
 - **Hooks**: `zetty-rs hook <harness> <state>` reports for `$ZETTY_PANE`
   (zettyd sets it in every pane) and never fails or prints: no pane, no
   server or a bad payload is silence within a second. Server panes do not
   set `ZETTY=1`, so the app's own hook stays quiet in them. `zetty-rs hooks
   install` merges the Claude Code hook groups into `settings.json`, keeping
   everything else; entries are ours by program name (`zetty-rs`/`zetty`)
-  plus `hook claude`, wherever the binary lives. Nothing installs them
+  plus `hook claude`, wherever the binary lives. A `settings.json` that is
+  a link (dotfiles) stays one: its target is replaced in place. Nothing installs them
   unasked; Codex's `notify` hook comes with phase 6.
+- **Resume lines** (`claude --resume '<id>'`, `codex resume '<id>'`, after
+  `cd '<folder>' &&`) are made only when every part is typeable and has no
+  backslash: inside fish's single quotes `\'` is an escape, so POSIX quoting
+  would not hold. Nothing is dropped to make one (a resume in another folder
+  or login finds no conversation): no line instead.
 - **Resume after a reboot**: a rebuilt pane with a saved conversation gets
-  the resume line (`claude --resume '<id>'`, `codex resume '<id>'`, quoted,
-  `cd` only into a typeable folder) typed once its shell has drawn (4 s at
-  most) and only if nothing else is in front. It runs under the login the
-  hook last reported (`""` unsets the variable, whatever zettyd's own
-  environment holds), else the pane's account.
-- **Restart in place** (`RestartAgent`): SIGTERM to Claude's own process,
-  or Ctrl-U and `/quit` typed into Codex; up to 8 s for the shell to be back
-  in front (inside a client's 10 s reply timeout), then the resume line. An
-  agent that does not quit is left as it was and nothing is typed.
+  its resume line once the shell has drawn (the screen changed from the
+  replayed one, then held still; 4 s at most), and only while the shell is
+  in front (10 s at most): a startup program such as an update prompt
+  would read the line itself. A pane left as a plain shell is logged with
+  why. It runs under the login the hook last reported (`""` unsets the
+  variable, whatever zettyd's own environment holds), else the pane's
+  account.
+- **Restart in place** (`RestartAgent`): only when the program in front is
+  the pane's harness (by name; anything else, or a program it cannot name,
+  is left alone). SIGTERM to Claude's own process, or Ctrl-U, `/quit` and
+  Enter typed into Codex as three writes 0.3 s apart (sent together Codex
+  reads them as a paste and keeps them); up to 8 s from the request for the
+  shell to be back in front (inside a client's 10 s reply timeout), then
+  the resume line. One restart per pane at a time (a second is `Exists`).
+  An agent that does not quit is left as it was and nothing is typed.
 - **Accounts are per server** (`accounts.json` in the state directory):
   a harness's named login, which is its config folder. A pane's sessions
   start with `CLAUDE_CONFIG_DIR`/`CODEX_HOME` set to its account's folder;
   `NewTab` can name one, a split keeps its pane's, `SetAccount` applies
   from the pane's next start. An account a pane uses cannot be removed.
 - **Tests never run a real harness**: they set `SHELL` to a script that
-  puts a fake `claude` first on `PATH` and runs `sh -i` without login
-  profiles (macOS's `path_helper` would put system folders first).
-  `ZETTY_PROBE_SECS` speeds up the probe.
+  puts fake `claude` and `codex` (perl scripts, so they read as the
+  harness) first on `PATH` and runs `sh -i` without login profiles
+  (macOS's `path_helper` would put system folders first); an `ENV` rc
+  stands in for slow startup files. `FakeHolder` stands in for an older
+  holder. `ZETTY_PROBE_SECS` speeds up the probe.
 
 ## libghostty-vt and Zig
 

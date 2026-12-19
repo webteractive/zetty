@@ -190,32 +190,102 @@ pub fn private_dirs(dir: &Path, rel: &str) -> PathBuf {
     target
 }
 
-/// A shell whose PATH starts with a fake `claude` that prints how it was
-/// called and waits (ending on SIGTERM unless `ignores_term`), so no real harness ever runs in a test. It skips login
-/// profiles (macOS's path_helper would put system folders first).
+/// A shell whose PATH starts with fake `claude` and `codex` harnesses, so no
+/// real one ever runs in a test. Both are perl scripts, so the program in
+/// front reads as the harness (argv: perl, then the script). The fake
+/// claude prints how it was called and waits (ending on SIGTERM unless
+/// `ignores_term`); the fake codex quits only on "/quit" and Enter arriving
+/// as two writes, and treats one write holding both as a paste. The shell
+/// skips login profiles (macOS's path_helper would put system folders first).
 pub fn fake_harness(dir: &Path, ignores_term: bool) -> String {
+    fake_harness_rc(dir, ignores_term, None)
+}
+
+/// `fake_harness`, with `rc` run by the interactive shell as it starts.
+pub fn fake_harness_rc(dir: &Path, ignores_term: bool, rc: Option<&str>) -> String {
     use std::os::unix::fs::PermissionsExt;
     let bin = private_dirs(dir, "fakebin");
     let claude = bin.join("claude");
     std::fs::write(
         &claude,
         format!(
-            "#!/bin/sh\n{}echo \"fake-claude args=$* cfg=${{CLAUDE_CONFIG_DIR-unset}}.\"\nexec sleep 30\n",
-            if ignores_term { "trap '' TERM\n" } else { "" }
+            "#!/usr/bin/perl\n$| = 1;\n{}print \"fake-claude args=@ARGV cfg=\" . (exists $ENV{{CLAUDE_CONFIG_DIR}} ? $ENV{{CLAUDE_CONFIG_DIR}} : \"unset\") . \".\\n\";\nsleep 30;\n",
+            if ignores_term { "$SIG{TERM} = 'IGNORE';\n" } else { "" }
         ),
     )
     .unwrap();
-    let shell = bin.join("shell");
+    let codex = bin.join("codex");
     std::fs::write(
-        &shell,
-        format!(
-            "#!/bin/sh\nPATH='{}':$PATH\nexport PATH\nexec /bin/sh -i\n",
-            bin.display()
+        &codex,
+        concat!(
+            "#!/usr/bin/perl\n$| = 1;\n",
+            "print \"fake-codex args=@ARGV cfg=\" . (exists $ENV{CODEX_HOME} ? $ENV{CODEX_HOME} : \"unset\") . \".\\n\";\n",
+            "system('stty raw -echo');\nmy $q = 0;\n",
+            "while (sysread(STDIN, my $c, 256)) {\n",
+            "  if ($c eq '/quit') { $q = 1 }\n",
+            "  elsif ($c eq \"\\r\" && $q) { system('stty sane'); exit 0 }\n",
+            "  else { print \"[pasted]\" if $c =~ /quit/; $q = 0 }\n",
+            "}\n"
         ),
     )
     .unwrap();
-    for f in [&claude, &shell] {
+    let mut shell_text = format!("#!/bin/sh\nPATH='{}':$PATH\nexport PATH\n", bin.display());
+    if let Some(rc) = rc {
+        let rc_file = bin.join("rc");
+        std::fs::write(&rc_file, rc).unwrap();
+        shell_text.push_str(&format!("ENV='{}'\nexport ENV\n", rc_file.display()));
+    }
+    shell_text.push_str("exec /bin/sh -i\n");
+    let shell = bin.join("shell");
+    std::fs::write(&shell, shell_text).unwrap();
+    for f in [&claude, &codex, &shell] {
         std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     shell.display().to_string()
+}
+
+/// A holder from an older build, standing in at a session's socket: it
+/// answers `Info` with `info` (no `foreground` field, as old holders sent
+/// none) and keeps every byte typed into it.
+pub struct FakeHolder {
+    pub typed: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl FakeHolder {
+    pub fn start(socket: &Path, info: SessionInfo) -> FakeHolder {
+        let _ = std::fs::remove_file(socket);
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        let typed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keep = typed.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let (info, keep) = (info.clone(), keep.clone());
+                std::thread::spawn(move || {
+                    while let Ok(Some(frame)) = read_frame(&mut s) {
+                        let reply = match frame {
+                            Frame::Control(Msg::Hello { .. }) => Msg::Welcome {
+                                version: zetty_proto::PROTOCOL,
+                                server: "old holder".into(),
+                            },
+                            Frame::Control(Msg::Info) => Msg::InfoReply(Box::new(info.clone())),
+                            Frame::Input(bytes) => {
+                                keep.lock().unwrap().extend_from_slice(&bytes);
+                                continue;
+                            }
+                            _ => continue,
+                        };
+                        if write_frame(&mut s, &Frame::Control(reply)).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        FakeHolder { typed }
+    }
+
+    pub fn typed(&self) -> String {
+        String::from_utf8_lossy(&self.typed.lock().unwrap()).into_owned()
+    }
 }

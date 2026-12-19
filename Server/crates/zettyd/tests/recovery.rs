@@ -386,8 +386,22 @@ fn reboot_with_agent(
     expect: &str,
     secs: u64,
 ) -> String {
+    reboot_with(config, extra, None, false, expect, secs)
+}
+
+/// `reboot_with_agent`, with `rc` run by each pane's shell as it starts, and
+/// the agent's own end reported just before the machine goes down when
+/// `ended` (a shutdown's SIGTERM runs Claude's SessionEnd hook).
+fn reboot_with(
+    config: Option<&str>,
+    extra: &[(&str, &str)],
+    rc: Option<&str>,
+    ended: bool,
+    expect: &str,
+    secs: u64,
+) -> String {
     let dir = server_dir();
-    let shell = common::fake_harness(dir.path(), false);
+    let shell = common::fake_harness_rc(dir.path(), false, rc);
     let mut env = vec![("SHELL", shell.as_str()), ("ZETTY_BOOT_ID", "boot-a")];
     env.extend_from_slice(extra);
     let mut s = Server::start_env(dir.path(), &env);
@@ -405,6 +419,14 @@ fn reboot_with_agent(
             c.request(Msg::AgentReport { report }).unwrap(),
             Msg::Reported
         ));
+        if ended {
+            let report = json!({"pane": pane, "harness": "claude", "state": "ended", "at": 2.0,
+                                "session": "conv-9", "cwd": "/tmp", "config": config});
+            assert!(matches!(
+                c.request(Msg::AgentReport { report }).unwrap(),
+                Msg::Reported
+            ));
+        }
     }
     kill_everything(&mut c);
     drop(c);
@@ -442,4 +464,84 @@ fn resume_runs_under_the_panes_account() {
 fn a_pane_without_a_conversation_comes_back_as_a_shell() {
     let t = reboot_with_agent(None, &[], "fake-claude", 5);
     assert!(!t.contains("fake-claude"), "{t}");
+}
+
+#[test]
+fn a_reported_end_during_shutdown_still_resumes() {
+    let t = reboot_with(
+        Some(""),
+        &[],
+        None,
+        true,
+        "fake-claude args=--resume conv-9",
+        10,
+    );
+    assert!(t.contains("fake-claude args=--resume conv-9"), "{t}");
+}
+
+#[test]
+fn resume_waits_for_a_program_in_front_at_startup() {
+    // The shell's startup runs a program in front (an update check, a
+    // greeting) right as the replayed screen settles.
+    let t = reboot_with(
+        Some(""),
+        &[],
+        Some("set -m\nsleep 2\n"),
+        false,
+        "fake-claude args=--resume conv-9",
+        14,
+    );
+    assert!(t.contains("fake-claude args=--resume conv-9"), "{t}");
+}
+
+#[test]
+fn a_startup_prompt_does_not_eat_the_resume_line() {
+    // The shell's startup is slow (the shell itself busy), then asks a
+    // question (an update check) in a program of its own, which reads
+    // whatever is typed next. Only after the reboot, so the agent pane's
+    // screen is saved first, as an agent's always is.
+    let dir = server_dir();
+    let flag = dir.path().join("rebooted");
+    let answer = dir.path().join("answer");
+    let rc = format!(
+        "if [ -e '{}' ]; then\nend=$(($(date +%s) + 2))\nwhile [ \"$(date +%s)\" -lt \"$end\" ]; do :; done\nset -m\nprintf 'Update? [Y/n] '\nhead -n 1 > '{}'\nfi\n",
+        flag.display(),
+        answer.display()
+    );
+    let shell = common::fake_harness_rc(dir.path(), false, Some(&rc));
+    let mut env = vec![("SHELL", shell.as_str()), ("ZETTY_BOOT_ID", "boot-a"), FAST];
+    let mut s = Server::start_env(dir.path(), &env);
+    let mut c = s.conn();
+    let (_, name) = project_with_tab(&mut c);
+    let ws = workspace(&mut c);
+    let pane = ws["projects"][0]["tabs"][0]["root"]["pane"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let report = json!({"pane": pane, "harness": "claude", "state": "running", "at": 1.0,
+                        "session": "conv-9", "cwd": "/tmp", "config": ""});
+    assert!(matches!(
+        c.request(Msg::AgentReport { report }).unwrap(),
+        Msg::Reported
+    ));
+    type_into(&s, &name, "echo agent-screen\r");
+    let file = snapshot(dir.path(), &name);
+    wait_for("the agent's screen saved", 10, || {
+        std::fs::read_to_string(&file).is_ok_and(|t| t.contains("agent-screen"))
+    });
+    std::fs::write(&flag, "").unwrap();
+    kill_everything(&mut c);
+    drop(c);
+    s.kill();
+    env[1] = ("ZETTY_BOOT_ID", "boot-b");
+    let s = Server::start_env(dir.path(), &env);
+    let mut c = s.conn();
+    std::thread::sleep(Duration::from_secs(6));
+    let read = std::fs::read_to_string(&answer).unwrap_or_default();
+    let shown = capture(&mut c, &name);
+    assert!(
+        !read.contains("resume"),
+        "the startup prompt read the resume line: {read:?}"
+    );
+    assert!(!shown.contains("fake-claude"), "{shown}");
 }

@@ -304,3 +304,28 @@ fn uninstall_removes_only_ours() {
         "{status:?}"
     );
 }
+
+#[test]
+fn install_writes_through_a_symlinked_settings_file() {
+    // Settings kept in a dotfiles repo and linked into the Claude folder.
+    let d = private_dir();
+    let (claude, dotfiles) = (d.path().join("claude"), d.path().join("dotfiles"));
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::create_dir_all(&dotfiles).unwrap();
+    std::fs::write(dotfiles.join("settings.json"), OTHER).unwrap();
+    std::os::unix::fs::symlink(dotfiles.join("settings.json"), claude.join("settings.json"))
+        .unwrap();
+    for action in ["install", "uninstall", "install"] {
+        let out = hooks(&[action], &claude);
+        assert!(out.status.success(), "{action}: {out:?}");
+        let link = std::fs::symlink_metadata(claude.join("settings.json")).unwrap();
+        assert!(
+            link.file_type().is_symlink(),
+            "{action} replaced the link with a file"
+        );
+    }
+    assert!(
+        settings(&dotfiles)["hooks"]["Stop"].is_array(),
+        "the linked file was not updated"
+    );
+}

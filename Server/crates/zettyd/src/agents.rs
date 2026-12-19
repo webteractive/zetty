@@ -3,15 +3,18 @@
 //! there, and status changes go out to subscribers. The conversation (what
 //! resuming needs) is saved with the workspace, only when it changes.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
-use zetty_model::agents::{AgentBoard, AgentReport, AgentState, Harness, StatusChange};
+use zetty_model::agents::{
+    AgentBoard, AgentInfo, AgentReport, AgentState, Harness, MISSES_TO_END, StatusChange,
+};
 use zetty_model::{Edit, Id};
 use zetty_proto::local::socket_path;
-use zetty_proto::{ErrorCode, Frame, Msg};
+use zetty_proto::{ErrorCode, Frame, Msg, SessionInfo};
 
 use crate::api::State;
 use crate::client::Conn;
@@ -26,6 +29,13 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct Agents {
     board: Mutex<AgentBoard>,
     changes: broadcast::Sender<StatusChange>,
+    /// Panes whose agent reported its own end, and how many probes in a row
+    /// have since seen the shell in front. The saved conversation is
+    /// forgotten only once the probe confirms it: a shutdown's SIGTERM runs
+    /// Claude's SessionEnd hook too, and that conversation must resume.
+    ending: Mutex<HashMap<Id, u8>>,
+    /// Panes with a restart under way: one at a time, or two resume lines.
+    restarting: Mutex<HashSet<Id>>,
 }
 
 impl Default for Agents {
@@ -33,13 +43,49 @@ impl Default for Agents {
         Agents {
             board: Mutex::new(AgentBoard::default()),
             changes: broadcast::channel(256).0,
+            ending: Mutex::new(HashMap::new()),
+            restarting: Mutex::new(HashSet::new()),
         }
     }
 }
 
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What is in front of a pane's terminal, as its holder tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Front {
+    /// The session's own program (the shell) is in front.
+    Shell,
+    /// Another program is, named when the holder could tell.
+    Program(Option<String>),
+    /// The holder could not tell: never read as either.
+    Unknown,
+}
+
+/// Decided from the process group in front, which every holder sends; the
+/// name (`foreground`) only names it, and is missing from older holders.
+pub fn front(info: &SessionInfo) -> Front {
+    match info.foreground_pgid {
+        None => Front::Unknown,
+        Some(pg) if pg == info.child_pid => Front::Shell,
+        Some(_) => Front::Program(info.foreground.clone()),
+    }
+}
+
+/// Whether a program named `name` is the harness `h`: its own name, or its
+/// script's (`codex.js`).
+fn is_harness(name: &str, harness: &str) -> bool {
+    name == harness
+        || name
+            .strip_prefix(harness)
+            .is_some_and(|rest| rest.starts_with('.'))
+}
+
 impl Agents {
     fn board(&self) -> MutexGuard<'_, AgentBoard> {
-        self.board.lock().unwrap_or_else(|e| e.into_inner())
+        locked(&self.board)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<StatusChange> {
@@ -103,27 +149,35 @@ pub async fn report(state: &Arc<State>, report: serde_json::Value) -> Msg {
         return error(ErrorCode::NotFound, format!("no pane {pane}"));
     }
     let change = state.agents.board().report(r, now());
-    settle(state, pane, change).await;
+    settle(state, pane, change, false).await;
     Msg::Reported
 }
 
 /// Pushes a change, and keeps the workspace's record of the pane's agent in
-/// step: the conversation once the harness names it, nothing once it ends.
-async fn settle(state: &Arc<State>, pane: Id, change: Option<StatusChange>) {
+/// step: the conversation once the harness names it, nothing once it has
+/// ended. An end the probe saw (`seen`) is certain; a reported one waits
+/// for the probe (`Agents::ending`).
+async fn settle(state: &Arc<State>, pane: Id, change: Option<StatusChange>, seen: bool) {
     if let Some(c) = &change {
         let _ = state.agents.changes.send(c.clone());
     }
     let Some(status) = state.agents.board().status(pane) else {
         return;
     };
-    let keep = if status.state == AgentState::Ended {
-        None
-    } else {
-        status.info()
-    };
-    if status.state != AgentState::Ended && keep.is_none() {
+    let ended = status.state == AgentState::Ended;
+    if ended && !seen {
+        locked(&state.agents.ending).entry(pane).or_insert(0);
+        return;
+    }
+    locked(&state.agents.ending).remove(&pane);
+    let keep = if ended { None } else { status.info() };
+    if !ended && keep.is_none() {
         return; // no conversation id yet
     }
+    save_agent(state, pane, keep).await;
+}
+
+async fn save_agent(state: &Arc<State>, pane: Id, keep: Option<AgentInfo>) {
     let saved = state
         .workspace
         .workspace()
@@ -160,22 +214,26 @@ pub async fn run_probes(state: Arc<State>) {
     }
 }
 
-/// Asks each awake pane whose agent has not ended what is in front of it.
+/// Asks each awake pane whose agent has not ended, or reported its end,
+/// what is in front of it.
 async fn probe_round(state: &Arc<State>) {
     let ws = state.workspace.workspace();
     let watched: Vec<(Id, Option<String>)> = {
         let mut board = state.agents.board();
+        let mut ending = locked(&state.agents.ending);
         let gone: Vec<Id> = board
             .all()
             .map(|(id, _)| id)
+            .chain(ending.keys().copied())
             .filter(|id| ws.find_pane(*id).is_none())
             .collect();
         for id in gone {
             board.forget(id);
+            ending.remove(&id);
         }
         board
             .all()
-            .filter(|(_, a)| a.state != AgentState::Ended)
+            .filter(|(id, a)| a.state != AgentState::Ended || ending.contains_key(id))
             .filter_map(|(id, _)| ws.find_pane(id))
             .map(|(project, _, pane)| {
                 (pane.id, (!project.hibernated).then(|| pane.session.clone()))
@@ -191,16 +249,38 @@ async fn probe_round(state: &Arc<State>) {
             holder_call(&holders, &session, Msg::Info, PROBE_TIMEOUT)
         })
         .await;
-        // A holder that did not answer tells nothing either way.
+        // A holder that did not answer, or could not tell, says nothing
+        // either way.
         let Ok(Ok(Msg::InfoReply(info))) = answer else {
             continue;
         };
-        let change = state
-            .agents
-            .board()
-            .probe(pane, info.foreground.is_some(), now());
+        let present = match front(&info) {
+            Front::Shell => false,
+            Front::Program(_) => true,
+            Front::Unknown => continue,
+        };
+        let confirmed_end = {
+            let mut ending = locked(&state.agents.ending);
+            match ending.get_mut(&pane) {
+                Some(seen) if !present => {
+                    *seen += 1;
+                    *seen >= MISSES_TO_END
+                }
+                Some(seen) => {
+                    *seen = 0;
+                    false
+                }
+                None => false,
+            }
+        };
+        if confirmed_end {
+            locked(&state.agents.ending).remove(&pane);
+            save_agent(state, pane, None).await;
+            continue;
+        }
+        let change = state.agents.board().probe(pane, present, now());
         if change.is_some() {
-            settle(state, pane, change).await;
+            settle(state, pane, change, true).await;
         }
     }
 }
@@ -214,13 +294,30 @@ pub const QUIT_WITHIN: Duration = Duration::from_secs(8);
 enum Quit {
     /// SIGTERM to the agent's own process (Claude quits as on `/exit`).
     Terminate,
-    /// Typed into its input box, cleared first (Codex has no clean signal).
-    Typed(&'static str),
+    /// Keys typed into its input box, each a write of its own (Codex reads
+    /// a quit line and its Enter sent together as a paste, and keeps it).
+    Typed(&'static [&'static str]),
+}
+
+/// The pause between the keys of a typed quit: the app's `enterDelay`.
+const KEY_GAP: Duration = Duration::from_millis(300);
+
+/// Ends the pane's place in `Agents::restarting` however a restart ends.
+struct RestartGuard<'a> {
+    agents: &'a Agents,
+    pane: Id,
+}
+
+impl Drop for RestartGuard<'_> {
+    fn drop(&mut self) {
+        locked(&self.agents.restarting).remove(&self.pane);
+    }
 }
 
 /// Quits the pane's agent, waits for the shell to be back in front, and
-/// types the line that resumes the same conversation. Nothing is typed if
-/// the agent does not quit.
+/// types the line that resumes the same conversation. Nothing is done
+/// unless the program in front is that agent, and nothing typed if it does
+/// not quit; one restart per pane at a time.
 pub async fn restart(state: &Arc<State>, pane: &str) -> Msg {
     let Ok(pane) = serde_json::from_value::<Id>(serde_json::Value::String(pane.to_owned())) else {
         return error(ErrorCode::Unsupported, format!("not a pane id: {pane}"));
@@ -240,7 +337,7 @@ pub async fn restart(state: &Arc<State>, pane: &str) -> Msg {
     };
     let quit = match agent.harness {
         Harness::Claude => Quit::Terminate,
-        Harness::Codex => Quit::Typed("\u{15}/quit\r"),
+        Harness::Codex => Quit::Typed(&["\u{15}", "/quit", "\r"]),
         Harness::Other(ref h) => {
             return error(ErrorCode::Unsupported, format!("{h} cannot be restarted"));
         }
@@ -251,15 +348,32 @@ pub async fn restart(state: &Arc<State>, pane: &str) -> Msg {
             "this conversation cannot be resumed safely",
         );
     };
+    if !locked(&state.agents.restarting).insert(pane) {
+        return error(ErrorCode::Exists, "this pane's agent is already restarting");
+    }
+    let _guard = RestartGuard {
+        agents: &state.agents,
+        pane,
+    };
+    let harness = agent.harness.clone();
     let (holders, session) = (state.registry.holders().to_path_buf(), p.session.clone());
-    match tokio::task::spawn_blocking(move || restart_in(&holders, &session, &quit, &line)).await {
+    let job = move || restart_in(&holders, &session, &harness, &quit, &line);
+    match tokio::task::spawn_blocking(job).await {
         Ok(Ok(())) => Msg::Restarted,
         Ok(Err(e)) => error(ErrorCode::Internal, e),
         Err(e) => error(ErrorCode::Internal, e.to_string()),
     }
 }
 
-fn restart_in(holders: &Path, session: &str, quit: &Quit, line: &str) -> Result<(), String> {
+fn restart_in(
+    holders: &Path,
+    session: &str,
+    harness: &Harness,
+    quit: &Quit,
+    line: &str,
+) -> Result<(), String> {
+    let started = Instant::now();
+    let harness = String::from(harness.clone());
     let info = |what: &str| match holder_call(holders, session, Msg::Info, PROBE_TIMEOUT) {
         Ok(Msg::InfoReply(i)) => Ok(i),
         Ok(other) => Err(format!("{what}: unexpected answer {other:?}")),
@@ -273,27 +387,50 @@ fn restart_in(holders: &Path, session: &str, quit: &Quit, line: &str) -> Result<
             .map_err(|e| e.to_string())
     };
     let now = info("the session did not answer")?;
-    if now.foreground.is_some() {
-        match quit {
-            Quit::Terminate => {
-                let Some(pg) = now
-                    .foreground_pgid
-                    .filter(|&pg| pg > 1 && pg != now.child_pid)
-                else {
-                    return Err("could not tell which process is the agent".into());
-                };
-                // SAFETY: a signal to the agent's own process, the leader
-                // of the job in front of the pane's terminal.
-                unsafe { libc::kill(pg, libc::SIGTERM) };
-            }
-            Quit::Typed(text) => type_in(text)?,
+    match front(&now) {
+        Front::Shell => {} // already gone: only the resume is left
+        Front::Unknown => {
+            return Err("cannot tell what is running in the pane; nothing was done".into());
         }
-        let deadline = Instant::now() + QUIT_WITHIN;
-        while info("the session stopped answering")?.foreground.is_some() {
-            if Instant::now() > deadline {
-                return Err("the agent did not quit; nothing was typed".into());
+        Front::Program(name) => {
+            if !name.as_deref().is_some_and(|n| is_harness(n, &harness)) {
+                let what = name.unwrap_or_else(|| "a program it cannot name".into());
+                return Err(format!(
+                    "{what} is in front, not {harness}; nothing was done"
+                ));
             }
-            std::thread::sleep(Duration::from_millis(100));
+            match quit {
+                Quit::Terminate => {
+                    let Some(pg) = now.foreground_pgid.filter(|&pg| pg > 1) else {
+                        return Err("could not tell which process is the agent".into());
+                    };
+                    // SAFETY: a signal to the agent's own process, the leader
+                    // of the job in front of the pane's terminal.
+                    unsafe { libc::kill(pg, libc::SIGTERM) };
+                }
+                Quit::Typed(keys) => {
+                    for (i, key) in keys.iter().enumerate() {
+                        if i > 0 {
+                            std::thread::sleep(KEY_GAP);
+                        }
+                        type_in(key)?;
+                    }
+                }
+            }
+            // Counted from the request, so the answer beats the client's
+            // reply timeout.
+            let deadline = started + QUIT_WITHIN;
+            while front(&*info("the session stopped answering")?) != Front::Shell {
+                if Instant::now() > deadline {
+                    return Err(match quit {
+                        Quit::Terminate => "the agent did not quit; nothing was typed".into(),
+                        Quit::Typed(_) => format!(
+                            "{harness} did not quit; its quit line was typed and may still be in its box"
+                        ),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
     type_in(&format!("{line}\r"))

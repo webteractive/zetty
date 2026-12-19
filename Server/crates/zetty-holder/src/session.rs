@@ -211,13 +211,16 @@ impl Session {
         (pg > 0).then_some(pg)
     }
 
-    /// The name of the program in front, unless it is the session's own.
+    /// The name of the program in front, unless it is the session's own:
+    /// the tool its command line names (`tool_name`), else its process name.
     pub fn foreground_name(&self) -> Option<String> {
         let pg = self.foreground_pgid()?;
         if pg == self.child_pid() {
             return None;
         }
-        process_name(pg)
+        process_args(pg)
+            .and_then(|argv| tool_name(&argv))
+            .or_else(|| process_name(pg))
     }
 
     /// SIGHUP to the program's process group.
@@ -330,4 +333,91 @@ fn process_name(pid: i32) -> Option<String> {
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let name = comm.trim_end_matches('\n');
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Interpreters whose argv[0] hides the real tool (`perl /path/tool`): the
+/// first argument that is not a flag names it. The app's list
+/// (`ForegroundProcess.toolName`).
+const INTERPRETERS: [&str; 6] = ["python", "node", "nodejs", "ruby", "perl", "php"];
+
+/// The tool a command line runs: argv[0]'s base name (a native Claude's
+/// process is named after its version; its argv[0] is `claude`), or for an
+/// interpreter its script's, unless it runs bare (a REPL).
+pub fn tool_name(argv: &[String]) -> Option<String> {
+    let base = |s: &str| s.rsplit('/').next().unwrap_or(s).to_owned();
+    let binary = base(argv.first()?.trim_start_matches('-'));
+    if binary.is_empty() {
+        return None;
+    }
+    let bare = binary.to_lowercase();
+    let bare = bare.trim_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if !INTERPRETERS.contains(&bare) {
+        return Some(binary);
+    }
+    match argv[1..].iter().find(|a| !a.starts_with('-')) {
+        Some(script) => Some(base(script)),
+        None => Some(binary),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn process_args(pid: i32) -> Option<Vec<String>> {
+    // KERN_PROCARGS2: argc, then the executable's path, padding NULs, then
+    // argc NUL-terminated arguments (then the environment).
+    let mut argmax: libc::c_int = 0;
+    let mut size = std::mem::size_of::<libc::c_int>();
+    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+    // SAFETY: sysctl writes at most `size` bytes into argmax.
+    let ok = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            2,
+            (&mut argmax as *mut libc::c_int).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok != 0 || argmax <= 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; argmax as usize];
+    let mut size = buf.len();
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    // SAFETY: sysctl writes at most `size` bytes into buf.
+    let ok = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok != 0 || size < 4 {
+        return None;
+    }
+    buf.truncate(size);
+    let argc = i32::from_ne_bytes(buf[..4].try_into().ok()?).max(0) as usize;
+    let rest = &buf[4..];
+    let path_end = rest.iter().position(|&b| b == 0)?;
+    let args_start = path_end + rest[path_end..].iter().position(|&b| b != 0)?;
+    let argv: Vec<String> = rest[args_start..]
+        .split(|&b| b == 0)
+        .take(argc)
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    (!argv.is_empty()).then_some(argv)
+}
+
+#[cfg(target_os = "linux")]
+fn process_args(pid: i32) -> Option<Vec<String>> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let argv: Vec<String> = raw
+        .split(|&b| b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    (!argv.is_empty()).then_some(argv)
 }

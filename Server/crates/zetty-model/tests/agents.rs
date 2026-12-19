@@ -199,24 +199,40 @@ fn resume_line_under_an_account_and_the_default_login() {
         .unwrap(),
         "cd '/w' && env -u CLAUDE_CONFIG_DIR claude --resume 's1'"
     );
-    // Not a shell name on the left, or a control character in the value: left out.
-    let bad = [
+    // Not a shell name on the left, or a control character in the value: no
+    // line, rather than one under another login.
+    for bad in [
         ("A=B; x".to_owned(), "v".to_owned()),
         ("OK".to_owned(), "a\u{15}b".to_owned()),
-    ];
-    assert_eq!(
-        resume_line(&Harness::Claude, "s1", "/w", &bad, &[]).unwrap(),
-        "cd '/w' && claude --resume 's1'"
-    );
+    ] {
+        assert_eq!(resume_line(&Harness::Claude, "s1", "/w", &[bad], &[]), None);
+    }
 }
 
 #[test]
 fn no_resume_line_without_a_valid_id_or_for_other_harnesses() {
     assert!(resume_line(&Harness::Claude, "a b", "/w", &[], &[]).is_none());
     assert!(resume_line(&Harness::Other("aider".into()), "s1", "/w", &[], &[]).is_none());
-    // A folder the line editor would read as keys gets no cd.
+    // A folder the line editor would read as keys: no line, rather than a
+    // resume in another folder.
     assert_eq!(
-        resume_line(&Harness::Claude, "s1", "/w\u{15}x", &[], &[]).unwrap(),
-        "claude --resume 's1'"
+        resume_line(&Harness::Claude, "s1", "/w\u{15}x", &[], &[]),
+        None
     );
+}
+
+#[test]
+fn a_backslash_or_an_untypeable_folder_means_no_resume_line() {
+    let h = Harness::Claude;
+    // Inside fish's single quotes \' closes nothing: never type a backslash.
+    assert_eq!(
+        resume_line(&h, "conv-1", "/tmp/a\\';touch /tmp/pwned;#", &[], &[]),
+        None
+    );
+    let set = [("CLAUDE_CONFIG_DIR".to_owned(), "/tmp/x\\y".to_owned())];
+    assert_eq!(resume_line(&h, "conv-1", "/tmp", &set, &[]), None);
+    // A folder that cannot be typed is not dropped: resumed elsewhere, the
+    // conversation is not found.
+    assert_eq!(resume_line(&h, "conv-1", "/tmp/a\nb", &[], &[]), None);
+    assert!(resume_line(&h, "conv-1", "/tmp/plain dir", &[], &[]).is_some());
 }
