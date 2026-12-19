@@ -30,6 +30,26 @@ public enum ServerPeerMachines {
                              address: state == .online ? peer : nil)
     }
 
+    /// A Zetty server reached over SSH (7p), keyed `server:ssh:<host>` so
+    /// it is a server machine like a tailnet peer, and its relay goes
+    /// `--server ssh:<host>` (over ssh itself). `status` is its `GetStatus`
+    /// answer, nil when it could not be read; `theirs` as for a peer.
+    public static func machine(sshHost host: String, status: [String: Any]?, theirs: Int? = nil,
+                               now: Date) -> RemoteMachine {
+        let target = "ssh:" + host
+        let workspace = status.flatMap(snapshot)
+        let state: RemoteMachine.State = if let theirs {
+            .needsUpdate(theirs: theirs)
+        } else if workspace != nil {
+            .online
+        } else {
+            .offline
+        }
+        return RemoteMachine(stableID: prefix + target, name: host, state: state,
+                             lastSeen: state == .online ? now : nil, workspace: workspace,
+                             address: state == .online ? target : nil)
+    }
+
     /// Whether a tailnet device is a Zetty server (`zetty-<machine>-server`)
     /// rather than a Mac's app device (`zetty-<mac>`), which speaks Other
     /// Macs' protocol on the same port.
@@ -93,5 +113,26 @@ public struct ServerPeerTracker: Sendable {
     private mutating func release(_ machine: RemoteMachine) -> RemoteMachine {
         missed[machine.stableID] = nil
         return machine
+    }
+}
+
+/// A Zetty server's SSH host (7p): a name or `user@name` for the user's
+/// ssh config. It follows ssh's `--` and lands in a relay line a shell
+/// reads, so only letters, digits and `._@-` are let in, never first a
+/// `-`, `.` or `@`. zetty-client's `is_ssh_host` is the same rule.
+public enum SSHServerHost {
+    public static func isValid(_ host: String) -> Bool {
+        guard let first = host.unicodeScalars.first, host.utf8.count <= 255 else { return false }
+        func plain(_ c: Unicode.Scalar) -> Bool {
+            c.isASCII && (CharacterSet.alphanumerics.contains(c) || c == "_")
+        }
+        return plain(first) && host.unicodeScalars.allSatisfy { plain($0) || "._@-".unicodeScalars.contains($0) }
+    }
+
+    /// `hosts` trimmed, the valid ones, each once, in order.
+    static func usable(_ hosts: [String]) -> [String] {
+        var seen = Set<String>()
+        return hosts.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { isValid($0) && seen.insert($0).inserted }
     }
 }

@@ -74,6 +74,11 @@ public struct AppConfig: Equatable, Sendable {
     /// removes it when turned off. A preview; panes still use zmx unless a
     /// project opts in (`ProjectRuntime.newPanesOnServer`).
     public var serverEnabled: Bool
+    /// Zetty servers reached over SSH, listed in the sidebar while
+    /// `zetty-server` is on (`zetty-server-ssh-hosts = a, me@b`, 7p): names
+    /// or `user@name` the user's ssh config resolves. Only valid names
+    /// (`SSHServerHost.isValid`) are kept, each once.
+    public var serverSSHHosts: [String]
     /// Poll GitHub for newer releases and show an update pill (default true).
     /// Only gates automatic checks; the manual menu item always runs.
     public var checkUpdates: Bool
@@ -195,6 +200,7 @@ public struct AppConfig: Equatable, Sendable {
         restartRecovery: Bool = true,
         zmxAutoMigrate: Bool = true,
         serverEnabled: Bool = false,
+        serverSSHHosts: [String] = [],
         checkUpdates: Bool = true,
         serveRemote: Bool = false,
         showRemoteMachines: Bool = false,
@@ -227,6 +233,7 @@ public struct AppConfig: Equatable, Sendable {
         self.restartRecovery = restartRecovery
         self.zmxAutoMigrate = zmxAutoMigrate
         self.serverEnabled = serverEnabled
+        self.serverSSHHosts = SSHServerHost.usable(serverSSHHosts)
         self.checkUpdates = checkUpdates
         self.serveRemote = serveRemote
         self.showRemoteMachines = showRemoteMachines
@@ -356,6 +363,8 @@ public struct AppConfig: Equatable, Sendable {
                 config.zmxAutoMigrate = ["true", "yes", "on", "1"].contains(value.lowercased())
             case "zetty-server":
                 config.serverEnabled = ["true", "yes", "on", "1"].contains(value.lowercased())
+            case "zetty-server-ssh-hosts":
+                config.serverSSHHosts = SSHServerHost.usable(value.split(separator: ",").map(String.init))
             case "zetty-serve":
                 config.serveRemote = ["true", "yes", "on", "1"].contains(value.lowercased())
             case "zetty-remote-machines":
@@ -513,6 +522,10 @@ public struct AppConfig: Equatable, Sendable {
         # Run Zetty's own session server in the background (a preview: panes
         # still use zmx unless a project turns on Server Panes in its settings).
         zetty-server = \(serverEnabled)
+
+        # Zetty servers to list over SSH while the server is on, comma-separated
+        # (a name or user@name from your ssh config; it must log in without a prompt).
+        zetty-server-ssh-hosts = \(serverSSHHosts.joined(separator: ", "))
 
         # Check GitHub for newer Zetty releases and show an update pill.
         check-updates = \(checkUpdates)

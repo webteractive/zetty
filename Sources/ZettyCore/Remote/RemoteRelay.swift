@@ -42,15 +42,19 @@ public struct RemoteAttachTarget: Equatable, Sendable {
     }
 
     /// The relay for a pane of another machine's Zetty server (7n), through
-    /// this Mac's server: `zetty-rs --server <peer> attach --pane <pane>`.
+    /// this Mac's server: `zetty-rs --server <peer> attach --pane <pane>`;
+    /// `peer` may also be `ssh:<host>` (7p), which zetty-rs reaches itself.
     /// `--server` keeps it with zetty-rs (inside the app a plain `attach`
     /// goes to the app's own Other Macs). The line runs through a shell, so
     /// only a `zetty-` device name of letters, digits and dashes, a hex
     /// pane id and an executable path without spaces are let in.
     public static func serverRelayCommand(executable: String, peer: String, pane: String) -> String? {
         let name = peer.dropFirst("zetty-".count)
-        guard peer.hasPrefix("zetty-"), !name.isEmpty, name.count <= 63,
-              name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
+        let tailnetPeer = peer.hasPrefix("zetty-") && !name.isEmpty && name.count <= 63
+            && name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+        // Or over SSH (7p): `ssh:<host>`.
+        let sshHost = peer.hasPrefix("ssh:") && SSHServerHost.isValid(String(peer.dropFirst("ssh:".count)))
+        guard tailnetPeer || sshHost,
               RemoteAttachRequest(pane: pane, rows: 0, cols: 0, scrollback: false).isValidPane,
               !executable.isEmpty, !executable.contains(where: \.isWhitespace) else { return nil }
         return "\(executable) --server \(peer) attach --pane \(pane)"
