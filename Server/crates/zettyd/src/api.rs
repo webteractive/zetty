@@ -35,6 +35,7 @@ pub struct State {
     pub workspace: Workspaces,
     pub owners: Owners,
     pub agents: Agents,
+    pub hibernations: crate::hibernate::Hibernations,
     /// This server's tailnet node, once it runs one (it is never stopped).
     pub transport: OnceLock<Arc<dyn Transport>>,
     /// The state directory, where the node keeps its working files.
@@ -616,6 +617,16 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
         Msg::AgentReport { report } => agents::report(state, report).await,
         Msg::RestartAgent { pane, force } => agents::restart(state, &pane, force).await,
         Msg::Wake { project, mode } => crate::wake::wake(state, &project, &mode).await,
+        Msg::Hibernate {
+            project,
+            handoff,
+            own,
+        } => crate::hibernate::hibernate(state, &project, handoff, own).await,
+        Msg::CancelHibernate { project } => match zetty_model::Id::parse(&project) {
+            Some(id) if state.hibernations.cancel(id) => Msg::HibernateCancelled,
+            Some(_) => error(ErrorCode::NotFound, "that project is not being hibernated"),
+            None => error(ErrorCode::BadName, format!("not a project id: {project}")),
+        },
         Msg::GetAccounts => state.workspace.accounts().msg(),
         Msg::AddAccount {
             harness,

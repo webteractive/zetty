@@ -13,6 +13,7 @@ pub mod clone;
 pub mod compact;
 pub mod dirs;
 pub mod durable;
+pub mod hibernate;
 #[cfg(debug_assertions)]
 pub mod loopback;
 #[cfg(feature = "tailnet")]

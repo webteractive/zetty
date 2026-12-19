@@ -32,6 +32,10 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
     let Some(id) = Id::parse(project) else {
         return error(ErrorCode::BadName, format!("not a project id: {project}"));
     };
+    // A hibernate still writing its handoffs is called off instead.
+    if state.hibernations.cancel(id) {
+        return Msg::Woke { agents: 0 };
+    }
     let ws = state.workspace.workspace();
     let Some(p) = ws.projects.iter().find(|p| p.id == id) else {
         return error(ErrorCode::NotFound, format!("no project {project}"));

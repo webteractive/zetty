@@ -1,0 +1,430 @@
+//! Hibernate with handoffs, end to end: a server whose panes run a fake
+//! Claude that draws its box and, asked to `/compact`, writes the marker to
+//! its transcript in a temp home. Timings are the shortened test ones.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use common::{Server, private_dirs, server_dir};
+use serde_json::{Value, json};
+use zetty_proto::{Frame, Msg};
+use zettyd::client::Conn;
+
+/// `FAKE_MODE`: `compacts` (default), `draft` (a draft in its box),
+/// `busy` (shows a compaction running and never finishes).
+const FAKE_CLAUDE: &str = r#"#!/usr/bin/perl
+use utf8;
+binmode(STDOUT, ':utf8');
+$| = 1;
+my $mode = $ENV{FAKE_MODE} // 'compacts';
+my $t = "$ENV{HOME}/.claude/projects/-tmp/$ENV{FAKE_SESSION}.jsonl";
+system('stty raw -echo');
+my $rule = "─" x 24;
+my $busy = 0;
+sub draw {
+  my $in = $mode eq 'draft' ? 'half typed' : '';
+  print "\r\n✳ Compacting conversation… (3s)" if $busy;
+  print "\r\n$rule\r\n❯ $in\r\n$rule\r\n";
+}
+draw();
+my $buf = '';
+while (sysread(STDIN, my $c, 4096)) {
+  $buf .= $c;
+  $buf =~ s/\x1b\[[0-9;]*[A-Za-z~]//g;
+  $buf =~ s/\x1b//g;
+  next unless $buf =~ /\r/;
+  if ($buf =~ m{^/compact}) {
+    if (open(my $log, '>>', "/tmp/fake-claude-typed-$ENV{FAKE_SESSION}")) { print $log "$buf\n"; close $log; }
+    if ($mode eq 'compacts') {
+      open(my $f, '>>', $t) or die;
+      print $f "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+      close $f;
+    } elsif ($mode eq 'busy') {
+      $busy = 1;
+    }
+  }
+  $buf = '';
+  draw();
+}
+"#;
+
+const CHAT: &str = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n\
+{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[]}}\n";
+
+struct World {
+    _dir: tempfile::TempDir,
+    s: Server,
+    c: Conn,
+    home: PathBuf,
+    project: String,
+    /// (pane, session) of each tab.
+    panes: Vec<(String, String)>,
+}
+
+fn edit(c: &mut Conn, e: Value) -> Value {
+    match c.request(Msg::Edit { edit: e.clone() }).unwrap() {
+        Msg::Edited { applied, .. } => applied,
+        other => panic!("{e} not applied: {other:?}"),
+    }
+}
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn type_into(c: &mut Conn, session: &str, text: &str) {
+    let socket = match c
+        .request(Msg::Resolve {
+            name: session.into(),
+        })
+        .unwrap()
+    {
+        Msg::Resolved { socket } => socket,
+        other => panic!("{other:?}"),
+    };
+    let mut h = Conn::connect(Path::new(&socket), "test").unwrap();
+    h.send(&Frame::Input(text.as_bytes().to_vec())).unwrap();
+}
+
+fn screen(c: &mut Conn, session: &str) -> String {
+    let to = Msg::To {
+        name: session.into(),
+        msg: Box::new(Msg::Capture { vt: false }),
+    };
+    match c.request(to).unwrap() {
+        Msg::Captured { text } => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A server with one project of `modes.len()` tabs, each running the fake
+/// Claude in that mode with a conversation `conv-<n>` it has replied in.
+fn world(modes: &[&str]) -> World {
+    let dir = server_dir();
+    let root = dir.path().to_owned();
+    let home = private_dirs(&root, "home");
+    let bin = private_dirs(&root, "fakebin");
+    let claude = bin.join("claude");
+    std::fs::write(&claude, FAKE_CLAUDE).unwrap();
+    let shell = bin.join("shell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\nPATH='{}':$PATH\nexport PATH\nexec /bin/sh -i\n",
+            bin.display()
+        ),
+    )
+    .unwrap();
+    for f in [&claude, &shell] {
+        std::fs::set_permissions(f, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    }
+    let s = Server::start_env(
+        &root.join("server"),
+        &[
+            ("SHELL", shell.to_str().unwrap()),
+            ("HOME", home.to_str().unwrap()),
+            ("ZETTY_HANDOFF_TIMING", "test"),
+            ("ZETTY_PROBE_SECS", "1"),
+        ],
+    );
+    let mut c = s.conn();
+    let a = edit(
+        &mut c,
+        json!({"type": "new_project", "name": "p", "root": "/tmp", "preserve": true}),
+    );
+    let project = a["project"].as_str().unwrap().to_owned();
+    let projects = home.join(".claude/projects/-tmp");
+    std::fs::create_dir_all(&projects).unwrap();
+    let mut panes = Vec::new();
+    for (n, mode) in modes.iter().enumerate() {
+        let a = edit(
+            &mut c,
+            json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"}),
+        );
+        let p = &a["created"][0];
+        let (pane, session) = (
+            p["id"].as_str().unwrap().to_owned(),
+            p["session"].as_str().unwrap().to_owned(),
+        );
+        let conv = format!("conv-{n}-{}", &pane[..8]);
+        std::fs::write(projects.join(format!("{conv}.jsonl")), CHAT).unwrap();
+        type_into(
+            &mut c,
+            &session,
+            &format!("FAKE_MODE={mode} FAKE_SESSION={conv} claude\r"),
+        );
+        wait_for("the fake claude's box", 10, || {
+            screen(&mut c, &session).contains('❯')
+        });
+        let report = json!({"pane": pane, "harness": "claude", "state": "idle", "at": 1.0,
+                            "session": conv, "cwd": "/tmp", "config": ""});
+        assert!(matches!(
+            c.request(Msg::AgentReport { report }).unwrap(),
+            Msg::Reported
+        ));
+        panes.push((pane, session));
+    }
+    let mut w = World {
+        _dir: dir,
+        s,
+        c,
+        home,
+        project,
+        panes,
+    };
+    let ids: Vec<String> = w.panes.iter().map(|(p, _)| p.clone()).collect();
+    wait_for("the conversations to be kept", 10, || {
+        ids.iter().all(|p| w.saved_agent(p).is_some())
+    });
+    w
+}
+
+impl World {
+    fn workspace(&mut self) -> zetty_model::Workspace {
+        match self.c.request(Msg::GetWorkspace).unwrap() {
+            Msg::WorkspaceState { workspace } => serde_json::from_value(workspace).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn saved_agent(&mut self, pane: &str) -> Option<zetty_model::agents::AgentInfo> {
+        self.workspace()
+            .panes()
+            .find(|(_, _, p)| p.id.to_string() == pane)
+            .and_then(|(_, _, p)| p.agent.clone())
+    }
+
+    fn hibernated(&mut self) -> bool {
+        let id = self.project.clone();
+        self.workspace()
+            .projects
+            .iter()
+            .any(|p| p.id.to_string() == id && p.hibernated)
+    }
+
+    fn hibernate(&mut self, handoff: bool, own: Option<&str>) -> Msg {
+        self.c
+            .request(Msg::Hibernate {
+                project: self.project.clone(),
+                handoff,
+                own: own.map(str::to_owned),
+            })
+            .unwrap()
+    }
+
+    /// Each pane's `handoff` word in the status snapshot, by pane.
+    fn handoff_states(&mut self) -> Vec<Option<String>> {
+        let status = match self.c.request(Msg::GetStatus).unwrap() {
+            Msg::Status { status } => status,
+            other => panic!("{other:?}"),
+        };
+        let panes: Vec<Value> = status["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["tabs"].as_array().unwrap().clone())
+            .flat_map(|t| t["panes"].as_array().unwrap().clone())
+            .collect();
+        self.panes
+            .iter()
+            .map(|(id, _)| {
+                panes
+                    .iter()
+                    .find(|p| id.starts_with(p["id"].as_str().unwrap()))
+                    .and_then(|p| p["handoff"].as_str().map(str::to_owned))
+            })
+            .collect()
+    }
+
+    fn records(&self) -> Vec<String> {
+        let dir = self.s.dir.join("state/handoffs");
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|d| {
+                d.filter_map(Result::ok)
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.ends_with(".json"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn markers(&self, n: usize) -> usize {
+        let pane = &self.panes[n].0;
+        let path = self.home.join(format!(
+            ".claude/projects/-tmp/conv-{n}-{}.jsonl",
+            &pane[..8]
+        ));
+        std::fs::read_to_string(path)
+            .unwrap()
+            .matches("compact_boundary")
+            .count()
+    }
+}
+
+#[test]
+fn hibernate_compacts_every_agent_then_puts_away() {
+    let mut w = world(&["compacts", "compacts"]);
+    match w.hibernate(true, None) {
+        Msg::Hibernating {
+            compacting: 2,
+            own: None,
+        } => {}
+        other => panic!("{other:?}"),
+    }
+    assert!(!w.hibernated(), "answered before the agents are done");
+    wait_for("the project to be put away", 30, || w.hibernated());
+    assert_eq!(w.markers(0), 1);
+    assert_eq!(w.markers(1), 1);
+    assert_eq!(w.records().len(), 2, "{:?}", w.records());
+    assert_eq!(
+        w.handoff_states(),
+        [Some("ready".to_owned()), Some("ready".to_owned())]
+    );
+}
+
+#[test]
+fn a_draft_leaves_the_project_awake() {
+    let mut w = world(&["draft", "compacts"]);
+    assert!(matches!(w.hibernate(true, None), Msg::Hibernating { .. }));
+    wait_for("the failure", 30, || {
+        w.handoff_states()[0].as_deref() == Some("failed")
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!w.hibernated());
+    assert!(w.records().is_empty(), "{:?}", w.records());
+}
+
+#[test]
+fn wake_cancels_a_hibernate_in_progress() {
+    let mut w = world(&["busy"]);
+    assert!(matches!(
+        w.hibernate(true, None),
+        Msg::Hibernating { compacting: 1, .. }
+    ));
+    wait_for("the request to be typed", 15, || {
+        Path::new(&format!(
+            "/tmp/fake-claude-typed-conv-0-{}",
+            &w.panes[0].0[..8]
+        ))
+        .exists()
+    });
+    assert_eq!(w.handoff_states(), [Some("writing".to_owned())]);
+    let project = w.project.clone();
+    match w
+        .c
+        .request(Msg::Wake {
+            project,
+            mode: "resume".into(),
+        })
+        .unwrap()
+    {
+        Msg::Woke { agents: 0 } => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(w.handoff_states(), [None]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!w.hibernated());
+    assert!(w.records().is_empty());
+    let _ = std::fs::remove_file(format!(
+        "/tmp/fake-claude-typed-conv-0-{}",
+        &w.panes[0].0[..8]
+    ));
+}
+
+#[test]
+fn closing_a_pane_cancels_it() {
+    let mut w = world(&["busy"]);
+    // A plain shell beside the agent: closing it is the only thing that
+    // can end this attempt early.
+    let project = w.project.clone();
+    let a = edit(
+        &mut w.c,
+        json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"}),
+    );
+    let closing = a["created"][0]["id"].as_str().unwrap().to_owned();
+    assert!(matches!(
+        w.hibernate(true, None),
+        Msg::Hibernating { compacting: 1, .. }
+    ));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(w.handoff_states()[0].as_deref(), Some("writing"));
+    edit(&mut w.c, json!({"type": "close_pane", "pane": closing}));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(w.handoff_states()[0], None, "no longer writing");
+    assert!(!w.hibernated());
+    assert!(w.records().is_empty());
+    let _ = std::fs::remove_file(format!(
+        "/tmp/fake-claude-typed-conv-0-{}",
+        &w.panes[0].0[..8]
+    ));
+}
+
+#[test]
+fn no_handoff_puts_away_at_once() {
+    let mut w = world(&["compacts"]);
+    match w.hibernate(false, None) {
+        Msg::Hibernating { compacting: 0, .. } => {}
+        other => panic!("{other:?}"),
+    }
+    wait_for("the project to be put away", 5, || w.hibernated());
+    assert_eq!(w.markers(0), 0);
+    assert!(w.records().is_empty());
+}
+
+#[test]
+fn own_pane_is_not_typed_into() {
+    let mut w = world(&["compacts"]);
+    let own = w.panes[0].0.clone();
+    match w.hibernate(true, Some(&own)) {
+        Msg::Hibernating {
+            compacting: 1,
+            own: Some(word),
+        } => assert_eq!(word, "compact"),
+        other => panic!("{other:?}"),
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!w.hibernated());
+    assert_eq!(w.markers(0), 0, "nothing typed into the asking pane");
+    // The pane compacts itself (the mod types /compact).
+    let path = w
+        .home
+        .join(format!(".claude/projects/-tmp/conv-0-{}.jsonl", &own[..8]));
+    let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    std::io::Write::write_all(
+        &mut f,
+        b"{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n",
+    )
+    .unwrap();
+    wait_for("the project to be put away", 10, || w.hibernated());
+    assert_eq!(w.records().len(), 1);
+}
+
+#[test]
+fn a_restarted_server_forgets_a_preparation() {
+    let mut w = world(&["busy"]);
+    assert!(matches!(w.hibernate(true, None), Msg::Hibernating { .. }));
+    std::thread::sleep(Duration::from_secs(1));
+    w.s.kill();
+    let dir = w.s.dir.clone();
+    let home = w.home.to_str().unwrap().to_owned();
+    w.s = Server::start_env(
+        &dir,
+        &[("HOME", home.as_str()), ("ZETTY_HANDOFF_TIMING", "test")],
+    );
+    w.c = w.s.conn();
+    assert!(!w.hibernated());
+    assert!(w.records().is_empty());
+    assert_eq!(w.handoff_states(), [None]);
+    let _ = std::fs::remove_file(format!(
+        "/tmp/fake-claude-typed-conv-0-{}",
+        &w.panes[0].0[..8]
+    ));
+}

@@ -326,6 +326,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         workspace,
         owners: Owners::new(owners::grace()),
         agents: Agents::default(),
+        hibernations: Default::default(),
         transport: OnceLock::new(),
         state_root: state_dirs.root.clone(),
     });

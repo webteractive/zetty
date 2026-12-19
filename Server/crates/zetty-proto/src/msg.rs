@@ -241,6 +241,31 @@ pub enum Msg {
         project: String,
         mode: String,
     },
+    /// Hibernates a project after each agent in it has compacted its
+    /// conversation into a handoff (unless `handoff` is false). Answered at
+    /// once with `Hibernating`; the project is put away when every agent is
+    /// done, and left awake when one fails. `own` is the asking pane, which
+    /// compacts itself: it is never typed into.
+    Hibernate {
+        project: String,
+        #[serde(default = "yes")]
+        handoff: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<String>,
+    },
+    /// How many agents are compacting; for `own`, `compact` (go ahead) or
+    /// `none` (nothing to hand off).
+    Hibernating {
+        compacting: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<String>,
+    },
+    /// Stops a hibernate still preparing: the project stays awake.
+    /// Answered `HibernateCancelled`.
+    CancelHibernate {
+        project: String,
+    },
+    HibernateCancelled,
     /// How many panes are having their agent typed back in.
     Woke {
         agents: usize,
@@ -379,4 +404,8 @@ pub enum ErrorCode {
     /// A code from a newer peer.
     #[serde(other)]
     Other,
+}
+
+fn yes() -> bool {
+    true
 }
