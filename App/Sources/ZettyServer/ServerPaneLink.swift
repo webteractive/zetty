@@ -134,7 +134,9 @@ public final class ServerPaneLink: @unchecked Sendable {
         } catch {
             pending.removeAll()
             let message = "\(error)"
-            if message != lastError {
+            // The first failure retries quietly: a server restarting as the
+            // app updates is down for a moment.
+            if retries > 0, message != lastError {
                 lastError = message
                 terminal?.receive(Data(
                     "\r\n\u{1b}[2mZetty's server is not reachable at \(socket): \(message)\u{1b}[0m\r\n".utf8))

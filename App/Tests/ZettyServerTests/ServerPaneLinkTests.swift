@@ -75,4 +75,15 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
         link.input(Data("rm -rf build\r".utf8))
         #expect(link.pendingBytes == 0)
     }
+
+    /// A server restarting as the app updates is down for a moment: the
+    /// first failed open retries quietly, and only a second one says so.
+    @Test func aFirstFailedOpenRetriesQuietly() throws {
+        let (link, term) = link("/tmp/zst-none/zettyd.sock", "p-454545454545")
+        defer { link.end(kill: false) }
+        link.resized(cols: 80, rows: 24)
+        usleep(1_000_000)
+        #expect(!term.text.contains("not reachable"), "\(term.text)")
+        #expect(term.wait { term.text.contains("not reachable") }, "\(term.text)")
+    }
 }
