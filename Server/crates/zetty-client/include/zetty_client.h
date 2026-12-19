@@ -58,6 +58,14 @@ bool zc_set_timeout(ZcConn *conn, uint64_t millis);
  * thread returns NULL at once. */
 bool zc_conn_interrupt(ZcConn *conn);
 
+/* Another server on the tailnet (`peer`, a name or address from Peers),
+ * through the server at `socket`, which dials it (only peers it admits);
+ * then this client says hello to the peer. `timeout_ms` bounds the dial,
+ * the hello and each request (0: the defaults). NULL with *error naming
+ * the peer when it cannot be reached. */
+ZcConn *zc_connect_peer(const char *socket, const char *client, const char *peer,
+                        uint32_t timeout_ms, char **error);
+
 void zc_close(ZcConn *conn);
 
 /* {"min":…,"max":…,"version":"…"}: the protocol versions spoken. */

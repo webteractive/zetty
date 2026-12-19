@@ -129,16 +129,67 @@ fn connect_with(
             Some(t) => Conn::connect_within(Path::new(s), c, t)
                 .map_err(|e| format!("cannot reach {s}: {e}")),
         });
-    let made = opened.and_then(|conn| {
+    match opened.and_then(|conn| handle(conn, timeout)) {
+        Ok(conn) => Box::into_raw(Box::new(conn)),
+        Err(why) => fail(error, &why),
+    }
+}
+
+fn handle(conn: Conn, timeout: Duration) -> Result<ZcConn, String> {
+    conn.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
+    Ok(ZcConn {
+        conn: Mutex::new(conn),
+        socket,
+        dead: AtomicBool::new(false),
+        timeout_ms: AtomicU64::new(timeout.as_millis() as u64),
+    })
+}
+
+/// Another server on the tailnet (`peer`: a name or address from `Peers`),
+/// through the one at `socket`: it dials the peer (`Dial`, only peers it
+/// admits), then this client says hello to the peer over the same
+/// connection, as `zetty-rs --server <peer>` does. `timeout_ms` bounds the
+/// dial, the hello and each request (0: the defaults). NULL with `*error`
+/// naming the peer when it cannot be reached.
+///
+/// # Safety
+/// `socket`, `client` and `peer` are NULL or NUL-terminated; `error` is
+/// NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_connect_peer(
+    socket: *const c_char,
+    client: *const c_char,
+    peer: *const c_char,
+    timeout_ms: u32,
+    error: *mut *mut c_char,
+) -> *mut ZcConn {
+    let timeout = if timeout_ms > 0 {
+        Duration::from_millis(u64::from(timeout_ms))
+    } else {
+        REQUEST_TIMEOUT
+    };
+    let made = (|| {
+        let socket = arg(socket, "socket path")?;
+        let client = arg(client, "client name")?;
+        let peer = arg(peer, "peer")?;
+        let mut conn = Conn::connect_within(Path::new(socket), client, timeout)
+            .map_err(|e| format!("cannot reach {socket}: {e}"))?;
         conn.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
-        Ok(ZcConn {
-            conn: Mutex::new(conn),
-            socket,
-            dead: AtomicBool::new(false),
-            timeout_ms: AtomicU64::new(timeout.as_millis() as u64),
-        })
-    });
+        match conn.request(Msg::Dial {
+            peer: peer.to_owned(),
+        }) {
+            Ok(Msg::Dialed) => {}
+            Ok(Msg::Error { message, .. }) => {
+                return Err(format!("cannot reach {peer}: {message}"));
+            }
+            Ok(other) => return Err(format!("cannot reach {peer}: unexpected reply {other:?}")),
+            Err(e) => return Err(format!("cannot reach {peer}: {e}")),
+        }
+        let conn = Conn::over(conn.into_stream(), client, timeout)
+            .map_err(|e| format!("cannot reach {peer}: {e}"))?;
+        handle(conn, timeout)
+    })();
     match made {
         Ok(conn) => Box::into_raw(Box::new(conn)),
         Err(why) => fail(error, &why),
