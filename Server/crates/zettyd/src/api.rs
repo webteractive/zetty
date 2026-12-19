@@ -3,7 +3,7 @@
 
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -12,7 +12,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc};
 use zetty_proto::local::socket_path;
 use zetty_proto::{
-    CreateSession, ErrorCode, Frame, MAX_FRAME, Msg, negotiate, read_frame, valid_name, write_frame,
+    CreateSession, ErrorCode, Frame, MAX_FRAME, Msg, TailnetInfo, negotiate, read_frame,
+    valid_name, write_frame,
 };
 
 use crate::agents::{self, Agents};
@@ -34,8 +35,10 @@ pub struct State {
     pub workspace: Workspaces,
     pub owners: Owners,
     pub agents: Agents,
-    /// This server's tailnet node, when it runs one.
-    pub transport: Option<Arc<dyn Transport>>,
+    /// This server's tailnet node, once it runs one (it is never stopped).
+    pub transport: OnceLock<Arc<dyn Transport>>,
+    /// The state directory, where the node keeps its working files.
+    pub state_root: PathBuf,
 }
 
 /// Releases a connection's claim when the connection ends, however it ends.
@@ -71,6 +74,49 @@ pub async fn serve(listener: UnixListener, state: Arc<State>) {
             continue;
         }
         tokio::spawn(connection(stream, state.clone()));
+    }
+}
+
+/// Takes `transport` as this server's node and listens on it. A node
+/// already taken stays; the one passed is returned either way.
+pub fn adopt(state: &Arc<State>, transport: Arc<dyn Transport>) -> Arc<dyn Transport> {
+    if state.transport.set(transport.clone()).is_err() {
+        return state.transport.get().cloned().unwrap_or(transport);
+    }
+    if let Err(e) = listen_on(state.clone(), transport.clone()) {
+        eprintln!("zettyd: not listening on the tailnet: {e}");
+    }
+    transport
+}
+
+fn io_error(e: io::Error) -> Msg {
+    let code = match e.kind() {
+        ErrorKind::Unsupported => ErrorCode::Unsupported,
+        _ => ErrorCode::Internal,
+    };
+    error(code, e.to_string())
+}
+
+/// Signs the node in, starting it first if this server runs none yet.
+async fn tailnet_login(state: &Arc<State>) -> Msg {
+    let node = match state.transport.get().cloned() {
+        Some(t) => t,
+        None => {
+            let root = state.state_root.clone();
+            match blocking(move || transport::start(&root, true)).await {
+                Ok(Ok(Some(t))) => adopt(state, t),
+                Ok(Ok(None)) => {
+                    return error(ErrorCode::Unsupported, "no Tailscale node to sign in");
+                }
+                Ok(Err(e)) => return io_error(e),
+                Err(e) => return e,
+            }
+        }
+    };
+    match blocking(move || node.login()).await {
+        Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },
+        Ok(Err(e)) => io_error(e),
+        Err(e) => e,
     }
 }
 
@@ -345,6 +391,26 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 async fn handle(m: Msg, state: &Arc<State>) -> Msg {
     match m {
+        Msg::GetTailnet => match state.transport.get().cloned() {
+            None => Msg::Tailnet {
+                tailnet: TailnetInfo::off(),
+            },
+            Some(t) => match blocking(move || t.info()).await {
+                Ok(tailnet) => Msg::Tailnet { tailnet },
+                Err(e) => e,
+            },
+        },
+        Msg::TailnetLogin => tailnet_login(state).await,
+        Msg::TailnetLogout => match state.transport.get().cloned() {
+            None => Msg::Tailnet {
+                tailnet: TailnetInfo::off(),
+            },
+            Some(t) => match blocking(move || t.logout().map(|()| t.info())).await {
+                Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },
+                Ok(Err(e)) => io_error(e),
+                Err(e) => e,
+            },
+        },
         Msg::GetWorkspace => Msg::WorkspaceState {
             workspace: (*state.workspace.current().workspace).clone(),
         },

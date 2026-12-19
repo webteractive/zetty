@@ -6,13 +6,15 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use zetty_proto::Msg;
 use zettyd::accounts::AccountStore;
 use zettyd::agents::{self, Agents};
 use zettyd::api::{State, serve};
 use zettyd::checkpoint;
+use zettyd::client::Conn;
 use zettyd::dirs::ServerDirs;
 use zettyd::durable;
 use zettyd::owners::{self, Owners};
@@ -21,7 +23,7 @@ use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
 
-const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd --version | -V | version";
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd --version | -V | version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("zettyd: {msg}");
@@ -42,6 +44,8 @@ fn ignore_children() {
 }
 
 fn main() -> ExitCode {
+    #[cfg(feature = "tailnet")]
+    zettyd::tailnet::prepare_env();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut holder: Option<PathBuf> = None;
     match args.first().map(String::as_str) {
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
             println!("zettyd {}", zetty_proto::VERSION);
             return ExitCode::SUCCESS;
         }
+        Some("tailnet") => return tailnet_command(args.get(1).map(String::as_str)),
         Some("relay") => {
             return match zettyd::relay::run() {
                 Ok(()) => ExitCode::SUCCESS,
@@ -77,6 +82,46 @@ fn main() -> ExitCode {
     }
     match run(holder) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+/// `zettyd tailnet status|login|logout`: asks the running server.
+fn tailnet_command(verb: Option<&str>) -> ExitCode {
+    let request = match verb {
+        Some("status") => Msg::GetTailnet,
+        Some("login") => Msg::TailnetLogin,
+        Some("logout") => Msg::TailnetLogout,
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let dirs = match ServerDirs::locate() {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    // Signing in may wait on Tailscale for its page.
+    let mut conn = match Conn::connect_within(&dirs.socket, "zettyd", Duration::from_secs(30)) {
+        Ok(c) => c,
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            eprintln!("zettyd: zettyd is not running");
+            return ExitCode::from(3);
+        }
+        Err(e) => return fail(e),
+    };
+    match conn.request(request) {
+        Ok(Msg::Tailnet { tailnet }) => {
+            println!("{}", tailnet.describe());
+            ExitCode::SUCCESS
+        }
+        Ok(Msg::Error { message, .. }) => fail(message),
+        Ok(other) => fail(format!("unexpected answer {other:?}")),
         Err(e) => fail(e),
     }
 }
@@ -160,8 +205,10 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         workspace,
         owners: Owners::new(owners::grace()),
         agents: Agents::default(),
-        transport: zettyd::transport::from_env()?,
+        transport: OnceLock::new(),
+        state_root: state_dirs.root.clone(),
     });
+    let node = zettyd::transport::start(&state_dirs.root, false);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -180,10 +227,12 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
                 }
             });
         }
-        if let Some(t) = state.transport.clone()
-            && let Err(e) = zettyd::api::listen_on(state.clone(), t)
-        {
-            eprintln!("zettyd: not listening on the tailnet: {e}");
+        match node {
+            Ok(Some(t)) => {
+                zettyd::api::adopt(&state, t);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("zettyd: Tailscale not started: {e}"),
         }
         let unclaimed = owners::owning_tokens(&state.workspace.workspace());
         state.owners.expire_unclaimed(&state, unclaimed);

@@ -6,10 +6,12 @@
 
 use std::io;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use zetty_model::peers::{Node, Status};
+use zetty_proto::TailnetInfo;
 
 /// The port every Zetty listens on, on its own tailnet node: the app's
 /// `RemoteProtocol.port`. `ZETTY_REMOTE_PORT` (1024–65535) moves it.
@@ -37,6 +39,43 @@ pub trait Transport: Send + Sync {
     fn dial(&self, addr: &str, port: u16, timeout: Duration) -> io::Result<UnixStream>;
     /// The node's view of the tailnet.
     fn status(&self) -> io::Result<Status>;
+    /// How the node stands, for `zettyd tailnet status`.
+    fn info(&self) -> TailnetInfo {
+        match self.status() {
+            Ok(status) => info_from(&status),
+            Err(e) => TailnetInfo {
+                state: "Unknown".into(),
+                error: Some(e.to_string()),
+                ..TailnetInfo::default()
+            },
+        }
+    }
+    /// Signs in: the page to open, or how it stands if already in.
+    fn login(&self) -> io::Result<TailnetInfo> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this node cannot sign in",
+        ))
+    }
+    fn logout(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this node cannot sign out",
+        ))
+    }
+}
+
+/// What a status says about the node.
+pub fn info_from(status: &Status) -> TailnetInfo {
+    TailnetInfo {
+        state: status.backend.clone(),
+        name: status.me.as_ref().map(|m| m.host_name.clone()),
+        address: status
+            .me
+            .as_ref()
+            .and_then(|m| m.addresses.first().cloned()),
+        ..TailnetInfo::default()
+    }
 }
 
 pub trait Listener: Send {
@@ -44,11 +83,30 @@ pub trait Listener: Send {
     fn accept(&self) -> io::Result<(UnixStream, String)>;
 }
 
-/// The transport this server runs, if any.
-pub fn from_env() -> io::Result<Option<Arc<dyn Transport>>> {
+/// Starts this server's node, if it has one to start: the loopback
+/// stand-in when a debug build is asked for it; else, with the `tailnet`
+/// feature, Tailscale's node when it has a saved sign-in or a test auth key,
+/// or always when `signing_in`. Nothing is started otherwise: a server that
+/// was never signed in opens no network connection.
+pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Arc<dyn Transport>>> {
     #[cfg(debug_assertions)]
     if let Some(t) = crate::loopback::from_env()? {
         return Ok(Some(Arc::new(t)));
     }
-    Ok(None)
+    #[cfg(feature = "tailnet")]
+    {
+        Ok(crate::tailnet::start(state_root, signing_in)?
+            .map(|n| Arc::new(n) as Arc<dyn Transport>))
+    }
+    #[cfg(not(feature = "tailnet"))]
+    {
+        let _ = state_root;
+        if signing_in {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this zettyd was built without Tailscale (the tailnet feature)",
+            ));
+        }
+        Ok(None)
+    }
 }

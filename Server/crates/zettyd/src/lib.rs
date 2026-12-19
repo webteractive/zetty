@@ -11,6 +11,8 @@ pub mod dirs;
 pub mod durable;
 #[cfg(debug_assertions)]
 pub mod loopback;
+#[cfg(feature = "tailnet")]
+pub mod node_state;
 pub mod owners;
 pub mod pipe;
 pub mod recovery;
@@ -19,5 +21,7 @@ pub mod relay;
 pub mod sessions;
 pub mod spawn;
 pub mod state;
+#[cfg(feature = "tailnet")]
+pub mod tailnet;
 pub mod transport;
 pub mod workspace;

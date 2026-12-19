@@ -107,3 +107,18 @@ fn status_lists_admitted_online_peers_as_candidates() {
         .collect();
     assert_eq!(names, vec!["zetty-box"]);
 }
+
+#[test]
+fn a_device_name_is_zetty_and_dns_safe() {
+    use zetty_model::peers::device_name;
+    assert_eq!(device_name("Glen's MacBook Pro"), "zetty-glens-macbook-pro");
+    assert_eq!(device_name("build  box server"), "zetty-build-box-server");
+    assert_eq!(device_name("--"), "zetty-mac");
+    let long = device_name(&"a".repeat(100));
+    assert_eq!(long.len(), 63);
+    assert!(long.starts_with("zetty-") && !long.ends_with('-'));
+    assert_eq!(
+        device_name(&format!("{}-x", "a".repeat(56))),
+        format!("zetty-{}", "a".repeat(56))
+    );
+}

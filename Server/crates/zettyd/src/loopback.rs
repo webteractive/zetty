@@ -80,7 +80,10 @@ impl Transport for Loopback {
     }
 
     fn status(&self) -> io::Result<Status> {
-        let me = self.me()?;
+        let mut me = self.me()?;
+        if me.addresses.is_empty() {
+            me.addresses.push(self.me.clone());
+        }
         let mut peers: Vec<Node> = self
             .table()?
             .into_iter()

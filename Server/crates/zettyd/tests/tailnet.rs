@@ -127,3 +127,52 @@ fn a_peer_whose_whois_fails_or_is_unknown_is_refused() {
     assert!(!refusal(dial_as(&net, "192.0.2.19")).is_empty());
     assert!(refusal(dial_as(&net, "192.0.2.21")).contains("Tailscale doesn't know"));
 }
+
+fn zettyd(srv: &Path, args: &[&str]) -> (i32, String, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_zettyd"))
+        .args(args)
+        .env("ZETTY_SERVER_DIR", srv)
+        .output()
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (
+        out.status.code().unwrap_or(-1),
+        text(&out.stdout),
+        text(&out.stderr),
+    )
+}
+
+#[test]
+fn tailnet_status_names_this_node() {
+    let (d, _s, _net) = server();
+    let (code, out, err) = zettyd(&d.path().join("srv"), &["tailnet", "status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("zetty-one") && out.contains(ME), "{out}");
+}
+
+#[test]
+fn tailnet_status_without_a_node_says_signed_out() {
+    let d = server_dir();
+    let _s = Server::start(d.path());
+    let (code, out, err) = zettyd(d.path(), &["tailnet", "status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("signed out"), "{out}");
+}
+
+#[test]
+fn tailnet_status_without_a_server_says_so() {
+    let d = server_dir();
+    let (code, _, err) = zettyd(d.path(), &["tailnet", "status"]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("zettyd is not running"), "{err}");
+}
+
+#[cfg(not(feature = "tailnet"))]
+#[test]
+fn login_without_tailscale_built_in_says_so() {
+    let d = server_dir();
+    let _s = Server::start(d.path());
+    let (code, _, err) = zettyd(d.path(), &["tailnet", "login"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("built without Tailscale"), "{err}");
+}

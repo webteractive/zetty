@@ -14,5 +14,13 @@ libc.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
+# The node's sign-in lives in the login Keychain (node_state.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3.7", optional = true, default-features = false }
+
+[features]
+# Tailscale built into the server: links Bridge/tailnet (Go) through build.rs.
+tailnet = ["dep:security-framework"]
+
 [dev-dependencies]
 tempfile.workspace = true

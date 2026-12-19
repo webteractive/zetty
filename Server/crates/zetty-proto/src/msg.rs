@@ -113,6 +113,16 @@ pub enum Msg {
         name: String,
     },
     Joined,
+    /// This server's Tailscale node: how it stands (read only).
+    GetTailnet,
+    /// Signs the node in: starts it if it is not running, and answers with
+    /// the page to open (`auth_url`), or how it stands if already in.
+    TailnetLogin,
+    /// Signs the node out; it keeps running, signed out, under its name.
+    TailnetLogout,
+    Tailnet {
+        tailnet: TailnetInfo,
+    },
     /// Quits the pane's agent and resumes its conversation in the same
     /// pane, keeping the session and its scrollback. Answered with
     /// `Restarted` once the resume line is typed.
@@ -152,6 +162,60 @@ pub enum Msg {
         code: ErrorCode,
         message: String,
     },
+}
+
+/// How a server's Tailscale node stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TailnetInfo {
+    /// `Off` (no node), or Tailscale's own: `NeedsLogin`, `Starting`,
+    /// `Running`, `Stopped`, …
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_url: Option<String>,
+    /// The node's device name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its first tailnet address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl TailnetInfo {
+    pub const OFF: &'static str = "Off";
+    pub const RUNNING: &'static str = "Running";
+    pub const NEEDS_LOGIN: &'static str = "NeedsLogin";
+
+    pub fn off() -> TailnetInfo {
+        TailnetInfo {
+            state: TailnetInfo::OFF.into(),
+            ..TailnetInfo::default()
+        }
+    }
+
+    /// One line for people.
+    pub fn describe(&self) -> String {
+        let mut line = match self.state.as_str() {
+            TailnetInfo::OFF => "signed out of Tailscale".to_owned(),
+            TailnetInfo::NEEDS_LOGIN => match &self.auth_url {
+                Some(url) => format!("signed out of Tailscale; sign in at {url}"),
+                None => "signed out of Tailscale".to_owned(),
+            },
+            TailnetInfo::RUNNING => {
+                let name = self.name.as_deref().unwrap_or("this node");
+                match &self.address {
+                    Some(a) => format!("on Tailscale as {name} ({a})"),
+                    None => format!("on Tailscale as {name}"),
+                }
+            }
+            other => format!("Tailscale is {}", other.to_lowercase()),
+        };
+        if let Some(e) = &self.error {
+            line.push_str(&format!(" ({e})"));
+        }
+        line
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

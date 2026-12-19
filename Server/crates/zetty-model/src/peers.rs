@@ -50,6 +50,39 @@ impl Refusal {
 const PREFIX: &str = "zetty-";
 
 /// A Zetty's own device name: `zetty-` and something after it.
+/// A DNS label's limit.
+const MAX_NAME: usize = 63;
+
+/// `zetty-` and `host`, lowercased and DNS-safe: letters and digits, any run
+/// of anything else as one hyphen (apostrophes dropped), no hyphen at either
+/// end, at most 63 characters (the app's `ZettyDeviceName.defaultName`).
+pub fn device_name(host: &str) -> String {
+    let mut label = String::new();
+    let mut hyphen = false;
+    for c in host.to_lowercase().chars() {
+        if c == '\'' || c == '\u{2019}' {
+            continue;
+        }
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if hyphen && !label.is_empty() {
+                label.push('-');
+            }
+            hyphen = false;
+            label.push(c);
+        } else {
+            hyphen = true;
+        }
+    }
+    label.truncate(MAX_NAME - PREFIX.len());
+    while label.ends_with('-') {
+        label.pop();
+    }
+    if label.is_empty() {
+        label.push_str("mac");
+    }
+    format!("{PREFIX}{label}")
+}
+
 pub fn is_zetty(host_name: &str) -> bool {
     let lower = host_name.to_lowercase();
     lower.starts_with(PREFIX) && lower.len() > PREFIX.len()

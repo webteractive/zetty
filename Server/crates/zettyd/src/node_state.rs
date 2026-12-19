@@ -1,0 +1,103 @@
+//! Where the Tailscale node keeps its sign-in (its private keys among it).
+//! macOS: one generic password in the login Keychain, never a file (a VM
+//! that mounts the home folder would read the node key, and whoever holds it
+//! *is* this server on the tailnet). Linux: `<state>/tailnet-state`, 0600.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The Keychain item's service, apart from the app's own
+/// (`co.webteractive.zetty.tailscale-state`).
+pub const SERVICE: &str = "co.webteractive.zetty.server.tailscale-state";
+
+pub enum Saved {
+    Nothing,
+    Blob(Vec<u8>),
+    /// There is one but it cannot be read (a locked Keychain, a denied
+    /// prompt). The node must not start: an empty store would enroll a
+    /// second device in place of this one.
+    Unreadable(String),
+}
+
+pub struct NodeState {
+    /// The Keychain account: the state directory and this machine, so a
+    /// test server never finds the real one and a Keychain moved to another
+    /// machine never hands it this one's device.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    account: String,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    file: PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+fn machine() -> Option<String> {
+    let mut id = [0u8; 16];
+    let wait = libc::timespec {
+        tv_sec: 1,
+        tv_nsec: 0,
+    };
+    // SAFETY: gethostuuid writes 16 bytes.
+    if unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) } != 0 {
+        return None;
+    }
+    let hex: String = id.iter().map(|b| format!("{b:02X}")).collect();
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
+
+impl NodeState {
+    pub fn at(state_root: &Path) -> NodeState {
+        #[cfg(target_os = "macos")]
+        let account = match machine() {
+            Some(m) => format!("{} @ {m}", state_root.display()),
+            None => state_root.display().to_string(),
+        };
+        #[cfg(not(target_os = "macos"))]
+        let account = state_root.display().to_string();
+        NodeState {
+            account,
+            file: state_root.join("tailnet-state"),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn load(&self) -> Saved {
+        use security_framework::passwords::get_generic_password;
+        // errSecItemNotFound
+        const NOT_FOUND: i32 = -25300;
+        match get_generic_password(SERVICE, &self.account) {
+            Ok(blob) if blob.is_empty() => Saved::Nothing,
+            Ok(blob) => Saved::Blob(blob),
+            Err(e) if e.code() == NOT_FOUND => Saved::Nothing,
+            Err(e) => Saved::Unreadable(format!("the Keychain refused ({e})")),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn save(&self, blob: &[u8]) -> io::Result<()> {
+        security_framework::passwords::set_generic_password(SERVICE, &self.account, blob)
+            .map_err(io::Error::other)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn load(&self) -> Saved {
+        match std::fs::read(&self.file) {
+            Ok(blob) if blob.is_empty() => Saved::Nothing,
+            Ok(blob) => Saved::Blob(blob),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Saved::Nothing,
+            Err(e) => Saved::Unreadable(format!("{} is unreadable ({e})", self.file.display())),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn save(&self, blob: &[u8]) -> io::Result<()> {
+        // 0600, and its backup with it.
+        crate::durable::write(&self.file, blob)
+    }
+}
