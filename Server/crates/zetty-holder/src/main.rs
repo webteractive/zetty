@@ -113,6 +113,34 @@ fn report(ready: Option<File>, line: &str) {
     }
 }
 
+/// `--permissions` / `--request KIND`: one report line (to the ready fd
+/// when given, else stdout), then exit. None for a session's arguments.
+fn grants_mode(raw: &[String], ready: Option<&File>) -> Option<ExitCode> {
+    use zetty_holder::grants;
+    let raw = raw.split(|a| a == "--").next().unwrap_or_default();
+    let line = |value: serde_json::Value| {
+        let text = value.to_string();
+        match ready.and_then(|f| f.try_clone().ok()) {
+            Some(f) => report(Some(f), &text),
+            None => println!("{text}"),
+        }
+    };
+    if raw.iter().any(|a| a == "--permissions") {
+        line(grants::report());
+        return Some(ExitCode::SUCCESS);
+    }
+    let i = raw.iter().position(|a| a == "--request")?;
+    let Some(grant) = raw.get(i + 1).and_then(|k| grants::Grant::parse(k)) else {
+        line(
+            serde_json::json!({ "error": "--request needs full_disk, accessibility or screen_recording" }),
+        );
+        return Some(ExitCode::from(1));
+    };
+    grants::request(grant);
+    line(grants::report());
+    Some(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if raw.iter().any(|a| a == "--version") && !raw.iter().any(|a| a == "--") {
@@ -130,6 +158,9 @@ fn main() -> ExitCode {
         report(ready, &serde_json::json!({ "error": msg }).to_string());
         ExitCode::from(1)
     };
+    if let Some(code) = grants_mode(&raw, ready.as_ref()) {
+        return code;
+    }
     let config = match parse(raw.into_iter()) {
         Ok(c) => c,
         Err(msg) => return fail(ready, msg),
