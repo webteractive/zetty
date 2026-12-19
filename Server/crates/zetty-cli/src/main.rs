@@ -5,6 +5,7 @@ mod attach;
 mod client;
 mod hooks;
 mod output;
+mod panes;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -32,6 +33,36 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Raw sessions, by name, below the workspace: list, start, attach, type
+    /// into, capture and end them
+    Session {
+        #[command(subcommand)]
+        verb: SessionVerb,
+    },
+    /// Report an agent's hook to the server, for the pane it runs in. Run by
+    /// the harness, with its hook payload on stdin; always succeeds.
+    #[command(hide = true)]
+    Hook { harness: String, state: String },
+    /// Install, remove or check the agent hooks in Claude Code's settings
+    Hooks {
+        #[command(subcommand)]
+        action: HooksAction,
+        /// Claude Code's config folder (default: $CLAUDE_CONFIG_DIR, else ~/.claude)
+        #[arg(long, global = true)]
+        claude_dir: Option<std::path::PathBuf>,
+    },
+    /// List this server and the Zettys on its tailnet
+    Servers {
+        /// Print {"servers":[...]} for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the version
+    Version,
+}
+
+#[derive(Subcommand)]
+enum SessionVerb {
     /// List the sessions
     List {
         /// Print {"sessions":[...]} for scripts
@@ -75,26 +106,6 @@ enum Command {
     },
     /// End a session: hang up its program, then kill its process group after 3 s
     Kill { name: String },
-    /// Report an agent's hook to the server, for the pane it runs in. Run by
-    /// the harness, with its hook payload on stdin; always succeeds.
-    #[command(hide = true)]
-    Hook { harness: String, state: String },
-    /// Install, remove or check the agent hooks in Claude Code's settings
-    Hooks {
-        #[command(subcommand)]
-        action: HooksAction,
-        /// Claude Code's config folder (default: $CLAUDE_CONFIG_DIR, else ~/.claude)
-        #[arg(long, global = true)]
-        claude_dir: Option<std::path::PathBuf>,
-    },
-    /// List this server and the Zettys on its tailnet
-    Servers {
-        /// Print {"servers":[...]} for scripts
-        #[arg(long)]
-        json: bool,
-    },
-    /// Print the version
-    Version,
 }
 
 #[derive(Subcommand)]
@@ -146,7 +157,15 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 print!("{}", output::server_table(&peers));
             }
         }
-        Command::List { json: as_json } => {
+        Command::Session { verb } => return session(verb),
+    }
+    Ok(0)
+}
+
+/// `zetty-rs session …`: raw sessions by name.
+fn session(verb: SessionVerb) -> Result<u8, CliError> {
+    match verb {
+        SessionVerb::List { json: as_json } => {
             let mut sup = client::supervisor()?;
             let sessions = match request(&mut sup, Msg::List)? {
                 Msg::Sessions { sessions } => sessions,
@@ -158,7 +177,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 print!("{}", output::session_table(&sessions));
             }
         }
-        Command::New {
+        SessionVerb::New {
             name,
             cwd,
             size,
@@ -193,8 +212,8 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 other => return Err(unexpected(&other)),
             }
         }
-        Command::Attach { name } => return attach::run(&name),
-        Command::Send { name, text, enter } => {
+        SessionVerb::Attach { name } => return attach::run(&name),
+        SessionVerb::Send { name, text, enter } => {
             let mut conn = client::holder(&name)?;
             conn.send(&Frame::Input(text.into_bytes()))?;
             if enter {
@@ -204,7 +223,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 conn.send(&Frame::Input(b"\r".to_vec()))?;
             }
         }
-        Command::Capture { name, vt } => {
+        SessionVerb::Capture { name, vt } => {
             let mut sup = client::supervisor()?;
             match request(
                 &mut sup,
@@ -217,7 +236,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 other => return Err(unexpected(&other)),
             }
         }
-        Command::Kill { name } => {
+        SessionVerb::Kill { name } => {
             let mut sup = client::supervisor()?;
             match request(
                 &mut sup,

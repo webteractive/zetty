@@ -52,7 +52,11 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   pane's session is `p-` and 12 hex digits of its id; a split inherits the
   owner of the pane it splits. View state (focus, zoom, sidebar order, Spaces)
   stays in each app.
-- `zetty-cli` (binary `zetty-rs`, to become `zetty` at the switch-over).
+- `zetty-cli` (binary `zetty-rs`, to become `zetty` at the switch-over):
+  the app's `zetty` verbs on top, raw sessions by name under `zetty-rs
+  session …`; a pane is named by `--pane <prefix>`, `--cwd` or
+  `$ZETTY_PANE` (`panes::resolve`; several matches are an error listing
+  them).
 
 ## Rules that matter
 

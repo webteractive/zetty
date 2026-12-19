@@ -13,18 +13,22 @@ use common::*;
 fn new_then_list_json_shows_it() {
     let s = Server::start();
     assert_eq!(
-        ok(s.run(&["new", "--name", "a", "--", "sh", "-c", "sleep 60"])).trim(),
+        ok(s.run(&[
+            "session", "new", "--name", "a", "--", "sh", "-c", "sleep 60"
+        ]))
+        .trim(),
         "a"
     );
-    let v: serde_json::Value = serde_json::from_str(&ok(s.run(&["list", "--json"]))).unwrap();
+    let v: serde_json::Value =
+        serde_json::from_str(&ok(s.run(&["session", "list", "--json"]))).unwrap();
     let sessions: Vec<SessionInfo> = serde_json::from_value(v["sessions"].clone()).unwrap();
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].name, "a");
     assert_eq!(sessions[0].command, ["sh", "-c", "sleep 60"]);
-    let table = ok(s.run(&["list"]));
+    let table = ok(s.run(&["session", "list"]));
     assert!(table.lines().next().unwrap().starts_with("NAME"), "{table}");
     assert!(
-        table.contains("sleep 60") && table.trim_end().ends_with("zetty-rs list --json"),
+        table.contains("sleep 60") && table.trim_end().ends_with("zetty-rs session list --json"),
         "{table}"
     );
 }
@@ -32,17 +36,17 @@ fn new_then_list_json_shows_it() {
 #[test]
 fn empty_list_says_what_to_do() {
     let s = Server::start();
-    assert!(ok(s.run(&["list"])).contains("zetty-rs new"));
+    assert!(ok(s.run(&["session", "list"])).contains("zetty-rs session new"));
 }
 
 #[test]
 fn send_with_enter_reaches_the_program() {
     let s = Server::start();
-    ok(s.run(&["new", "--name", "c", "--", "cat"]));
-    ok(s.run(&["send", "c", "hello", "--enter"]));
+    ok(s.run(&["session", "new", "--name", "c", "--", "cat"]));
+    ok(s.run(&["session", "send", "c", "hello", "--enter"]));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let screen = ok(s.run(&["capture", "c"]));
+        let screen = ok(s.run(&["session", "capture", "c"]));
         // Once echoed by the terminal, once written back by cat.
         if screen.matches("hello").count() >= 2 {
             break;
@@ -75,6 +79,7 @@ fn read_until(master: &mut std::fs::File, what: &str, seen: &mut String) {
 fn attach_streams_and_restores_the_terminal() {
     let s = Server::start();
     ok(s.run(&[
+        "session",
         "new",
         "--name",
         "t",
@@ -88,7 +93,7 @@ fn attach_streams_and_restores_the_terminal() {
     let before = nix::sys::termios::tcgetattr(&slave).unwrap();
     let mut child = s
         .cli()
-        .args(["attach", "t"])
+        .args(["session", "attach", "t"])
         .stdin(Stdio::from(slave.try_clone().unwrap()))
         .stdout(Stdio::from(slave.try_clone().unwrap()))
         .stderr(Stdio::from(slave.try_clone().unwrap()))
@@ -132,11 +137,14 @@ fn attach_streams_and_restores_the_terminal() {
 #[test]
 fn exit_codes() {
     let s = Server::start();
-    assert_eq!(s.run(&["capture", "nosuch"]).status.code(), Some(2));
-    assert_eq!(s.run(&["kill", "nosuch"]).status.code(), Some(2));
+    assert_eq!(
+        s.run(&["session", "capture", "nosuch"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(s.run(&["session", "kill", "nosuch"]).status.code(), Some(2));
     let empty = private_dir("zc");
     let o = Command::new(CLI)
-        .arg("list")
+        .args(["session", "list"])
         .env("ZETTY_SERVER_DIR", empty.path())
         .output()
         .unwrap();
@@ -147,9 +155,12 @@ fn exit_codes() {
 #[test]
 fn kill_ends_the_session() {
     let s = Server::start();
-    ok(s.run(&["new", "--name", "k", "--", "sh", "-c", "sleep 60"]));
-    ok(s.run(&["kill", "k"]));
-    let v: serde_json::Value = serde_json::from_str(&ok(s.run(&["list", "--json"]))).unwrap();
+    ok(s.run(&[
+        "session", "new", "--name", "k", "--", "sh", "-c", "sleep 60",
+    ]));
+    ok(s.run(&["session", "kill", "k"]));
+    let v: serde_json::Value =
+        serde_json::from_str(&ok(s.run(&["session", "list", "--json"]))).unwrap();
     assert_eq!(v["sessions"].as_array().unwrap().len(), 0);
 }
 

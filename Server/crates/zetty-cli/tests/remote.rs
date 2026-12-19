@@ -45,7 +45,7 @@ fn with_ssh(s: &Server, ssh: &Path, server: &str) -> Command {
 }
 
 fn new_session(s: &Server, name: &str) {
-    ok(s.run(&["new", "--name", name, "--", "sh"]));
+    ok(s.run(&["session", "new", "--name", name, "--", "sh"]));
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn list_over_ssh() {
     new_session(&s, "far");
     let ssh = fake_ssh();
     let out = ok(with_ssh(&s, ssh.path(), "ssh:box")
-        .args(["list", "--json"])
+        .args(["session", "list", "--json"])
         .output()
         .unwrap());
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -67,7 +67,7 @@ fn attach_over_ssh_types_and_reads() {
     new_session(&s, "far");
     let ssh = fake_ssh();
     let mut child = with_ssh(&s, ssh.path(), "ssh:box")
-        .args(["attach", "far"])
+        .args(["session", "attach", "far"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -124,7 +124,7 @@ fn list_on_a_tailnet_peer() {
     while !listener.exists() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let out = ok(one.run(&["--server", "zetty-two", "list", "--json"]));
+    let out = ok(one.run(&["--server", "zetty-two", "session", "list", "--json"]));
     assert!(out.contains("on-two"), "{out}");
     let servers = ok(one.run(&["servers"]));
     assert!(
@@ -144,12 +144,15 @@ fn an_unreachable_server_is_named_in_the_error() {
     };
     failed(
         with_ssh(&s, ssh.path(), "ssh:nowhere")
-            .arg("list")
+            .args(["session", "list"])
             .output()
             .unwrap(),
         "ssh:nowhere",
     );
-    failed(s.run(&["--server", "zetty-gone", "list"]), "zetty-gone");
+    failed(
+        s.run(&["--server", "zetty-gone", "session", "list"]),
+        "zetty-gone",
+    );
 }
 
 #[test]
@@ -158,7 +161,7 @@ fn a_local_attach_survives_a_server_restart() {
     new_session(&s, "here");
     let mut child = s
         .cli()
-        .args(["attach", "here"])
+        .args(["session", "attach", "here"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -222,7 +225,7 @@ fn tailnet_pair(one_env: &[(&str, &str)], two_online: bool) -> (tempfile::TempDi
 #[test]
 fn a_slow_peer_is_named_and_exits_3() {
     let (_net, one, _two) = tailnet_pair(&[("ZETTY_TEST_TAILNET_DIAL_SECS", "12")], true);
-    let o = one.run(&["--server", "zetty-two", "list"]);
+    let o = one.run(&["--server", "zetty-two", "session", "list"]);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert_eq!(o.status.code(), Some(3), "{err}");
     assert!(err.contains("zetty-two"), "{err}");
@@ -232,7 +235,7 @@ fn a_slow_peer_is_named_and_exits_3() {
 fn an_offline_peer_is_refused_at_once() {
     let (_net, one, _two) = tailnet_pair(&[], false);
     let started = std::time::Instant::now();
-    let o = one.run(&["--server", "zetty-two", "list"]);
+    let o = one.run(&["--server", "zetty-two", "session", "list"]);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert_eq!(o.status.code(), Some(3), "{err}");
     assert!(
@@ -261,7 +264,7 @@ fn a_peers_name_cannot_write_escapes_to_the_terminal() {
     let clean = |s: &str| !s.chars().any(|c| c.is_control() && c != '\n');
     let listed = ok(one.run(&["servers"]));
     assert!(listed.contains("zetty-x") && clean(&listed), "{listed:?}");
-    let o = one.run(&["--server", "192.0.2.16", "list"]);
+    let o = one.run(&["--server", "192.0.2.16", "session", "list"]);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(err.contains("zetty-x") && clean(&err), "{err:?}");
 }

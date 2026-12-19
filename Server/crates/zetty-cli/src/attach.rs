@@ -1,4 +1,4 @@
-//! `zetty-rs attach NAME`: this terminal becomes the session's, talking to
+//! `zetty-rs session attach NAME`: this terminal becomes the session's, talking to
 //! its holder directly (so a supervisor restart never interrupts it). There
 //! is no detach key: every byte, Ctrl+\ included, goes to the program.
 

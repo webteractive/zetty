@@ -19,6 +19,7 @@ pub const EXIT_ERROR: u8 = 1;
 pub const EXIT_NO_SESSION: u8 = 2;
 pub const EXIT_NO_SERVER: u8 = 3;
 
+#[derive(Debug)]
 pub struct CliError {
     pub code: u8,
     pub message: String,

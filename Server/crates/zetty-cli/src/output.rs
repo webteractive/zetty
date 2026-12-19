@@ -47,7 +47,7 @@ fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
 pub fn session_table(sessions: &[SessionInfo]) -> String {
     let mut out = String::new();
     if sessions.is_empty() {
-        out.push_str("No sessions. Start one with: zetty-rs new\n");
+        out.push_str("No sessions. Start one with: zetty-rs session new\n");
     } else {
         let rows: Vec<[String; 5]> = sessions
             .iter()
@@ -63,7 +63,7 @@ pub fn session_table(sessions: &[SessionInfo]) -> String {
             .collect();
         out.push_str(&table(["NAME", "PID", "SIZE", "COMMAND", "CWD"], &rows));
     }
-    out.push_str("For scripts: zetty-rs list --json\n");
+    out.push_str("For scripts: zetty-rs session list --json\n");
     out
 }
 
