@@ -23,7 +23,7 @@ use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
 
-const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd --version | -V | version";
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd service install [--bin-dir <dir>] [--no-start] | uninstall | restart | status\n       zettyd --version | -V | version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("zettyd: {msg}");
@@ -41,6 +41,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("tailnet") => return tailnet_command(args.get(1).map(String::as_str)),
+        Some("service") => return service_command(&args[1..]),
         Some("relay") => {
             return match zettyd::relay::run() {
                 Ok(()) => ExitCode::SUCCESS,
@@ -69,6 +70,50 @@ fn main() -> ExitCode {
     }
     match run(holder) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
+/// `zettyd service …`: the per-user LaunchAgent or systemd unit.
+fn service_command(args: &[String]) -> ExitCode {
+    use zettyd::service;
+    let result = match args.first().map(String::as_str) {
+        Some("install") => {
+            let mut bin: Option<PathBuf> = None;
+            let mut start = true;
+            let mut rest = args[1..].iter();
+            while let Some(a) = rest.next() {
+                match a.as_str() {
+                    "--bin-dir" => match rest.next() {
+                        Some(d) => bin = Some(PathBuf::from(d)),
+                        None => return fail("--bin-dir needs a folder"),
+                    },
+                    "--no-start" => start = false,
+                    other => return fail(format!("unknown argument {other:?}\n{USAGE}")),
+                }
+            }
+            let bin = match bin {
+                Some(b) => b,
+                None => match std::env::current_exe() {
+                    Ok(exe) => exe.parent().map(PathBuf::from).unwrap_or_default(),
+                    Err(e) => return fail(e),
+                },
+            };
+            service::install(&bin, start)
+        }
+        Some("uninstall") if args.len() == 1 => service::uninstall(),
+        Some("restart") if args.len() == 1 => service::restart(),
+        Some("status") if args.len() == 1 => service::status(),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
         Err(e) => fail(e),
     }
 }

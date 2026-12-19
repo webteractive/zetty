@@ -226,18 +226,8 @@ fn close_tab_closes_every_pane() {
     let pane = project(&s, "a");
     let other = id(ok(s.run(&["split", "--pane", &pane[..8]])));
     assert_eq!(pane_count(&s), 2);
-    // A pane whose shell has not started yet cannot say what is in front,
-    // and counts as busy: wait for both to draw their prompts.
-    for p in [&pane[..8], &other[..]] {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while stdout(&s.run(&["capture", "--pane", p])).trim().is_empty() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "pane {p} drew nothing"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    }
+    prompt_drawn(&s, &pane);
+    prompt_drawn(&s, &other);
     ok(s.run(&["close", "--pane", &pane[..8], "--tab"]));
     assert_eq!(pane_count(&s), 0);
     assert!(

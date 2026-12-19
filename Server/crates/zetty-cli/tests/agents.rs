@@ -40,6 +40,7 @@ fn wait(what: &str, mut f: impl FnMut() -> bool) {
 fn hibernate_ends_sessions_keeps_layout() {
     let s = plain();
     let pane = project(&s, "a");
+    prompt_drawn(&s, &pane);
     ok(s.run(&["hibernate", "A"]));
     let st = status(&s);
     assert_eq!(st["projects"][0]["hibernated"], true);
@@ -86,6 +87,7 @@ fn hibernate_refuses_an_agent_pane() {
 fn wake_shell_starts_no_agent() {
     let s = plain();
     let pane = project(&s, "a");
+    prompt_drawn(&s, &pane);
     agent_reports(&s, &pane, "idle");
     ok(s.run(&["hibernate", "a"]));
     let out = ok(s.run(&["wake", "a", "--shell"]));

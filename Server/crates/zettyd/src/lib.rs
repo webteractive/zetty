@@ -22,6 +22,7 @@ pub mod reap;
 pub mod recovery;
 pub mod registry;
 pub mod relay;
+pub mod service;
 pub mod sessions;
 pub mod spawn;
 pub mod state;

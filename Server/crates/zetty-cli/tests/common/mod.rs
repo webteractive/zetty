@@ -161,6 +161,23 @@ pub fn plain() -> Server {
 }
 
 /// Waits for the pane's screen to hold a line equal to `line`.
+/// Waits until a new pane's shell has drawn its prompt. Before that its
+/// login profile may be running something (Ubuntu's runs `locale`), and a
+/// close or hibernate would count the pane as busy.
+pub fn prompt_drawn(s: &Server, pane: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while stdout(&s.run(&["capture", "--pane", &pane[..8]]))
+        .trim()
+        .is_empty()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "pane {pane} drew nothing"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 pub fn screen_shows(s: &Server, pane: &str, line: &str) -> String {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {

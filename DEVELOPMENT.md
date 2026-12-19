@@ -257,6 +257,12 @@ A real `zettyd serve` with no `ZETTY_SERVER_DIR` uses the real state
 directory (Application Support/Zetty/server) and, after a reboot, rebuilds
 the panes saved there: try things with `ZETTY_SERVER_DIR` set.
 
+`zettyd service install` loads the server as a LaunchAgent (macOS) or
+systemd user unit (Linux) from the folder zettyd is in; `uninstall` removes
+it. Try it with `ZETTY_SERVICE_LABEL=<a test label>` and `ZETTY_SERVER_DIR`
+set, or through its gated test (`ZETTY_E2E_SERVICE=1 cargo test -p zettyd
+--test service real_`), which cleans up after itself.
+
 Linux runs in a throwaway Lima VM. `limactl start --name zetty-server
 template:ubuntu`, then inside it clone the repo to the VM's own disk (the
 mounted checkout's `.ghostty` is the macOS build), install rustup, mise and

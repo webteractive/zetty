@@ -26,9 +26,9 @@ owns, crash-safe state, screen checkpoints and rebuilding panes after a
 reboot, client-owned panes, agents (hook reports, status, resume after a
 reboot, restart in place, accounts per server), and reach (SSH relay, a
 Tailscale node behind the `tailnet` feature, Join and Dial, `--server`),
-and the app's `zetty` verbs in `zetty-rs` (below). Not yet: the
-LaunchAgent and updates, Codex hooks and the Claude Code mod, hibernate
-handoffs, the app switching over.
+the app's `zetty` verbs in `zetty-rs` (below), protocol N/N-1, and the
+per-user service (LaunchAgent / systemd unit). Not yet: updates, Codex
+hooks and the Claude Code mod, hibernate handoffs, the app switching over.
 
 ## Shape
 
@@ -443,6 +443,30 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   Keychain but a read; a test that does start a non-ephemeral node leaves an
   item under a temp account: delete it
   (`security delete-generic-password -s co.webteractive.zetty.server.tailscale-state`).
+
+## Service
+
+- `zettyd service install [--bin-dir D] [--no-start]` writes a LaunchAgent
+  (`~/Library/LaunchAgents/co.webteractive.zetty.server.plist`) or a systemd
+  user unit (`~/.config/systemd/user/zettyd.service`) running
+  `D/zettyd serve --holder D/zetty-holder` (`D` defaults to zettyd's own
+  folder), then loads it (`launchctl bootout` + `bootstrap gui/<uid>`;
+  `systemctl --user enable` + `restart`, and `loginctl enable-linger` so it
+  runs with no one logged in). Run again, it rewrites and restarts.
+  `uninstall`, `restart`, `status` (one line) as named.
+- **A restart or stop must never end a holder**: the plist sets
+  `AbandonProcessGroup`, the unit `KillMode=process`. Drop either and every
+  pane dies with each update. `real_restart_keeps_the_holders` proves it.
+- launchd and systemd give a service no `SHELL` and a bare `PATH`, so the
+  unit pins `SHELL` (the login shell from the password database when unset),
+  `PATH`, `LANG` and any `ZETTY_SERVER_DIR`/`ZETTY_STATE_DIR`/
+  `ZETTY_CLONES_DIR`/`ZETTY_PROBE_SECS` set at install. Output goes to
+  `<state>/zettyd.log`.
+- Tests fake the tools (`ZETTY_LAUNCHCTL`, `ZETTY_SYSTEMCTL`,
+  `ZETTY_LOGINCTL`), the home and the label (`ZETTY_SERVICE_LABEL`). The
+  real run is opt-in: `ZETTY_E2E_SERVICE=1 cargo test -p zettyd --test
+  service real_` (macOS from a made-up home; Linux must use the real
+  `~/.config/systemd/user`, under the label `zettyd-e2e`, removed after).
 
 ## libghostty-vt and Zig
 

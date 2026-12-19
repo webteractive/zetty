@@ -84,7 +84,7 @@ pub fn kill(pid: i32) {
     }
 }
 
-const ZETTYD: &str = env!("CARGO_BIN_EXE_zettyd");
+pub const ZETTYD: &str = env!("CARGO_BIN_EXE_zettyd");
 
 /// A private temp dir under /tmp (short enough for socket paths). A umask of
 /// 002, Ubuntu's, leaves a new dir group-writable, which zettyd refuses.
