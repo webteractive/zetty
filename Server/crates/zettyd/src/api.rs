@@ -705,6 +705,11 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             elsewhere,
             client,
         } => crate::switch::import(state, project, elsewhere, client).await,
+        Msg::ReplaceProject {
+            project,
+            elsewhere,
+            client,
+        } => crate::switch::replace(state, project, elsewhere, client).await,
         Msg::ExportProject { project, release } => {
             crate::switch::export(state, &project, release).await
         }

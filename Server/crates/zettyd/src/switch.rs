@@ -26,22 +26,18 @@ async fn edit(state: &Arc<State>, edit: Edit) -> Result<zetty_model::Applied, Ms
         .map(|(_, applied)| applied)
 }
 
-pub async fn import(
-    state: &Arc<State>,
+/// The app's project, with each named pane's place, as the server's.
+fn parse(
     project: Value,
     elsewhere: Value,
-    client: Option<String>,
-) -> Msg {
-    let app: AppProject = match serde_json::from_value(project) {
-        Ok(app) => app,
-        Err(e) => return error(ErrorCode::Unsupported, format!("not an app project: {e}")),
-    };
+    client: Option<&str>,
+) -> Result<zetty_model::Project, Msg> {
+    let app: AppProject = serde_json::from_value(project)
+        .map_err(|e| error(ErrorCode::Unsupported, format!("not an app project: {e}")))?;
     let named: BTreeMap<String, Elsewhere> = match elsewhere {
         Value::Null => BTreeMap::new(),
-        v => match serde_json::from_value(v) {
-            Ok(m) => m,
-            Err(e) => return error(ErrorCode::Unsupported, format!("not a pane map: {e}")),
-        },
+        v => serde_json::from_value(v)
+            .map_err(|e| error(ErrorCode::Unsupported, format!("not a pane map: {e}")))?,
     };
     let surfaces: Vec<Id> = app_format::surfaces(&app)
         .iter()
@@ -54,24 +50,46 @@ pub async fn import(
                 marks.insert(id, place);
             }
             _ => {
-                return error(
+                return Err(error(
                     ErrorCode::NotFound,
                     format!("no pane {pane} in {}", app.name),
-                );
+                ));
             }
         }
     }
-    let project = match app_format::import(&app, &marks, client.as_deref()) {
-        Ok(p) => p,
-        Err(e) => return error(ErrorCode::Unsupported, e),
-    };
+    app_format::import(&app, &marks, client).map_err(|e| error(ErrorCode::Unsupported, e))
+}
+
+pub async fn import(
+    state: &Arc<State>,
+    project: Value,
+    elsewhere: Value,
+    client: Option<String>,
+) -> Msg {
+    match parse(project, elsewhere, client.as_deref()) {
+        Ok(project) => applied(state, Edit::ImportProject { project }).await,
+        Err(m) => m,
+    }
+}
+
+/// `ReplaceProject`: the switched project's layout again; no session
+/// starts or ends.
+pub async fn replace(
+    state: &Arc<State>,
+    project: Value,
+    elsewhere: Value,
+    client: Option<String>,
+) -> Msg {
+    match parse(project, elsewhere, client.as_deref()) {
+        Ok(project) => applied(state, Edit::ReplaceProject { project }).await,
+        Err(m) => m,
+    }
+}
+
+async fn applied(state: &Arc<State>, edit: Edit) -> Msg {
     match state
         .workspace
-        .edit(
-            &state.registry,
-            &state.holder_exe,
-            Edit::ImportProject { project },
-        )
+        .edit(&state.registry, &state.holder_exe, edit)
         .await
     {
         Ok((seq, applied)) => Msg::Edited {

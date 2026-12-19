@@ -340,3 +340,105 @@ fn closing_an_elsewhere_pane_touches_no_holder_named_after_it() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(running(&mut c, &name), "it was never this pane's");
 }
+
+/// The fixture through the app's own message, A in zmx and D in the app.
+fn import_app(c: &mut Conn, dir: &Path) -> Value {
+    let zmx = dir.join("fake-zmx");
+    std::fs::write(&zmx, "#!/bin/sh\n").unwrap();
+    let app: Value = serde_json::from_str(FIXTURE).unwrap();
+    let elsewhere = json!({
+        "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE": {"kind": "zmx", "session": "zetty-aaaaaaaa", "binary": zmx.display().to_string()},
+        "DDDDDDDD-EEEE-4FFF-8000-111111111111": {"kind": "app"},
+    });
+    match c
+        .request(Msg::ImportProject {
+            project: app.clone(),
+            elsewhere,
+            client: None,
+        })
+        .unwrap()
+    {
+        Msg::Edited { .. } => app,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The fixture with its first tab cut down to A alone (B and C gone) and a
+/// new tab holding E.
+fn replaced_layout(app: &Value) -> Value {
+    let mut app = app.clone();
+    let tabs = app["sessions"][0]["tabs"].as_array_mut().unwrap();
+    let a = tabs[0]["layout"]["root"]["split"]["first"].clone();
+    tabs[0]["layout"]["root"] = a;
+    let mut e = tabs[1].clone();
+    e["id"] = json!("33333333-4444-4555-8666-777777777777");
+    e["layout"]["root"]["leaf"]["_0"]["id"] = json!("EEEEEEEE-1111-4222-8333-344444444444");
+    tabs.push(e);
+    app
+}
+
+#[test]
+fn replace_project_neither_starts_nor_ends_sessions() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let app = import_app(&mut c, dir.path());
+    assert!(running(&mut c, &session_of(B)));
+    let next = replaced_layout(&app);
+    let e_id = next["sessions"][0]["tabs"][2]["layout"]["root"]["leaf"]["_0"]["id"]
+        .as_str()
+        .unwrap()
+        .to_lowercase()
+        .replace('-', "");
+    match c
+        .request(Msg::ReplaceProject {
+            project: next,
+            elsewhere: json!({"AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE": {"kind": "app"}}),
+            client: None,
+        })
+        .unwrap()
+    {
+        Msg::Edited { applied, .. } => {
+            assert!(created(&applied).is_empty(), "{applied}");
+            assert!(
+                applied["removed"].as_array().is_none_or(|r| r.is_empty()),
+                "{applied}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        running(&mut c, &session_of(B)),
+        "B's holder is the app's to end"
+    );
+    assert!(
+        !running(&mut c, &session_of(&e_id)),
+        "E is the app's to start"
+    );
+    assert_eq!(
+        pane(&mut c, A)["elsewhere"]["kind"],
+        "app",
+        "the new marks are kept"
+    );
+    let _ = pane(&mut c, &e_id);
+}
+
+#[test]
+fn replace_of_an_unknown_project_is_not_found() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let app: Value = serde_json::from_str(FIXTURE).unwrap();
+    match s
+        .conn()
+        .request(Msg::ReplaceProject {
+            project: app,
+            elsewhere: Value::Null,
+            client: None,
+        })
+        .unwrap()
+    {
+        Msg::Error { code, .. } => assert_eq!(code, ErrorCode::NotFound),
+        other => panic!("{other:?}"),
+    }
+}

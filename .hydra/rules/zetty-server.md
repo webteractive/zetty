@@ -427,7 +427,11 @@ here too). How each is carried out:
   project that does not preserve its sessions. `ExportProject { project,
   release }` answers `Exported` in the app's format (one session titled
   with the project's name; only what the server holds, so the app merges
-  its own view state back), and with `release` takes it out. The CLI's
+  its own view state back), and with `release` takes it out.
+  `ReplaceProject` (same fields as `ImportProject`, 7j) swaps a switched
+  project's layout in place and starts or ends no session: the app keeps
+  editing its own copy and sends it after each save, opening and closing
+  its server panes itself. The CLI's
   `--zmx BINARY` marks every pane as the app's zmx session
   `zetty-<first 8 hex>`. The fixture both sides read is
   `Tests/ZettyCoreTests/Fixtures/app-format/project.json`

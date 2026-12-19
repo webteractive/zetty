@@ -133,6 +133,13 @@ pub enum Edit {
     ImportProject {
         project: Project,
     },
+    /// A switched project's new layout from the app, which keeps editing
+    /// it: replaces the project of the same id in place. No session starts
+    /// or ends (the app opens and closes its panes itself); an id another
+    /// project holds is `Exists`, a project the workspace lacks `NotFound`.
+    ReplaceProject {
+        project: Project,
+    },
     /// A pane that lived in zmx or the app is the server's now: its
     /// session starts here.
     MoveToServer {
@@ -508,6 +515,24 @@ impl Workspace {
                 }
                 out.project = Some(project.id);
                 self.projects.push(project);
+            }
+            Edit::ReplaceProject { mut project } => {
+                let id = project.id;
+                let i = self
+                    .projects
+                    .iter()
+                    .position(|p| p.id == id)
+                    .ok_or(EditError::NotFound(id))?;
+                for t in &mut project.tabs {
+                    t.root.fit_ratios().map_err(EditError::Invalid)?;
+                }
+                let old = self.projects.remove(i);
+                if let Some(clash) = self.clash(&project) {
+                    self.projects.insert(i, old);
+                    return Err(EditError::Exists(clash));
+                }
+                self.projects.insert(i, project);
+                out.project = Some(id);
             }
             Edit::MoveToServer { pane } => {
                 let (pi, ti) = self.locate(pane)?;

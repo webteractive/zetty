@@ -300,6 +300,16 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client: Option<String>,
     },
+    /// A switched project's layout again, in the app's format with the same
+    /// `elsewhere` marks as `ImportProject`: replaces the server's copy, no
+    /// session started or ended. Answered with `Edited`.
+    ReplaceProject {
+        project: serde_json::Value,
+        #[serde(default)]
+        elsewhere: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
+    },
     /// A project (by id) in the app's format; `release` also takes it out
     /// of this server's workspace, its sessions going on. Answered with
     /// `Exported`.
