@@ -6,6 +6,17 @@ public enum ServerServiceAction: Equatable, Sendable {
     case none
     case install
     case uninstall
+    /// A new supervisor on the installed binary; the holders stay.
+    case restart
+}
+
+/// What the running server said about its build.
+public enum RunningServerVersion: Equatable, Sendable {
+    /// No answer (not started yet, stopped by hand): launchd's to start.
+    case unreachable
+    /// Answered, but too old to know `GetVersion`.
+    case tooOld
+    case build(String)
 }
 
 public enum ServerService {
@@ -73,6 +84,29 @@ public enum ServerService {
         }
         return String(format: "%08x", hash)
     }
+
+    /// With the LaunchAgent already running this app's helpers: a plist on
+    /// disk whose job is not loaded is installed again, and a server whose
+    /// build is not the bundled one (an update replaced the binary under a
+    /// running supervisor) is restarted. Anything unknown is left alone.
+    public static func upkeep(status: String, running: RunningServerVersion, bundled: String?) -> ServerServiceAction {
+        if status.hasSuffix("not loaded") { return .install }
+        switch running {
+        case .unreachable: return .none
+        case .tooOld: return .restart
+        case .build(let build):
+            guard let bundled else { return .none }
+            return build == bundled ? .none : .restart
+        }
+    }
+
+    /// The build in `zettyd --version`'s output (`zettyd <build>`).
+    public static func bundledVersion(fromVersionOutput output: String) -> String? {
+        let line = output.split(separator: "\n").first.map(String.init) ?? ""
+        guard line.hasPrefix("zettyd ") else { return nil }
+        let build = line.dropFirst("zettyd ".count).trimmingCharacters(in: .whitespaces)
+        return build.isEmpty ? nil : build
+    }
 }
 
 /// The label the bundled server is installed under, and the variables
@@ -80,4 +114,5 @@ public enum ServerService {
 public struct ServerServiceIdentity: Equatable, Sendable {
     public let label: String
     public let environment: [String: String]
+
 }

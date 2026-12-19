@@ -43,7 +43,8 @@ library behind a C ABI (7d, `zetty-client`), and the app carrying the server
 (7e: built with the app, bundled, `ZettyServer.framework`, the `zetty-server`
 setting), and new panes of an opted-in project on the server (7f, "Server
 panes" below), at parity with zmx panes (7g), and the permissions screen
-(7h, "Permissions" below). Not yet: switching a whole project over, and the
+(7h, "Permissions" below), and the server updating with the app (7i). Not
+yet: switching a whole project over, and the
 rest of phase 7.
 
 ## Shape
@@ -111,7 +112,14 @@ rest of phase 7.
   run under another home (the isolated test app) gets a label and folders
   of its own (`ServerService.identity`, `isolated-test-app.md`), and with
   the setting off only a unit running an app's helpers is removed, never
-  one installed by hand. `build-server.sh --check` (run by `package.sh
+  one installed by hand. With it on and the unit already running this app's
+  helpers, each launch and config reload asks the server its build
+  (`GetVersion`, `zetty_proto::VERSION` with the commit) and compares it
+  with the bundled `zettyd --version` (`ServerService.upkeep`): another
+  build, or a server too old to know the question, is restarted (`service
+  restart`, `kickstart -k`: a new supervisor, the holders and their panes
+  untouched); a plist on disk whose job is not loaded is installed again;
+  a server that does not answer is left to launchd. `build-server.sh --check` (run by `package.sh
   --preflight`, before a release bumps) names a missing Rust target or the
   wrong Zig (only `Server/mise.toml`'s pin builds libghostty-vt; Homebrew's
   0.16 fails with a Zig backtrace) without building. The self-updater

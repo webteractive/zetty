@@ -279,7 +279,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyRemoteConfig()
         // zetty-server: off and never installed, this runs nothing.
         serverService.onStatus = { [weak self] line in self?.settingsWindowController?.showServerStatus(line) }
-        serverService.apply(enabled: appConfig.serverEnabled)
+        serverService.apply(enabled: appConfig.serverEnabled,
+                            socket: appConfig.serverEnabled ? serverPanes.socket : "")
 
         // Agent needs-attention notifications (two levels, config-gated).
         UNUserNotificationCenter.current().delegate = self
@@ -942,7 +943,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             tvc.applyKeyBindings(appConfig.keybindings)                       // prefix/bind/copy-bind lines
         }
         applyRemoteConfig()                                                   // zetty-serve / zetty-remote-machines
-        serverService.apply(enabled: appConfig.serverEnabled)                 // zetty-server
+        serverService.apply(enabled: appConfig.serverEnabled,
+                            socket: appConfig.serverEnabled ? serverPanes.socket : "")                 // zetty-server
     }
 
     /// ⌘K's Show/Hide Hibernating in Sidebar: saves the key, applies it live,

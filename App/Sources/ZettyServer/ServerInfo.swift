@@ -1,0 +1,32 @@
+import Foundation
+
+/// No server answered: none listening, or none replying in time. A server
+/// that answers with an error throws its `ServerError` instead.
+public struct ServerUnreachable: Error, CustomStringConvertible, Sendable {
+    public let description: String
+
+    /// One request on a fresh connection bounded by `timeout`; any failure
+    /// before a reply is `ServerUnreachable`.
+    static func asking(socket: String, client: String, _ msg: [String: Any],
+                       timeout: TimeInterval) throws -> [String: Any] {
+        do {
+            return try ServerConnection(socket: socket, client: client, timeout: timeout).request(msg)
+        } catch {
+            throw ServerUnreachable(description: "\(error)")
+        }
+    }
+}
+
+/// What the running server says about itself.
+public enum ServerInfo {
+    /// Its build (`GetVersion`), e.g. `0.1.0 (4400e3e, 2026-12-19)`. A
+    /// server too old to know the question throws its `ServerError`.
+    public static func version(socket: String, timeout: TimeInterval) throws -> String {
+        let reply = try ServerUnreachable.asking(socket: socket, client: "zetty-app", ["type": "get_version"],
+                                                 timeout: timeout)
+        guard reply["type"] as? String == "version", let build = reply["server"] as? String else {
+            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
+        }
+        return build
+    }
+}

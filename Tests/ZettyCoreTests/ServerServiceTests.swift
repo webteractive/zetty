@@ -79,3 +79,32 @@ private let bundled = "/Applications/zetty.app/Contents/Helpers"
     #expect(id.label == "x.test")
     #expect(id.environment["ZETTY_SERVER_DIR"] == "/tmp/s")
 }
+
+private let installed = "installed at /Users/me/Library/LaunchAgents/x.plist, running"
+private let build = "0.1.0 (aaaaaaa, 2026-12-19)"
+
+@Test func anUnreachableServerIsLeftAlone() {
+    #expect(ServerService.upkeep(status: installed, running: .unreachable, bundled: build) == .none)
+}
+
+@Test func aServerTooOldToSayIsRestarted() {
+    #expect(ServerService.upkeep(status: installed, running: .tooOld, bundled: build) == .restart)
+}
+
+@Test func theSameBuildIsLeftAlone() {
+    #expect(ServerService.upkeep(status: installed, running: .build(build), bundled: build) == .none)
+    #expect(ServerService.upkeep(status: installed, running: .build("0.1.0 (bbbbbbb, 2026-12-19)"),
+                                 bundled: build) == .restart)
+    #expect(ServerService.upkeep(status: installed, running: .build(build), bundled: nil) == .none)
+}
+
+/// A plist left on disk with its job booted out: load it again.
+@Test func anUnloadedServiceIsInstalledAgain() {
+    let unloaded = "installed at /Users/me/Library/LaunchAgents/x.plist, not loaded"
+    #expect(ServerService.upkeep(status: unloaded, running: .unreachable, bundled: build) == .install)
+}
+
+@Test func bundledVersionDropsTheName() {
+    #expect(ServerService.bundledVersion(fromVersionOutput: "zettyd \(build)\n") == build)
+    #expect(ServerService.bundledVersion(fromVersionOutput: "") == nil)
+}

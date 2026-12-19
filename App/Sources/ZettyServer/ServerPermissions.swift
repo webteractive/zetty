@@ -7,11 +7,7 @@ import Foundation
 public enum ServerPermissions {
     private static let client = "zetty-app"
 
-    /// No server answered: none listening, or none replying in time. A
-    /// server that answers with an error throws its `ServerError` instead.
-    public struct Unreachable: Error, CustomStringConvertible, Sendable {
-        public let description: String
-    }
+    public typealias Unreachable = ServerUnreachable
 
     /// The current report. `timeout` bounds the connect and the reply.
     public static func report(socket: String, timeout: TimeInterval) throws -> [String: Any] {
@@ -25,12 +21,7 @@ public enum ServerPermissions {
     }
 
     private static func ask(socket: String, _ msg: [String: Any], timeout: TimeInterval) throws -> [String: Any] {
-        let reply: [String: Any]
-        do {
-            reply = try ServerConnection(socket: socket, client: client, timeout: timeout).request(msg)
-        } catch {
-            throw Unreachable(description: "\(error)")
-        }
+        let reply = try ServerUnreachable.asking(socket: socket, client: client, msg, timeout: timeout)
         guard reply["type"] as? String == "permissions", let report = reply["report"] as? [String: Any] else {
             throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
         }

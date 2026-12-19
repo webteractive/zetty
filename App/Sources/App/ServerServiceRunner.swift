@@ -1,5 +1,6 @@
 import Foundation
 import ZettyCore
+import ZettyServer
 
 /// Keeps the bundled server's LaunchAgent in step with `zetty-server`
 /// (zetty-server.md): runs `Contents/Helpers/zettyd service …` off the main
@@ -36,18 +37,22 @@ final class ServerServiceRunner: @unchecked Sendable {
         NSHomeDirectory() + "/Library/LaunchAgents/\(label).plist"
     }
 
-    /// Installs, removes or only reports, as `ServerService.action` says.
-    func apply(enabled: Bool) {
+    /// Installs, removes or only reports, as `ServerService.action` says;
+    /// with the app's own LaunchAgent in place, also restarts a server left
+    /// running from before an update, or loads one that is not loaded
+    /// (`ServerService.upkeep`). `socket` is the server's, read only then.
+    func apply(enabled: Bool, socket: String) {
         queue.async { [self] in
             let installed = (try? String(contentsOfFile: Self.plistPath, encoding: .utf8))
                 .flatMap(ServerService.installedBin(plist:))
             let line: String?
             switch ServerService.action(enabled: enabled, installedBin: installed, bundledBin: Self.bundledBin) {
             case .none:
-                line = enabled ? run(["service", "status"]) : nil
+                line = enabled ? upkeep(socket: socket) : nil
             case .install:
-                let installedLine = run(["service", "install", "--bin-dir", Self.bundledBin])
-                line = installedLine.hasPrefix("installed") ? run(["service", "status"]) : installedLine
+                line = install()
+            case .restart:
+                line = restart()
             case .uninstall:
                 let removed = run(["service", "uninstall"])
                 line = removed.hasPrefix("error") ? removed : "Off"
@@ -57,6 +62,36 @@ final class ServerServiceRunner: @unchecked Sendable {
                 status = line
                 onStatus?(line)
             }
+        }
+    }
+
+    private func install() -> String {
+        let installedLine = run(["service", "install", "--bin-dir", Self.bundledBin])
+        return installedLine.hasPrefix("installed") ? run(["service", "status"]) : installedLine
+    }
+
+    private func restart() -> String {
+        let restarted = run(["service", "restart"])
+        return restarted.hasPrefix("error") ? restarted : run(["service", "status"])
+    }
+
+    /// The LaunchAgent runs this app's helpers: compares the running
+    /// server's build with the bundled one, and acts on the difference.
+    private func upkeep(socket: String) -> String {
+        let status = run(["service", "status"])
+        let running: RunningServerVersion
+        do {
+            running = .build(try ServerInfo.version(socket: socket, timeout: 2))
+        } catch is ServerUnreachable {
+            running = .unreachable
+        } catch {
+            running = .tooOld
+        }
+        let bundled = ServerService.bundledVersion(fromVersionOutput: run(["--version"]))
+        switch ServerService.upkeep(status: status, running: running, bundled: bundled) {
+        case .install: return install()
+        case .restart: return restart()
+        case .none, .uninstall: return status
         }
     }
 
