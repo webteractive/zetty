@@ -74,4 +74,28 @@ import Testing
         #expect(owned.contains(session), "\(owned) \(tab)")
         #expect(!owned.contains("p-eeeeeeeeeeee"))
     }
+
+    /// Typing without attaching: what ⟳ and the handoffs do to a pane.
+    @Test func sendTypesIntoTheSession() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let events = Events()
+        let stream = try open(s, "p-eeeeeeeeeeee", events: events)
+        defer { stream.close() }
+        #expect(events.wait { !$0.output.isEmpty })
+        #expect(ServerPane.send(socket: s.serverSocket, name: "p-eeeeeeeeeeee",
+                                data: Data("echo sent-$((6*7))\r".utf8), timeout: 2))
+        #expect(events.wait { $0.output.contains("sent-42") }, "\(events.output)")
+    }
+
+    /// A server that is gone answers no within the caller's timeout.
+    @Test func sendToAStoppedServerReturnsWithinItsTimeout() throws {
+        let s = try ServerFixture()
+        s.stop()
+        let start = Date()
+        #expect(!ServerPane.send(socket: s.serverSocket, name: "p-ffffffffffff", data: Data("x".utf8), timeout: 0.5))
+        #expect(Date().timeIntervalSince(start) < 1.5)
+        #expect(throws: (any Error).self) {
+            try ServerPane.capture(socket: s.serverSocket, name: "p-ffffffffffff", vt: false, timeout: 0.5)
+        }
+    }
 }

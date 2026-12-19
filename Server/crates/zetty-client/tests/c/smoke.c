@@ -48,7 +48,8 @@ int main(int argc, char **argv) {
     ZcStream *s = zc_attach(argv[1], "smoke", "from-c", 80, 24, on_event, NULL, &error);
     if (!s) return fail("attach", error);
     const char *line = "echo hi-fr''om-c\r";
-    if (!zc_stream_input(s, (const uint8_t *)line, strlen(line))) return fail("input", NULL);
+    if (!zc_send(argv[1], "smoke", "from-c", (const uint8_t *)line, strlen(line), 5000, &error))
+        return fail("send", error);
     int found = 0;
     for (int i = 0; i < 100 && !found; i++) {
         usleep(100000);

@@ -81,6 +81,13 @@ ZcStream *zc_attach(const char *socket, const char *client, const char *session,
                     uint16_t cols, uint16_t rows, zc_on_event on, void *ctx,
                     char **error);
 
+/* Types `len` bytes into a pane session without attaching (its size is
+ * kept): through the server to its holder, one write. `timeout_ms` bounds
+ * each step, 0 for the default. False with *error set on failure. */
+bool zc_send(const char *socket, const char *client, const char *session,
+             const uint8_t *bytes, size_t len, uint32_t timeout_ms,
+             char **error);
+
 /* False once the stream has ended or been closed. */
 bool zc_stream_input(ZcStream *stream, const uint8_t *bytes, size_t len);
 bool zc_stream_resize(ZcStream *stream, uint16_t cols, uint16_t rows);

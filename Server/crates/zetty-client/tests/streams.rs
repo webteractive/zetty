@@ -305,3 +305,58 @@ fn null_streams_are_refused() {
         assert!(take(err).contains("callback"));
     }
 }
+
+fn send(s: &Server, name: &str, text: &str, timeout_ms: u32) -> Result<(), String> {
+    let mut err = null_mut();
+    let (path, client, name) = (
+        cstr(&s.socket().display().to_string()),
+        cstr("t"),
+        cstr(name),
+    );
+    let ok = unsafe {
+        zc_send(
+            path.as_ptr(),
+            client.as_ptr(),
+            name.as_ptr(),
+            text.as_ptr(),
+            text.len(),
+            timeout_ms,
+            &mut err,
+        )
+    };
+    if ok { Ok(()) } else { Err(take(err)) }
+}
+
+fn capture(s: &Server, name: &str) -> String {
+    let c = connect(&s.socket()).unwrap();
+    let msg =
+        serde_json::json!({"type": "to", "name": name, "msg": {"type": "capture", "vt": false}});
+    let reply = request(c, &msg.to_string()).unwrap();
+    unsafe { zc_close(c) };
+    reply["text"].as_str().unwrap_or_default().to_owned()
+}
+
+/// Typing without attaching: the text arrives and the session keeps its size.
+#[test]
+fn send_types_without_resizing() {
+    let s = Server::start();
+    session(&s, "t-send", &["/bin/sh"]);
+    send(&s, "t-send", "printf 'sent-%d\\n' $((6*7)); stty size\r", 0).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut screen = String::new();
+    while Instant::now() < deadline {
+        screen = capture(&s, "t-send");
+        if screen.contains("sent-42") && screen.contains("24 80") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("no sent-42 at 24 80 in {screen:?}");
+}
+
+#[test]
+fn send_to_a_missing_session_is_an_error() {
+    let s = Server::start();
+    let why = send(&s, "t-nobody", "x", 0).unwrap_err();
+    assert!(why.contains("t-nobody"), "{why}");
+}

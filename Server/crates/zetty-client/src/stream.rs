@@ -198,6 +198,68 @@ pub unsafe extern "C" fn zc_attach(
     opened.unwrap_or_else(|why| fail(error, &why))
 }
 
+/// Types `len` bytes into the pane session `session` of the server at
+/// `socket` without attaching: through the server to find its holder, then
+/// one `Input` to the holder directly. The session keeps its size and
+/// whoever is attached sees the result. `timeout_ms` bounds each step
+/// (0: the library's default). False with `*error` set on failure.
+///
+/// # Safety
+/// As `zc_attach`; `bytes` points at `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_send(
+    socket: *const c_char,
+    client: *const c_char,
+    session: *const c_char,
+    bytes: *const u8,
+    len: usize,
+    timeout_ms: u32,
+    error: *mut *mut c_char,
+) -> bool {
+    let sent = (|| {
+        let (socket, client) = (arg(socket, "socket path")?, arg(client, "client name")?);
+        let session = arg(session, "session name")?;
+        if bytes.is_null() && len > 0 {
+            return Err("no bytes given".to_owned());
+        }
+        // SAFETY: the caller passes `len` readable bytes.
+        let data = if len == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()
+        };
+        let timeout = match timeout_ms {
+            0 => OPEN_TIMEOUT,
+            ms => Duration::from_millis(u64::from(ms)),
+        };
+        let mut sup = Conn::connect_within(Path::new(socket), client, timeout)
+            .map_err(|e| format!("cannot reach {socket}: {e}"))?;
+        sup.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        let holder = match sup
+            .request(Msg::Resolve {
+                name: session.to_owned(),
+            })
+            .map_err(|e| e.to_string())?
+        {
+            Msg::Resolved { socket } => socket,
+            Msg::Error { message, .. } => return Err(format!("{session}: {message}")),
+            other => return Err(format!("unexpected reply: {other:?}")),
+        };
+        let mut conn = Conn::to_holder(Path::new(&holder), client, timeout)
+            .map_err(|e| format!("cannot reach {session}'s holder: {e}"))?;
+        conn.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        conn.send(&Frame::Input(data))
+            .map_err(|e| format!("cannot type into {session}: {e}"))
+    })();
+    match sent {
+        Ok(()) => true,
+        Err(why) => {
+            let _: *mut u8 = fail(error, &why);
+            false
+        }
+    }
+}
+
 fn write(stream: *mut ZcStream, frame: Frame) -> bool {
     if stream.is_null() {
         return false;

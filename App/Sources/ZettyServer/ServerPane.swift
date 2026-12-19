@@ -1,4 +1,5 @@
 import Foundation
+internal import ZettyClientC
 
 /// The app's server panes: one session per pane, named by the app
 /// (`ServerPanes.sessionName`), opened on demand and ended on close. Every
@@ -41,13 +42,30 @@ public enum ServerPane {
     }
 
     /// The session's screen and scrollback, as text or VT sequences.
-    public static func capture(socket: String, name: String, vt: Bool) throws -> String {
+    /// `timeout` bounds the wait for the reply (the library's default
+    /// otherwise).
+    public static func capture(socket: String, name: String, vt: Bool,
+                               timeout: TimeInterval? = nil) throws -> String {
         let conn = try ServerConnection(socket: socket, client: client)
+        if let timeout { _ = conn.setTimeout(timeout) }
         let reply = try conn.request(["type": "to", "name": name, "msg": ["type": "capture", "vt": vt]])
         guard reply["type"] as? String == "captured", let text = reply["text"] as? String else {
             throw replyError(reply)
         }
         return text
+    }
+
+    /// Types `data` into session `name` without attaching (its size is
+    /// kept): what ⟳ and the handoffs type into a pane. False when the
+    /// server, the session or its holder does not answer within `timeout`.
+    public static func send(socket: String, name: String, data: Data, timeout: TimeInterval) -> Bool {
+        let ms = UInt32(clamping: Int((max(0.001, timeout) * 1000).rounded(.up)))
+        var error: UnsafeMutablePointer<CChar>?
+        let sent = data.withUnsafeBytes { raw in
+            zc_send(socket, client, name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, ms, &error)
+        }
+        if !sent { _ = takeString(error) }
+        return sent
     }
 
     /// Every session the server runs.
