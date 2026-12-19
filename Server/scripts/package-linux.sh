@@ -13,7 +13,18 @@ if [ "$(uname -s)" != Linux ]; then
     exit 1
 fi
 cd "$server"
-cargo build --release --locked --features zettyd/tailnet -p zettyd -p zetty-holder -p zetty-cli
+# Two builds: cargo unifies features across one, and zetty-cli links
+# zettyd's library, so a shared build would put the Tailscale bridge (and a
+# Go runtime) in every zetty-rs call. Only zettyd gets it.
+cargo build --release --locked -p zetty-holder -p zetty-cli
+cargo build --release --locked -p zettyd --features tailnet
+for f in zetty-rs zetty-holder; do
+    # Go keeps its package paths even in a stripped binary.
+    if grep -qa 'tailscale.com/ipn' "target/release/$f"; then
+        echo "package-linux.sh: $f carries the Tailscale bridge; only zettyd may" >&2
+        exit 1
+    fi
+done
 version=$(target/release/zettyd --version | awk '{print $2}')
 name="zetty-server-$version"
 stage=$(mktemp -d)
