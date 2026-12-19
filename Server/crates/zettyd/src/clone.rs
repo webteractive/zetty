@@ -154,10 +154,12 @@ fn find(state: &Arc<State>, project: &str) -> Result<Project, Msg> {
 
 /// `Clone`: a clone of `project` called `name` (or the next free fork-N).
 pub async fn clone(state: &Arc<State>, project: &str, name: Option<String>) -> Msg {
-    let source = match find(state, project) {
+    let mut source = match find(state, project) {
         Ok(p) => p,
         Err(e) => return e,
     };
+    // A root saved before roots were normalized.
+    source.root = zetty_model::paths::normalize(&source.root);
     if source.clone_source.is_some() {
         return error(
             ErrorCode::Unsupported,
@@ -385,7 +387,12 @@ pub async fn remove(state: &Arc<State>, project: &str, fetch: bool, discard: boo
     let clone_root = p.root.clone();
     let checked = blocking(move || -> Result<(), String> {
         if !fetch && !discard && unsaved(&clone_root, &source) {
-            return Err("clone has unsaved work — pass --fetch to land its branch in the original first, or --discard to delete anyway".into());
+            return Err("clone has unsaved work — pass --fetch to land its branch in the original first (commit any changes before), or --discard to delete anyway".into());
+        }
+        // Fetching lands commits only: deleting the folder afterwards would
+        // lose the rest without a word.
+        if fetch && !discard && is_dirty(&clone_root) {
+            return Err("the clone has uncommitted changes, which --fetch does not land — commit them first, or pass --discard to delete them".into());
         }
         if fetch {
             let branch = current_branch(&clone_root).ok_or(

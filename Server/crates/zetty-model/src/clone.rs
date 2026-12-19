@@ -117,7 +117,8 @@ fn trimmed(path: &str) -> &str {
 /// Not `/`, not the home folder, not one of its ancestors: cloning those
 /// copies the whole account.
 pub fn is_cloneable_source(path: &str, home: &str) -> bool {
-    let (p, h) = (trimmed(path), trimmed(home));
+    let (p, h) = (crate::paths::normalize(path), crate::paths::normalize(home));
+    let (p, h) = (p.as_str(), h.as_str());
     p != "/" && p != h && !h.starts_with(&format!("{p}/"))
 }
 
@@ -230,10 +231,26 @@ mod tests {
     #[test]
     fn home_and_its_ancestors_cannot_be_cloned() {
         let home = "/Users/regine";
-        for no in ["/Users/regine", "/Users/regine/", "/Users", "/"] {
+        for no in [
+            "/Users/regine",
+            "/Users/regine/",
+            "/Users",
+            "/",
+            "/Users/regine/.",
+            "/Users/regine/work/..",
+            "/Users/./regine",
+        ] {
             assert!(!is_cloneable_source(no, home), "{no}");
         }
-        for yes in ["/Users/regine/work/api", "/Users/regineX"] {
+        assert!(!is_cloneable_source(
+            "/Users/regine",
+            "/Users/regine/work/../."
+        ));
+        for yes in [
+            "/Users/regine/work/api",
+            "/Users/regineX",
+            "/Users/regine/work/./api",
+        ] {
             assert!(is_cloneable_source(yes, home), "{yes}");
         }
     }

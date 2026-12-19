@@ -392,3 +392,38 @@ fn fix_after_branch(x: &mut Setup) -> (String, PathBuf) {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn fetch_refuses_uncommitted_work() {
+    let mut x = setup();
+    let (id, dir) = fix(&mut x);
+    commit(&dir, "c.txt", "committed\n");
+    fs::write(dir.join("a.txt"), "not committed\n").unwrap();
+    let why = refused(
+        x.c.request(Msg::RemoveClone {
+            project: id.clone(),
+            fetch: true,
+            discard: false,
+        })
+        .unwrap(),
+    );
+    assert!(
+        why.contains("uncommitted changes") && why.contains("--discard"),
+        "{why}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("a.txt")).unwrap(),
+        "not committed\n"
+    );
+    // Once committed, --fetch lands all of it.
+    git(&dir, &["commit", "-qam", "more"]);
+    done(
+        x.c.request(Msg::RemoveClone {
+            project: id,
+            fetch: true,
+            discard: false,
+        })
+        .unwrap(),
+    );
+    assert_eq!(git(&x.source, &["show", "fix:a.txt"]), "not committed");
+}

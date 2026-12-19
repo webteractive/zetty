@@ -22,6 +22,13 @@ pub struct PaneArgs {
 
 /// How long a woken pane may take to have its session again.
 const WAKE_WAIT: Duration = Duration::from_secs(10);
+/// How long a woken agent pane may take to have its agent in front again:
+/// the server types the resume line once the shell has drawn (up to 4 s)
+/// and gives up after 10.
+const AGENT_WAIT: Duration = Duration::from_secs(15);
+/// How long a woken pane's screen may take to draw and settle before text
+/// is typed anyway: the app's `resumeGracePeriod`.
+const SETTLE_WITHIN: Duration = Duration::from_secs(4);
 /// The pause between the writes of one `send`: arriving together, text and
 /// keys are read as one paste, and the Enter kept as a newline.
 const KEY_GAP: Duration = Duration::from_millis(50);
@@ -53,16 +60,31 @@ pub fn find(sup: &mut Conn, args: &PaneArgs) -> Result<PaneRef, CliError> {
     )
 }
 
-/// Wakes the pane's project when it is hibernated, and waits for its session.
+/// Wakes the pane's project when it is hibernated, as `wake` does (its
+/// agents resume), and waits until the pane can take input: its agent back
+/// in front, and its screen drawn.
 fn wake(sup: &mut Conn, pane: &PaneRef) -> Result<(), CliError> {
     if !pane.hibernated {
         return Ok(());
     }
-    let edit = serde_json::json!({"type": "set_hibernated", "project": pane.project_id, "hibernated": false});
-    match request(sup, Msg::Edit { edit })? {
-        Msg::Edited { .. } => {}
+    let req = Msg::Wake {
+        project: pane.project_id.clone(),
+        mode: "resume".into(),
+    };
+    match request(sup, req)? {
+        Msg::Woke { .. } => {}
         other => return Err(unexpected(&other)),
     }
+    started(sup, pane)?;
+    if pane.agent {
+        agent_in_front(pane)?;
+    }
+    settle(&pane.session);
+    Ok(())
+}
+
+/// Waits for the pane's session to be listed again.
+fn started(sup: &mut Conn, pane: &PaneRef) -> Result<(), CliError> {
     let deadline = Instant::now() + WAKE_WAIT;
     loop {
         match request(sup, Msg::List)? {
@@ -84,6 +106,58 @@ fn wake(sup: &mut Conn, pane: &PaneRef) -> Result<(), CliError> {
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn holder_ask(session: &str, msg: Msg) -> Option<Msg> {
+    client::holder(session).ok()?.request(msg).ok()
+}
+
+/// Waits for a program other than the shell to be in front of the pane:
+/// the agent the server resumed. Typing before then would hand the text to
+/// the shell.
+fn agent_in_front(pane: &PaneRef) -> Result<(), CliError> {
+    let deadline = Instant::now() + AGENT_WAIT;
+    while Instant::now() < deadline {
+        if let Some(Msg::InfoReply(info)) = holder_ask(&pane.session, Msg::Info)
+            && matches!(
+                zettyd::agents::front(&info),
+                zettyd::agents::Front::Program(_)
+            )
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err(CliError::new(
+        EXIT_ERROR,
+        format!(
+            "woke {}, but the agent in pane {} did not start within {} s; nothing was sent",
+            pane.project,
+            pane.short,
+            AGENT_WAIT.as_secs()
+        ),
+    ))
+}
+
+/// Waits, up to `SETTLE_WITHIN`, for the pane's screen to stop changing:
+/// a program just started is not reading its input yet.
+fn settle(session: &str) {
+    let capture = || match holder_ask(session, Msg::Capture { vt: false }) {
+        Some(Msg::Captured { text }) => Some(text),
+        _ => None,
+    };
+    let deadline = Instant::now() + SETTLE_WITHIN;
+    let mut last = capture();
+    let mut drawn = last.as_deref().is_some_and(|t| !t.trim().is_empty());
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+        let now = capture();
+        if drawn && now == last {
+            return;
+        }
+        drawn |= now.as_deref().is_some_and(|t| !t.trim().is_empty());
+        last = now;
     }
 }
 

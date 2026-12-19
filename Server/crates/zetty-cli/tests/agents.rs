@@ -177,3 +177,66 @@ fn a_project_name_cannot_write_escapes_to_the_terminal() {
         "{woke:?}"
     );
 }
+
+/// A server whose panes run `sh -i` with a fake `claude` first on PATH: it
+/// prints how it was called, then echoes what it reads, staying in front.
+fn agent_server(tmp: &std::path::Path) -> Server {
+    let bin = tmp.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\necho \"fake-claude args=$*\"\nexec cat\n",
+    )
+    .unwrap();
+    let shell = tmp.join("shell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\nPATH='{}':$PATH; export PATH; PS1='$ '; export PS1; exec /bin/sh -i\n",
+            bin.display()
+        ),
+    )
+    .unwrap();
+    for f in [&claude, &shell] {
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    Server::start_env(&[
+        ("SHELL", shell.to_str().unwrap()),
+        ("ZETTY_PROBE_SECS", "1"),
+    ])
+}
+
+#[test]
+fn send_to_a_hibernated_agent_pane_resumes_it_first() {
+    let tmp = private_dir("sa");
+    let s = agent_server(tmp.path());
+    let pane = project(&s, "a");
+    agent_reports(&s, &pane, "running");
+    wait("the conversation to be kept", || {
+        status(&s).to_string().contains("conv-1") || kept(&s, &pane)
+    });
+    ok(s.run(&["hibernate", "a", "--force"]));
+    ok(s.run(&["send", "--pane", &pane[..8], "hello-agent", "--enter"]));
+    let screen = ok(s.run(&["capture", "--pane", &pane[..8]]));
+    let resumed = screen.find("fake-claude args=--resume conv-1");
+    let typed = screen.rfind("hello-agent");
+    assert!(
+        matches!((resumed, typed), (Some(r), Some(t)) if r < t),
+        "the text must reach the resumed agent: {screen}"
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(kept(&s, &pane), "send forgot the conversation");
+}
+
+/// Whether the server still keeps the pane's agent conversation.
+fn kept(s: &Server, pane: &str) -> bool {
+    match conn(s).request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => {
+            let ws: zetty_model::Workspace = serde_json::from_value(workspace).unwrap();
+            ws.panes()
+                .any(|(_, _, p)| p.id.to_string() == pane && p.agent.is_some())
+        }
+        other => panic!("{other:?}"),
+    }
+}

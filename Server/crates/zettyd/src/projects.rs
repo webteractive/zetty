@@ -57,6 +57,9 @@ pub async fn open(
     create: bool,
     git: bool,
 ) -> Msg {
+    // As the app keeps it: no `.` or `..`, so its name is the folder's and
+    // the clone guard sees the real folder.
+    let path = zetty_model::paths::normalize(&path);
     let dir = Path::new(&path).to_path_buf();
     if !dir.is_absolute() {
         return error(

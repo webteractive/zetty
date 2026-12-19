@@ -114,3 +114,20 @@ fn remote_run_is_server() {
     assert!(via_run.contains("far"), "{via_run}");
     assert_eq!(ok(one.run(&["remote", "list"])), ok(one.run(&["servers"])));
 }
+
+#[test]
+fn help_after_a_window_verbs_arguments_stays_here() {
+    let s = plain();
+    for (verb, args) in [
+        ("focus", &["--pane", "ab12", "--help"][..]),
+        ("quit", &["--force", "-h"]),
+    ] {
+        let o = s.run(&[&[verb][..], args].concat());
+        let out = stdout(&o);
+        assert!(o.status.success(), "{verb}: {o:?}");
+        assert!(
+            out.contains(&format!("Usage: zetty-rs {verb}")),
+            "{verb}: {out}"
+        );
+    }
+}

@@ -76,8 +76,12 @@ handoffs, the app switching over.
   every `--key` (`zetty_model::keys`, the app's `KeyNotation`, its test
   reading `KeyNotation.swift`) before it wakes or types anything, then
   writes text, each key (50 ms apart) and Enter (300 ms, the app's
-  `enterDelay`) separately; a hibernated pane's project is woken first and
-  its session waited for (10 s). `capture` of a hibernated pane is an
+  `enterDelay`) separately; a hibernated pane's project is woken first
+  through `Wake` (resume, as `wake` does: a raw un-hibernate would start a
+  bare shell, type the text into it and let the probe forget the
+  conversation), then `send` waits for its session (10 s), for an agent
+  pane's agent to be in front (15 s, or an error and nothing sent), and for
+  the screen to settle (up to 4 s, the app's `resumeGracePeriod`). `capture` of a hibernated pane is an
   error, not a wake. `split` follows the app's words: side by side by
   default, stacked with `--horizontal` (the app names a split by its
   divider; the model's `Dir` by how the panes lie, so `--horizontal` is
@@ -86,7 +90,8 @@ handoffs, the app switching over.
 - **Window verbs are the app's**: `view`, `focus`, `tiles`, `edit`,
   `reload`, `quit`, the Space verbs, `scratch`, `scratch-clear` and
   `handoff` send `AppRequest { verb, args: {"argv": [...]} }` with the
-  arguments as typed (the app parses them; `--help` stays local) and print
+  arguments as typed (the app parses them; `--help`/`-h` anywhere before
+  `--` prints the verb's help here and sends nothing) and print
   the app's `AppDone.output`. Until phase 7 the server refuses them ("no
   Zetty app is attached to this server", exit 1).
 - **`attach MACHINE:PANE` is `--server MACHINE attach PANE`** and `remote run
@@ -361,7 +366,13 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   the busy check) needs `fetch` or `discard` when the clone has
   uncommitted work or a tip the source lacks; `fetch` runs
   `git fetch <clone> <branch>:<branch>` in the source, and a failure deletes
-  nothing. The project goes first, then the folder.
+  nothing. `fetch` refuses a clone with uncommitted changes (it lands
+  commits only; the app's `--fetch` deletes them, a divergence kept on
+  purpose). The project goes first, then the folder.
+- **Roots are kept without `.` or `..`** (`zetty_model::paths::normalize`,
+  lexical, in `OpenProject` and both sides of `is_cloneable_source`):
+  `add-project .` in `~` would otherwise slip past the home guard and clone
+  the whole home folder into itself.
 - **The CLI finds a clone by its project name (`api/fix`), or by its own
   name (`fix`) when only one clone has it**; `remove-project` takes the
   full name only.

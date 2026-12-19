@@ -224,8 +224,20 @@ fn close_force_ends_it() {
 fn close_tab_closes_every_pane() {
     let s = plain();
     let pane = project(&s, "a");
-    id(ok(s.run(&["split", "--pane", &pane[..8]])));
+    let other = id(ok(s.run(&["split", "--pane", &pane[..8]])));
     assert_eq!(pane_count(&s), 2);
+    // A pane whose shell has not started yet cannot say what is in front,
+    // and counts as busy: wait for both to draw their prompts.
+    for p in [&pane[..8], &other[..]] {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while stdout(&s.run(&["capture", "--pane", p])).trim().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pane {p} drew nothing"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
     ok(s.run(&["close", "--pane", &pane[..8], "--tab"]));
     assert_eq!(pane_count(&s), 0);
     assert!(
@@ -261,4 +273,40 @@ fn remove_project_refuses_then_forces() {
         String::from_utf8_lossy(&o.stderr).contains("no project named"),
         "{o:?}"
     );
+}
+
+#[test]
+fn a_projects_folder_is_kept_without_dots() {
+    let s = plain();
+    let tmp = private_dir("nd");
+    let inner = tmp.path().join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    // `add-project .` and `add-project ..`, as typed in a folder.
+    ok(s.cli()
+        .current_dir(&inner)
+        .args(["add-project", ".", "--name", "here"])
+        .output()
+        .unwrap());
+    ok(s.cli()
+        .current_dir(&inner)
+        .args(["add-project", "..", "--name", "up"])
+        .output()
+        .unwrap());
+    let ws = workspace(&s);
+    let root = |name: &str| {
+        ws["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap()["root"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // The CLI makes a relative path absolute from its working directory,
+    // which macOS reports with /tmp resolved to /private/tmp.
+    let real = |p: &std::path::Path| p.canonicalize().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(root("here"), real(&inner));
+    assert_eq!(root("up"), real(tmp.path()));
 }

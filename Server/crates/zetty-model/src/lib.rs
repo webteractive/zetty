@@ -14,6 +14,7 @@ pub mod accounts;
 pub mod agents;
 pub mod clone;
 pub mod keys;
+pub mod paths;
 pub mod peers;
 pub use id::Id;
 pub use tree::{Dir, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};

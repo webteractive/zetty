@@ -24,6 +24,8 @@ pub struct PaneRef {
     /// Whether its project is hibernated (its session is not running).
     pub hibernated: bool,
     pub cwd: String,
+    /// Whether the server keeps an agent's conversation for it.
+    pub agent: bool,
 }
 
 /// The 8-hex short id `zetty` shows for a pane.
@@ -60,6 +62,7 @@ pub fn resolve(
                 tab_id: tab.id.to_string(),
                 hibernated: project.hibernated,
                 cwd: p.cwd.clone(),
+                agent: p.agent.is_some(),
             }
         })
         .collect();

@@ -465,19 +465,19 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             name,
             focus,
         } => made(clones::clone(project.as_deref(), name)?, focus),
-        Command::View { args } => window::app("view", &args)?,
-        Command::Focus { args } => window::app("focus", &args)?,
-        Command::Tiles { args } => window::app("tiles", &args)?,
-        Command::Edit { args } => window::app("edit", &args)?,
-        Command::Reload { args } => window::app("reload", &args)?,
-        Command::Quit { args } => window::app("quit", &args)?,
-        Command::NewSpace { args } => window::app("new-space", &args)?,
-        Command::RenameSpace { args } => window::app("rename-space", &args)?,
-        Command::RemoveSpace { args } => window::app("remove-space", &args)?,
-        Command::MoveToSpace { args } => window::app("move-to-space", &args)?,
-        Command::Scratch { args } => window::app("scratch", &args)?,
-        Command::ScratchClear { args } => window::app("scratch-clear", &args)?,
-        Command::Handoff { args } => window::app("handoff", &args)?,
+        Command::View { args } => app_verb("view", &args)?,
+        Command::Focus { args } => app_verb("focus", &args)?,
+        Command::Tiles { args } => app_verb("tiles", &args)?,
+        Command::Edit { args } => app_verb("edit", &args)?,
+        Command::Reload { args } => app_verb("reload", &args)?,
+        Command::Quit { args } => app_verb("quit", &args)?,
+        Command::NewSpace { args } => app_verb("new-space", &args)?,
+        Command::RenameSpace { args } => app_verb("rename-space", &args)?,
+        Command::RemoveSpace { args } => app_verb("remove-space", &args)?,
+        Command::MoveToSpace { args } => app_verb("move-to-space", &args)?,
+        Command::Scratch { args } => app_verb("scratch", &args)?,
+        Command::ScratchClear { args } => app_verb("scratch-clear", &args)?,
+        Command::Handoff { args } => app_verb("handoff", &args)?,
         Command::Attach { target, pane } => {
             let args = match target {
                 // MACHINE:PANE was handled in main: only PANE is left.
@@ -700,6 +700,26 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => fail(&e),
     }
+}
+
+/// A window verb: its help printed here when asked for anywhere before a
+/// `--` (the app must never take a help request for the verb itself), else
+/// sent to the app.
+fn app_verb(verb: &str, args: &[String]) -> Result<(), CliError> {
+    let asks_help = args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h");
+    if asks_help {
+        let mut cli = <Cli as clap::CommandFactory>::command();
+        // Built, so the verb's usage line names the binary as clap's own does.
+        cli.build();
+        if let Some(sub) = cli.find_subcommand_mut(verb) {
+            let _ = sub.print_help();
+            return Ok(());
+        }
+    }
+    window::app(verb, args)
 }
 
 fn fail(e: &CliError) -> ExitCode {
