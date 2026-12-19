@@ -24,9 +24,10 @@ triggers:
 
 ## Status
 
-Phases 1 to 6 and 7a to 7e are built. The app carries the server but its
-panes still use zmx: with `zetty-server` off (the default) it runs no server
-code and starts nothing. Built: holders, the supervisor, the CLI, the workspace the server
+Phases 1 to 6 and 7a to 7f are built. The app carries the server, and new
+panes of a project opted in run on it; every other pane still uses zmx.
+With `zetty-server` off (the default) it runs no server code and starts
+nothing. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
 reboot, client-owned panes, agents (hook reports, status, resume after a
 reboot, restart in place, accounts per server), and reach (SSH relay, a
@@ -40,7 +41,9 @@ a project over and back (7c: the app's project format, panes that live in
 zmx or the app, `import-project` / `export-project`), and the app's client
 library behind a C ABI (7d, `zetty-client`), and the app carrying the server
 (7e: built with the app, bundled, `ZettyServer.framework`, the `zetty-server`
-setting). Not yet: the app's panes on the server, and the rest of phase 7.
+setting), and new panes of an opted-in project on the server (7f, "Server
+panes" below). Not yet: switching a whole project over, the permissions
+screen, and the rest of phase 7.
 
 ## Shape
 
@@ -112,6 +115,31 @@ setting). Not yet: the app's panes on the server, and the rest of phase 7.
   wrong Zig (only `Server/mise.toml`'s pin builds libghostty-vt; Homebrew's
   0.16 fails with a Zig backtrace) without building. The self-updater
   requires `ZettyServer.framework` and both helpers in a staged bundle.
+- **Server panes (7f).** With `zetty-server` on, Project Settings →
+  **Server Panes** (`ProjectRuntime.newPanesOnServer`, saved in the
+  workspace, not the settings file: it is this machine's state) starts the
+  project's NEW panes on the server; a pane in the workspace at launch
+  keeps its zmx session or plain shell (`AppDelegate.panesAtLaunch`, the
+  `zmxSessionLive` input of `ServerPanes.backend`). A server pane is
+  `Surface.onServer` for good, setting off or not: never both paths.
+  `SurfaceRegistry.surfaceBackend` gives it libghostty's in-memory backend
+  and no `command`/`env`; `ServerPaneHost` opens its session
+  (`p-<12 hex>`, created by `ServerPane.open` with the pane's env plus
+  terminfo and Ghostty's zsh integration, since the holder spawns it) on
+  the first resize, at that size, and feeds it. The stream goes to the
+  holder directly, so the pane keeps working with the server stopped; a
+  relaunch then cannot open it until the server is back (the pane says so
+  and retries). Close, hibernate, `quit --kill-sessions` and
+  `--simulate-power-loss` end the session; a plain quit keeps it, and the
+  relaunch reattaches with the screen. `capture` and copy mode read it
+  from the server. The recovery checkpoint records it `unpreserved` (no
+  zmx session to miss or snapshot). At launch, with the setting on, `p-`
+  sessions no pane and no server-owned project owns are ended
+  (`ServerPanes.orphans`). Not yet for server panes: the foreground probe
+  (tool logos, busy checks before close/quit/hibernate, the ⟳ button and
+  `restart-agent`, `handoff-agent`), hibernate handoffs, the Sessions view,
+  remote attach. Clients refuse a socket another user serves
+  (`local::check_own_peer`).
 - `zetty-client` (7d): the app's client library, a `staticlib` behind a C
   ABI whose contract is the hand-written `include/zetty_client.h` (a C
   program built against it with `cc -Werror` runs in the tests, so a

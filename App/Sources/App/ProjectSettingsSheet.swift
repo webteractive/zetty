@@ -50,6 +50,13 @@ final class ProjectSettingsSheet: NSObject {
     private let initialHomeDirectory: String?
     private let homeDirectoryLabel = NSTextField(labelWithString: "")
     private let onSaveHomeDirectory: ((String) -> Void)?
+    /// Whether new panes start on Zetty's own server; nil hides the row
+    /// (`zetty-server` off, or a project that cannot opt in). Saved on the
+    /// project itself, not in its settings file (zetty-server.md).
+    private let initialServerPanes: Bool?
+    private let onSaveServerPanes: ((Bool) -> Void)?
+    private let serverPanesCheck = NSButton(
+        checkboxWithTitle: "Start new panes on Zetty's server (preview)", target: nil, action: nil)
 
     // Master switch: show the new-pane agent chooser at all.
     private let agentPromptCheck = NSButton(
@@ -73,6 +80,8 @@ final class ProjectSettingsSheet: NSObject {
         homeDirectory: String? = nil,
         accounts: [AgentAccount] = [],
         onSaveHomeDirectory: ((String) -> Void)? = nil,
+        serverPanes: Bool? = nil,
+        onSaveServerPanes: ((Bool) -> Void)? = nil,
         onSave: @escaping (ProjectSettings) -> Void
     ) {
         let sheet = ProjectSettingsSheet(
@@ -81,7 +90,8 @@ final class ProjectSettingsSheet: NSObject {
             onApplyLayout: onApplyLayout, onClearLayout: onClearLayout,
             window: window, initialTab: initialTab, homeDirectory: homeDirectory,
             accounts: accounts,
-            onSaveHomeDirectory: onSaveHomeDirectory, onSave: onSave)
+            onSaveHomeDirectory: onSaveHomeDirectory,
+            serverPanes: serverPanes, onSaveServerPanes: onSaveServerPanes, onSave: onSave)
         active = sheet
         window.beginSheet(sheet.panel)
     }
@@ -106,8 +116,13 @@ final class ProjectSettingsSheet: NSObject {
         homeDirectory: String?,
         accounts: [AgentAccount],
         onSaveHomeDirectory: ((String) -> Void)?,
+        serverPanes: Bool?,
+        onSaveServerPanes: ((Bool) -> Void)?,
         onSave: @escaping (ProjectSettings) -> Void
     ) {
+        self.initialServerPanes = serverPanes
+        self.onSaveServerPanes = onSaveServerPanes
+        serverPanesCheck.state = serverPanes == true ? .on : .off
         self.accountChoices = accounts
         self.hostWindow = window
         self.homeDirectory = homeDirectory
@@ -376,6 +391,11 @@ final class ProjectSettingsSheet: NSObject {
             row("Light Theme", themeLightPopup),
             row("Layout", layoutControls),
             row("Preserve Sessions", preserveControl),
+        ]
+        if initialServerPanes != nil {
+            generalRows.append(row("Server Panes", serverPanesCheck))
+        }
+        generalRows += [
             row("Auto-hibernate", autoHibernateControl),
             row("Notifications", notifyControl),
             row("Broadcast Input", broadcastPopup),
@@ -549,6 +569,9 @@ final class ProjectSettingsSheet: NSObject {
         // Save has no business doing.
         if let homeDirectory, homeDirectory != initialHomeDirectory {
             onSaveHomeDirectory?(homeDirectory)
+        }
+        if let initialServerPanes, (serverPanesCheck.state == .on) != initialServerPanes {
+            onSaveServerPanes?(serverPanesCheck.state == .on)
         }
         onSave(edited)
     }

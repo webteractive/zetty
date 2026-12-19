@@ -714,7 +714,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         addFullWidth(switchRow("Run Zetty's own session server (preview)", control: serverSwitch), to: stack)
         stack.addArrangedSubview(caption(
             "Starts Zetty's new session server in the background, as your login item. "
-            + "Panes still use zmx; nothing else changes yet."
+            + "Panes still use zmx unless a project turns on Server Panes in its settings."
         ))
         stack.addArrangedSubview(serverStatusCaption)
 

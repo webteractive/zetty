@@ -1333,7 +1333,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             accounts: agentAccounts.accounts,
             onSaveHomeDirectory: project.isHome ? { [weak self] path in
                 self?.setHomeDirectory(path)
-            } : nil
+            } : nil,
+            // Shown while `zetty-server` is on; panes already made keep their
+            // path, only new ones start on the server.
+            serverPanes: appConfig.serverEnabled && !project.isScratch ? project.newPanesOnServer : nil,
+            onSaveServerPanes: { [weak self] on in
+                project.newPanesOnServer = on
+                self?.scheduleSave()
+            }
         ) { [weak self] edited in
             self?.updateProjectSettings(edited, for: project)
         }

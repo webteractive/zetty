@@ -71,7 +71,8 @@ public struct AppConfig: Equatable, Sendable {
     public var zmxAutoMigrate: Bool
     /// Run Zetty's own session server (`zetty-server`, default false): the
     /// app installs the bundled `zettyd` as the user's LaunchAgent, and
-    /// removes it when turned off. A preview; panes still use zmx.
+    /// removes it when turned off. A preview; panes still use zmx unless a
+    /// project opts in (`ProjectRuntime.newPanesOnServer`).
     public var serverEnabled: Bool
     /// Poll GitHub for newer releases and show an update pill (default true).
     /// Only gates automatic checks; the manual menu item always runs.
@@ -510,7 +511,7 @@ public struct AppConfig: Equatable, Sendable {
         zetty-zmx-auto-migrate = \(zmxAutoMigrate)
 
         # Run Zetty's own session server in the background (a preview: panes
-        # still use zmx, and nothing else changes yet).
+        # still use zmx unless a project turns on Server Panes in its settings).
         zetty-server = \(serverEnabled)
 
         # Check GitHub for newer Zetty releases and show an update pill.

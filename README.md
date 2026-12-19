@@ -146,7 +146,9 @@ copy-bind = n copy-cursor-down
   (**New Space…** makes one).
 - **Customize** — right-click → **Project Settings…** for a name, color, icon
   (SF Symbol or emoji), theme, environment variables, and per-project overrides
-  for session preservation and notifications.
+  for session preservation and notifications. With `zetty-server` on,
+  **Server Panes** starts the project's new panes on Zetty's own server
+  (preview); panes it already has keep running where they are.
 - **Hibernate** — right-click → **Hibernate Project**, or the moon in the
   gutter of any of its panes, frees a project's processes and keeps its
   layout; it leaves the sidebar until you wake it (⌘K → **Wake Project**, or
@@ -444,7 +446,7 @@ they couldn't use.
 | `restore-scrollback` | `true` | Replay preserved panes' scrollback on relaunch |
 | `zetty-restart-recovery` | `true` | Recover panes and agent conversations after a macOS restart or a power cut |
 | `zetty-zmx-auto-migrate` | `true` | After an update, move idle panes still on an older zmx onto the bundled one |
-| `zetty-server` | `false` | Preview: run Zetty's own session server in the background (panes still use zmx) |
+| `zetty-server` | `false` | Preview: run Zetty's own session server in the background; a project opted in under Project Settings → Server Panes starts its new panes on it (other panes still use zmx) |
 | `hibernate-after` | `off` | Hibernate a project after it has been idle this long (e.g. `60m`, `2h`) |
 | `zetty-hibernate-handoffs` | `true` | Hibernating has each Claude or Codex pane leave a handoff, and waking starts a fresh agent from it (needs `preserve-sessions`) |
 | `check-updates` | `true` | Notify when a newer release is available |
