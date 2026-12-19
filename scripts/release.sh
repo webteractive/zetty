@@ -26,8 +26,8 @@
 # signed, notarized package) but keeps it on this Mac: no commit, tag, push
 # or GitHub release, and Project.swift is put back. The files and a
 # GitHub-shaped release.json go to $ZETTY_LOCAL_RELEASES (default
-# ~/.zetty/local-releases), which `tailscale serve` shares on the tailnet
-# only, so the app (ZETTY_UPDATE_URL) and `zettyd update` (the same) on the
+# ~/.zetty/local-releases), which scripts/serve-local-releases.sh shares on
+# the tailnet only, so the app (ZETTY_UPDATE_URL) and `zettyd update` (the same) on the
 # test machines can update from it. See .hydra/rules/releasing.md.
 set -eu
 cd "$(dirname "$0")/.."
@@ -63,7 +63,7 @@ usage: scripts/release.sh --notes <file> --review <file> (patch | minor | major 
   --dry-run       print the plan and exit without changing anything
   --local         a local release: build and sign it as above, keep it in
                   $ZETTY_LOCAL_RELEASES (~/.zetty/local-releases) and share it
-                  on the tailnet with `tailscale serve`; nothing is committed,
+                  on the tailnet (scripts/serve-local-releases.sh); nothing is committed,
                   tagged, pushed or published, and --review is not needed
   --linux <dir>   (--local) also ship the server tarballs in <dir>
                   (Server/scripts/package-linux.sh's dist/, with SHA256SUMS)
@@ -285,14 +285,14 @@ for path in (os.path.join(dest, "release.json"), out):
         json.dump(release, f, indent=2)
 PY
   echo "==> sharing $LOCAL_ROOT on the tailnet"
-  tailscale serve --bg --yes --https=443 --set-path "$SERVE_PATH" "$LOCAL_ROOT" >/dev/null \
-    || die "tailscale serve could not share $LOCAL_ROOT (the files are there; share them another way)"
+  ZETTY_LOCAL_RELEASES=$LOCAL_ROOT ./scripts/serve-local-releases.sh start >/dev/null \
+    || die "could not share $LOCAL_ROOT (the files are there): scripts/serve-local-releases.sh start"
   echo
   echo "Local release $TAG, from $(git rev-parse --short HEAD) (Project.swift is put back)"
   echo "  feed     $BASE/release.json"
   echo "  app      open -a <the test copy> --env ZETTY_UPDATE_URL=$BASE/release.json"
   echo "  server   ZETTY_UPDATE_URL=$BASE/release.json zettyd update"
-  echo "  stop     tailscale serve --https=443 --set-path $SERVE_PATH off"
+  echo "  stop     scripts/serve-local-releases.sh stop"
   exit 0
 fi
 

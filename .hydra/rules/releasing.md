@@ -193,10 +193,14 @@ uncommitted.
   `notes.md`, the server tarballs and `SHA256SUMS` with `--linux <dir>`
   (package-linux.sh's `dist/`, checked against its sums first), and a
   GitHub-shaped `release.json`. The root's `release.json` is the newest.
-- `tailscale serve --bg --https=443 --set-path /zetty-releases` shares the
-  root on the tailnet only; the script prints the feed URL and how to stop
-  (`tailscale serve --https=443 --set-path /zetty-releases off`). Glen's
-  other serve config (another port) is left alone.
+- `scripts/serve-local-releases.sh start` (which `--local` runs) shares the
+  root on the tailnet only: Tailscale's macOS app cannot serve a folder (its
+  sandbox, "Path serving is not supported on macOS"), so a Python file
+  server on 127.0.0.1:8473 (`ZETTY_LOCAL_RELEASES_PORT`) holds it and
+  `tailscale serve --bg --https=443 --set-path /zetty-releases` proxies to
+  it (the mount path is stripped). It lasts until `stop` or a restart of the
+  Mac; `start` brings it back, `status` prints the feed. Glen's other serve
+  config (another port) is left alone.
 - **Updating from it:** both updaters read `ZETTY_UPDATE_URL` (https only
   in the app, `UpdateFeed`): `open -a <copy> --env ZETTY_UPDATE_URL=<feed>`
   for the app, `ZETTY_UPDATE_URL=<feed> zettyd update` for a server. The
