@@ -1,0 +1,64 @@
+import Foundation
+internal import ZettyClientC
+
+/// This machine's app attached to its server (`AttachApp`): the window verbs
+/// any client asks the server for arrive by `next()`, and each is answered
+/// with `reply`. Blocking: run `next()` on a thread of its own; `reply` and
+/// `interrupt` may come from any thread.
+public final class ServerAppLink: @unchecked Sendable {
+    /// One window verb to carry out.
+    public struct Call: Sendable {
+        public let id: UInt64
+        public let verb: String
+        public let argv: [String]
+        /// The caller's folder and `$ZETTY_PANE`, for a local caller only.
+        public let cwd: String?
+        public let pane: String?
+        /// `local`, `relayed` (over SSH) or `peer` (the tailnet).
+        public let origin: String
+    }
+
+    private let link: OpaquePointer
+
+    /// Attaches; a server that is not there, or has another app attached,
+    /// throws its reason.
+    public init(socket: String, client: String = "zetty-app") throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let link = zc_app_link_open(socket, client, &error) else {
+            throw failure(error, "cannot attach to \(socket)")
+        }
+        self.link = link
+    }
+
+    deinit { zc_app_link_close(link) }
+
+    /// Blocks for the next call; throws once the link has ended (the server
+    /// went away, or `interrupt`).
+    public func next() throws -> Call {
+        while true {
+            var error: UnsafeMutablePointer<CChar>?
+            guard let json = takeString(zc_app_link_next(link, &error)) else {
+                throw failure(error, "the link ended")
+            }
+            guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+                  let id = (object["id"] as? NSNumber)?.uint64Value,
+                  let verb = object["verb"] as? String else { continue }
+            let args = object["args"] as? [String: Any] ?? [:]
+            return Call(id: id, verb: verb, argv: args["argv"] as? [String] ?? [],
+                        cwd: args["cwd"] as? String, pane: args["pane"] as? String,
+                        origin: object["origin"] as? String ?? "")
+        }
+    }
+
+    /// Answers call `id`; false once the link has ended.
+    @discardableResult
+    public func reply(_ id: UInt64, output: String, error: String?) -> Bool {
+        zc_app_link_reply(link, id, output, error)
+    }
+
+    /// Ends the link: a blocked `next()` throws at once.
+    public func interrupt() { _ = zc_app_link_interrupt(link) }
+
+    /// Ends the link now (the handle is freed with the object).
+    public func close() { interrupt() }
+}
