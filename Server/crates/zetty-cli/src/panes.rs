@@ -2,9 +2,6 @@
 //! id>`, `--cwd <path>`, or by default the pane the command runs in
 //! (`$ZETTY_PANE`, set in every server pane).
 
-// Used by the pane verbs from phase 5 Task 3 on; this allow goes with them.
-#![allow(dead_code)]
-
 use zetty_model::Workspace;
 
 use crate::client::{CliError, EXIT_ERROR, EXIT_NO_SESSION};
@@ -20,6 +17,10 @@ pub struct PaneRef {
     pub session: String,
     /// Its project's name.
     pub project: String,
+    /// Its project's id.
+    pub project_id: String,
+    /// Whether its project is hibernated (its session is not running).
+    pub hibernated: bool,
     pub cwd: String,
 }
 
@@ -53,6 +54,8 @@ pub fn resolve(
                 id,
                 session: p.session.clone(),
                 project: project.name.clone(),
+                project_id: project.id.to_string(),
+                hibernated: project.hibernated,
                 cwd: p.cwd.clone(),
             }
         })

@@ -3,6 +3,7 @@
 
 mod attach;
 mod client;
+mod drive;
 mod hooks;
 mod output;
 mod panes;
@@ -51,6 +52,30 @@ enum Command {
         /// Claude Code's config folder (default: $CLAUDE_CONFIG_DIR, else ~/.claude)
         #[arg(long, global = true)]
         claude_dir: Option<std::path::PathBuf>,
+    },
+    /// Type into a pane: the text, then each --key, then Enter. A
+    /// hibernated pane's project is woken first.
+    Send {
+        #[command(flatten)]
+        target: drive::PaneArgs,
+        /// A key to press after the text: Enter, Escape, Tab, BTab, Up,
+        /// Down, Left, Right, Home, End, PageUp, PageDown, Delete, BSpace,
+        /// Space, C-a … C-z (repeatable)
+        #[arg(long = "key", value_name = "KEY")]
+        keys: Vec<String>,
+        /// Then press Enter
+        #[arg(long, short = 'e')]
+        enter: bool,
+        /// The text, its words joined by spaces
+        text: Vec<String>,
+    },
+    /// Print a pane's scrollback and screen
+    Capture {
+        #[command(flatten)]
+        target: drive::PaneArgs,
+        /// Only the last N lines
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        lines: Option<u64>,
     },
     /// Show projects, tabs and panes: each pane's short id, whether it is
     /// live, the program in front, its agent's state and its folder
@@ -150,6 +175,15 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 HooksAction::Uninstall => hooks::uninstall(claude_dir),
                 HooksAction::Status => hooks::status(claude_dir),
             };
+        }
+        Command::Send {
+            target,
+            keys,
+            enter,
+            text,
+        } => drive::send(&target, &text, &keys, enter)?,
+        Command::Capture { target, lines } => {
+            print!("{}", drive::capture(&target, lines.map(|n| n as usize))?);
         }
         Command::Status { json: as_json } => {
             let mut sup = client::supervisor()?;

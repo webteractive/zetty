@@ -63,7 +63,13 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   the app's `zetty` verbs on top, raw sessions by name under `zetty-rs
   session …`; a pane is named by `--pane <prefix>`, `--cwd` or
   `$ZETTY_PANE` (`panes::resolve`; several matches are an error listing
-  them).
+  them; `$ZETTY_PANE` only counts for the local server). `send` checks
+  every `--key` (`zetty_model::keys`, the app's `KeyNotation`, its test
+  reading `KeyNotation.swift`) before it wakes or types anything, then
+  writes text, each key (50 ms apart) and Enter (300 ms, the app's
+  `enterDelay`) separately; a hibernated pane's project is woken first and
+  its session waited for (10 s). `capture` of a hibernated pane is an
+  error, not a wake.
 
 ## Rules that matter
 

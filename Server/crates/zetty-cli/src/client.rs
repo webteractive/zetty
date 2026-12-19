@@ -98,6 +98,12 @@ pub fn set_target(target: Target) {
     let _ = TARGET.set(target);
 }
 
+/// Whether commands act on this machine's own server, where `$ZETTY_PANE`
+/// names a pane of it.
+pub fn is_local() -> bool {
+    matches!(target(), Target::Local)
+}
+
 fn target() -> &'static Target {
     TARGET.get_or_init(|| Target::Local)
 }

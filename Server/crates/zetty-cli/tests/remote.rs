@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::*;
 
@@ -267,4 +267,42 @@ fn a_peers_name_cannot_write_escapes_to_the_terminal() {
     let o = one.run(&["--server", "192.0.2.16", "session", "list"]);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(err.contains("zetty-x") && clean(&err), "{err:?}");
+}
+
+#[test]
+fn send_over_ssh() {
+    let s = Server::start_env(&[("SHELL", "/bin/sh"), ("PS1", "$ ")]);
+    let ssh = fake_ssh();
+    let mut c = zettyd::client::Conn::connect(&s.socket(), "test").unwrap();
+    let mut edit =
+        |e: serde_json::Value| match c.request(zetty_proto::Msg::Edit { edit: e }).unwrap() {
+            zetty_proto::Msg::Edited { applied, .. } => applied,
+            other => panic!("{other:?}"),
+        };
+    let a = edit(
+        serde_json::json!({"type": "new_project", "name": "r", "root": "/tmp", "preserve": true}),
+    );
+    let p = a["project"].as_str().unwrap().to_owned();
+    let a = edit(
+        serde_json::json!({"type": "new_tab", "project": p, "cwd": "/tmp", "owner": "server"}),
+    );
+    let pane = a["created"][0]["id"].as_str().unwrap()[..8].to_owned();
+    ok(with_ssh(&s, ssh.path(), "ssh:box")
+        .args(["send", "--pane", &pane, "echo", "over-ssh", "--enter"])
+        .output()
+        .unwrap());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let shown = stdout(
+            &with_ssh(&s, ssh.path(), "ssh:box")
+                .args(["capture", "--pane", &pane])
+                .output()
+                .unwrap(),
+        );
+        if shown.lines().any(|l| l.trim_end() == "over-ssh") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{shown}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
