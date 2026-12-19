@@ -3130,7 +3130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let serverPaneIDs = Set(tvc.workspace.projects.flatMap {
             $0.tabList.trees.flatMap { $0.layout.surfaces.filter(\.onServer).map(\.id) }
         })
-        let liveServerSessions = serverPaneIDs.isEmpty ? [] : ServerPanes.liveSessions(socket: serverPanes.socket)
+        let liveServerSessions = serverPaneIDs.isEmpty ? [] : Set(ServerPane.holderPIDs(socket: serverPanes.socket).keys)
         for entry in kept {
             if let path = entry.snapshot { recoverySnapshotPaths[entry.surface] = path }
             guard let agent = entry.agent, let id = entry.agentSession, let cwd = entry.agentCwd

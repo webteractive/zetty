@@ -69,27 +69,6 @@ public enum ServerPanes {
         }
     }
 
-    /// The server sessions alive right now, read from the holders' own
-    /// files beside the socket (`holders/<name>.json` naming a running
-    /// holder, and its socket present: zettyd's `registry.rs` rule). Local
-    /// and quick, with no server call, so launch can ask it on main.
-    public static func liveSessions(socket: String) -> Set<String> {
-        let holders = (socket as NSString).deletingLastPathComponent + "/holders"
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: holders)) ?? []
-        var live = Set<String>()
-        for file in names where file.hasSuffix(".json") {
-            let name = String(file.dropLast(5))
-            guard FileManager.default.fileExists(atPath: "\(holders)/\(name).sock"),
-                  let data = FileManager.default.contents(atPath: "\(holders)/\(file)"),
-                  let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let pid = (info["holder_pid"] as? NSNumber)?.int32Value, pid > 0,
-                  kill(pid, 0) == 0 || errno == EPERM
-            else { continue }
-            live.insert(name)
-        }
-        return live
-    }
-
     /// Recovery's resumes minus those for server panes whose session is
     /// still alive: their agent never stopped, and a resume typed into it
     /// lands in its prompt.

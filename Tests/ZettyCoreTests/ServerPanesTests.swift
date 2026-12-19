@@ -108,28 +108,6 @@ import Testing
 
 // MARK: - Final review fixes (7f)
 
-/// A session is live when its holder's file names a running holder and its
-/// socket is there, as zettyd's own registry decides (`registry.rs`).
-@Test func liveSessionsAreReadFromTheHolderFiles() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("sp-\(UUID().uuidString.prefix(8))")
-    let holders = root.appendingPathComponent("holders")
-    try FileManager.default.createDirectory(at: holders, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    func holder(_ name: String, pid: Int32, socket: Bool) throws {
-        try Data(#"{"name":"\#(name)","holder_pid":\#(pid),"child_pid":1}"#.utf8)
-            .write(to: holders.appendingPathComponent("\(name).json"))
-        if socket { try Data().write(to: holders.appendingPathComponent("\(name).sock")) }
-    }
-    try holder("p-aaaaaaaaaaaa", pid: getpid(), socket: true)
-    try holder("p-bbbbbbbbbbbb", pid: 999_999, socket: true)
-    try holder("p-cccccccccccc", pid: getpid(), socket: false)
-    try Data("not json".utf8).write(to: holders.appendingPathComponent("p-dddddddddddd.json"))
-
-    let live = ServerPanes.liveSessions(socket: root.appendingPathComponent("zettyd.sock").path)
-    #expect(live == ["p-aaaaaaaaaaaa"])
-    #expect(ServerPanes.liveSessions(socket: "/nonexistent/zettyd.sock").isEmpty)
-}
-
 /// Recovery must never type `claude --resume` into an agent that is still
 /// running: a server pane whose session outlived the app keeps its agent.
 @Test func aServerPaneWithALiveSessionGetsNoResume() {

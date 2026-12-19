@@ -68,6 +68,28 @@ public enum ServerPane {
         return sent
     }
 
+    /// Each live session's program pid (`child_pid`), by session name,
+    /// read from the holders' own files beside the socket: a file naming a
+    /// running holder, with its socket present (zettyd's `registry.rs`
+    /// rule). Local and quick, no server call.
+    public static func holderPIDs(socket: String) -> [String: Int32] {
+        let holders = (socket as NSString).deletingLastPathComponent + "/holders"
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: holders)) ?? []
+        var pids: [String: Int32] = [:]
+        for file in files where file.hasSuffix(".json") {
+            let name = String(file.dropLast(5))
+            guard FileManager.default.fileExists(atPath: "\(holders)/\(name).sock"),
+                  let data = FileManager.default.contents(atPath: "\(holders)/\(file)"),
+                  let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let holder = (info["holder_pid"] as? NSNumber)?.int32Value, holder > 0,
+                  let child = (info["child_pid"] as? NSNumber)?.int32Value, child > 0,
+                  Darwin.kill(holder, 0) == 0 || errno == EPERM
+            else { continue }
+            pids[name] = child
+        }
+        return pids
+    }
+
     /// Every session the server runs.
     public static func sessions(socket: String) throws -> [String] {
         let reply = try ServerConnection(socket: socket, client: client).request(["type": "list"])
