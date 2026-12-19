@@ -58,6 +58,14 @@ let fetchZmx = """
 "${SRCROOT}/scripts/fetch-zmx.sh"
 """
 
+// Zetty's own session server (Server/, Rust) is built before the ZettyServer
+// framework compiles: zettyd, zetty-holder and the zetty-client library it
+// links (zetty-server.md). The script skips the build when nothing changed;
+// it needs Rust and Zig (DEVELOPMENT.md).
+let buildServer = """
+"${SRCROOT}/scripts/build-server.sh" ${ARCHS}
+"""
+
 let bundleZmx = """
 set -euo pipefail
 SRC="${SRCROOT}/Derived/zmx/zmx"
@@ -231,6 +239,49 @@ let project = Project(
             ]
         ),
 
+        // ── ZettyServer framework ─────────────────────────────────
+        // The app's client for Zetty's session server: Swift over the
+        // zetty-client library's C ABI (module ZettyClientC, a module map
+        // build-server.sh writes beside the header).
+        .target(
+            name: "ZettyServer",
+            destinations: .macOS,
+            product: .framework,
+            bundleId: "co.webteractive.zetty.ZettyServer",
+            deploymentTargets: .macOS("14.0"),
+            sources: ["App/Sources/ZettyServer/**"],
+            scripts: [
+                .pre(script: buildServer,
+                     name: "Build the server",
+                     outputPaths: ["$(SRCROOT)/Derived/server/libzetty_client.a"],
+                     basedOnDependencyAnalysis: false),
+            ],
+            dependencies: [
+                .sdk(name: "iconv", type: .library),
+            ],
+            settings: .settings(base: [
+                "SWIFT_INCLUDE_PATHS": "$(inherited) $(SRCROOT)/Derived/server/include",
+                "LIBRARY_SEARCH_PATHS": "$(inherited) $(SRCROOT)/Derived/server",
+                "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+            ])
+        ),
+
+        .target(
+            name: "ZettyServerTests",
+            destinations: .macOS,
+            product: .unitTests,
+            bundleId: "co.webteractive.zetty.ZettyServerTests",
+            deploymentTargets: .macOS("14.0"),
+            sources: ["App/Tests/ZettyServerTests/**"],
+            dependencies: [
+                .target(name: "ZettyServer"),
+            ],
+            // Whoever imports ZettyServer loads its C module too.
+            settings: .settings(base: [
+                "SWIFT_INCLUDE_PATHS": "$(inherited) $(SRCROOT)/Derived/server/include",
+            ])
+        ),
+
         // ── Smoke-test target ───────────────────────────────────────
         .target(
             name: "ZettyGhosttyTests",
@@ -252,6 +303,12 @@ let project = Project(
             shared: true,
             buildAction: .buildAction(targets: ["ZettyGhostty"]),
             testAction: .targets(["ZettyGhosttyTests"])
+        ),
+        .scheme(
+            name: "ZettyServerTests",
+            shared: true,
+            buildAction: .buildAction(targets: ["ZettyServer"]),
+            testAction: .targets(["ZettyServerTests"])
         ),
     ]
 )

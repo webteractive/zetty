@@ -1,0 +1,76 @@
+import Foundation
+internal import ZettyClientC
+
+/// What the server or the client library said went wrong.
+public struct ServerError: Error, CustomStringConvertible, Sendable {
+    public let message: String
+    public init(message: String) { self.message = message }
+    public var description: String { message }
+}
+
+/// Takes a string the library allocated (NULL is nil), and frees it.
+func takeString(_ s: UnsafeMutablePointer<CChar>?) -> String? {
+    guard let s else { return nil }
+    defer { zc_string_free(s) }
+    return String(cString: s)
+}
+
+/// The library's error out-parameter, as a `ServerError`.
+func failure(_ error: UnsafeMutablePointer<CChar>?, _ fallback: String) -> ServerError {
+    ServerError(message: takeString(error) ?? fallback)
+}
+
+/// One connection to a server, for requests (`Msg` JSON in, the reply out).
+/// Requests on it are serialized by the library; a request that times out
+/// or is interrupted ends the connection, and later requests say to
+/// reconnect (the server's replies carry no request id). Blocking: keep it
+/// off the main thread.
+public final class ServerConnection: @unchecked Sendable {
+    private let conn: OpaquePointer
+
+    /// The protocol versions this library speaks, e.g. `"1"`.
+    public static var protocolRange: String { takeString(zc_protocol()) ?? "" }
+
+    /// Connects to the server listening at `socket` (its `zettyd.sock`);
+    /// `client` names this side in the server's logs.
+    public init(socket: String, client: String) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let conn = zc_connect(socket, client, &error) else {
+            throw failure(error, "cannot reach \(socket)")
+        }
+        self.conn = conn
+    }
+
+    deinit { zc_close(conn) }
+
+    /// Sends one message as JSON and returns the reply as JSON. An error
+    /// reply is a reply; this throws only when no reply came.
+    public func request(_ json: String) throws -> String {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let reply = takeString(zc_request(conn, json, &error)) else {
+            throw failure(error, "no reply")
+        }
+        return reply
+    }
+
+    /// `request(_:)` for a message built as a dictionary.
+    public func request(_ msg: [String: Any]) throws -> [String: Any] {
+        let data = try JSONSerialization.data(withJSONObject: msg)
+        let reply = try request(String(decoding: data, as: UTF8.self))
+        guard let object = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any] else {
+            throw ServerError(message: "the reply is not an object: \(reply)")
+        }
+        return object
+    }
+
+    /// How long a request waits for its reply; 0 waits for ever. The
+    /// library's default is 65 s. False once the connection is lost.
+    @discardableResult
+    public func setTimeout(_ seconds: TimeInterval) -> Bool {
+        zc_set_timeout(conn, UInt64(max(0, seconds) * 1000))
+    }
+
+    /// Ends the connection from any thread without freeing it: a request
+    /// blocked on it returns at once with an error.
+    public func interrupt() { _ = zc_conn_interrupt(conn) }
+}
