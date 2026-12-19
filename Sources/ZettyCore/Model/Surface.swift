@@ -52,6 +52,16 @@ public struct Surface: Codable, Sendable, Equatable, Identifiable {
     /// the shell reports again. nil until something reported a folder.
     public var currentDirectory: String?
 
+    /// The pane runs on Zetty's own server (`ServerPanes`), fed over
+    /// host-managed IO, never on zmx. Set once at spawn and kept: a pane is
+    /// on one path or the other, never both (zetty-server.md).
+    public var onServer: Bool {
+        get { storedOnServer ?? false }
+        set { storedOnServer = newValue ? true : nil }
+    }
+    /// Optional so a workspace with no server pane is written as before.
+    private var storedOnServer: Bool?
+
     public init(
         id: UUID = UUID(),
         workingDir: String,
@@ -77,6 +87,7 @@ public struct Surface: Codable, Sendable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, workingDir, command, lastTitle, fileTreeVisible, fileTreeWidth, accountID
         case runningAccountID, currentDirectory
+        case storedOnServer = "onServer"
     }
 
     /// Hand-written so a `workspace.json` written by an older build — one with
@@ -92,5 +103,6 @@ public struct Surface: Codable, Sendable, Equatable, Identifiable {
         accountID = try c.decodeIfPresent(String.self, forKey: .accountID)
         runningAccountID = try c.decodeIfPresent(String.self, forKey: .runningAccountID)
         currentDirectory = try c.decodeIfPresent(String.self, forKey: .currentDirectory)
+        storedOnServer = try c.decodeIfPresent(Bool.self, forKey: .storedOnServer)
     }
 }

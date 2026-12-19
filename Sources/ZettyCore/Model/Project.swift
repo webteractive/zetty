@@ -56,6 +56,15 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
     public var lastUsedAt: Date?
     public var keptAwake: Bool
     public var sessions: [Session]
+    /// New panes start on Zetty's own server when `zetty-server` is on
+    /// (`ServerPanes.backend`); panes already on zmx stay there until their
+    /// session ends.
+    public var newPanesOnServer: Bool {
+        get { storedNewPanesOnServer ?? false }
+        set { storedNewPanesOnServer = newValue ? true : nil }
+    }
+    /// Optional so a workspace with no opted-in project is written as before.
+    private var storedNewPanesOnServer: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -87,6 +96,7 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, rootPath, sortOrder, preserveSessions, isHibernated, isHome, cloneSource, spaceID, lastUsedAt, keptAwake, sessions
+        case storedNewPanesOnServer = "newPanesOnServer"
     }
 
     /// Tolerant decode so workspace.json files written before a field existed
@@ -106,5 +116,6 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
         lastUsedAt = try c.decodeIfPresent(Date.self, forKey: .lastUsedAt)
         keptAwake = try c.decodeIfPresent(Bool.self, forKey: .keptAwake) ?? false
         sessions = try c.decodeIfPresent([Session].self, forKey: .sessions) ?? []
+        storedNewPanesOnServer = try c.decodeIfPresent(Bool.self, forKey: .storedNewPanesOnServer)
     }
 }

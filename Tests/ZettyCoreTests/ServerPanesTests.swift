@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import ZettyCore
+
+@Test func sessionNameIsTheServersOwn() {
+    let id = UUID(uuidString: "C82E9D78-C121-4F71-9C9F-35468E8E08D7")!
+    #expect(ServerPanes.sessionName(for: id) == "p-c82e9d78c121")
+}
+
+@Test func aServerPaneStaysOnTheServer() {
+    #expect(ServerPanes.backend(onServer: true, projectWantsServer: false, serverEnabled: false,
+                                zmxSessionLive: false, preserve: true) == .server)
+}
+
+@Test func aLiveZmxPaneStaysOnZmx() {
+    #expect(ServerPanes.backend(onServer: false, projectWantsServer: true, serverEnabled: true,
+                                zmxSessionLive: true, preserve: true) == .zmx)
+}
+
+@Test func aNewPaneGoesToTheServer() {
+    #expect(ServerPanes.backend(onServer: false, projectWantsServer: true, serverEnabled: true,
+                                zmxSessionLive: false, preserve: true) == .server)
+    #expect(ServerPanes.backend(onServer: false, projectWantsServer: true, serverEnabled: true,
+                                zmxSessionLive: false, preserve: false) == .server)
+}
+
+@Test func notOptedInIsUnchanged() {
+    #expect(ServerPanes.backend(onServer: false, projectWantsServer: false, serverEnabled: true,
+                                zmxSessionLive: false, preserve: true) == .zmx)
+    #expect(ServerPanes.backend(onServer: false, projectWantsServer: false, serverEnabled: true,
+                                zmxSessionLive: false, preserve: false) == .plain)
+    #expect(ServerPanes.backend(onServer: false, projectWantsServer: true, serverEnabled: false,
+                                zmxSessionLive: false, preserve: true) == .zmx)
+}
+
+@Test func socketPathDefaultsToTmp() {
+    #expect(ServerPanes.socketPath(serverDir: nil, uid: 501) == "/tmp/zetty-501/zettyd.sock")
+    #expect(ServerPanes.socketPath(serverDir: "/tmp/zti/zs", uid: 501) == "/tmp/zti/zs/zettyd.sock")
+    #expect(ServerPanes.socketPath(serverDir: "", uid: 7) == "/tmp/zetty-7/zettyd.sock")
+}
+
+/// A workspace.json written before (or by a build without) server panes
+/// decodes, and one with no server pane is written without the new keys.
+@Test func oldWorkspaceJSONDecodes() throws {
+    let surface = try JSONDecoder().decode(Surface.self, from: Data(#"{"workingDir":"/tmp"}"#.utf8))
+    #expect(!surface.onServer)
+    let plain = String(decoding: try JSONEncoder().encode(Surface(workingDir: "/tmp")), as: UTF8.self)
+    #expect(!plain.contains("onServer"))
+    var on = Surface(workingDir: "/tmp")
+    on.onServer = true
+    let back = try JSONDecoder().decode(Surface.self, from: JSONEncoder().encode(on))
+    #expect(back.onServer)
+
+    let project = try JSONDecoder().decode(Project.self, from: Data(#"{"name":"a","rootPath":"/tmp"}"#.utf8))
+    #expect(!project.newPanesOnServer)
+    #expect(!String(decoding: try JSONEncoder().encode(project), as: UTF8.self).contains("newPanesOnServer"))
+    var opted = project
+    opted.newPanesOnServer = true
+    #expect(try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(opted)).newPanesOnServer)
+}
+
+@Test func zshGetsShellIntegration() {
+    let app = ["GHOSTTY_RESOURCES_DIR": "/A/ghostty", "TERMINFO_DIRS": "/A/ghostty/terminfo:", "ZDOTDIR": "/Users/me/.zsh"]
+    let env = ServerPanes.environment(surface: ["ZETTY_SURFACE": "x"], app: app, shell: "/bin/zsh",
+                                      features: ["ssh-env", "ssh-terminfo"])
+    #expect(env["ZETTY_SURFACE"] == "x")
+    #expect(env["TERMINFO_DIRS"] == "/A/ghostty/terminfo:")
+    #expect(env["GHOSTTY_RESOURCES_DIR"] == "/A/ghostty")
+    #expect(env["ZDOTDIR"] == "/A/ghostty/shell-integration/zsh")
+    #expect(env["GHOSTTY_ZSH_ZDOTDIR"] == "/Users/me/.zsh")
+    #expect(env["GHOSTTY_SHELL_FEATURES"] == "cursor,title,ssh-env,ssh-terminfo")
+}
+
+@Test func bashGetsNoZdotdir() {
+    let env = ServerPanes.environment(surface: [:], app: ["GHOSTTY_RESOURCES_DIR": "/A/ghostty"],
+                                      shell: "/bin/bash", features: [])
+    #expect(env["ZDOTDIR"] == nil)
+    #expect(env["GHOSTTY_ZSH_ZDOTDIR"] == nil)
+    #expect(env["GHOSTTY_SHELL_FEATURES"] == "cursor,title")
+}
+
+@Test func orphansSkipTheServersWorkspaceAndLivePanes() {
+    let live = UUID(uuidString: "C82E9D78-C121-4F71-9C9F-35468E8E08D7")!
+    let orphans = ServerPanes.orphans(
+        serverSessions: ["p-c82e9d78c121", "p-aaaaaaaaaaaa", "p-bbbbbbbbbbbb", "mine"],
+        workspaceSessions: ["p-bbbbbbbbbbbb"], appSurfaces: [live])
+    #expect(orphans == ["p-aaaaaaaaaaaa"])
+}
