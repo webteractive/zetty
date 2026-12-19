@@ -68,6 +68,14 @@ bool zc_conn_interrupt(ZcConn *conn);
 ZcConn *zc_connect_peer(const char *socket, const char *client, const char *peer,
                         uint32_t timeout_ms, uint16_t *theirs, char **error);
 
+/* A server over SSH: runs `ssh -T -o BatchMode=yes -- <host> … zettyd relay`
+ * (never prompting; `host` is a name or user@name, resolved with the
+ * user's ssh config) and says hello through it. The connection owns that
+ * ssh and ends it on zc_close. NULL with *error naming the host when it
+ * cannot be reached; *theirs as for zc_connect_peer. */
+ZcConn *zc_connect_ssh(const char *host, const char *client, uint32_t timeout_ms,
+                       uint16_t *theirs, char **error);
+
 void zc_close(ZcConn *conn);
 
 /* {"min":…,"max":…,"version":"…"}: the protocol versions spoken. */

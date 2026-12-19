@@ -11,8 +11,10 @@
 
 use std::ffi::{CStr, CString, c_char};
 use std::net::Shutdown;
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -30,6 +32,8 @@ pub use stream::*;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(65);
 /// The least a peer's `Dial` is given: past zettyd's own dial timeout.
 const DIAL_WAIT: Duration = Duration::from_secs(15);
+/// How long ssh may take to connect, within the hello's own timeout.
+const SSH_CONNECT_SECS: u64 = 10;
 
 /// A connection to one server. Calls on it are serialized. Replies carry
 /// no request id, so once a request fails part-way (a timeout, an
@@ -42,6 +46,17 @@ pub struct ZcConn {
     dead: AtomicBool,
     /// The reply timeout in milliseconds (0: none), for the error's words.
     timeout_ms: AtomicU64,
+    /// The ssh carrying it (`zc_connect_ssh`), ended with the connection.
+    ssh: Option<Child>,
+}
+
+impl Drop for ZcConn {
+    fn drop(&mut self) {
+        if let Some(ssh) = self.ssh.as_mut() {
+            let _ = ssh.kill();
+            let _ = ssh.wait();
+        }
+    }
 }
 
 impl ZcConn {
@@ -145,7 +160,101 @@ fn handle(conn: Conn, timeout: Duration) -> Result<ZcConn, String> {
         socket,
         dead: AtomicBool::new(false),
         timeout_ms: AtomicU64::new(timeout.as_millis() as u64),
+        ssh: None,
     })
+}
+
+/// Says hello over `stream` to the server `whom` names; a server on
+/// another protocol is `(advice, Some(newest it speaks))`.
+fn hello(
+    stream: UnixStream,
+    client: &str,
+    timeout: Duration,
+    whom: &str,
+) -> Result<Conn, (String, Option<u16>)> {
+    Conn::over(stream, client, timeout).map_err(|e| {
+        match e
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<zettyd::client::VersionMismatch>())
+        {
+            Some(m) => (
+                m.advice("zettyd", "Zetty", &format!("on {whom}")),
+                Some(*m.theirs.end()),
+            ),
+            None => (format!("cannot reach {whom}: {e}"), None),
+        }
+    })
+}
+
+/// Whether `host` may follow ssh's `--`: a name or `user@name`, never an
+/// option, nothing a shell reads specially (the app's relay line for it
+/// runs through one). The app's `SSHServerHost.isValid` is the same rule.
+fn is_ssh_host(host: &str) -> bool {
+    let mut chars = host.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && host.len() <= 255
+        && chars.all(|c| c.is_ascii_alphanumeric() || "._@-".contains(c))
+}
+
+/// `zc_connect_ssh` with the ssh to run (tests run a stand-in).
+#[doc(hidden)]
+pub fn connect_ssh_with(
+    program: &Path,
+    host: &str,
+    client: &str,
+    timeout: Duration,
+) -> Result<ZcConn, (String, Option<u16>)> {
+    if !is_ssh_host(host) {
+        return Err((format!("not an ssh host: {host:?}"), None));
+    }
+    let whom = format!("ssh:{host}");
+    let unreachable = |why: String| (format!("cannot reach {whom}: {why}"), None);
+    let (mine, theirs) = UnixStream::pair().map_err(|e| unreachable(e.to_string()))?;
+    let theirs_out = theirs.try_clone().map_err(|e| unreachable(e.to_string()))?;
+    // BatchMode: a poll never waits on a password or host-key question;
+    // such a host is unreachable until ssh can log in by itself. The
+    // remote PATH reaches where install.sh puts zettyd, as zetty-rs does.
+    let mut ssh = Command::new(program)
+        .args(["-T", "-o", "BatchMode=yes", "-o"])
+        .arg(format!(
+            "ConnectTimeout={}",
+            SSH_CONNECT_SECS.min(timeout.as_secs().max(1))
+        ))
+        .args([
+            "--",
+            host,
+            "env",
+            "PATH=\"$PATH:$HOME/.local/bin\"",
+            "zettyd",
+            "relay",
+        ])
+        .stdin(Stdio::from(OwnedFd::from(theirs)))
+        .stdout(Stdio::from(OwnedFd::from(theirs_out)))
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| unreachable(format!("cannot run ssh: {e}")))?;
+    let conn = match hello(mine, client, timeout, &whom) {
+        Ok(conn) => conn,
+        Err(mismatch @ (_, Some(_))) => {
+            let _ = ssh.kill();
+            let _ = ssh.wait();
+            return Err(mismatch);
+        }
+        Err((why, None)) => {
+            let _ = ssh.kill();
+            let why = match ssh.wait().ok().and_then(|s| s.code()) {
+                Some(3) => "zettyd is not running there".to_owned(),
+                Some(255) => "ssh could not connect".to_owned(),
+                _ => why,
+            };
+            return Err(unreachable(why));
+        }
+    };
+    let mut handle = handle(conn, timeout).map_err(unreachable)?;
+    handle.ssh = Some(ssh);
+    Ok(handle)
 }
 
 /// Another server on the tailnet (`peer`: a name or address from `Peers`),
@@ -194,26 +303,59 @@ pub unsafe extern "C" fn zc_connect_peer(
             Ok(other) => return Err(format!("cannot reach {peer}: unexpected reply {other:?}")),
             Err(e) => return Err(format!("cannot reach {peer}: {e}")),
         }
-        let conn = Conn::over(conn.into_stream(), client, timeout).map_err(|e| {
-            let mismatch = e
-                .get_ref()
-                .and_then(|inner| inner.downcast_ref::<zettyd::client::VersionMismatch>());
-            match mismatch {
-                Some(m) => {
-                    if !theirs.is_null() {
-                        // SAFETY: the caller passes a writable slot or NULL.
-                        unsafe { *theirs = *m.theirs.end() };
-                    }
-                    m.advice("zettyd", "Zetty", &format!("on {peer}"))
-                }
-                None => format!("cannot reach {peer}: {e}"),
+        let conn = hello(conn.into_stream(), client, timeout, peer).map_err(|(why, newest)| {
+            if let (Some(newest), false) = (newest, theirs.is_null()) {
+                // SAFETY: the caller passes a writable slot or NULL.
+                unsafe { *theirs = newest };
             }
+            why
         })?;
         handle(conn, timeout)
     })();
     match made {
         Ok(conn) => Box::into_raw(Box::new(conn)),
         Err(why) => fail(error, &why),
+    }
+}
+
+/// A server reached over SSH: runs `ssh -T -o BatchMode=yes -- <host> …
+/// zettyd relay` (as `zetty-rs --server ssh:<host>` does, but never
+/// prompting) and says hello through it; the connection owns that ssh and
+/// ends it on `zc_close`. `host` is a name or `user@name` ssh resolves with
+/// the user's own config. `timeout_ms` bounds the hello and each request
+/// (0: the defaults). NULL with `*error` naming the host when it cannot be
+/// reached; when it speaks another protocol, `*theirs` (if not NULL) is the
+/// newest version it speaks, else it is left alone.
+///
+/// # Safety
+/// `host` and `client` are NULL or NUL-terminated; `theirs` and `error`
+/// are NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_connect_ssh(
+    host: *const c_char,
+    client: *const c_char,
+    timeout_ms: u32,
+    theirs: *mut u16,
+    error: *mut *mut c_char,
+) -> *mut ZcConn {
+    let timeout = if timeout_ms > 0 {
+        Duration::from_millis(u64::from(timeout_ms))
+    } else {
+        REQUEST_TIMEOUT
+    };
+    let made = arg(host, "ssh host")
+        .and_then(|host| Ok((host, arg(client, "client name")?)))
+        .map_err(|why| (why, None))
+        .and_then(|(host, client)| connect_ssh_with(Path::new("ssh"), host, client, timeout));
+    match made {
+        Ok(conn) => Box::into_raw(Box::new(conn)),
+        Err((why, newest)) => {
+            if let (Some(newest), false) = (newest, theirs.is_null()) {
+                // SAFETY: the caller passes a writable slot or NULL.
+                unsafe { *theirs = newest };
+            }
+            fail(error, &why)
+        }
     }
 }
 
