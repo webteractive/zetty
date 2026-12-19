@@ -49,6 +49,9 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
         .filter(|pane| pane.agent.is_some())
         .cloned()
         .collect();
+    for pane in &agents {
+        state.agents.forget(pane.id);
+    }
     let edit = |e| state.workspace.edit(&state.registry, &state.holder_exe, e);
     if resume.is_none() {
         for pane in &agents {

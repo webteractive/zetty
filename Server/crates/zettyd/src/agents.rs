@@ -49,6 +49,18 @@ impl Default for Agents {
     }
 }
 
+impl Agents {
+    /// Drops what the board knows of the pane's agent, and any end it
+    /// reported: the server is starting it again (`Wake`), and until the
+    /// started harness reports, the probe leaves the pane alone, as after a
+    /// reboot. Without this, a shell slow to start reads to the probe as
+    /// the agent's end and the kept conversation is forgotten.
+    pub fn forget(&self, pane: Id) {
+        locked(&self.board).forget(pane);
+        locked(&self.ending).remove(&pane);
+    }
+}
+
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }

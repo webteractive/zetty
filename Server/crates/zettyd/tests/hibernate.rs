@@ -6,7 +6,7 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Server, fake_harness, server_dir};
+use common::{Server, fake_harness_rc, server_dir};
 use serde_json::{Value, json};
 use zetty_proto::{ErrorCode, Frame, Msg};
 use zettyd::client::Conn;
@@ -29,7 +29,12 @@ struct Setup {
 /// A server whose panes run the fake harness, probing every second, with
 /// the fake claude running in its one pane and reporting conversation conv-1.
 fn agent_pane(dir: &Path) -> Setup {
-    let shell = fake_harness(dir, false);
+    agent_pane_rc(dir, None)
+}
+
+/// `agent_pane`, its shell running `rc` as it starts.
+fn agent_pane_rc(dir: &Path, rc: Option<&str>) -> Setup {
+    let shell = fake_harness_rc(dir, false, rc);
     let s = Server::start_env(dir, &[("SHELL", shell.as_str()), ("ZETTY_PROBE_SECS", "1")]);
     let mut c = s.conn();
     let a = edit(
@@ -167,6 +172,22 @@ fn wake_resumes_an_agent() {
     // Still kept once the resumed agent is running again.
     std::thread::sleep(Duration::from_millis(3500));
     assert!(saved_agent(&mut x.c, &x.pane).is_some());
+}
+
+/// A shell slow to start keeps the woken pane a shell for several probes
+/// before the resume line can be typed: the conversation is not taken for
+/// ended meanwhile.
+#[test]
+fn wake_keeps_the_conversation_through_a_slow_shell() {
+    let dir = server_dir();
+    let mut x = agent_pane_rc(dir.path(), Some("sleep 4"));
+    hibernate(&mut x);
+    assert!(matches!(wake(&mut x, "resume"), Msg::Woke { agents: 1 }));
+    wait_for_screen(&mut x.c, &x.session, "fake-claude args=--resume conv-1", 1);
+    assert!(
+        saved_agent(&mut x.c, &x.pane).is_some(),
+        "the probe took the slow shell for the agent's end"
+    );
 }
 
 #[test]

@@ -124,12 +124,13 @@ fn hook(dir: Option<&Path>, pane: Option<&str>, state: &str, payload: Value) -> 
         cmd.env("ZETTY_PANE", p);
     }
     let mut child = cmd.spawn().unwrap();
-    child
+    // A hook with nothing to report exits without reading its payload: the
+    // write may then find the pipe closed.
+    let _ = child
         .stdin
         .take()
         .unwrap()
-        .write_all(payload.to_string().as_bytes())
-        .unwrap();
+        .write_all(payload.to_string().as_bytes());
     child.wait_with_output().unwrap()
 }
 
