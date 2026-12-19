@@ -204,3 +204,58 @@ private func launch(_ shell: String, app extra: [String: String] = [:], integrat
     #expect(own["HISTFILE"] == nil)
     #expect(own["GHOSTTY_BASH_UNEXPORT_HISTFILE"] == nil)
 }
+
+// MARK: - Switching a project (7j)
+
+/// A switched project stays switched across a relaunch; one that is not
+/// writes no key, so its saved file is as before.
+@Test func serverOwnedSurvivesARoundTrip() throws {
+    let model = WorkspaceModel(homeRoot: "/Users/test")
+    model.addProject(name: "app", rootPath: "/tmp/app", makeActive: false)
+    let app = try #require(model.projects.first { $0.name == "app" })
+    var data = try JSONEncoder().encode(SessionSnapshot.workspace(from: model))
+    #expect(!String(decoding: data, as: UTF8.self).contains("serverOwned"))
+
+    app.serverOwned = true
+    data = try JSONEncoder().encode(SessionSnapshot.workspace(from: model))
+    let saved = try JSONDecoder().decode(Workspace.self, from: data)
+    let restored = try #require(WorkspaceModel.restored(
+        from: SessionSnapshot.projectRuntimes(from: saved), homeRoot: "/Users/test"))
+    #expect(restored.projects.first { $0.name == "app" }?.serverOwned == true)
+    #expect(restored.projects.first { $0.isHome }?.serverOwned == false)
+}
+
+/// What the server is told of each pane when a project switches over: a
+/// server pane is its own (no mark), a live zmx pane of a preserving project
+/// stays in zmx, and anything else is the app's.
+@Test func elsewhereMarksEachPanesPlace() {
+    let zmx = UUID(), server = UUID(), deadZmx = UUID()
+    var onServer = Surface(id: server, workingDir: "/tmp")
+    onServer.onServer = true
+    let tree = SurfaceNode.split(direction: .vertical, ratio: 0.5,
+        first: .leaf(Surface(id: zmx, workingDir: "/tmp")),
+        second: .split(direction: .horizontal, ratio: 0.5,
+            first: .leaf(onServer), second: .leaf(Surface(id: deadZmx, workingDir: "/tmp"))))
+    var project = Project(name: "p", rootPath: "/tmp", preserveSessions: true,
+                          sessions: [Session(title: "p", tabs: [Tab(title: "", layout: Layout(root: tree))])])
+    let marks = ServerPanes.elsewhere(of: project, zmxLive: { $0 == zmx }, zmxBinary: "/A/zmx")
+    #expect(marks == [
+        zmx.uuidString: ["kind": "zmx", "session": SessionPersistence.sessionName(for: zmx), "binary": "/A/zmx"],
+        deadZmx.uuidString: ["kind": "app"],
+    ])
+
+    project.preserveSessions = false
+    let unpreserved = ServerPanes.elsewhere(of: project, zmxLive: { _ in true }, zmxBinary: "/A/zmx")
+    #expect(unpreserved[zmx.uuidString] == ["kind": "app"])
+    #expect(unpreserved[server.uuidString] == nil)
+}
+
+/// A switched project that hibernates comes back on the server: its panes
+/// are no longer the ones that were there at launch.
+@Test func forgottenPanesAreNoLongerExisting() {
+    let a = UUID(), b = UUID()
+    var existing = ServerPanes.ExistingPanes([a, b])
+    existing.forget([a])
+    #expect(!existing.contains(a))
+    #expect(existing.contains(b))
+}

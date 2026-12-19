@@ -90,6 +90,7 @@ public enum SessionSnapshot {
                 sessions: [Session(title: "main", tabs: tabs, activeTabIndex: runtime.tabList.activeIndex)]
             )
             project.newPanesOnServer = runtime.newPanesOnServer
+            project.serverOwned = runtime.serverOwned
             return project
         }
         // Map the model's active index into the filtered list; fall back to 0
@@ -133,6 +134,7 @@ public enum SessionSnapshot {
             runtime.lastUsedAt = project.lastUsedAt
             runtime.keptAwake = project.keptAwake
             runtime.newPanesOnServer = project.newPanesOnServer
+            runtime.serverOwned = project.serverOwned
             return runtime
         }
     }

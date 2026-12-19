@@ -65,6 +65,13 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
     }
     /// Optional so a workspace with no opted-in project is written as before.
     private var storedNewPanesOnServer: Bool?
+    /// Switched onto Zetty's server (7j): the server holds this project's
+    /// layout too, and the app sends it each change.
+    public var serverOwned: Bool {
+        get { storedServerOwned ?? false }
+        set { storedServerOwned = newValue ? true : nil }
+    }
+    private var storedServerOwned: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -97,6 +104,7 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, name, rootPath, sortOrder, preserveSessions, isHibernated, isHome, cloneSource, spaceID, lastUsedAt, keptAwake, sessions
         case storedNewPanesOnServer = "newPanesOnServer"
+        case storedServerOwned = "serverOwned"
     }
 
     /// Tolerant decode so workspace.json files written before a field existed
@@ -117,5 +125,6 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
         keptAwake = try c.decodeIfPresent(Bool.self, forKey: .keptAwake) ?? false
         sessions = try c.decodeIfPresent([Session].self, forKey: .sessions) ?? []
         storedNewPanesOnServer = try c.decodeIfPresent(Bool.self, forKey: .storedNewPanesOnServer)
+        storedServerOwned = try c.decodeIfPresent(Bool.self, forKey: .storedServerOwned)
     }
 }

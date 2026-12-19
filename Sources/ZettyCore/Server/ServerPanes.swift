@@ -127,5 +127,25 @@ public enum ServerPanes {
         }
 
         public func contains(_ id: UUID) -> Bool { ids.contains(id) }
+
+        /// Panes put away (a switched project hibernating): they come back
+        /// as new panes, on the server.
+        public mutating func forget(_ gone: [UUID]) { ids.subtract(gone) }
+    }
+
+    /// Where each pane of a project switching over lives, for
+    /// `ImportProject`'s `elsewhere` (keys are the surface UUIDs as the app
+    /// writes them). A server pane is the server's own and is left out; a
+    /// preserving project's pane with a live zmx session stays in zmx; any
+    /// other pane is the app's, so the server starts nothing for it.
+    public static func elsewhere(of project: Project, zmxLive: (UUID) -> Bool,
+                                 zmxBinary: String) -> [String: [String: String]] {
+        var marks: [String: [String: String]] = [:]
+        for surface in project.sessions.flatMap(\.tabs).flatMap(\.layout.surfaces) where !surface.onServer {
+            marks[surface.id.uuidString] = project.preserveSessions && zmxLive(surface.id)
+                ? ["kind": "zmx", "session": SessionPersistence.sessionName(for: surface.id), "binary": zmxBinary]
+                : ["kind": "app"]
+        }
+        return marks
     }
 }

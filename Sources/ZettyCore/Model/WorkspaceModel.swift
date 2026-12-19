@@ -33,6 +33,8 @@ public final class ProjectRuntime {
     /// New panes start on Zetty's own server while `zetty-server` is on
     /// (`ServerPanes.backend`).
     public var newPanesOnServer: Bool = false
+    /// Switched onto Zetty's server (`Project.serverOwned`).
+    public var serverOwned: Bool = false
     public let tabList: TabList
 
     public init(id: UUID = UUID(), name: String, rootPath: String,
