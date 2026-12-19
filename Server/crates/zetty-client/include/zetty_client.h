@@ -39,6 +39,32 @@ char *zc_protocol(void);
 
 void zc_string_free(char *s);
 
+/* A subscription or an attached session. Its callback runs on the
+ * stream's own thread, never the caller's: kind 0 is a control Msg as
+ * JSON, 1 output bytes, 2 the end (why, possibly empty; always the last).
+ * `ctx` must stay valid until zc_stream_close returns. */
+typedef struct ZcStream ZcStream;
+typedef void (*zc_on_event)(void *ctx, uint8_t kind, const uint8_t *bytes, size_t len);
+
+/* The server's workspace: the current WorkspaceChanged, then every change. */
+ZcStream *zc_subscribe(const char *socket, const char *client, zc_on_event on,
+                       void *ctx, char **error);
+
+/* A pane session at cols x rows, through its holder directly (a server
+ * restart does not cut it): Attached, then output; Exited, then the end. */
+ZcStream *zc_attach(const char *socket, const char *client, const char *session,
+                    uint16_t cols, uint16_t rows, zc_on_event on, void *ctx,
+                    char **error);
+
+/* False once the stream has ended or been closed. */
+bool zc_stream_input(ZcStream *stream, const uint8_t *bytes, size_t len);
+bool zc_stream_resize(ZcStream *stream, uint16_t cols, uint16_t rows);
+
+/* Once it returns, the callback never runs again. Called from inside the
+ * callback it returns at once, and that call is the last. A close is not
+ * an end: no kind 2 follows it. */
+void zc_stream_close(ZcStream *stream);
+
 #ifdef __cplusplus
 }
 #endif

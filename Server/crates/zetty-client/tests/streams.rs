@@ -1,0 +1,307 @@
+//! Workspace pushes and pane sessions through the C ABI.
+
+mod common;
+
+use std::ffi::c_void;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use common::*;
+use zetty_client::*;
+
+/// Every event a stream delivered, in order.
+#[derive(Default)]
+struct Seen {
+    events: Mutex<Vec<(u8, Vec<u8>)>>,
+    more: Condvar,
+    /// Slows each callback down, to catch a close racing one.
+    delay: Mutex<Duration>,
+    /// When set, the first output closes this stream from the callback.
+    close_on_output: AtomicPtr<ZcStream>,
+}
+
+unsafe extern "C" fn on_event(ctx: *mut c_void, kind: u8, bytes: *const u8, len: usize) {
+    let seen = unsafe { &*(ctx as *const Seen) };
+    let data = if len == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()
+    };
+    std::thread::sleep(*seen.delay.lock().unwrap());
+    seen.events.lock().unwrap().push((kind, data));
+    seen.more.notify_all();
+    if kind == 1 {
+        let s = seen.close_on_output.swap(null_mut(), Ordering::SeqCst);
+        if !s.is_null() {
+            unsafe { zc_stream_close(s) };
+        }
+    }
+}
+
+impl Seen {
+    fn ctx(self: &Arc<Self>) -> *mut c_void {
+        Arc::as_ptr(self) as *mut c_void
+    }
+
+    fn count(&self) -> usize {
+        self.events.lock().unwrap().len()
+    }
+
+    /// Waits until `f` holds over the events.
+    fn until(&self, what: &str, f: impl Fn(&[(u8, Vec<u8>)]) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = self.events.lock().unwrap();
+        while !f(&events) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "timed out waiting for {what}: {}",
+                self.dump(&events)
+            );
+            events = self.more.wait_timeout(events, left).unwrap().0;
+        }
+    }
+
+    fn output(events: &[(u8, Vec<u8>)]) -> String {
+        events
+            .iter()
+            .filter(|(k, _)| *k == 1)
+            .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
+            .collect()
+    }
+
+    fn dump(&self, events: &[(u8, Vec<u8>)]) -> String {
+        events
+            .iter()
+            .map(|(k, b)| format!("{k}:{}", String::from_utf8_lossy(b)))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+}
+
+fn control(events: &[(u8, Vec<u8>)], ty: &str) -> bool {
+    events.iter().any(|(k, b)| {
+        *k == 0 && serde_json::from_slice::<serde_json::Value>(b).is_ok_and(|v| v["type"] == ty)
+    })
+}
+
+fn ends(events: &[(u8, Vec<u8>)]) -> usize {
+    events.iter().filter(|(k, _)| *k == 2).count()
+}
+
+fn session(s: &Server, name: &str, command: &[&str]) {
+    let c = connect(&s.socket()).unwrap();
+    let msg = serde_json::json!({
+        "type": "create", "name": name, "cwd": "/tmp", "command": command,
+        "env": [["PS1", "$ "]], "cols": 80, "rows": 24,
+    });
+    let reply = request(c, &msg.to_string()).unwrap();
+    assert_eq!(reply["type"], "created", "{reply}");
+    unsafe { zc_close(c) };
+}
+
+fn attach(s: &Server, name: &str, seen: &Arc<Seen>) -> Result<*mut ZcStream, String> {
+    let mut err = null_mut();
+    let path = cstr(&s.socket().display().to_string());
+    let st = unsafe {
+        zc_attach(
+            path.as_ptr(),
+            cstr("test").as_ptr(),
+            cstr(name).as_ptr(),
+            80,
+            24,
+            Some(on_event),
+            seen.ctx(),
+            &mut err,
+        )
+    };
+    if st.is_null() { Err(take(err)) } else { Ok(st) }
+}
+
+fn subscribe(s: &Server, seen: &Arc<Seen>) -> *mut ZcStream {
+    let mut err = null_mut();
+    let path = cstr(&s.socket().display().to_string());
+    let st = unsafe {
+        zc_subscribe(
+            path.as_ptr(),
+            cstr("test").as_ptr(),
+            Some(on_event),
+            seen.ctx(),
+            &mut err,
+        )
+    };
+    assert!(!st.is_null(), "{}", take(err));
+    st
+}
+
+fn type_in(st: *mut ZcStream, text: &str) {
+    assert!(unsafe { zc_stream_input(st, text.as_ptr(), text.len()) });
+}
+
+#[test]
+fn subscribe_pushes_changes() {
+    let s = Server::start();
+    let seen = Arc::new(Seen::default());
+    let st = subscribe(&s, &seen);
+    seen.until("the current workspace", |e| control(e, "workspace_changed"));
+    let c = connect(&s.socket()).unwrap();
+    request(
+        c,
+        r#"{"type":"edit","edit":{"type":"new_project","name":"pushed","root":"/tmp","preserve":true}}"#,
+    )
+    .unwrap();
+    seen.until("the new project", |e| {
+        e.iter()
+            .any(|(k, b)| *k == 0 && String::from_utf8_lossy(b).contains("pushed"))
+    });
+    unsafe {
+        zc_stream_close(st);
+        zc_close(c);
+    }
+}
+
+#[test]
+fn attach_streams_output_and_takes_input() {
+    let s = Server::start();
+    session(&s, "t-io", &["/bin/sh"]);
+    let seen = Arc::new(Seen::default());
+    let st = attach(&s, "t-io", &seen).unwrap();
+    seen.until("attached", |e| control(e, "attached"));
+    type_in(st, "echo hel''lo-there\r");
+    seen.until("the echo", |e| Seen::output(e).contains("hello-there"));
+    unsafe { zc_stream_close(st) };
+}
+
+#[test]
+fn resize_reaches_the_session() {
+    let s = Server::start();
+    session(&s, "t-size", &["/bin/sh"]);
+    let seen = Arc::new(Seen::default());
+    let st = attach(&s, "t-size", &seen).unwrap();
+    seen.until("attached", |e| control(e, "attached"));
+    assert!(unsafe { zc_stream_resize(st, 132, 50) });
+    std::thread::sleep(Duration::from_millis(200));
+    type_in(st, "stty size\r");
+    seen.until("the new size", |e| Seen::output(e).contains("50 132"));
+    unsafe { zc_stream_close(st) };
+}
+
+#[test]
+fn a_session_that_ends_says_so_once() {
+    let s = Server::start();
+    session(&s, "t-end", &["/bin/sh"]);
+    let seen = Arc::new(Seen::default());
+    let st = attach(&s, "t-end", &seen).unwrap();
+    seen.until("attached", |e| control(e, "attached"));
+    type_in(st, "exit 3\r");
+    seen.until("the end", |e| ends(e) == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    let events = seen.events.lock().unwrap().clone();
+    assert!(control(&events, "exited"), "{}", seen.dump(&events));
+    assert_eq!(ends(&events), 1);
+    assert_eq!(events.last().unwrap().0, 2, "the end is the last event");
+    // Input after the end fails cleanly.
+    assert!(!unsafe { zc_stream_input(st, b"x".as_ptr(), 1) });
+    unsafe { zc_stream_close(st) };
+}
+
+#[test]
+fn close_from_another_thread_stops_callbacks() {
+    let s = Server::start();
+    session(&s, "t-flood", &["/bin/sh", "-c", "yes flood"]);
+    let seen = Arc::new(Seen::default());
+    *seen.delay.lock().unwrap() = Duration::from_millis(20);
+    let st = attach(&s, "t-flood", &seen).unwrap();
+    seen.until("output", |e| e.iter().filter(|(k, _)| *k == 1).count() > 3);
+    unsafe { zc_stream_close(st) };
+    let after = seen.count();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(seen.count(), after, "a callback ran after close returned");
+    assert_eq!(
+        ends(&seen.events.lock().unwrap()),
+        0,
+        "a close is not an end"
+    );
+}
+
+#[test]
+fn close_inside_the_callback_returns() {
+    let s = Server::start();
+    session(&s, "t-self", &["/bin/sh", "-c", "yes self"]);
+    let seen = Arc::new(Seen::default());
+    let st = attach(&s, "t-self", &seen).unwrap();
+    seen.close_on_output.store(st, Ordering::SeqCst);
+    seen.until("output", |e| e.iter().any(|(k, _)| *k == 1));
+    std::thread::sleep(Duration::from_millis(300));
+    let n = seen.count();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(seen.count(), n, "callbacks went on after closing from one");
+}
+
+#[test]
+fn the_server_going_away_ends_a_subscription() {
+    let mut s = Server::start();
+    let seen = Arc::new(Seen::default());
+    let st = subscribe(&s, &seen);
+    seen.until("the current workspace", |e| control(e, "workspace_changed"));
+    s.child.kill().unwrap();
+    seen.until("the end", |e| ends(e) == 1);
+    let events = seen.events.lock().unwrap().clone();
+    assert!(!events.last().unwrap().1.is_empty(), "the end says why");
+    unsafe { zc_stream_close(st) };
+}
+
+#[test]
+fn a_big_burst_arrives_whole() {
+    let s = Server::start();
+    session(&s, "t-big", &["/bin/sh"]);
+    let seen = Arc::new(Seen::default());
+    let st = attach(&s, "t-big", &seen).unwrap();
+    seen.until("attached", |e| control(e, "attached"));
+    type_in(st, "seq 1 100000; echo do''ne\r");
+    seen.until("the burst", |e| Seen::output(e).contains("done"));
+    let out = Seen::output(&seen.events.lock().unwrap()).replace('\r', "");
+    let numbers: Vec<u32> = out.lines().filter_map(|l| l.parse().ok()).collect();
+    assert_eq!(numbers.len(), 100_000);
+    assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "out of order");
+    unsafe { zc_stream_close(st) };
+}
+
+#[test]
+fn attaching_a_missing_session_is_an_error() {
+    let s = Server::start();
+    let seen = Arc::new(Seen::default());
+    let e = attach(&s, "no-such", &seen).unwrap_err();
+    assert!(e.contains("no-such"), "{e}");
+    assert_eq!(seen.count(), 0);
+}
+
+#[test]
+fn null_streams_are_refused() {
+    unsafe {
+        assert!(!zc_stream_input(null_mut(), b"x".as_ptr(), 1));
+        assert!(!zc_stream_resize(null_mut(), 1, 1));
+        zc_stream_close(null_mut());
+        let mut err = null_mut();
+        let st = zc_subscribe(
+            std::ptr::null(),
+            cstr("t").as_ptr(),
+            Some(on_event),
+            null_mut(),
+            &mut err,
+        );
+        assert!(st.is_null());
+        assert!(take(err).contains("socket"));
+        let st = zc_subscribe(
+            cstr("/nope").as_ptr(),
+            cstr("t").as_ptr(),
+            None,
+            null_mut(),
+            &mut err,
+        );
+        assert!(st.is_null());
+        assert!(take(err).contains("callback"));
+    }
+}

@@ -17,6 +17,9 @@ use std::time::Duration;
 use zetty_proto::Msg;
 use zettyd::client::Conn;
 
+mod stream;
+pub use stream::*;
+
 /// How long a request waits for its reply unless `zc_set_timeout` says
 /// otherwise: past the server's own wait for the app (60 s).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(65);

@@ -1,0 +1,263 @@
+//! Pushed streams: a server's workspace changes (`zc_subscribe`) and a pane
+//! session's screen (`zc_attach`). Each has its own reader thread, which is
+//! the only thread that calls the stream's callback.
+
+use std::ffi::{c_char, c_void};
+use std::net::Shutdown;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{JoinHandle, ThreadId};
+use std::time::Duration;
+
+use zetty_proto::{Frame, Msg, read_frame};
+use zettyd::client::Conn;
+
+use crate::{arg, fail, open};
+
+/// Called on the stream's own thread: `kind` 0 is a control message as
+/// JSON, 1 output bytes, 2 the end (why, possibly empty; always the last).
+pub type ZcOnEvent =
+    Option<unsafe extern "C" fn(ctx: *mut c_void, kind: u8, bytes: *const u8, len: usize)>;
+
+const CONTROL: u8 = 0;
+const OUTPUT: u8 = 1;
+const END: u8 = 2;
+
+/// How long the hello and the first reply may take.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The caller's callback and context, carried to the reader thread.
+struct Sink {
+    on: unsafe extern "C" fn(*mut c_void, u8, *const u8, usize),
+    ctx: *mut c_void,
+}
+
+// SAFETY: the caller hands the context to the library's thread; the header
+// says callbacks run there.
+unsafe impl Send for Sink {}
+
+impl Sink {
+    fn emit(&self, kind: u8, bytes: &[u8]) {
+        // SAFETY: the caller's callback, with its own context.
+        unsafe { (self.on)(self.ctx, kind, bytes.as_ptr(), bytes.len()) }
+    }
+}
+
+/// A subscription or an attached session.
+pub struct ZcStream {
+    /// Input and resizes go here; after the end, nothing more is written.
+    writer: Mutex<Conn>,
+    /// Set by `zc_stream_close`: the reader delivers nothing after it.
+    closed: Arc<AtomicBool>,
+    /// Set by the reader once it delivered the end.
+    ended: Arc<AtomicBool>,
+    reader: Option<JoinHandle<()>>,
+    reader_id: ThreadId,
+}
+
+/// Starts the reader over `conn`: `first` (the reply that opened the
+/// stream) is delivered first, then every frame until the end.
+fn start(conn: Conn, first: Msg, sink: Sink) -> Result<*mut ZcStream, String> {
+    conn.set_timeout(None).map_err(|e| e.to_string())?;
+    let mut reader = conn.stream().try_clone().map_err(|e| e.to_string())?;
+    let closed = Arc::new(AtomicBool::new(false));
+    let ended = Arc::new(AtomicBool::new(false));
+    let (c, e) = (closed.clone(), ended.clone());
+    let handle = std::thread::Builder::new()
+        .name("zetty-client stream".into())
+        .spawn(move || {
+            let live = || !c.load(Ordering::SeqCst);
+            let control = |m: &Msg| serde_json::to_vec(m).unwrap_or_default();
+            let why: String;
+            if live() {
+                sink.emit(CONTROL, &control(&first));
+            }
+            loop {
+                match read_frame(&mut reader) {
+                    Ok(Some(Frame::Output(bytes))) if live() => sink.emit(OUTPUT, &bytes),
+                    Ok(Some(Frame::Control(m))) if live() => {
+                        let exited = matches!(m, Msg::Exited { .. });
+                        sink.emit(CONTROL, &control(&m));
+                        if exited {
+                            why = "the session ended".into();
+                            break;
+                        }
+                    }
+                    Ok(Some(_)) if live() => {}
+                    Ok(None) => {
+                        why = "the server closed the connection".into();
+                        break;
+                    }
+                    Err(err) => {
+                        why = format!("the connection failed: {err}");
+                        break;
+                    }
+                    // Closed by the caller: stop without a word.
+                    Ok(Some(_)) => return,
+                }
+            }
+            e.store(true, Ordering::SeqCst);
+            if live() {
+                sink.emit(END, why.as_bytes());
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let reader_id = handle.thread().id();
+    Ok(Box::into_raw(Box::new(ZcStream {
+        writer: Mutex::new(conn),
+        closed,
+        ended,
+        reader: Some(handle),
+        reader_id,
+    })))
+}
+
+fn sink(on: ZcOnEvent, ctx: *mut c_void) -> Result<Sink, String> {
+    on.map(|on| Sink { on, ctx })
+        .ok_or_else(|| "no callback given".to_owned())
+}
+
+/// The server's workspace: the current `WorkspaceChanged` first, then
+/// every change, through `on` on the stream's own thread.
+///
+/// # Safety
+/// `socket` and `client` are NULL or NUL-terminated; `ctx` stays valid
+/// until `zc_stream_close` returns; `error` is NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_subscribe(
+    socket: *const c_char,
+    client: *const c_char,
+    on: ZcOnEvent,
+    ctx: *mut c_void,
+    error: *mut *mut c_char,
+) -> *mut ZcStream {
+    let opened = (|| {
+        let (socket, client) = (arg(socket, "socket path")?, arg(client, "client name")?);
+        let sink = sink(on, ctx)?;
+        let mut conn = open(socket, client)?;
+        match conn.request(Msg::Subscribe).map_err(|e| e.to_string())? {
+            first @ Msg::WorkspaceChanged { .. } => start(conn, first, sink),
+            Msg::Error { message, .. } => Err(message),
+            other => Err(format!("unexpected reply: {other:?}")),
+        }
+    })();
+    opened.unwrap_or_else(|why| fail(error, &why))
+}
+
+/// Attaches to the pane session `session` of the server at `socket`, at
+/// `cols` x `rows`: through the server to find its holder, then to the
+/// holder directly (a server restart does not cut it). `Attached` comes
+/// first, then the screen as output; `Exited` then the end.
+///
+/// # Safety
+/// As `zc_subscribe`; `session` is NULL or NUL-terminated.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn zc_attach(
+    socket: *const c_char,
+    client: *const c_char,
+    session: *const c_char,
+    cols: u16,
+    rows: u16,
+    on: ZcOnEvent,
+    ctx: *mut c_void,
+    error: *mut *mut c_char,
+) -> *mut ZcStream {
+    let opened = (|| {
+        let (socket, client) = (arg(socket, "socket path")?, arg(client, "client name")?);
+        let session = arg(session, "session name")?;
+        let sink = sink(on, ctx)?;
+        let holder = match open(socket, client)?
+            .request(Msg::Resolve {
+                name: session.to_owned(),
+            })
+            .map_err(|e| e.to_string())?
+        {
+            Msg::Resolved { socket } => socket,
+            Msg::Error { message, .. } => return Err(format!("{session}: {message}")),
+            other => return Err(format!("unexpected reply: {other:?}")),
+        };
+        let mut conn = Conn::to_holder(Path::new(&holder), client, OPEN_TIMEOUT)
+            .map_err(|e| format!("cannot reach {session}'s holder: {e}"))?;
+        match conn
+            .request(Msg::Attach { cols, rows })
+            .map_err(|e| e.to_string())?
+        {
+            first @ Msg::Attached { .. } => start(conn, first, sink),
+            Msg::Error { message, .. } => Err(format!("{session}: {message}")),
+            other => Err(format!("unexpected reply: {other:?}")),
+        }
+    })();
+    opened.unwrap_or_else(|why| fail(error, &why))
+}
+
+fn write(stream: *mut ZcStream, frame: Frame) -> bool {
+    if stream.is_null() {
+        return false;
+    }
+    // SAFETY: a live handle from zc_subscribe or zc_attach.
+    let stream = unsafe { &*stream };
+    if stream.ended.load(Ordering::SeqCst) || stream.closed.load(Ordering::SeqCst) {
+        return false;
+    }
+    let mut w = stream.writer.lock().unwrap_or_else(|e| e.into_inner());
+    w.send(&frame).is_ok()
+}
+
+/// Types `len` bytes into an attached session. False once it has ended,
+/// or for a NULL stream.
+///
+/// # Safety
+/// `stream` is NULL or live; `bytes` points at `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_stream_input(
+    stream: *mut ZcStream,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
+    if bytes.is_null() && len > 0 {
+        return false;
+    }
+    let data = if len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: the caller passes `len` readable bytes.
+        unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()
+    };
+    write(stream, Frame::Input(data))
+}
+
+/// Resizes an attached session.
+///
+/// # Safety
+/// `stream` is NULL or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_stream_resize(stream: *mut ZcStream, cols: u16, rows: u16) -> bool {
+    write(stream, Frame::Control(Msg::Resize { cols, rows }))
+}
+
+/// Ends a stream. Once it returns, its callback never runs again; called
+/// from inside that callback, it returns at once and that call is the
+/// last. NULL is ignored.
+///
+/// # Safety
+/// `stream` is NULL or live, closed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_stream_close(stream: *mut ZcStream) {
+    if stream.is_null() {
+        return;
+    }
+    // SAFETY: from Box::into_raw in start, closed once.
+    let mut stream = unsafe { Box::from_raw(stream) };
+    stream.closed.store(true, Ordering::SeqCst);
+    {
+        let w = stream.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = w.stream().shutdown(Shutdown::Both);
+    }
+    if let Some(reader) = stream.reader.take()
+        && std::thread::current().id() != stream.reader_id
+    {
+        let _ = reader.join();
+    }
+}
