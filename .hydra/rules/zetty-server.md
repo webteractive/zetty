@@ -34,7 +34,11 @@ handoffs, the app switching over.
 
 - `zetty-proto`: frames `[u32 BE length][u8 kind: 0 control JSON, 1 output,
   2 input][payload]`, at most 16 MiB; `Msg` (serde, `"type"` tag);
-  `negotiate` (protocol 1, supported 1..=1); a message a build does not know
+  `negotiate` (protocol 1; every build speaks `supported(PROTOCOL)`, its
+  own version and the one before, so a machine one release behind still
+  works; `PROTOCOL` rises only for a change an older build cannot read; a
+  refusal reaches the client as `client::VersionMismatch`, which the CLI
+  turns into which machine to update, exit 1); a message a build does not know
   decodes as `Msg::Unknown` and is answered `Unsupported`, never by closing
   the connection (a newer client on an older server); `valid_name`
   (`^[A-Za-z0-9._-]{1,64}$`, not `.`/`..`); `local` (socket and meta file

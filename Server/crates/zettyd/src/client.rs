@@ -25,6 +25,44 @@ fn io_err(e: ProtoError) -> io::Error {
     }
 }
 
+/// The other side speaks no protocol version this one does: `theirs` is
+/// what it does speak.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionMismatch {
+    pub theirs: std::ops::RangeInclusive<u16>,
+}
+
+impl VersionMismatch {
+    /// Whether the other side is the older one.
+    pub fn they_are_older(&self) -> bool {
+        self.theirs.end() < SUPPORTED.start()
+    }
+
+    /// From the side that connected, naming the other as `them` and this
+    /// side as `us`: which machine to update.
+    pub fn advice(&self, them: &str, us: &str, where_they_are: &str) -> String {
+        let (a, b) = (self.theirs.start(), self.theirs.end());
+        let (c, d) = (SUPPORTED.start(), SUPPORTED.end());
+        if self.they_are_older() {
+            format!(
+                "{them} {where_they_are} speaks protocol {a}..={b}, older than this {us} ({c}..={d}): update {them} {where_they_are}"
+            )
+        } else {
+            format!(
+                "{them} {where_they_are} speaks protocol {a}..={b}, newer than this {us} ({c}..={d}): update {us} on this machine"
+            )
+        }
+    }
+}
+
+impl std::fmt::Display for VersionMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.advice("the other side", "side", "there"))
+    }
+}
+
+impl std::error::Error for VersionMismatch {}
+
 impl Conn {
     /// Connects and says hello. A refusal is an error carrying its reason.
     pub fn connect(path: &Path, client: &str) -> io::Result<Conn> {
@@ -55,9 +93,10 @@ impl Conn {
                 conn.version = version;
                 Ok(conn)
             }
-            Some(Frame::Control(Msg::Refuse { reason, .. })) => {
-                Err(io::Error::new(ErrorKind::Unsupported, reason))
-            }
+            Some(Frame::Control(Msg::Refuse { min, max, .. })) => Err(io::Error::new(
+                ErrorKind::Unsupported,
+                VersionMismatch { theirs: min..=max },
+            )),
             Some(other) => Err(io::Error::new(
                 ErrorKind::InvalidData,
                 format!("expected a welcome, got {other:?}"),

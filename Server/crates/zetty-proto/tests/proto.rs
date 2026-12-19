@@ -103,3 +103,38 @@ fn a_message_for_a_named_session_wraps_the_holder_message() {
     );
     assert_eq!(serde_json::from_str::<Msg>(&json).unwrap(), m);
 }
+
+#[test]
+fn supported_is_this_and_the_previous_version() {
+    use zetty_proto::supported;
+    assert_eq!(supported(1), 1..=1);
+    assert_eq!(supported(2), 1..=2);
+    assert_eq!(supported(7), 6..=7);
+    assert_eq!(zetty_proto::SUPPORTED, supported(zetty_proto::PROTOCOL));
+}
+
+#[test]
+fn one_version_apart_agree_on_the_lower() {
+    use zetty_proto::{negotiate_with, supported};
+    // A server at 3 and a client at 2, either way round.
+    assert_eq!(negotiate_with(&supported(3), 1, 2).unwrap(), 2);
+    assert_eq!(negotiate_with(&supported(2), 2, 3).unwrap(), 2);
+}
+
+#[test]
+fn two_apart_are_refused_with_both_ranges() {
+    use zetty_proto::{negotiate_with, supported};
+    match negotiate_with(&supported(4), 1, 2) {
+        Err(Msg::Refuse {
+            min: 3,
+            max: 4,
+            reason,
+        }) => {
+            assert!(
+                reason.contains("1..=2") && reason.contains("3..=4"),
+                "{reason}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+}

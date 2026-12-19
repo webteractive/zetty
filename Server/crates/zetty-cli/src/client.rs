@@ -117,6 +117,22 @@ pub fn supervisor() -> Result<Conn, CliError> {
     }
 }
 
+/// A hello the server refused for its protocol version, said as which
+/// machine to update; anything else is `None`.
+fn mismatch(e: &io::Error, target: &Target) -> Option<CliError> {
+    let m = e
+        .get_ref()?
+        .downcast_ref::<zettyd::client::VersionMismatch>()?;
+    let place = match target {
+        Target::Local => "on this machine".to_owned(),
+        other => format!("on {}", other.label()),
+    };
+    Some(CliError::new(
+        EXIT_ERROR,
+        m.advice("zettyd", "zetty-rs", &place),
+    ))
+}
+
 fn unreachable(target: &Target, why: impl fmt::Display) -> CliError {
     CliError::new(
         EXIT_NO_SERVER,
@@ -138,6 +154,7 @@ fn over_ssh(host: &str) -> Result<Conn, CliError> {
         .spawn()
         .map_err(|e| unreachable(&target, format!("cannot run ssh: {e}")))?;
     match Conn::over(mine, CLIENT, SSH_TIMEOUT) {
+        Err(e) if let Some(m) = mismatch(&e, &target) => Err(m),
         Ok(conn) => {
             conn.set_timeout(Some(DEFAULT_TIMEOUT))?;
             // ssh ends when this process closes its end.
@@ -168,7 +185,7 @@ fn dial(peer: &str) -> Result<Conn, CliError> {
     });
     match answer.map_err(|e| unreachable(&target, e))? {
         Msg::Dialed => Conn::over(conn.into_stream(), CLIENT, DEFAULT_TIMEOUT)
-            .map_err(|e| unreachable(&target, e)),
+            .map_err(|e| mismatch(&e, &target).unwrap_or_else(|| unreachable(&target, e))),
         Msg::Error { message, .. } => Err(unreachable(&target, message)),
         other => Err(unexpected(&other)),
     }
@@ -178,6 +195,7 @@ fn dial(peer: &str) -> Result<Conn, CliError> {
 pub fn local() -> Result<Conn, CliError> {
     let dirs = ServerDirs::resolve()?;
     Conn::connect(&dirs.socket, CLIENT).map_err(|e| match e.kind() {
+        _ if let Some(m) = mismatch(&e, &Target::Local) => m,
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => CliError::new(
             EXIT_NO_SERVER,
             "zettyd is not running: start it with `zettyd serve`",
