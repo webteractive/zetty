@@ -13,6 +13,7 @@ mod workspace;
 pub mod accounts;
 pub mod agents;
 pub mod clone;
+pub mod handoff;
 pub mod keys;
 pub mod paths;
 pub mod peers;
