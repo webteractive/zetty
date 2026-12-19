@@ -14,13 +14,16 @@ pub use zetty_proto::APP_CALL_TIMEOUT;
 
 type Answer = Result<String, String>;
 
+/// A call's app connection, whether it is a `quit`, and its caller.
+type Pending = (u64, bool, oneshot::Sender<Answer>);
+
 #[derive(Default)]
 pub struct AppLink {
     /// The app's connection, and where its calls go.
     app: Mutex<Option<(u64, mpsc::UnboundedSender<Msg>)>>,
     /// Calls not answered yet: the app connection they went to, and the
     /// caller waiting.
-    pending: Mutex<HashMap<u64, (u64, oneshot::Sender<Answer>)>>,
+    pending: Mutex<HashMap<u64, Pending>>,
     next_id: AtomicU64,
 }
 
@@ -62,12 +65,18 @@ impl AppLink {
         let mut pending = lock(&self.pending);
         let gone: Vec<u64> = pending
             .iter()
-            .filter(|(_, (c, _))| *c == conn)
+            .filter(|(_, (c, _, _))| *c == conn)
             .map(|(id, _)| *id)
             .collect();
         for id in gone {
-            if let Some((_, caller)) = pending.remove(&id) {
-                let _ = caller.send(Err("the Zetty app went away before it answered".into()));
+            if let Some((_, quits, caller)) = pending.remove(&id) {
+                // The app answers `quit` once it has run, so a refusal
+                // reaches the caller; going first is that quit done.
+                let _ = caller.send(if quits {
+                    Ok(String::new())
+                } else {
+                    Err("the Zetty app went away before it answered".into())
+                });
             }
         }
     }
@@ -87,7 +96,8 @@ impl AppLink {
         };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let (answer_tx, answer) = oneshot::channel();
-        lock(&self.pending).insert(id, (conn, answer_tx));
+        let quits = verb == "quit";
+        lock(&self.pending).insert(id, (conn, quits, answer_tx));
         let call = Msg::AppCall {
             id,
             verb,
@@ -125,8 +135,8 @@ impl AppLink {
     /// connection the call went to.
     pub fn reply(&self, conn: u64, id: u64, output: String, failure: Option<String>) {
         let mut pending = lock(&self.pending);
-        if pending.get(&id).is_some_and(|(c, _)| *c == conn)
-            && let Some((_, caller)) = pending.remove(&id)
+        if pending.get(&id).is_some_and(|(c, _, _)| *c == conn)
+            && let Some((_, _, caller)) = pending.remove(&id)
         {
             let _ = caller.send(match failure {
                 Some(message) => Err(message),

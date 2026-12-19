@@ -155,7 +155,7 @@ fn an_app_going_away_fails_its_calls() {
     let dir = server_dir();
     let s = Server::start(dir.path());
     let mut a = app(&s);
-    let asked = ask(&s, "quit");
+    let asked = ask(&s, "focus");
     let _ = next_call(&mut a);
     let started = Instant::now();
     drop(a);
@@ -248,4 +248,22 @@ fn the_link_takes_no_other_requests() {
     let (id, ..) = next_call(&mut a);
     reply(&mut a, id, "ok", None);
     assert!(matches!(asked.join().unwrap(), Msg::AppDone { .. }));
+}
+
+/// `quit` runs before the app answers it (a refusal of busy panes must reach
+/// the caller), and once it runs the app may be gone before its reply is
+/// out: its connection ending while a `quit` is pending is that quit done.
+#[test]
+fn the_app_going_while_it_quits_is_the_quit_done() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut a = app(&s);
+    let asked = ask(&s, "quit");
+    let (_, verb, _, _) = next_call(&mut a);
+    assert_eq!(verb, "quit");
+    drop(a);
+    match asked.join().unwrap() {
+        Msg::AppDone { output } => assert_eq!(output, ""),
+        other => panic!("{other:?}"),
+    }
 }

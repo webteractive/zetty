@@ -301,15 +301,21 @@ here too). How each is carried out:
   holds the link (`zc_app_link_*`, `ServerAppLink`; CLOEXEC, its own
   thread, reattaching 1 s after it drops and every 5 s while refused) and
   runs each call as this app's own executable in CLI mode, `zetty <verb>
-  <argv…>` from the caller's `cwd` with `ZETTY_SURFACE` from its pane
-  (`ServerAppCalls`: the 32-hex id as a UUID), so a window verb is today's
-  command against this app's control socket, byte for byte. Its stdout is
-  the reply; a failure's stderr (without "Zetty: ") the error; 55 s at
-  most. `quit` is answered before it runs. Only `local` calls run:
-  `relayed` and `peer` ones are refused, since Other Macs keep their own
-  path and `RemoteRunPolicy` until Tailscale moves into the server. Calls
-  run on a concurrent queue. A call that reached the app before its caller
-  gave up (Ctrl-C, timeout) is still carried out.
+  <argv…>` from the caller's `cwd` (`ServerAppCalls`), so a window verb is
+  today's command against this app's control socket, byte for byte. The
+  caller's pane does not reach it: no window verb reads `ZETTY_SURFACE`
+  (only `run` does, and it is not one), so a verb with no target acts on
+  the focused pane, as today. Its stdout is the reply; a failure's stderr
+  (without "Zetty: ") the error; 55 s at most (`CommandCapture`, which
+  also lets go of a child left holding the output). Four calls run at a
+  time on an `OperationQueue`; a burst waits its turn without holding
+  threads. `quit` is answered once it has run, like any verb, so a
+  refusal (busy panes, bad flags) reaches the caller; the server counts
+  the app's link ending while a `quit` is pending as that quit done. Only
+  `local` calls run: `relayed` and `peer` ones are refused, since Other
+  Macs keep their own path and `RemoteRunPolicy` until Tailscale moves
+  into the server. A call that reached the app before its caller gave up
+  (Ctrl-C, timeout) is still carried out.
 - **A pane is addressed** by `--pane <prefix>`, `--cwd <path>`, or
   `$ZETTY_PANE` on the local server; several matches are an error listing
   every one, never the first (`panes::resolve`).

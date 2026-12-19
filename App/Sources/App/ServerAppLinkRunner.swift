@@ -6,8 +6,9 @@ import ZettyServer
 /// on (7k), so `zetty-rs view|focus|tiles|…` run here. Each call runs this
 /// app's own executable as `zetty <verb> <argv…>` (`ServerAppCalls`), the
 /// same code as today's command against this app's control socket. The link
-/// has a thread of its own; calls run on a concurrent queue, so a slow verb
-/// never holds up the next. Never touches the main thread.
+/// has a thread of its own; calls run a few at a time on a queue of their
+/// own (a burst waits its turn and holds no threads), so a slow verb never
+/// holds up the link. Never touches the main thread.
 final class ServerAppLinkRunner: @unchecked Sendable {
     private let lock = NSLock()
     /// Guarded: the socket attached to (nil: stopped), the live link, and a
@@ -15,7 +16,12 @@ final class ServerAppLinkRunner: @unchecked Sendable {
     private var socket: String?
     private var link: ServerAppLink?
     private var generation = 0
-    private let calls = DispatchQueue(label: "co.webteractive.zetty.app-calls", attributes: .concurrent)
+    private let calls: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "co.webteractive.zetty.app-calls"
+        queue.maxConcurrentOperationCount = 4
+        return queue
+    }()
     /// How long to wait before attaching again (no server, another app).
     private static let retry: TimeInterval = 5
     /// Under the server's own wait for the app (60 s).
@@ -60,7 +66,7 @@ final class ServerAppLinkRunner: @unchecked Sendable {
             lock.unlock()
             ZettyLog.lifecycle.log("server: attached as the app")
             while let call = try? link.next() {
-                calls.async { [self] in carry(call, on: link) }
+                calls.addOperation { [self] in carry(call, on: link) }
             }
             lock.lock()
             if self.link === link { self.link = nil }
@@ -71,14 +77,17 @@ final class ServerAppLinkRunner: @unchecked Sendable {
     }
 
     private func carry(_ call: ServerAppLink.Call, on link: ServerAppLink) {
-        switch ServerAppCalls.plan(verb: call.verb, argv: call.argv, cwd: call.cwd, pane: call.pane,
-                                   origin: call.origin) {
+        switch ServerAppCalls.plan(verb: call.verb, argv: call.argv, cwd: call.cwd, origin: call.origin) {
         case .refuse(let why):
             link.reply(call.id, output: "", error: why)
-        case let .run(arguments, cwd, surface, answerFirst):
-            if answerFirst { link.reply(call.id, output: "", error: nil) }
-            let result = Self.runCommand(arguments, cwd: cwd, surface: surface)
-            guard !answerFirst else { return }
+        case let .run(arguments, cwd):
+            // Answered once it has run, `quit` included: a refusal reaches
+            // the caller, and the server counts the app going as done.
+            guard let executable = Bundle.main.executableURL else {
+                link.reply(call.id, output: "", error: "no executable"); return
+            }
+            let result = CommandCapture.run(executable, arguments: arguments, cwd: Self.folder(cwd),
+                                            limit: Self.callLimit)
             if result.status == 0 {
                 link.reply(call.id, output: result.out, error: nil)
             } else {
@@ -89,40 +98,13 @@ final class ServerAppLinkRunner: @unchecked Sendable {
         }
     }
 
-    /// Runs this app's executable as the `zetty` command.
-    private static func runCommand(_ arguments: [String], cwd: String?,
-                                   surface: String?) -> (status: Int32, out: String, err: String) {
-        guard let executable = Bundle.main.executableURL else { return (1, "", "no executable") }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
+    /// The caller's folder when it is one, else the home folder.
+    private static func folder(_ path: String?) -> URL {
         var isDirectory: ObjCBool = false
-        if let cwd, FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory), isDirectory.boolValue {
-            process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        } else {
-            process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        if let path, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+           isDirectory.boolValue {
+            return URL(fileURLWithPath: path)
         }
-        var env = ProcessInfo.processInfo.environment
-        env["ZETTY_SURFACE"] = surface
-        process.environment = env
-        let out = Pipe(), err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        process.standardInput = FileHandle.nullDevice
-        do { try process.run() } catch { return (1, "", "\(error)") }
-        // Both pipes drain while it runs, so a chatty verb never blocks.
-        var outData = Data(), errData = Data()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global().async { outData = out.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-        group.enter()
-        DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-        if group.wait(timeout: .now() + callLimit) == .timedOut {
-            process.terminate()
-            group.wait()
-        }
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: outData, as: UTF8.self),
-                String(decoding: errData, as: UTF8.self))
+        return FileManager.default.homeDirectoryForCurrentUser
     }
 }
