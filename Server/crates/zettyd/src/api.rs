@@ -605,7 +605,8 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             "no Zetty app is attached to this server",
         ),
         Msg::AgentReport { report } => agents::report(state, report).await,
-        Msg::RestartAgent { pane } => agents::restart(state, &pane).await,
+        Msg::RestartAgent { pane, force } => agents::restart(state, &pane, force).await,
+        Msg::Wake { project, mode } => crate::wake::wake(state, &project, &mode).await,
         Msg::GetAccounts => state.workspace.accounts().msg(),
         Msg::AddAccount {
             harness,

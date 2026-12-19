@@ -1,0 +1,150 @@
+//! `hibernate`, `wake`, `restart-agent`, `accounts` and `run`.
+
+use std::os::unix::process::CommandExt;
+
+use serde_json::json;
+use zetty_model::agents::Harness;
+use zetty_proto::Msg;
+
+use crate::client::{self, CliError, EXIT_ERROR, request, unexpected};
+use crate::drive::{self, PaneArgs};
+use crate::layout;
+
+pub fn hibernate(name: &str, force: bool, no_handoff: bool) -> Result<(), CliError> {
+    let mut sup = client::supervisor()?;
+    let ws = drive::workspace(&mut sup)?;
+    let p = layout::project(&ws, Some(name))?;
+    let panes: Vec<_> = p.tabs.iter().flat_map(|t| t.root.panes()).collect();
+    layout::gate(
+        &mut sup,
+        panes.iter().map(|q| q.id.to_string()).collect(),
+        force,
+    )?;
+    let kept = panes.iter().filter(|q| q.agent.is_some()).count();
+    let edit = json!({"type": "set_hibernated", "project": p.id.to_string(), "hibernated": true});
+    match request(&mut sup, Msg::Edit { edit })? {
+        Msg::Edited { .. } => {}
+        other => return Err(unexpected(&other)),
+    }
+    if kept > 0 && !no_handoff {
+        // Until the app is attached there are no handoffs to write.
+        eprintln!(
+            "zetty-rs: kept {kept} agent {}; wake resumes {}",
+            if kept == 1 {
+                "conversation"
+            } else {
+                "conversations"
+            },
+            if kept == 1 { "it" } else { "them" }
+        );
+    }
+    Ok(())
+}
+
+pub fn wake(name: &str, fresh: bool, shell: bool) -> Result<String, CliError> {
+    let mut sup = client::supervisor()?;
+    let ws = drive::workspace(&mut sup)?;
+    let p = layout::project(&ws, Some(name))?;
+    let mode = if shell {
+        "shell"
+    } else if fresh {
+        "fresh"
+    } else {
+        "resume"
+    };
+    let req = Msg::Wake {
+        project: p.id.to_string(),
+        mode: mode.into(),
+    };
+    match request(&mut sup, req)? {
+        Msg::Woke { agents: 0 } => Ok(format!("Woke {}.", p.name)),
+        Msg::Woke { agents } => Ok(format!(
+            "Woke {}, {} {agents} {}.",
+            p.name,
+            if fresh { "starting" } else { "resuming" },
+            if agents == 1 { "agent" } else { "agents" }
+        )),
+        other => Err(unexpected(&other)),
+    }
+}
+
+pub fn restart_agent(args: &PaneArgs, force: bool) -> Result<String, CliError> {
+    let mut sup = client::supervisor()?;
+    let pane = drive::find(&mut sup, args)?;
+    match request(
+        &mut sup,
+        Msg::RestartAgent {
+            pane: pane.id,
+            force,
+        },
+    )? {
+        Msg::Restarted => Ok(format!("Restarted the agent in pane {}.", pane.short)),
+        other => Err(unexpected(&other)),
+    }
+}
+
+fn accounts_of(sup: &mut zettyd::client::Conn) -> Result<Vec<serde_json::Value>, CliError> {
+    match request(sup, Msg::GetAccounts)? {
+        Msg::Accounts { accounts } => Ok(accounts.as_array().cloned().unwrap_or_default()),
+        other => Err(unexpected(&other)),
+    }
+}
+
+pub fn accounts(as_json: bool) -> Result<String, CliError> {
+    let mut sup = client::supervisor()?;
+    let list = accounts_of(&mut sup)?;
+    Ok(if as_json {
+        serde_json::to_string_pretty(&json!({ "accounts": list }))
+            .map_err(|e| CliError::new(EXIT_ERROR, e.to_string()))?
+            + "\n"
+    } else {
+        crate::output::account_table(&list)
+    })
+}
+
+/// `run`: becomes the account's harness, with its config directory, here.
+pub fn run(name: &str, args: &[String]) -> Result<(), CliError> {
+    if !client::is_local() {
+        return Err(CliError::new(
+            EXIT_ERROR,
+            "run starts the agent on this machine: it takes this machine's server, not --server",
+        ));
+    }
+    let mut sup = client::supervisor()?;
+    let list = accounts_of(&mut sup)?;
+    let Some(account) = list.iter().find(|a| {
+        a["name"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            || a["id"].as_str() == Some(name)
+    }) else {
+        let known: Vec<&str> = list.iter().filter_map(|a| a["name"].as_str()).collect();
+        return Err(CliError::new(
+            EXIT_ERROR,
+            if known.is_empty() {
+                format!("no account named {name:?}: no accounts are configured")
+            } else {
+                format!(
+                    "no account named {name:?}: known accounts: {}",
+                    known.join(", ")
+                )
+            },
+        ));
+    };
+    let harness = Harness::from(account["harness"].as_str().unwrap_or("").to_owned());
+    let (Some(var), Some(dir)) = (harness.config_var(), account["config_dir"].as_str()) else {
+        return Err(CliError::new(
+            EXIT_ERROR,
+            format!("{name} is not an account zetty-rs can run"),
+        ));
+    };
+    let program = String::from(harness);
+    let e = std::process::Command::new(&program)
+        .args(args)
+        .env(var, dir)
+        .exec();
+    Err(CliError::new(
+        EXIT_ERROR,
+        format!("could not run {program}: {e}"),
+    ))
+}

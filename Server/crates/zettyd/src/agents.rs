@@ -323,7 +323,7 @@ impl Drop for RestartGuard<'_> {
 /// types the line that resumes the same conversation. Nothing is done
 /// unless the program in front is that agent, and nothing typed if it does
 /// not quit; one restart per pane at a time.
-pub async fn restart(state: &Arc<State>, pane: &str) -> Msg {
+pub async fn restart(state: &Arc<State>, pane: &str, force: bool) -> Msg {
     let Ok(pane) = serde_json::from_value::<Id>(serde_json::Value::String(pane.to_owned())) else {
         return error(ErrorCode::Unsupported, format!("not a pane id: {pane}"));
     };
@@ -340,6 +340,20 @@ pub async fn restart(state: &Arc<State>, pane: &str) -> Msg {
             "no agent conversation to resume in this pane",
         );
     };
+    if !force
+        && matches!(
+            state.agents.state_of(pane),
+            Some(AgentState::Running | AgentState::NeedsAttention)
+        )
+    {
+        return error(
+            ErrorCode::Refused,
+            format!(
+                "the agent in pane {} is running a turn — pass --force to restart it anyway",
+                &pane.to_string()[..8]
+            ),
+        );
+    }
     let quit = match agent.harness {
         Harness::Claude => Quit::Terminate,
         Harness::Codex => Quit::Typed(&["\u{15}", "/quit", "\r"]),

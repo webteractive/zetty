@@ -182,8 +182,23 @@ pub enum Msg {
     /// Quits the pane's agent and resumes its conversation in the same
     /// pane, keeping the session and its scrollback. Answered with
     /// `Restarted` once the resume line is typed.
+    /// Refused while the agent runs a turn or waits on its user, unless
+    /// `force`.
     RestartAgent {
         pane: String,
+        #[serde(default)]
+        force: bool,
+    },
+    /// Wakes a hibernated project; each pane that kept an agent's
+    /// conversation gets it back as `mode` says: `resume` it, start the
+    /// harness `fresh`, or start nothing (`shell`, forgetting it).
+    Wake {
+        project: String,
+        mode: String,
+    },
+    /// How many panes are having their agent typed back in.
+    Woke {
+        agents: usize,
     },
     Restarted,
     /// This server's agent accounts (`Account`s of zetty-model).

@@ -255,11 +255,25 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   shell to be back in front (inside a client's 10 s reply timeout), then
   the resume line. One restart per pane at a time (a second is `Exists`).
   An agent that does not quit is left as it was and nothing is typed.
+  Refused (`Refused`, the app's `agentMidTurn` words) while the board says
+  `running` or `needsAttention`, unless `force`.
+- **Hibernate keeps the conversation; `Wake` gives it back.** Hibernate is
+  `SetHibernated` (the CLI's busy check first, an agent in front counting
+  as busy); the pane's `agent` stays, since the probe never confirms an end
+  in a hibernated project. `Wake { project, mode }`: `resume` types each
+  agent pane's resume line, `fresh` its harness alone (`start_line`, same
+  login and folder), once the new shell has drawn (`type_resume`, in the
+  background); `shell` forgets the conversations and starts nothing. No
+  handoffs until the app is attached (phase 7): `zetty-rs hibernate` says
+  once that the conversations are kept, `--no-handoff` keeps quiet.
+- **`zetty-rs run ACCOUNT`** execs the account's harness on this machine
+  with its config folder set; it refuses `--server`.
 - **Accounts are per server** (`accounts.json` in the state directory):
   a harness's named login, which is its config folder. A pane's sessions
   start with `CLAUDE_CONFIG_DIR`/`CODEX_HOME` set to its account's folder;
   `NewTab` can name one, a split keeps its pane's, `SetAccount` applies
-  from the pane's next start. An account a pane uses cannot be removed.
+  from the pane's next start, `Split` can name one (none keeps the split
+  pane's). An account a pane uses cannot be removed.
 - **Tests never run a real harness**: they set `SHELL` to a script that
   puts fake `claude` and `codex` (perl scripts, so they read as the
   harness) first on `PATH` and runs `sh -i` without login profiles

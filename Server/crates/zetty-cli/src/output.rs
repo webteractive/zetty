@@ -44,6 +44,19 @@ fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
 
 /// An aligned table of sessions, or what to do when there are none, then a
 /// pointer to the JSON form.
+/// This server's agent accounts.
+pub fn account_table(accounts: &[serde_json::Value]) -> String {
+    if accounts.is_empty() {
+        return "No accounts. Agents run under their default login.\n".to_owned();
+    }
+    let s = |a: &serde_json::Value, k: &str| a[k].as_str().unwrap_or("").to_owned();
+    let rows: Vec<[String; 3]> = accounts
+        .iter()
+        .map(|a| [s(a, "name"), s(a, "harness"), s(a, "config_dir")])
+        .collect();
+    table(["NAME", "HARNESS", "CONFIG"], &rows)
+}
+
 pub fn session_table(sessions: &[SessionInfo]) -> String {
     let mut out = String::new();
     if sessions.is_empty() {

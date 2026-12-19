@@ -114,7 +114,13 @@ fn restart_quits_and_resumes_the_same_conversation() {
     let (s, pane, session) = server_with_pane(dir.path(), false);
     let mut c = s.conn();
     run_agent(&s, &mut c, &pane, &session);
-    match c.request(Msg::RestartAgent { pane: pane.clone() }).unwrap() {
+    match c
+        .request(Msg::RestartAgent {
+            pane: pane.clone(),
+            force: true,
+        })
+        .unwrap()
+    {
         Msg::Restarted => {}
         other => panic!("{other:?}"),
     }
@@ -127,7 +133,7 @@ fn an_agent_that_will_not_quit_is_left_alone() {
     let (s, pane, session) = server_with_pane(dir.path(), true);
     let mut c = s.conn();
     run_agent(&s, &mut c, &pane, &session);
-    match c.request(Msg::RestartAgent { pane }).unwrap() {
+    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
         Msg::Error { code, .. } => assert_eq!(code, ErrorCode::Internal),
         other => panic!("{other:?}"),
     }
@@ -144,13 +150,14 @@ fn restart_without_a_conversation_is_refused() {
     let dir = server_dir();
     let (s, pane, _) = server_with_pane(dir.path(), false);
     let mut c = s.conn();
-    match c.request(Msg::RestartAgent { pane }).unwrap() {
+    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
         Msg::Error { code, .. } => assert_eq!(code, ErrorCode::Unsupported),
         other => panic!("{other:?}"),
     }
     match c
         .request(Msg::RestartAgent {
             pane: "0123456789abcdef0123456789abcdef".into(),
+            force: true,
         })
         .unwrap()
     {
@@ -165,7 +172,7 @@ fn restart_quits_and_resumes_codex() {
     let (s, pane, session) = server_with_pane(dir.path(), false);
     let mut c = s.conn();
     run_harness(&s, &mut c, &pane, &session, "codex");
-    match c.request(Msg::RestartAgent { pane }).unwrap() {
+    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
         Msg::Restarted => {}
         other => panic!("{other:?}: {}", screen(&mut c, &session)),
     }
@@ -182,7 +189,7 @@ fn two_restarts_at_once_resume_once() {
         let ask = || {
             let mut c = s.conn();
             let pane = pane.clone();
-            move || c.request(Msg::RestartAgent { pane }).unwrap()
+            move || c.request(Msg::RestartAgent { pane, force: true }).unwrap()
         };
         let a = t.spawn(ask());
         let b = t.spawn(ask());
@@ -233,7 +240,7 @@ fn restart_leaves_another_program_alone() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let front = info(&mut c, &session).foreground_pgid;
-    match c.request(Msg::RestartAgent { pane }).unwrap() {
+    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
         Msg::Error { .. } => {}
         other => panic!("restarted over another program: {other:?}"),
     }
@@ -259,7 +266,7 @@ fn restart_types_nothing_into_an_old_holder() {
     old.foreground = None;
     let socket = zetty_proto::local::socket_path(&dir.path().join("holders"), &session);
     let fake = common::FakeHolder::start(&socket, old);
-    match c.request(Msg::RestartAgent { pane }).unwrap() {
+    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
         Msg::Error { .. } => {}
         other => panic!("{other:?}"),
     }

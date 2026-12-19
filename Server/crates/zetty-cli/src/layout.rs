@@ -78,7 +78,7 @@ pub fn focus(sup: &mut Conn, pane: &str) {
 
 /// The project `name` names (any case), else the one `$ZETTY_PANE` is in,
 /// else the only one.
-fn project<'a>(
+pub fn project<'a>(
     ws: &'a Workspace,
     name: Option<&str>,
 ) -> Result<&'a zetty_model::Project, CliError> {
@@ -180,7 +180,7 @@ pub fn open_project(
 
 /// Refuses, in the app's words (`BusyPaneGate.refusal`), when any of
 /// `panes` (full ids) runs a program and nothing was forced.
-fn gate(sup: &mut Conn, panes: Vec<String>, force: bool) -> Result<(), CliError> {
+pub fn gate(sup: &mut Conn, panes: Vec<String>, force: bool) -> Result<(), CliError> {
     if force || panes.is_empty() {
         return Ok(());
     }

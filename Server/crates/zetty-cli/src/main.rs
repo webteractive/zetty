@@ -1,6 +1,7 @@
 //! zetty-rs: talk to Zetty's session server (zettyd). Renamed `zetty` when
 //! the app switches over to the server.
 
+mod agent_verbs;
 mod attach;
 mod client;
 mod drive;
@@ -132,6 +133,48 @@ enum Command {
         /// Remove it even when its panes are running something
         #[arg(long)]
         force: bool,
+    },
+    /// Hibernate a project: its sessions end, its layout stays. Agent
+    /// conversations are kept and resumed on wake
+    Hibernate {
+        name: String,
+        /// Even when its panes are running something
+        #[arg(long)]
+        force: bool,
+        /// Say nothing about kept conversations
+        #[arg(long)]
+        no_handoff: bool,
+    },
+    /// Wake a hibernated project, resuming its agents' conversations
+    Wake {
+        name: String,
+        /// Start each agent afresh instead of resuming
+        #[arg(long, conflicts_with = "shell")]
+        fresh: bool,
+        /// Start plain shells and forget the conversations
+        #[arg(long)]
+        shell: bool,
+    },
+    /// Quit a pane's agent and resume the same conversation; refused while
+    /// it runs a turn unless --force
+    RestartAgent {
+        #[command(flatten)]
+        target: drive::PaneArgs,
+        #[arg(long)]
+        force: bool,
+    },
+    /// List this server's agent accounts
+    Accounts {
+        /// Print {"accounts":[...]} for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run an account's agent here, with its own login (this machine only)
+    Run {
+        account: String,
+        /// Passed to the agent
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// Type into a pane: the text, then each --key, then Enter. A
     /// hibernated pane's project is woken first.
@@ -286,6 +329,19 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         } => made(layout::open_project(&path, name, true, git)?, focus),
         Command::Close { target, tab, force } => layout::close(&target, tab, force)?,
         Command::RemoveProject { name, force } => layout::remove_project(&name, force)?,
+        Command::Hibernate {
+            name,
+            force,
+            no_handoff,
+        } => agent_verbs::hibernate(&name, force, no_handoff)?,
+        Command::Wake { name, fresh, shell } => {
+            println!("{}", agent_verbs::wake(&name, fresh, shell)?)
+        }
+        Command::RestartAgent { target, force } => {
+            println!("{}", agent_verbs::restart_agent(&target, force)?)
+        }
+        Command::Accounts { json: as_json } => print!("{}", agent_verbs::accounts(as_json)?),
+        Command::Run { account, args } => agent_verbs::run(&account, &args)?,
         Command::Send {
             target,
             keys,

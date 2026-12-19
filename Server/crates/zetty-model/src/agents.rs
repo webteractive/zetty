@@ -287,17 +287,31 @@ pub fn resume_line(
     set: &[(String, String)],
     unset: &[String],
 ) -> Option<String> {
+    start_line(harness, Some(session), cwd, set, unset)
+}
+
+/// `resume_line`, or with no `session` the line that starts the harness
+/// afresh under the same login and in the same folder.
+pub fn start_line(
+    harness: &Harness,
+    session: Option<&str>,
+    cwd: &str,
+    set: &[(String, String)],
+    unset: &[String],
+) -> Option<String> {
     let safe = |s: &str| typeable(s) && !s.contains('\\');
-    if !valid_session_id(session) || !safe(cwd) {
+    if session.is_some_and(|s| !valid_session_id(s)) || !safe(cwd) {
         return None;
     }
     if !set.iter().all(|(k, v)| shell_name(k) && safe(v)) || !unset.iter().all(|k| shell_name(k)) {
         return None;
     }
-    let resume = match harness {
-        Harness::Claude => format!("claude --resume {}", quote(session)),
-        Harness::Codex => format!("codex resume {}", quote(session)),
-        Harness::Other(_) => return None,
+    let resume = match (harness, session) {
+        (Harness::Claude, Some(session)) => format!("claude --resume {}", quote(session)),
+        (Harness::Codex, Some(session)) => format!("codex resume {}", quote(session)),
+        (Harness::Claude, None) => "claude".to_owned(),
+        (Harness::Codex, None) => "codex".to_owned(),
+        (Harness::Other(_), _) => return None,
     };
     let mut assigns: Vec<_> = set.iter().collect();
     assigns.sort();

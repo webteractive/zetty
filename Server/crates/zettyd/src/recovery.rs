@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use zetty_model::accounts::Account;
-use zetty_model::agents::{resume_line, typeable};
+use zetty_model::agents::{start_line, typeable};
 use zetty_model::{Pane, Workspace};
 use zetty_proto::local::socket_path;
 use zetty_proto::{Frame, Msg};
@@ -108,6 +108,12 @@ pub fn recover(
 /// variable unset, whatever the server's own environment holds), or, with
 /// no report of it, the pane's account.
 pub fn resume_for(pane: &Pane, accounts: &[Account]) -> Option<String> {
+    line_for(pane, accounts, true)
+}
+
+/// `resume_for`, or (`resume` false) the line that starts the pane's
+/// harness afresh under the same login.
+pub fn line_for(pane: &Pane, accounts: &[Account], resume: bool) -> Option<String> {
     let agent = pane.agent.as_ref()?;
     let var = agent.harness.config_var();
     let (set, unset) = match (agent.config.as_deref(), var) {
@@ -124,7 +130,8 @@ pub fn resume_for(pane: &Pane, accounts: &[Account]) -> Option<String> {
         ),
     };
     let cwd = agent.cwd.as_deref().unwrap_or(&pane.cwd);
-    let line = resume_line(&agent.harness, &agent.session, cwd, &set, &unset)?;
+    let session = resume.then_some(agent.session.as_str());
+    let line = start_line(&agent.harness, session, cwd, &set, &unset)?;
     typeable(&line).then_some(line)
 }
 
