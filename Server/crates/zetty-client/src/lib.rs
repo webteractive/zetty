@@ -1,0 +1,176 @@
+//! The Zetty app's client library for zettyd, behind a C ABI
+//! (`include/zetty_client.h` is the contract).
+//!
+//! Messages cross as the protocol's own JSON (`zetty_proto::Msg`), so the C
+//! surface stays small and a new message needs no new function. Every call
+//! that talks to a server blocks: the app makes them off its main thread.
+//! Strings the library returns are freed with `zc_string_free`; a NULL
+//! handle or string is an error, never a crash.
+
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use std::ffi::{CStr, CString, c_char};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use zetty_proto::Msg;
+use zettyd::client::Conn;
+
+/// How long a request waits for its reply unless `zc_set_timeout` says
+/// otherwise: past the server's own wait for the app (60 s).
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(65);
+
+/// A connection to one server. Calls on it are serialized.
+pub struct ZcConn {
+    conn: Mutex<Conn>,
+}
+
+/// A string for C: NULs (which C cannot carry) become spaces.
+pub(crate) fn c_string(s: &str) -> *mut c_char {
+    CString::new(s.replace('\0', " "))
+        .map(CString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Sets `*error` (when the caller gave a slot) and returns NULL.
+pub(crate) fn fail<T>(error: *mut *mut c_char, why: &str) -> *mut T {
+    if !error.is_null() {
+        // SAFETY: the caller passes a writable slot or NULL.
+        unsafe { *error = c_string(why) };
+    }
+    std::ptr::null_mut()
+}
+
+/// A C string argument as UTF-8; `what` names it in the error.
+pub(crate) fn arg<'a>(p: *const c_char, what: &str) -> Result<&'a str, String> {
+    if p.is_null() {
+        return Err(format!("no {what} given"));
+    }
+    // SAFETY: the caller passes a NUL-terminated string that outlives the call.
+    unsafe { CStr::from_ptr(p) }
+        .to_str()
+        .map_err(|_| format!("the {what} is not UTF-8"))
+}
+
+/// A connection to the server at `socket`, saying it is `client`.
+pub(crate) fn open(socket: &str, client: &str) -> Result<Conn, String> {
+    Conn::connect(Path::new(socket), client).map_err(|e| format!("cannot reach {socket}: {e}"))
+}
+
+/// Connects to the server listening at `socket` (its `zettyd.sock`),
+/// naming this client `client`. NULL on failure, with `*error` set when
+/// `error` is not NULL.
+///
+/// # Safety
+/// `socket` and `client` are NULL or NUL-terminated; `error` is NULL or
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_connect(
+    socket: *const c_char,
+    client: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut ZcConn {
+    let opened = arg(socket, "socket path")
+        .and_then(|s| Ok((s, arg(client, "client name")?)))
+        .and_then(|(s, c)| open(s, c));
+    match opened {
+        Ok(conn) => {
+            let _ = conn.set_timeout(Some(REQUEST_TIMEOUT));
+            Box::into_raw(Box::new(ZcConn {
+                conn: Mutex::new(conn),
+            }))
+        }
+        Err(why) => fail(error, &why),
+    }
+}
+
+/// Sends one message (`msg_json`, a `Msg` as JSON) and returns the reply as
+/// JSON. An error reply from the server is a reply; NULL (with `*error`) is
+/// for what never got one: bad JSON, a lost connection, a timeout. Blocks.
+///
+/// # Safety
+/// `conn` is NULL or from `zc_connect` and not closed; `msg_json` is NULL
+/// or NUL-terminated; `error` is NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_request(
+    conn: *mut ZcConn,
+    msg_json: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut c_char {
+    if conn.is_null() {
+        return fail(error, "no connection given");
+    }
+    // SAFETY: a live handle from zc_connect.
+    let conn = unsafe { &*conn };
+    let msg = match arg(msg_json, "message") {
+        Ok(text) => match serde_json::from_str::<Msg>(text) {
+            Ok(msg) => msg,
+            Err(e) => return fail(error, &format!("not a message: {e}")),
+        },
+        Err(why) => return fail(error, &why),
+    };
+    let mut c = conn.conn.lock().unwrap_or_else(|e| e.into_inner());
+    match c.request(msg) {
+        Ok(reply) => match serde_json::to_string(&reply) {
+            Ok(json) => c_string(&json),
+            Err(e) => fail(error, &e.to_string()),
+        },
+        Err(e) => fail(error, &format!("no reply: {e}")),
+    }
+}
+
+/// How long `zc_request` waits for a reply: `millis`, or 0 for no limit.
+/// False for a NULL connection.
+///
+/// # Safety
+/// `conn` is NULL or from `zc_connect` and not closed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_set_timeout(conn: *mut ZcConn, millis: u64) -> bool {
+    if conn.is_null() {
+        return false;
+    }
+    // SAFETY: a live handle from zc_connect.
+    let conn = unsafe { &*conn };
+    let limit = (millis > 0).then(|| Duration::from_millis(millis));
+    let c = conn.conn.lock().unwrap_or_else(|e| e.into_inner());
+    c.set_timeout(limit).is_ok()
+}
+
+/// Closes a connection. NULL is ignored.
+///
+/// # Safety
+/// `conn` is NULL or from `zc_connect`, closed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_close(conn: *mut ZcConn) {
+    if !conn.is_null() {
+        // SAFETY: from Box::into_raw in zc_connect, closed once.
+        drop(unsafe { Box::from_raw(conn) });
+    }
+}
+
+/// The protocol versions this library speaks, and its build:
+/// `{"min":…,"max":…,"version":"…"}`.
+#[unsafe(no_mangle)]
+pub extern "C" fn zc_protocol() -> *mut c_char {
+    c_string(
+        &serde_json::json!({
+            "min": zetty_proto::SUPPORTED.start(),
+            "max": zetty_proto::SUPPORTED.end(),
+            "version": zetty_proto::VERSION,
+        })
+        .to_string(),
+    )
+}
+
+/// Frees a string the library returned. NULL is ignored.
+///
+/// # Safety
+/// `s` is NULL or a string this library returned, freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_string_free(s: *mut c_char) {
+    if !s.is_null() {
+        // SAFETY: from CString::into_raw in c_string, freed once.
+        drop(unsafe { CString::from_raw(s) });
+    }
+}

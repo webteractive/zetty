@@ -1,0 +1,20 @@
+[package]
+name = "zetty-client"
+description = "The Zetty app's client library for zettyd, behind a C ABI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# staticlib for the app to link; rlib for the tests.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+zetty-proto.workspace = true
+zettyd.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+libc.workspace = true

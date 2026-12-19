@@ -7,6 +7,7 @@ members = [
     "crates/zetty-holder",
     "crates/zettyd",
     "crates/zetty-cli",
+    "crates/zetty-client",
 ]
 
 [workspace.package]
