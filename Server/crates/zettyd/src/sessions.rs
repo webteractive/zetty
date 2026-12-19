@@ -92,10 +92,33 @@ pub fn start(registry: &Registry, holder_exe: &Path, spec: SessionSpec) -> io::R
     Ok(info)
 }
 
-/// Ends a session and waits for it to go. A session already gone is fine.
-pub fn end(registry: &Registry, name: &str) {
-    if registry.get(name).is_some() {
-        let _ = holder_call(registry.holders(), name, Msg::Kill, KILL_TIMEOUT);
+/// Ends this holder of a session and waits for it to go. A session already
+/// gone is fine, and so is one whose name now belongs to a newer holder:
+/// that one is left alone (an end that arrives late must not reach it).
+pub fn end(registry: &Registry, session: &SessionInfo) {
+    let lock = registry.name_lock(&session.name);
+    let _ordered = lock.lock().unwrap_or_else(|e| e.into_inner());
+    end_unordered(registry, session);
+}
+
+fn end_unordered(registry: &Registry, session: &SessionInfo) {
+    let current = registry.get(&session.name);
+    if current.is_some_and(|c| c.holder_pid == session.holder_pid) {
+        let _ = holder_call(registry.holders(), &session.name, Msg::Kill, KILL_TIMEOUT);
     }
-    registry.remove(name);
+    registry.remove_if(&session.name, session.holder_pid);
+}
+
+/// Starts a session, first ending any holder still running under its name.
+pub fn replace(
+    registry: &Registry,
+    holder_exe: &Path,
+    spec: SessionSpec,
+) -> io::Result<SessionInfo> {
+    let lock = registry.name_lock(&spec.name);
+    let _ordered = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(old) = registry.get(&spec.name) {
+        end_unordered(registry, &old);
+    }
+    start(registry, holder_exe, spec)
 }

@@ -47,7 +47,10 @@ impl Server {
             .unwrap();
         let s = Server { child, dir };
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !s.dir.path().join("zettyd.sock").exists() {
+        // The socket file appears at bind, a moment before zettyd listens:
+        // wait for a connection, not the file.
+        let sock = s.dir.path().join("zettyd.sock");
+        while std::os::unix::net::UnixStream::connect(&sock).is_err() {
             assert!(Instant::now() < deadline, "zettyd did not start");
             std::thread::sleep(Duration::from_millis(20));
         }

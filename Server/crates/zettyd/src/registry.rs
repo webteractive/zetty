@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use zetty_proto::local::{meta_path, socket_path};
@@ -18,6 +18,9 @@ pub const SCAN_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct Registry {
     holders: PathBuf,
     sessions: Mutex<BTreeMap<String, SessionInfo>>,
+    /// One lock per session name, held while a holder of that name is being
+    /// ended or started, so the two never interleave.
+    names: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
 }
 
 fn alive(pid: i32) -> bool {
@@ -37,7 +40,9 @@ fn read_meta(holders: &Path, name: &str) -> Option<SessionInfo> {
     (info.name == name).then_some(info)
 }
 
-fn nobody_listening(e: &io::Error) -> bool {
+/// Proof a holder is gone: its socket is missing or refuses connections,
+/// whatever process now has its pid.
+pub fn nobody_listening(e: &io::Error) -> bool {
     matches!(
         e.kind(),
         io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
@@ -54,6 +59,7 @@ impl Registry {
         Registry {
             holders,
             sessions: Mutex::new(BTreeMap::new()),
+            names: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -84,15 +90,16 @@ impl Registry {
                 self.insert(info.clone());
                 continue;
             }
-            // No answer is not proof the holder is gone (it may be stopped,
-            // busy, or speak a newer protocol): only a dead pid, or no meta
-            // file and nobody listening, is.
+            // Nobody listening is proof the holder is gone, even when its pid
+            // now belongs to another process. Any other failure (stopped,
+            // busy, a newer protocol) is not: then only a dead pid is.
+            if answer.as_ref().is_err_and(nobody_listening) {
+                remove_files(&self.holders, &name);
+                continue;
+            }
             match read_meta(&self.holders, &name) {
                 Some(info) if alive(info.holder_pid) => self.insert(info),
                 Some(_) => remove_files(&self.holders, &name),
-                None if answer.as_ref().is_err_and(nobody_listening) => {
-                    remove_files(&self.holders, &name)
-                }
                 None => {}
             }
         }
@@ -105,6 +112,24 @@ impl Registry {
 
     pub fn remove(&self, name: &str) {
         self.lock().remove(name);
+    }
+
+    /// Forgets the session only if it is still the holder with this pid.
+    pub fn remove_if(&self, name: &str, holder_pid: i32) {
+        let mut sessions = self.lock();
+        if sessions
+            .get(name)
+            .is_some_and(|s| s.holder_pid == holder_pid)
+        {
+            sessions.remove(name);
+        }
+    }
+
+    /// The lock that orders ending and starting holders named `name`.
+    pub fn name_lock(&self, name: &str) -> Arc<Mutex<()>> {
+        let mut names = self.names.lock().unwrap_or_else(|e| e.into_inner());
+        names.retain(|_, l| Arc::strong_count(l) > 1);
+        names.entry(name.to_owned()).or_default().clone()
     }
 
     /// The session, if its holder is still there.

@@ -122,12 +122,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     let state_dirs = StateDirs::resolve()?;
     let _ = durable::sweep_temps(&state_dirs.root, Duration::from_secs(60));
     let workspace = Workspaces::load(&state_dirs)?;
-    let recovered = recover(
-        &registry,
-        &holder_exe,
-        &workspace.blocking_snapshot(),
-        &state_dirs,
-    )?;
+    let recovered = recover(&registry, &holder_exe, &workspace.workspace(), &state_dirs);
     if recovered.rebooted {
         eprintln!(
             "zettyd: after a reboot, rebuilt {} pane(s){}",
@@ -152,7 +147,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     rt.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener)?;
         tokio::spawn(checkpoint::run(state.clone(), snapshots));
-        let unclaimed = owners::owning_tokens(&state.workspace.workspace().await);
+        let unclaimed = owners::owning_tokens(&state.workspace.workspace());
         state.owners.expire_unclaimed(&state, unclaimed);
         serve(listener, state).await;
         Ok::<(), io::Error>(())

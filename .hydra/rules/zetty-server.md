@@ -56,13 +56,19 @@ updates, the app switching over.
 - **A supervisor restart never touches a session.** Holders are their own
   processes; `attach` talks to the holder directly. Tested by
   `an_attach_keeps_working_while_the_supervisor_restarts`.
-- **No answer is not proof a holder is gone.** A holder may be stopped, busy
-  or newer. The scan sweeps a holder's files only when its pid is dead (or
-  there is no meta file and nothing listens); one that does not answer stays
-  listed from its meta file. A `To` call that fails returns Internal and
-  keeps the session while its holder lives. Tested by
-  `a_stopped_holder_survives_a_supervisor_restart` and
-  `a_holder_that_is_slow_to_answer_is_not_forgotten`.
+- **No answer is not proof a holder is gone; nobody listening is.** A
+  holder may be stopped, busy or newer: one that times out stays listed
+  from its meta file while its pid lives, and a `To` call to it returns
+  Internal. A socket that is missing or refuses connections means the holder
+  is gone even if its pid now belongs to another process (pids are reused,
+  above all after a reboot): the scan sweeps its files and `To` forgets it.
+  Tested by `a_stopped_holder_survives_a_supervisor_restart`,
+  `a_holder_that_is_slow_to_answer_is_not_forgotten` and
+  `a_dead_holder_whose_pid_was_reused_is_swept`.
+- **Ending a holder names its pid** (`sessions::end(&SessionInfo)`), and
+  ending and starting holders of one name are ordered by a per-name lock: a
+  hibernate's background end that arrives after a wake started the pane
+  again leaves the new holder alone.
 - **macOS privacy grants reach pane programs** because each holder is spawned
   with `responsibility_spawnattrs_setdisclaim`: the holder, and every program
   in its session, is its own responsible process. `posix_spawn` also sets
@@ -77,11 +83,16 @@ updates, the app switching over.
   floods terminal queries and never reads the answers cannot hang it. The
   meta file is renamed into place without a flush to disk: a flush per
   resize stalled the loop. A terminal that hung up (the program closed its
-  tty but runs on) leaves the poll set: Linux reports POLLHUP whatever was
-  asked for, and the holder spun at 100% CPU.
+  tty but runs on) leaves the poll set and its queued input is dropped:
+  Linux reports POLLHUP whatever was asked for, and the holder spun at 100%
+  CPU, also when input was still waiting to be written.
 - **Frames that arrived before a client went away still count**, whether the
   close shows as end of file or, on Linux, as ECONNRESET (a socket closed
-  with a reply still unread in it).
+  with a reply still unread in it). zettyd too: its connection reads on one
+  task and answers on another that is never cut short by the client
+  leaving, so every request read is answered (a client may close its
+  sending side and wait) and an edit that started always finishes; one cut
+  off midway left a running shell that no pane owned.
 - **The terminal answers queries only while no client is attached**; an
   attached client's own terminal answers instead.
 - **Kill** is SIGHUP to every process in the program's session (an
@@ -113,23 +124,34 @@ updates, the app switching over.
 - **Durable writes** (`durable::write`): a fresh 0600 temp file, full flush
   (F_FULLFSYNC on macOS), the old file hard-linked to `.bak`, rename, flush
   the directory. A newest file that will not parse falls back to `.bak`; two
-  bad files are moved aside as `.corrupt-<time>` and the server starts
-  empty, which ends no session. A file from a newer format is refused.
+  that do not parse are moved aside as `.corrupt-<time>` and the server
+  starts empty, which ends no session, and keeps every snapshot. A file that
+  cannot be read (permissions, a disk error) stops the server rather than
+  being taken for corrupt, and a file from a newer format is refused before
+  any fallback, even when this server cannot parse it.
 - **Edits run one at a time** on a copy: the sessions an edit creates are
   started and the copy is saved before it becomes current, so a failed start
   or save changes nothing; `Edited` means it is on disk. Removed sessions end
   in the background. `Subscribe` answers with the current state, then pushes
   every change in `seq` order (the latest state if a subscriber lags).
+  Readers (`GetWorkspace`, `Subscribe`, checkpoints) read the last committed
+  state and never wait for an edit, which can take seconds while a wake
+  starts its holders.
 - **A pane's session** is the server's `$SHELL -l` in the pane's folder
   (`$HOME` if that is gone) with `ZETTY_PANE=<pane id>`.
 - **Checkpoints**: 60 s after start, then every 300 s, zettyd asks each awake
   pane's holder to `Checkpoint { path }`: the holder writes its screen and
-  scrollback (text and styles, no modes) itself, skipping an unchanged file,
-  with no flush to disk. Snapshots of panes that are gone are removed.
+  scrollback (text and styles, no modes) itself, skipping an unchanged
+  file; zettyd then flushes a file that was written to disk (the holder's
+  loop must not wait on it). Stale temp files are swept each round, and
+  snapshots of panes that are gone are removed.
 - **Recovery only after a reboot** (the boot id differs from `boot-id`):
   each pane of an awake project whose session is gone is started with
-  `--replay` of its snapshot. A holder that answers is never replaced, and a
-  session gone without a reboot is not restarted (its program ended).
+  `--replay` of its snapshot, which the holder keeps (a second reboot
+  before the next checkpoint replays it again). A holder that answers is
+  never replaced, and a session gone without a reboot is not restarted (its
+  program ended). Failing to read or save the boot id is logged and never
+  stops the server from starting.
 - **Replays keep text and colours only** (`replay::text_and_colours`), so a
   saved screen cannot leave the alternate screen, mouse reporting or a title
   set in the new session. A dim `── restored ──` line follows it.

@@ -306,11 +306,6 @@ impl Holder {
             meta::write(&cfg.dir, &info)?;
             Ok((session, info))
         });
-        if started.is_ok()
-            && let Some(p) = &cfg.replay
-        {
-            let _ = std::fs::remove_file(p);
-        }
         match started {
             Ok((session, info)) => Ok(Holder {
                 dir: cfg.dir,
@@ -352,7 +347,7 @@ impl Holder {
             if !self.master_hup {
                 master_flags |= PollFlags::POLLIN;
             }
-            if self.session.input_backlog() > 0 {
+            if !self.master_hup && self.session.input_backlog() > 0 {
                 master_flags |= PollFlags::POLLOUT;
             }
             // After a hangup poll reports POLLHUP whatever was asked for, so
@@ -396,7 +391,10 @@ impl Holder {
         if master_ev.intersects(PollFlags::POLLIN | hup) {
             let out = self.session.pump().unwrap_or_default();
             if out.is_empty() && master_ev.intersects(hup) {
+                // Nothing will read queued input now, and waiting to write
+                // it would keep the hung-up terminal in the poll set.
                 self.master_hup = true;
+                self.session.drop_input();
             }
             self.broadcast(&out);
         } else if master_ev.contains(PollFlags::POLLOUT) {
@@ -584,8 +582,8 @@ impl Holder {
     }
 
     /// Writes the screen for a later replay, whole or not at all, unless the
-    /// file already holds it. No flush to disk: that would stall the loop,
-    /// and a file lost to a power cut only means no replay.
+    /// file already holds it. No flush to disk here, which would stall the
+    /// loop: zettyd flushes the file once this answers that it was written.
     fn checkpoint(&self, path: &Path) -> io::Result<bool> {
         if !path.is_absolute() {
             return Err(io::Error::new(
@@ -602,12 +600,21 @@ impl Holder {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let create = || {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+        };
+        let mut f = match create() {
+            // Left by an earlier checkpoint of this holder that failed midway.
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                std::fs::remove_file(&tmp)?;
+                create()?
+            }
+            other => other?,
+        };
         let written = f
             .write_all(&bytes)
             .and_then(|_| std::fs::rename(&tmp, path));

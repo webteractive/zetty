@@ -101,7 +101,9 @@ pub fn read_with_fallback<T>(
                 }
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(_) => seen = true,
+            // A file that could not be read may be fine: never treat it as
+            // corrupt (that would move it aside and start from nothing).
+            Err(e) => return Err(e),
         }
     }
     if seen {
@@ -116,6 +118,16 @@ pub fn read_with_fallback<T>(
 
 /// Removes `.<name>.<random>.tmp` files older than `older_than` left by a
 /// write that never finished.
+/// Flushes a file written elsewhere (a holder's checkpoint) to the disk,
+/// with its directory entry.
+pub fn sync_written(path: &Path) -> io::Result<()> {
+    full_sync(&fs::File::open(path)?)?;
+    if let Some(dir) = path.parent() {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
 pub fn sweep_temps(dir: &Path, older_than: Duration) -> io::Result<()> {
     let now = SystemTime::now();
     for entry in fs::read_dir(dir)? {

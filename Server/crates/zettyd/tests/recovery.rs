@@ -80,6 +80,20 @@ fn capture(conn: &mut Conn, name: &str) -> String {
     }
 }
 
+/// Makes `rel` under `dir` the way zettyd would: private, whatever the umask
+/// (Ubuntu's leaves new directories group-writable, which zettyd refuses).
+fn private_dirs(dir: &Path, rel: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let target = dir.join(rel);
+    std::fs::create_dir_all(&target).unwrap();
+    let mut p = target.clone();
+    while p != dir {
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        p.pop();
+    }
+    target
+}
+
 fn snapshot(dir: &Path, name: &str) -> PathBuf {
     dir.join("state/snapshots").join(format!("{name}.vt"))
 }
@@ -231,4 +245,149 @@ fn a_corrupt_workspace_recovers_from_bak() {
         .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
         .count();
     assert_eq!(aside, 2);
+}
+
+#[test]
+fn a_pane_without_a_snapshot_is_rebuilt_as_a_plain_shell() {
+    let dir = server_dir();
+    let mut s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-a")]);
+    let mut c = s.conn();
+    let (_, name) = project_with_tab(&mut c);
+    kill_everything(&mut c);
+    drop(c);
+    s.kill();
+    assert!(!snapshot(dir.path(), &name).exists());
+    let s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-b")]);
+    let mut c = s.conn();
+    assert!(session(&mut c, &name).is_some(), "the pane was not rebuilt");
+    assert!(!capture(&mut c, &name).contains("restored"));
+}
+
+#[test]
+fn stale_checkpoint_temps_are_swept() {
+    let dir = server_dir();
+    let snaps = private_dirs(dir.path(), "state/snapshots");
+    let stale = snaps.join(".p-aaaaaaaaaaaa.vt.99999.tmp");
+    std::fs::write(&stale, b"half").unwrap();
+    let _s = Server::start_env(dir.path(), &[FAST]);
+    wait_for("the stale temp file to go", 5, || !stale.exists());
+}
+
+#[test]
+fn a_snapshot_survives_a_second_reboot_before_the_next_checkpoint() {
+    let dir = server_dir();
+    let mut s = Server::start_env(dir.path(), &[FAST, ("ZETTY_BOOT_ID", "boot-a")]);
+    let mut c = s.conn();
+    let (_, name) = project_with_tab(&mut c);
+    type_into(&s, &name, "echo before-reboot\r");
+    let file = snapshot(dir.path(), &name);
+    wait_for("a snapshot", 10, || {
+        std::fs::read_to_string(&file).is_ok_and(|t| t.contains("before-reboot"))
+    });
+    kill_everything(&mut c);
+    drop(c);
+    s.kill();
+    // Rebuilt, then rebooted again before any checkpoint ran.
+    let mut s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-b")]);
+    let mut c = s.conn();
+    assert!(session(&mut c, &name).is_some());
+    kill_everything(&mut c);
+    drop(c);
+    s.kill();
+    let s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-c")]);
+    let mut c = s.conn();
+    wait_for("the screen to come back twice", 5, || {
+        capture(&mut c, &name).contains("before-reboot")
+    });
+}
+
+#[test]
+fn a_server_that_cannot_save_the_boot_id_still_starts() {
+    let dir = server_dir();
+    private_dirs(dir.path(), "state/boot-id/in-the-way");
+    let s = Server::start(dir.path());
+    assert!(matches!(
+        s.conn().request(Msg::List).unwrap(),
+        Msg::Sessions { .. }
+    ));
+}
+
+/// Starts zettyd expecting it to refuse; returns whether it exited.
+fn refuses_to_start(dir: &Path) -> bool {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_zettyd"))
+        .args(["serve", "--holder"])
+        .arg(common::holder_exe())
+        .env("ZETTY_SERVER_DIR", dir)
+        .env_remove("ZETTY_STATE_DIR")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return !status.success();
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn nothing_moved_aside(state: &Path) -> bool {
+    !std::fs::read_dir(state)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+}
+
+#[test]
+fn a_workspace_that_cannot_be_read_is_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    project_with_tab(&mut s.conn());
+    kill_everything(&mut s.conn());
+    s.kill();
+    let state = dir.path().join("state");
+    let file = state.join("workspace.json");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = refuses_to_start(dir.path());
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(refused, "started without the workspace it could not read");
+    assert!(file.exists() && nothing_moved_aside(&state));
+}
+
+#[test]
+fn a_newer_workspace_is_refused_even_when_it_does_not_parse() {
+    let dir = server_dir();
+    let state = private_dirs(dir.path(), "state");
+    let file = state.join("workspace.json");
+    std::fs::write(
+        &file,
+        br#"{"version": 9, "seq": 4, "projects": [{"kind": "from-the-future"}]}"#,
+    )
+    .unwrap();
+    assert!(refuses_to_start(dir.path()));
+    assert!(file.exists() && nothing_moved_aside(&state));
+}
+
+#[test]
+fn snapshots_outlive_a_workspace_that_could_not_be_read() {
+    let dir = server_dir();
+    private_dirs(dir.path(), "state/snapshots");
+    let state = dir.path().join("state");
+    std::fs::write(state.join("workspace.json"), b"{ torn").unwrap();
+    std::fs::write(state.join("workspace.json.bak"), b"{ torn too").unwrap();
+    let snap = state.join("snapshots/p-aaaaaaaaaaaa.vt");
+    std::fs::write(&snap, b"a screen").unwrap();
+    let _s = Server::start_env(dir.path(), &[FAST]);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(
+        snap.exists(),
+        "the screens of a workspace set aside were deleted"
+    );
 }

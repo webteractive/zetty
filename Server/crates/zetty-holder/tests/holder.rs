@@ -390,12 +390,17 @@ fn replay_keeps_text_and_colors_but_no_modes() {
 }
 
 #[test]
-fn replay_file_is_deleted() {
+fn the_replay_file_is_kept_for_another_reboot() {
+    // A second reboot before the next checkpoint replays it again.
     let tmp = tempfile::tempdir().unwrap();
     let snap = tmp.path().join("snap.vt");
     std::fs::write(&snap, b"x\r\n").unwrap();
-    let (_h, _t) = start_with("sleep 30", &["--replay", snap.to_str().unwrap()]);
-    assert!(!snap.exists());
+    let (h, _t) = start_with(
+        "echo started; sleep 30",
+        &["--replay", snap.to_str().unwrap()],
+    );
+    capture_until(&mut Client::connect(&h), false, "started");
+    assert!(snap.exists());
 }
 
 #[test]
@@ -543,6 +548,26 @@ fn a_program_that_closes_its_terminal_does_not_spin_the_holder() {
     std::thread::sleep(Duration::from_secs(3));
     let used = cpu_seconds(pid) - before;
     assert!(used < 1.0, "holder used {used:.2}s of CPU in 3s while idle");
+}
+
+#[test]
+fn input_queued_when_the_terminal_closes_does_not_spin_the_holder() {
+    // The program reads nothing for a second, so input piles up in the
+    // holder's queue; then it closes its terminal with the queue still full.
+    let (h, _t) = start("exec perl -e 'use POSIX; sleep 1; POSIX::close($_) for 0..255; sleep 30'");
+    let mut c = Client::connect(&h);
+    // Whole lines: a terminal drops what goes past one line's limit, so
+    // only lines fill it up and leave the rest queued in the holder.
+    c.input(&b"xxxxxxxxxxxxxxx\n".repeat(16 * 1024));
+    std::thread::sleep(Duration::from_millis(2000));
+    let pid = h.info.holder_pid;
+    let before = cpu_seconds(pid);
+    std::thread::sleep(Duration::from_secs(3));
+    let used = cpu_seconds(pid) - before;
+    assert!(
+        used < 1.0,
+        "holder used {used:.2}s of CPU in 3s with input queued"
+    );
 }
 
 /// Fills the scrollback with cells that each have their own colours, so the

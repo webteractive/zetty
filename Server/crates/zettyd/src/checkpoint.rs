@@ -9,6 +9,7 @@ use std::time::Duration;
 use zetty_proto::Msg;
 
 use crate::api::State;
+use crate::durable;
 use crate::registry::holder_call;
 
 /// The first round, a minute after start, then every five (the app's
@@ -40,10 +41,15 @@ pub async fn run(state: Arc<State>, snapshots: PathBuf) {
     }
 }
 
-/// One pass: each awake pane with a running session, one at a time; then
-/// snapshots of panes no longer in the workspace are removed.
+/// One pass: each awake pane with a running session, one at a time, each
+/// snapshot a holder wrote flushed to the disk; then snapshots of panes no
+/// longer in the workspace are removed, unless the workspace itself was set
+/// aside as unreadable (its screens are kept for a restore by hand).
 pub async fn round(state: &Arc<State>, snapshots: &Path) {
-    let ws = state.workspace.workspace().await;
+    // Rounds run one at a time, so a temp file left now is from a write
+    // that died midway.
+    let _ = durable::sweep_temps(snapshots, Duration::ZERO);
+    let ws = state.workspace.workspace();
     let mut known = HashSet::new();
     for (project, _, pane) in ws.panes() {
         known.insert(pane.session.clone());
@@ -52,12 +58,20 @@ pub async fn round(state: &Arc<State>, snapshots: &Path) {
         }
         let path = snapshot_path(snapshots, &pane.session);
         let (holders, name) = (state.registry.holders().to_path_buf(), pane.session.clone());
-        let msg = Msg::Checkpoint {
-            path: path.display().to_string(),
-        };
-        let _ =
-            tokio::task::spawn_blocking(move || holder_call(&holders, &name, msg, HOLDER_TIMEOUT))
-                .await;
+        let _ = tokio::task::spawn_blocking(move || {
+            let msg = Msg::Checkpoint {
+                path: path.display().to_string(),
+            };
+            if let Ok(Msg::Checkpointed { written: true }) =
+                holder_call(&holders, &name, msg, HOLDER_TIMEOUT)
+            {
+                let _ = durable::sync_written(&path);
+            }
+        })
+        .await;
+    }
+    if state.workspace.was_set_aside() {
+        return;
     }
     let Ok(entries) = std::fs::read_dir(snapshots) else {
         return;

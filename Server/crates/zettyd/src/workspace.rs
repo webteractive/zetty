@@ -2,14 +2,15 @@
 //! the sessions they create and remove, are saved before they count, and
 //! go out to every subscriber in order.
 
+use std::cell::Cell;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, broadcast};
 use zetty_model::{Applied, Edit, EditError, Pane, Workspace};
-use zetty_proto::{ErrorCode, Msg};
+use zetty_proto::{ErrorCode, Msg, SessionInfo};
 
 use crate::durable::{self, Source};
 use crate::registry::Registry;
@@ -36,9 +37,14 @@ impl Change {
 }
 
 pub struct Workspaces {
+    /// Held by an edit from start to finish; edits go one at a time.
     current: Mutex<Workspace>,
+    /// What readers see: the last state an edit committed. Never held across
+    /// an await, so reading never waits for an edit starting sessions.
+    latest: RwLock<(Change, Arc<Workspace>)>,
     changes: broadcast::Sender<Change>,
     file: PathBuf,
+    set_aside: bool,
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
@@ -57,13 +63,39 @@ fn change(ws: &Workspace) -> Change {
 
 impl Workspaces {
     /// Reads the saved workspace, falling back to the previous generation if
-    /// the newest is unreadable. Two unreadable files are moved aside and the
-    /// server starts empty: an empty workspace ends no session, it only stops
-    /// listing them. A file from a newer server is refused.
+    /// the newest does not parse. Two files that do not parse are moved aside
+    /// and the server starts empty: an empty workspace ends no session, it
+    /// only stops listing them. A file that cannot be read (permissions, a
+    /// disk error) or comes from a newer server is refused, never replaced.
     pub fn load(dirs: &StateDirs) -> io::Result<Workspaces> {
         let file = dirs.workspace.clone();
-        let parse = |b: &[u8]| serde_json::from_slice::<Workspace>(b).ok();
-        let ws = match durable::read_with_fallback(&file, parse) {
+        let newer = Cell::new(None);
+        let parse = |b: &[u8]| {
+            let version = serde_json::from_slice::<serde_json::Value>(b)
+                .ok()
+                .and_then(|v| v.get("version")?.as_u64());
+            if let Some(v) = version
+                && v > u64::from(VERSION)
+            {
+                newer.set(Some(v));
+                return None;
+            }
+            serde_json::from_slice::<Workspace>(b).ok()
+        };
+        let loaded = durable::read_with_fallback(&file, parse);
+        // Checked first: a newer file must not lose to an older backup,
+        // nor be moved aside as unreadable.
+        if let Some(version) = newer.get() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "{} is from a newer zettyd (format {version})",
+                    file.display()
+                ),
+            ));
+        }
+        let mut set_aside = false;
+        let ws = match loaded {
             Ok(Some((ws, source))) => {
                 if source == Source::Backup {
                     eprintln!(
@@ -88,39 +120,37 @@ impl Workspaces {
                     "zettyd: {} and its backup were unreadable; moved aside, starting empty",
                     file.display()
                 );
+                set_aside = true;
                 Workspace::default()
             }
             Err(e) => return Err(e),
         };
-        if ws.version > VERSION {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!(
-                    "{} is from a newer zettyd (format {})",
-                    file.display(),
-                    ws.version
-                ),
-            ));
-        }
         let (changes, _) = broadcast::channel(64);
         Ok(Workspaces {
+            latest: RwLock::new((change(&ws), Arc::new(ws.clone()))),
             current: Mutex::new(ws),
             changes,
             file,
+            set_aside,
         })
     }
 
-    /// The workspace, outside any runtime (start-up, before serving).
-    pub fn blocking_snapshot(&self) -> Workspace {
-        self.current.blocking_lock().clone()
+    /// Whether the saved workspace could not be read and was set aside: its
+    /// panes' screens are then kept, for whoever restores it by hand.
+    pub fn was_set_aside(&self) -> bool {
+        self.set_aside
     }
 
-    pub async fn current(&self) -> Change {
-        change(&*self.current.lock().await)
+    fn latest(&self) -> std::sync::RwLockReadGuard<'_, (Change, Arc<Workspace>)> {
+        self.latest.read().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub async fn workspace(&self) -> Workspace {
-        self.current.lock().await.clone()
+    pub fn current(&self) -> Change {
+        self.latest().0.clone()
+    }
+
+    pub fn workspace(&self) -> Arc<Workspace> {
+        self.latest().1.clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Change> {
@@ -143,6 +173,13 @@ impl Workspaces {
             _ => error(ErrorCode::Unsupported, e.to_string()),
         })?;
 
+        // The holders an edit removes, as they are now: ending them later
+        // must not reach a newer holder that takes the same name.
+        let removed: Vec<SessionInfo> = applied
+            .removed
+            .iter()
+            .filter_map(|p| registry.get(&p.session))
+            .collect();
         let (reg, exe, created) = (
             registry.clone(),
             holder_exe.clone(),
@@ -176,14 +213,14 @@ impl Workspaces {
             ));
         }
 
+        let seq = next.seq;
+        let committed = change(&next);
+        *self.latest.write().unwrap_or_else(|e| e.into_inner()) =
+            (committed.clone(), Arc::new(next.clone()));
         *current = next;
-        let seq = current.seq;
-        let _ = self.changes.send(change(&current));
+        let _ = self.changes.send(committed);
         drop(current);
-        end_in_background(
-            registry,
-            applied.removed.iter().map(|p| p.session.clone()).collect(),
-        );
+        end_in_background(registry, removed);
         Ok((seq, applied))
     }
 }
@@ -206,36 +243,33 @@ pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>) -> SessionSpec {
     }
 }
 
-/// Starts a session per pane. On failure, returns the names already started
-/// (for the caller to end) and the error.
+/// Starts a session per pane. On failure, returns the sessions already
+/// started (for the caller to end) and the error.
 fn start_all(
     registry: &Registry,
     exe: &std::path::Path,
     panes: &[Pane],
-) -> Result<Vec<String>, (Vec<String>, io::Error)> {
+) -> Result<Vec<SessionInfo>, (Vec<SessionInfo>, io::Error)> {
     let mut started = Vec::new();
     for pane in panes {
         // A session left over under this pane's name (a wake right after a
         // hibernate, before the old one finished ending) goes first.
-        if registry.get(&pane.session).is_some() {
-            sessions::end(registry, &pane.session);
-        }
-        match sessions::start(registry, exe, pane_spec(pane, None)) {
-            Ok(_) => started.push(pane.session.clone()),
+        match sessions::replace(registry, exe, pane_spec(pane, None)) {
+            Ok(info) => started.push(info),
             Err(e) => return Err((started, e)),
         }
     }
     Ok(started)
 }
 
-fn end_in_background(registry: &Arc<Registry>, names: Vec<String>) {
-    if names.is_empty() {
+fn end_in_background(registry: &Arc<Registry>, sessions: Vec<SessionInfo>) {
+    if sessions.is_empty() {
         return;
     }
     let reg = registry.clone();
     tokio::task::spawn_blocking(move || {
-        for name in names {
-            sessions::end(&reg, &name);
+        for session in &sessions {
+            sessions::end(&reg, session);
         }
     });
 }

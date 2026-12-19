@@ -281,3 +281,37 @@ fn a_holder_that_is_slow_to_answer_is_not_forgotten() {
     }
     assert!(matches!(c.request(to).unwrap(), Msg::InfoReply(_)));
 }
+
+#[test]
+fn a_dead_holder_whose_pid_was_reused_is_swept() {
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    let info = created(&mut s.conn(), Some("ghost"), "sleep 100");
+    s.kill();
+    // The holder dies hard and leaves its files; its pid now belongs to
+    // another live process (a sleep stands in for it).
+    signal(-info.child_pid, libc::SIGKILL);
+    signal(info.holder_pid, libc::SIGKILL);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while common::alive(info.holder_pid) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let meta = dir.path().join("holders/ghost.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+    let mut stand_in = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    v["holder_pid"] = serde_json::json!(stand_in.id());
+    std::fs::write(&meta, serde_json::to_vec(&v).unwrap()).unwrap();
+    let s = Server::start(dir.path());
+    let listed = list(&mut s.conn()).iter().any(|x| x.name == "ghost");
+    let _ = stand_in.kill();
+    let _ = stand_in.wait();
+    assert!(
+        !listed,
+        "a refused socket is a dead holder, whoever has its pid now"
+    );
+    assert!(!meta.exists());
+}

@@ -15,7 +15,7 @@ use zetty_proto::{
 };
 
 use crate::owners::Owners;
-use crate::registry::{Registry, holder_call};
+use crate::registry::{Registry, holder_call, nobody_listening};
 use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
 use crate::workspace::{Change, Workspaces};
 
@@ -91,16 +91,16 @@ async fn send(s: &mut (impl AsyncWrite + Unpin), m: Msg) -> io::Result<()> {
     s.write_all(&buf).await
 }
 
-async fn connection(mut s: UnixStream, state: Arc<State>) {
-    let _ = serve_connection(&mut s, &state).await;
+async fn connection(s: UnixStream, state: Arc<State>) {
+    let _ = serve_connection(s, &state).await;
 }
 
-async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<()> {
-    match read_frame_async(s).await? {
+async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<()> {
+    match read_frame_async(&mut s).await? {
         Some(Frame::Control(Msg::Hello { min, max, .. })) => match negotiate(min, max) {
             Ok(version) => {
                 send(
-                    s,
+                    &mut s,
                     Msg::Welcome {
                         version,
                         server: format!("zettyd {}", env!("CARGO_PKG_VERSION")),
@@ -108,22 +108,26 @@ async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<
                 )
                 .await?
             }
-            Err(refusal) => return send(s, refusal).await,
+            Err(refusal) => return send(&mut s, refusal).await,
         },
-        Some(_) => return send(s, error(ErrorCode::Unsupported, "say hello first")).await,
+        Some(_) => return send(&mut s, error(ErrorCode::Unsupported, "say hello first")).await,
         None => return Ok(()),
     }
     // Requests are read on their own task so that workspace changes can be
-    // pushed to a subscribed connection while it is quiet.
-    let (mut rd, mut wr) = s.split();
+    // pushed to a subscribed connection while it is quiet. The writer is
+    // never cut short by the client going: it answers every request read
+    // before the end (a client may close its sending side and wait for the
+    // replies), and a request it has started, an edit above all, finishes.
+    let (mut rd, mut wr) = s.into_split();
     let (tx, mut requests) = mpsc::channel::<Frame>(16);
-    let reader = async move {
+    let reader = tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame_async(&mut rd).await {
             if tx.send(frame).await.is_err() {
                 break;
             }
         }
-    };
+    });
+    let _stop_reading = AbortOnDrop(reader);
     let mut claim = ClaimGuard {
         state: state.clone(),
         token: None,
@@ -145,7 +149,7 @@ async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<
                         }
                         Frame::Control(Msg::Subscribe) => {
                             changes = Some(state.workspace.subscribe());
-                            let now = state.workspace.current().await;
+                            let now = state.workspace.current();
                             last_seq = now.seq;
                             now.msg()
                         }
@@ -161,7 +165,7 @@ async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<
                     let change = match change {
                         Ok(c) => c,
                         // Fell behind: the latest state says it all.
-                        Err(broadcast::error::RecvError::Lagged(_)) => state.workspace.current().await,
+                        Err(broadcast::error::RecvError::Lagged(_)) => state.workspace.current(),
                         Err(broadcast::error::RecvError::Closed) => {
                             changes = None;
                             continue;
@@ -176,9 +180,15 @@ async fn serve_connection(s: &mut UnixStream, state: &Arc<State>) -> io::Result<
         }
         Ok::<(), io::Error>(())
     };
-    tokio::select! {
-        _ = reader => Ok(()),
-        r = writer => r,
+    writer.await
+}
+
+/// Stops the reading task when the connection's writer is done.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -200,7 +210,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 async fn handle(m: Msg, state: &Arc<State>) -> Msg {
     match m {
         Msg::GetWorkspace => Msg::WorkspaceState {
-            workspace: (*state.workspace.current().await.workspace).clone(),
+            workspace: (*state.workspace.current().workspace).clone(),
         },
         Msg::Edit { edit } => match serde_json::from_value::<zetty_model::Edit>(edit) {
             Ok(edit) => match state
@@ -257,15 +267,21 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                     reply
                 }
                 // A holder that did not answer may only be busy or stopped:
-                // forget it only once it is really gone.
-                Ok(Err(e)) if state.registry.get(&name).is_some() => error(
-                    ErrorCode::Internal,
-                    format!("session {name} did not answer ({e})"),
-                ),
-                Ok(Err(e)) => error(
-                    ErrorCode::NotFound,
-                    format!("session {name} has ended ({e})"),
-                ),
+                // forget it only once it is really gone. Nobody listening on
+                // its socket is proof, whoever has its pid now.
+                Ok(Err(e)) if !nobody_listening(&e) && state.registry.get(&name).is_some() => {
+                    error(
+                        ErrorCode::Internal,
+                        format!("session {name} did not answer ({e})"),
+                    )
+                }
+                Ok(Err(e)) => {
+                    state.registry.remove(&name);
+                    error(
+                        ErrorCode::NotFound,
+                        format!("session {name} has ended ({e})"),
+                    )
+                }
                 Err(e) => e,
             }
         }

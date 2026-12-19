@@ -131,6 +131,12 @@ impl Session {
         self.input.len() - self.input_pos
     }
 
+    /// Forgets queued input: the terminal has closed and will take no more.
+    pub fn drop_input(&mut self) {
+        self.input.clear();
+        self.input_pos = 0;
+    }
+
     /// Writes as much queued input as the pty takes now. Never blocks.
     pub fn flush_input(&mut self) -> io::Result<()> {
         while self.input_pos < self.input.len() {

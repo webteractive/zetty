@@ -380,3 +380,107 @@ fn unclaimed_panes_found_at_start_end_after_the_grace_period() {
     let mut c = s.conn();
     wait_for("the unclaimed pane to go", || !has_pane(&mut c, &pane));
 }
+
+#[test]
+fn a_client_gone_mid_edit_leaves_no_stray_session() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let project = new_project(&mut c);
+    for wait in [0u64, 2, 5, 10, 20, 40, 0, 5, 10, 20] {
+        let mut gone = s.conn();
+        let e = json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"});
+        gone.send(&Frame::Control(Msg::Edit { edit: e })).unwrap();
+        std::thread::sleep(Duration::from_millis(wait));
+        drop(gone);
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    wait_for("every session to belong to a pane", || {
+        let panes = workspace(&mut c).to_string().matches("\"session\"").count();
+        session_count(&mut c) == panes
+    });
+}
+
+#[test]
+fn requests_sent_before_a_half_close_are_all_answered() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    c.set_timeout(Some(Duration::from_secs(5))).unwrap();
+    for _ in 0..20 {
+        c.send(&Frame::Control(Msg::List)).unwrap();
+    }
+    c.stream().shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answered = 0;
+    while let Ok(Some(_)) = c.recv() {
+        answered += 1;
+    }
+    assert_eq!(answered, 20);
+}
+
+#[test]
+fn reading_the_workspace_does_not_wait_for_an_edit() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let project = new_project(&mut c);
+    let (_, session) = new_tab(&mut c, &project);
+    let pid = holder_pid(&mut c, &session).unwrap();
+    // A stopped holder makes the wake below wait for it to end, inside the edit.
+    unsafe { libc::kill(pid, libc::SIGSTOP) };
+    edit(
+        &mut c,
+        json!({"type": "set_hibernated", "project": project, "hibernated": true}),
+    );
+    let mut waker = s.conn();
+    let p = project.clone();
+    let wake = std::thread::spawn(move || {
+        waker
+            .request(Msg::Edit {
+                edit: json!({"type": "set_hibernated", "project": p, "hibernated": false}),
+            })
+            .unwrap()
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let t = Instant::now();
+    workspace(&mut s.conn());
+    let took = t.elapsed();
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+        libc::kill(pid, libc::SIGCONT);
+    }
+    let _ = wake.join();
+    assert!(
+        took < Duration::from_secs(1),
+        "GetWorkspace waited {took:?} for an edit"
+    );
+}
+
+#[test]
+fn a_late_end_leaves_a_new_session_of_the_same_name_alone() {
+    use zettyd::registry::Registry;
+    use zettyd::sessions::{self, SessionSpec};
+    let dir = server_dir();
+    let holders = dir.path().join("holders");
+    zetty_proto::local::ensure_private_dir(&holders).unwrap();
+    let reg = Registry::new(holders);
+    let spec = || SessionSpec {
+        name: "p-aaaaaaaaaaaa".into(),
+        cwd: "/tmp".into(),
+        command: vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+        env: Vec::new(),
+        cols: 0,
+        rows: 0,
+        replay: None,
+    };
+    let exe = common::holder_exe();
+    let old = sessions::start(&reg, &exe, spec()).unwrap();
+    sessions::end(&reg, &old);
+    let new = sessions::start(&reg, &exe, spec()).unwrap();
+    // The first session's end, arriving late (a hibernate's background end
+    // after a wake started the pane again).
+    sessions::end(&reg, &old);
+    let survived = alive(new.holder_pid) && reg.get("p-aaaaaaaaaaaa").is_some();
+    common::kill(new.holder_pid);
+    assert!(survived, "a late end of the old session ended the new one");
+}

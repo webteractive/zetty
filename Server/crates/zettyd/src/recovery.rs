@@ -4,8 +4,6 @@
 //! Only after a reboot. A session gone without one ended (its program
 //! exited, or someone killed it), and a running session is never replaced.
 
-use std::io;
-
 use zetty_model::Workspace;
 
 use crate::checkpoint::snapshot_path;
@@ -28,8 +26,16 @@ pub fn recover(
     holder_exe: &std::path::Path,
     ws: &Workspace,
     dirs: &StateDirs,
-) -> io::Result<Recovered> {
-    let now = boot_id()?;
+) -> Recovered {
+    // Neither failure below may stop the server from starting: every
+    // running session would be out of reach.
+    let now = match boot_id() {
+        Ok(id) => id,
+        Err(e) => {
+            eprintln!("zettyd: cannot tell whether this is a new boot ({e}); rebuilding nothing");
+            return Recovered::default();
+        }
+    };
     let last = std::fs::read_to_string(&dirs.boot).ok();
     let mut done = Recovered {
         rebooted: last.is_some_and(|l| l.trim() != now),
@@ -51,6 +57,11 @@ pub fn recover(
             }
         }
     }
-    durable::write(&dirs.boot, now.as_bytes())?;
-    Ok(done)
+    if let Err(e) = durable::write(&dirs.boot, now.as_bytes()) {
+        eprintln!(
+            "zettyd: could not save the boot id to {}: {e}",
+            dirs.boot.display()
+        );
+    }
+    done
 }

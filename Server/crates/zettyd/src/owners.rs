@@ -105,7 +105,7 @@ impl Owners {
 /// Closes every pane `token` owns, one edit each, so subscribers see them go.
 async fn close_owned(state: &Arc<State>, token: &str) {
     let owner = Owner::Client(token.to_owned());
-    let ws = state.workspace.workspace().await;
+    let ws = state.workspace.workspace();
     let panes: Vec<_> = ws
         .panes()
         .filter(|(_, _, p)| p.owner == owner)
