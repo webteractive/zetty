@@ -95,6 +95,7 @@ pub async fn open(
         name,
         root: path.clone(),
         preserve: true,
+        clone_source: None,
     })
     .await
     {

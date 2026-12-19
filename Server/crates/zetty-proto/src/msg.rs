@@ -107,6 +107,46 @@ pub enum Msg {
         project: String,
         pane: String,
     },
+    /// A clone of `project` called `name` (default: the next free fork-N),
+    /// made on the server's machine.
+    Clone {
+        project: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    Cloned {
+        project: String,
+        pane: String,
+        path: String,
+        /// The copy stands, but something about it did not work (its branch).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
+    /// The source's latest merged into the clone (conflicts left in it).
+    UpdateClone {
+        project: String,
+    },
+    /// The clone's work merged into its source (refused on a dirty source;
+    /// a conflict is aborted and the source left as it was).
+    MergeClone {
+        project: String,
+    },
+    /// The clone's branch pushed to origin, for a pull request.
+    PushClone {
+        project: String,
+    },
+    /// Removes a clone and deletes its folder; with unsaved work only with
+    /// `fetch` (its branch landed in the source first) or `discard`.
+    RemoveClone {
+        project: String,
+        #[serde(default)]
+        fetch: bool,
+        #[serde(default)]
+        discard: bool,
+    },
+    CloneDone {
+        message: String,
+    },
     /// Something only the app can do (show, focus, tiles, edit, reload, quit,
     /// Spaces, scratch panes, handoffs), for the app attached to this server.
     AppRequest {

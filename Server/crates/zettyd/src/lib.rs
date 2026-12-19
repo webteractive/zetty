@@ -8,6 +8,7 @@ pub mod api;
 pub mod busy;
 pub mod checkpoint;
 pub mod client;
+pub mod clone;
 pub mod dirs;
 pub mod durable;
 #[cfg(debug_assertions)]

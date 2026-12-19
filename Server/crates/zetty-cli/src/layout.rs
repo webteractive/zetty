@@ -246,16 +246,28 @@ pub fn close(args: &PaneArgs, tab: bool, force: bool) -> Result<(), CliError> {
 }
 
 /// `remove-project`: the project and every session in it.
-pub fn remove_project(name: &str, force: bool) -> Result<(), CliError> {
+pub fn remove_project(name: &str, force: bool, fetch: bool, discard: bool) -> Result<(), CliError> {
     let mut sup = client::supervisor()?;
     let ws = drive::workspace(&mut sup)?;
     let p = project(&ws, Some(name))?;
+    if p.clone_source.is_none() && (fetch || discard) {
+        return Err(CliError::new(
+            EXIT_ERROR,
+            format!(
+                "--fetch and --discard are only for clones, and {} is not one",
+                p.name
+            ),
+        ));
+    }
     let ending = ws
         .panes()
         .filter(|(q, _, _)| q.id == p.id)
         .map(|(_, _, pane)| pane.id.to_string())
         .collect();
     gate(&mut sup, ending, force)?;
+    if p.clone_source.is_some() {
+        return crate::clones::remove(&mut sup, p, fetch, discard);
+    }
     edit(
         &mut sup,
         json!({"type": "remove_project", "project": p.id.to_string()}),

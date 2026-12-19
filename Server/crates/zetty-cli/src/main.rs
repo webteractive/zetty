@@ -4,6 +4,7 @@
 mod agent_verbs;
 mod attach;
 mod client;
+mod clones;
 mod drive;
 mod hooks;
 mod layout;
@@ -126,14 +127,42 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Remove a project and end its sessions (its folder stays); refused
-    /// while a program runs in one of its panes unless --force
+    /// Remove a project and end its sessions (its folder stays, except a
+    /// clone's); refused while a program runs in one of its panes unless
+    /// --force
     RemoveProject {
         name: String,
         /// Remove it even when its panes are running something
         #[arg(long)]
         force: bool,
+        /// Clones only: land the clone's branch in its source first
+        #[arg(long, conflicts_with = "discard")]
+        fetch: bool,
+        /// Clones only: delete it without fetching (a clone with unsaved
+        /// work needs one of the two)
+        #[arg(long)]
+        discard: bool,
     },
+    /// Copy a project into a clone on its own git branch, under
+    /// $ZETTY_CLONES_DIR or ~/.zetty/clones; prints its first pane
+    Clone {
+        /// The project to clone (default: this pane's, or the only one)
+        #[arg(long)]
+        project: Option<String>,
+        /// The clone's name and branch (default: fork-1, fork-2, …)
+        #[arg(long)]
+        name: Option<String>,
+        /// Switch the Zetty app to it
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Merge the clone's source into it; conflicts are left in the clone
+    UpdateClone { name: String },
+    /// Land a clone's work in its source: update the clone, then merge it
+    /// there. Refused on a dirty source; a conflict is aborted
+    MergeClone { name: String },
+    /// Update the clone, then push its branch to origin for a pull request
+    PushClone { name: String },
     /// Hibernate a project: its sessions end, its layout stays. Agent
     /// conversations are kept and resumed on wake
     Hibernate {
@@ -328,7 +357,20 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             focus,
         } => made(layout::open_project(&path, name, true, git)?, focus),
         Command::Close { target, tab, force } => layout::close(&target, tab, force)?,
-        Command::RemoveProject { name, force } => layout::remove_project(&name, force)?,
+        Command::RemoveProject {
+            name,
+            force,
+            fetch,
+            discard,
+        } => layout::remove_project(&name, force, fetch, discard)?,
+        Command::Clone {
+            project,
+            name,
+            focus,
+        } => made(clones::clone(project.as_deref(), name)?, focus),
+        Command::UpdateClone { name } => println!("{}", clones::sync(&name, "update")?),
+        Command::MergeClone { name } => println!("{}", clones::sync(&name, "merge")?),
+        Command::PushClone { name } => println!("{}", clones::sync(&name, "push")?),
         Command::Hibernate {
             name,
             force,

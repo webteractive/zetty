@@ -503,8 +503,8 @@ zetty hibernate api --no-handoff         # same, without writing handoffs
 zetty wake api                           # bring it back; agents resume their handoffs
 zetty wake api --fresh                   # ...with new conversations (or --shell: no agents)
 zetty clone --project api --name fork-1  # copy-on-write clone on its own branch
-zetty merge-clone fork-1                 # land a clone's work in its source
-zetty push-clone fork-1                  # or push its branch for a pull request
+zetty merge-clone api/fork-1             # land a clone's work in its source
+zetty push-clone api/fork-1              # or push its branch for a pull request
 zetty new-space "Client Acme" --color sky
 zetty move-to-space api "Client Acme"
 zetty scratch                            # throwaway terminal; prints its pane id

@@ -235,6 +235,8 @@ target/debug/zetty-rs new-project ~/code/thing --git  # also add-project, new-ta
 target/debug/zetty-rs close --pane ab12 [--tab] [--force]  # remove-project NAME too; busy panes refuse
 target/debug/zetty-rs hibernate NAME [--force]; target/debug/zetty-rs wake NAME [--fresh|--shell]
 target/debug/zetty-rs restart-agent --pane ab12; target/debug/zetty-rs accounts; target/debug/zetty-rs run ACCOUNT
+target/debug/zetty-rs clone --project api --name fix; target/debug/zetty-rs merge-clone fix  # update-clone, push-clone
+target/debug/zetty-rs remove-project api/fix --fetch   # or --discard: a clone with unsaved work needs one
 target/debug/zetty-rs hooks status    # Claude Code hooks; install/uninstall take --claude-dir DIR
 target/debug/zetty-rs --server ssh:<host> list  # another machine's server, through `zettyd relay` there
 target/debug/zettyd tailnet status    # the server's Tailscale node (built with --features zettyd/tailnet)

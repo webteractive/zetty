@@ -12,6 +12,7 @@ mod workspace;
 
 pub mod accounts;
 pub mod agents;
+pub mod clone;
 pub mod keys;
 pub mod peers;
 pub use id::Id;

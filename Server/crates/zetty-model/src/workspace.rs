@@ -28,6 +28,9 @@ pub struct Project {
     pub preserve: bool,
     #[serde(default)]
     pub tabs: Vec<Tab>,
+    /// For a clone, the root of the project it was copied from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone_source: Option<String>,
 }
 
 fn yes() -> bool {
@@ -59,6 +62,9 @@ pub enum Edit {
         name: String,
         root: String,
         preserve: bool,
+        /// Set for a clone: the root of its source.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clone_source: Option<String>,
     },
     RemoveProject {
         project: Id,
@@ -220,6 +226,7 @@ impl Workspace {
                 name,
                 root,
                 preserve,
+                clone_source,
             } => {
                 let id = Id::random();
                 self.projects.push(Project {
@@ -229,6 +236,7 @@ impl Workspace {
                     hibernated: false,
                     preserve,
                     tabs: Vec::new(),
+                    clone_source,
                 });
                 out.project = Some(id);
             }

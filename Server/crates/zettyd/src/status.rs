@@ -100,13 +100,17 @@ pub async fn snapshot(state: &Arc<State>) -> Value {
                     json!({"title": t.title, "isActive": false, "panes": panes})
                 })
                 .collect();
-            json!({
+            let mut v = json!({
                 "name": p.name,
                 "id": p.id.to_string(),
                 "isActive": false,
                 "hibernated": p.hibernated,
                 "tabs": tabs,
-            })
+            });
+            if let Some(source) = &p.clone_source {
+                v["cloneOf"] = json!(source);
+            }
+            v
         })
         .collect();
     json!({"projects": projects, "spaces": []})

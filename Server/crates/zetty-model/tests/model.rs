@@ -7,6 +7,7 @@ fn ws_with_tab() -> (Workspace, Id, Id, Id) {
             name: "p".into(),
             root: "/tmp/p".into(),
             preserve: true,
+            clone_source: None,
         })
         .unwrap();
     let project = a.project.unwrap();
@@ -189,6 +190,7 @@ fn panes_inherit_their_tabs_owner_on_split() {
             name: "p".into(),
             root: "/".into(),
             preserve: false,
+            clone_source: None,
         })
         .unwrap()
         .project

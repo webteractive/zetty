@@ -594,6 +594,15 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
         },
         Msg::Busy { panes } => crate::busy::busy(state, panes).await,
+        Msg::Clone { project, name } => crate::clone::clone(state, &project, name).await,
+        Msg::UpdateClone { project } => crate::clone::sync(state, &project, "update").await,
+        Msg::MergeClone { project } => crate::clone::sync(state, &project, "merge").await,
+        Msg::PushClone { project } => crate::clone::sync(state, &project, "push").await,
+        Msg::RemoveClone {
+            project,
+            fetch,
+            discard,
+        } => crate::clone::remove(state, &project, fetch, discard).await,
         Msg::OpenProject {
             path,
             name,

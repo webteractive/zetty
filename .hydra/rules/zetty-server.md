@@ -281,6 +281,38 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   stands in for slow startup files. `FakeHolder` stands in for an older
   holder. `ZETTY_PROBE_SECS` speeds up the probe.
 
+## Clones
+
+The app's clones (`project-clones.md`) on the server's machine:
+`zetty_model::clone` is `CloneSupport` (plan, names, slug, the home and
+delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
+`Project.clone_source` is the app's `cloneSource` (`cloneOf` in status).
+
+- **The clones folder is `$ZETTY_CLONES_DIR`, else `~/.zetty/clones`**;
+  tests always set it. Nothing outside it is ever deleted
+  (`is_safe_to_delete`, `..` and relative paths refused), whatever a
+  project's `clone_source` says.
+- **Copy:** `cp -Rc` on macOS, `cp -R --reflink=auto` on Linux, then
+  `cp -R`; only socket and fifo noise is tolerated. A branch that cannot
+  be made (the source already has one by that name checked out, say)
+  leaves the copy and comes back as `Cloned.warning`.
+- **Dirty means `git status --porcelain` says anything, untracked files
+  included**, as in the app: a `.env` the repository does not ignore
+  makes a clone dirty, so update, merge and push refuse it.
+- **Update** merges the source's `HEAD` into the clone and leaves a
+  conflict there; **merge** updates, then merges into the source, refusing
+  a dirty source and aborting a conflict there; **push** updates, then
+  `git push -u origin <branch>`. All three answer `CloneDone` or `Refused`
+  with the app's words.
+- **Removing a clone** (`RemoveClone`, which `remove-project` sends after
+  the busy check) needs `fetch` or `discard` when the clone has
+  uncommitted work or a tip the source lacks; `fetch` runs
+  `git fetch <clone> <branch>:<branch>` in the source, and a failure deletes
+  nothing. The project goes first, then the folder.
+- **The CLI finds a clone by its project name (`api/fix`), or by its own
+  name (`fix`) when only one clone has it**; `remove-project` takes the
+  full name only.
+
 ## Reach
 
 - **Nothing listens outside Tailscale; no connection is trusted without an
