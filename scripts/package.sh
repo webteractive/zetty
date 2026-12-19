@@ -79,9 +79,9 @@ ZMX_PIN=$(sed -n 's/^version=//p' scripts/zmx.pin | head -1)
 ZMX_GOT=$("$APP/Contents/Helpers/zmx" version 2>/dev/null | awk '$1 == "zmx" { print $2; exit }')
 [ "$ZMX_GOT" = "$ZMX_PIN" ] \
   || die "Contents/Helpers/zmx reports '${ZMX_GOT:-nothing}', scripts/zmx.pin says $ZMX_PIN"
-for helper in zmx zettyd zetty-holder; do
-  lipo "$APP/Contents/Helpers/$helper" -verify_arch arm64 x86_64 \
-    || die "Contents/Helpers/$helper is not universal (arm64 + x86_64)"
+for helper in "$APP"/Contents/Helpers/*; do
+  lipo "$helper" -verify_arch arm64 x86_64 \
+    || die "Contents/Helpers/$(basename "$helper") is not universal (arm64 + x86_64)"
 done
 # Zetty's own server, built from this commit's Server/.
 SERVER_GOT=$("$APP/Contents/Helpers/zettyd" --version 2>/dev/null || true)
@@ -108,6 +108,14 @@ if [ "$MODE" = release ]; then
   sign --identifier co.webteractive.zetty.server "$APP/Contents/Helpers/zettyd"
   sign --identifier co.webteractive.zetty.session --entitlements App/Zetty.entitlements \
     "$APP/Contents/Helpers/zetty-holder"
+  # zetty-rs, the `zetty` command while zetty-server is on.
+  sign --identifier co.webteractive.zetty.cli "$APP/Contents/Helpers/zetty-rs"
+  # Notarization refuses nested code without a secure timestamp: a helper
+  # added to the bundle but not signed above fails here, not at Apple.
+  for helper in "$APP"/Contents/Helpers/*; do
+    codesign -dvv "$helper" 2>&1 | grep -q '^Timestamp=' \
+      || die "Contents/Helpers/$(basename "$helper") is not signed for release (add it above)"
+  done
   sign --entitlements App/Zetty.entitlements "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
 

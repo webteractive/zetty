@@ -64,8 +64,8 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   `<x>.app/Contents/Helpers/zetty-rs`) `exec`s `<x>.app/Contents/MacOS/zetty`
   with the same arguments for every call that is local (no `--server`
   before a `--`, `ZETTY_SERVER` unset or `local`) and not one of its own
-  verbs (`session`, `servers`, `permissions`, `hooks`, `import-project`,
-  `export-project`). So every verb behaves exactly as the app's command,
+  verbs (`session`, `servers`, `permissions`, `hooks`, the hidden `hook`
+  that installed hooks run, `import-project`, `export-project`). So every verb behaves exactly as the app's command,
   `zmx` included, and app-owned projects stay visible: zetty-rs alone only
   sees the server's workspace. A missing app is exit 3, naming its path.
   Anywhere else (Linux, `target/`) it never hands off.

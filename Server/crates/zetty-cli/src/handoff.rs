@@ -10,9 +10,11 @@ use std::process::Command;
 
 use crate::client::{CliError, EXIT_NO_SERVER};
 
-/// The verbs only zetty-rs has; every other call is the app's.
-const OWN_VERBS: [&str; 6] = [
+/// The verbs only zetty-rs has; every other call is the app's. `hook` is
+/// the hidden verb the hooks `hooks install` writes run (as this binary).
+const OWN_VERBS: [&str; 7] = [
     "session",
+    "hook",
     "servers",
     "permissions",
     "hooks",
@@ -113,6 +115,9 @@ mod tests {
             &["servers"],
             &["permissions"],
             &["hooks", "status"],
+            // Hooks `hooks install` writes run the bundled zetty-rs itself.
+            &["hook", "claude", "idle"],
+            &["hook", "codex", "{}"],
             &["import-project", "f"],
             &["export-project", "p"],
             &["--server", "beam", "status"],
