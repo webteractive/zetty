@@ -241,7 +241,9 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   it sent (`serve_peer`, 5 s at most), then `peers::admit` (the app's
   `PeerAdmission`, in order: unknown, this node, tagged, another user, not a
   `zetty-` name; any OS). A refusal is an `Error { Refused }` frame and a
-  close. Over SSH the login is the identity: `zettyd relay` copies stdio to
+  close. At most 64 tailnet connections are served or waiting at once
+  (`MAX_PEERS`, the app's `maxConnections`); past that a peer is closed
+  before its WhoIs. Over SSH the login is the identity: `zettyd relay` copies stdio to
   this machine's socket only if the socket and its directory are the user's
   own and the process answering is theirs (exit 1 otherwise, nothing
   forwarded; exit 3, one line, when no server runs). It creates nothing
@@ -274,7 +276,7 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   a request. An unknown name is `NotFound` and the connection carries on.
 - **`Dial { peer }`** (a name, DNS name or address from `Peers`) turns a
   connection into one to another server on the tailnet; a peer `admit`
-  refuses is refused before dialling. Only this machine's own clients may
+  refuses, or an offline one, is refused before dialling. Only this machine's own clients may
   dial: a tailnet connection is refused, and so is a relayed one, which
   `zettyd relay` marks with a `Relayed` frame before its client's bytes (a
   policy, not a boundary: an SSH user is the owner). `Peers` lists the
@@ -283,7 +285,10 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   runs `ssh -T <host> zettyd relay` on one end of a socket pair (zettyd must
   be on the remote PATH until phase 6 installs it); anything else is a peer
   this machine's server dials. `zetty-rs servers` lists this server and its
-  peers. An unreachable server is named, exit 3.
+  peers. An unreachable server is named, exit 3 (the CLI waits 30 s for a
+  `Dial`, past the server's own worst case). Everything a server sends is
+  printed with control characters as `?`: a peer's device name is another
+  user's text.
 - **Tests never sign in to Tailscale.** The real node's e2e tests are
   `#[ignore]` and need `ZETTY_E2E_TAILSCALE_AUTH_KEY_FILE` (an untagged,
   reusable, ephemeral key): `cargo test --features tailnet -p zettyd --test
@@ -309,6 +314,9 @@ Only `crates/zetty-holder/src/vt.rs` names the crate: its API is pre-1.0.
   refuses (all CLI tests failed on Linux only, 2026-12-19).
 - Run the Linux pass with `cargo test --no-fail-fast`: by default cargo stops
   at the first failing test binary and the rest never run.
+- The CLI tests build `zettyd` only when it is missing: after changing
+  zettyd, run the whole `cargo test` (or `cargo build` first), or a lone
+  `cargo test -p zetty-cli` runs the old binary.
 - Run the suite and clippy with and without `--features zettyd/tailnet`
   (Go needed for the second: the VM has Go in `/usr/local/go`).
 
