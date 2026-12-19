@@ -75,6 +75,10 @@ Since 0.1.62 every Zetty joins the tailnet as **its own device** through
 Tailscale's embeddable node (tsnet), whether or not the Tailscale app is
 installed or running. The Tailscale app is never touched or needed.
 
+Zetty's own server (`Server/`, `zetty-server.md` → Reach) links the same
+bridge with its `tailnet` feature: a change to the bridge's C API must
+build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
+
 - **The bridge** is our own Go module over `tailscale.com/tsnet`, built as a
   C archive by `scripts/build-tailnet-bridge.sh` (an Xcode pre-build phase;
   universal for releases) and imported as `ZettyTailnet`. Connections cross

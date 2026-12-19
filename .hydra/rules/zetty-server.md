@@ -1,6 +1,7 @@
 ---
 paths:
     - "Server/**"
+    - "Bridge/tailnet/**"
 commands:
     - "zettyd "
     - "zetty-rs "
@@ -18,13 +19,14 @@ triggers:
 
 ## Status
 
-Phases 1 to 3 are built: a standalone server beside today's app, which
+Phases 1 to 4 are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
 reboot, client-owned panes, agents (hook reports, status, resume after a
-reboot, restart in place, accounts per server). Not yet: Tailscale/SSH
-reach, the full `zetty` CLI, the LaunchAgent and updates, Codex hooks and
+reboot, restart in place, accounts per server), and reach (SSH relay, a
+Tailscale node behind the `tailnet` feature, Join and Dial, `--server`).
+Not yet: the full `zetty` CLI, the LaunchAgent and updates, Codex hooks and
 the Claude Code mod, hibernate handoffs, the app switching over.
 
 ## Shape
@@ -43,7 +45,7 @@ the Claude Code mod, hibernate handoffs, the app switching over.
 - `zettyd`: the supervisor. Spawns holders, finds them again on start (asks
   each for Info, 1 s including the hello), answers
   List / Create / Resolve / `To { name, msg }` (Info, Capture, Kill passed to
-  that holder).
+  that holder), and Join / Dial / Peers / the tailnet messages (Reach).
 - `zetty-model`: the workspace as content only (projects, tabs, split trees,
   panes; no I/O). `Workspace::apply(Edit)` changes it, bumps `seq`, and
   reports the panes whose sessions start (`created`) and end (`removed`). A
@@ -55,8 +57,10 @@ the Claude Code mod, hibernate handoffs, the app switching over.
 ## Rules that matter
 
 - **A supervisor restart never touches a session.** Holders are their own
-  processes; `attach` talks to the holder directly. Tested by
-  `an_attach_keeps_working_while_the_supervisor_restarts`.
+  processes; a local `attach` talks to the holder directly (only a remote
+  one goes through `Join`, which a server restart does end). Tested by
+  `an_attach_keeps_working_while_the_supervisor_restarts` and
+  `a_local_attach_survives_a_server_restart`.
 - **No answer is not proof a holder is gone; nobody listening is.** A
   holder may be stopped, busy or newer: one that times out stays listed
   from its meta file while its pid lives, and a `To` call to it returns
@@ -230,6 +234,64 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   stands in for slow startup files. `FakeHolder` stands in for an older
   holder. `ZETTY_PROBE_SECS` speeds up the probe.
 
+## Reach
+
+- **Nothing listens outside Tailscale; no connection is trusted without an
+  identity check.** Over Tailscale the peer's WhoIs is read before any byte
+  it sent (`serve_peer`, 5 s at most), then `peers::admit` (the app's
+  `PeerAdmission`, in order: unknown, this node, tagged, another user, not a
+  `zetty-` name; any OS). A refusal is an `Error { Refused }` frame and a
+  close. Over SSH the login is the identity: `zettyd relay` copies stdio to
+  this machine's socket only if the socket and its directory are the user's
+  own and the process answering is theirs (exit 1 otherwise, nothing
+  forwarded; exit 3, one line, when no server runs). It creates nothing
+  (`ServerDirs::locate`).
+- **Transports** (`transport.rs`): a `Transport` is the server's tailnet
+  node; every connection it brings is a Unix stream (the Go bridge splices
+  tsnet's to a socketpair), served like a local one once admitted. Port
+  47391 (`ZETTY_REMOTE_PORT`). Debug builds carry a loopback stand-in
+  (`ZETTY_TEST_TAILNET=<dir>`, `ZETTY_TEST_TAILNET_ME=<addr>`: sockets
+  `<addr>-<port>.sock`, `whois.json` says who each address is, a dialler's
+  first line is its address); a release build has none of it.
+- **The Tailscale node** (`tailnet.rs`, the `tailnet` feature: `build.rs`
+  builds `Bridge/tailnet` with Go into a C archive). It starts only with a
+  saved sign-in or `ZETTY_TAILSCALE_AUTH_KEY_FILE` (a 0600 file of the
+  user's: ephemeral, state in memory); a server never signed in opens no
+  socket (`a_server_with_no_tailnet_state_starts_no_node`). `zettyd tailnet
+  login` asks the running server to start it and returns the page to open;
+  `status` and `logout` ask it too (exit 3 with no server). Once started it
+  runs until the server exits; logout leaves it signed out. The sign-in is a
+  login-Keychain item on macOS (service
+  `co.webteractive.zetty.server.tailscale-state`, account `<state dir> @
+  <hardware uuid>`, so a test server never finds the real one) and
+  `<state>/tailnet-state` (0600) on Linux. The device is
+  `zetty-<machine>-server` (`ZETTY_TAILNET_NAME` overrides with any `zetty-`
+  name) until phase 7 moves the app's device to the server.
+- **`Join { name }`** turns a supervisor connection into one to that
+  session's holder (`Joined`, then the holder's own protocol, starting with
+  the client's `Hello`): for clients that cannot reach a holder's socket.
+  The reader stops at the `Join`, so nothing meant for the holder is read as
+  a request. An unknown name is `NotFound` and the connection carries on.
+- **`Dial { peer }`** (a name, DNS name or address from `Peers`) turns a
+  connection into one to another server on the tailnet; a peer `admit`
+  refuses is refused before dialling. Only this machine's own clients may
+  dial: a tailnet connection is refused, and so is a relayed one, which
+  `zettyd relay` marks with a `Relayed` frame before its client's bytes (a
+  policy, not a boundary: an SSH user is the owner). `Peers` lists the
+  `zetty-` peers with `admitted` and the refusal's words.
+- **The CLI**: `zetty-rs --server <target>` (or `ZETTY_SERVER`): `ssh:<host>`
+  runs `ssh -T <host> zettyd relay` on one end of a socket pair (zettyd must
+  be on the remote PATH until phase 6 installs it); anything else is a peer
+  this machine's server dials. `zetty-rs servers` lists this server and its
+  peers. An unreachable server is named, exit 3.
+- **Tests never sign in to Tailscale.** The real node's e2e tests are
+  `#[ignore]` and need `ZETTY_E2E_TAILSCALE_AUTH_KEY_FILE` (an untagged,
+  reusable, ephemeral key): `cargo test --features tailnet -p zettyd --test
+  tailnet_node -- --ignored`. Without a saved sign-in nothing touches the
+  Keychain but a read; a test that does start a non-ephemeral node leaves an
+  item under a temp account: delete it
+  (`security delete-generic-password -s co.webteractive.zetty.server.tailscale-state`).
+
 ## libghostty-vt and Zig
 
 The crate is `libghostty-vt` from libghostty-rs, pinned by git rev in
@@ -247,6 +309,8 @@ Only `crates/zetty-holder/src/vt.rs` names the crate: its API is pre-1.0.
   refuses (all CLI tests failed on Linux only, 2026-12-19).
 - Run the Linux pass with `cargo test --no-fail-fast`: by default cargo stops
   at the first failing test binary and the rest never run.
+- Run the suite and clippy with and without `--features zettyd/tailnet`
+  (Go needed for the second: the VM has Go in `/usr/local/go`).
 
 See DEVELOPMENT.md → "Zetty server (Rust)". `cargo test` in `Server/` runs
 everything; the zettyd and CLI tests start real supervisors and holders.
