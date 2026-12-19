@@ -18,7 +18,7 @@ pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
     };
     match request(&mut sup, req)? {
         Msg::AppDone { output } => {
-            print!("{output}");
+            print!("{}", crate::output::printable_text(&output));
             Ok(())
         }
         other => Err(unexpected(&other)),
@@ -46,7 +46,7 @@ pub fn attach(args: &PaneArgs) -> Result<u8, CliError> {
 pub fn sign_in() -> Result<String, CliError> {
     let mut sup = client::local()?;
     match request(&mut sup, Msg::TailnetLogin)? {
-        Msg::Tailnet { tailnet } => Ok(tailnet.describe()),
+        Msg::Tailnet { tailnet } => Ok(crate::output::printable(&tailnet.describe())),
         other => Err(unexpected(&other)),
     }
 }

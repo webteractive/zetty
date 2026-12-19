@@ -11,6 +11,19 @@ pub fn printable(s: &str) -> String {
         .collect()
 }
 
+/// [`printable`] for text of several lines: newlines and tabs stay.
+pub fn printable_text(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Rows under a header, each column as wide as its widest cell; the last
 /// column is left ragged.
 fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
@@ -107,4 +120,15 @@ pub fn server_table(peers: &[serde_json::Value]) -> String {
     let mut out = table(["NAME", "ADDRESS", "OS", "STATE"], &rows);
     out.push_str("For scripts: zetty-rs servers --json\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printable_text_keeps_lines_and_tabs_only() {
+        let evil = "one\tok\n\u{1b}]52;c;aGk=\u{7}two\u{9b}31m\r\n";
+        assert_eq!(printable_text(evil), "one\tok\n?]52;c;aGk=?two?31m?\n");
+    }
 }

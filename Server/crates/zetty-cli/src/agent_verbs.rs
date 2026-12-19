@@ -9,6 +9,7 @@ use zetty_proto::Msg;
 use crate::client::{self, CliError, EXIT_ERROR, request, unexpected};
 use crate::drive::{self, PaneArgs};
 use crate::layout;
+use crate::output::printable;
 
 pub fn hibernate(name: &str, force: bool, no_handoff: bool) -> Result<(), CliError> {
     let mut sup = client::supervisor()?;
@@ -57,10 +58,10 @@ pub fn wake(name: &str, fresh: bool, shell: bool) -> Result<String, CliError> {
         mode: mode.into(),
     };
     match request(&mut sup, req)? {
-        Msg::Woke { agents: 0 } => Ok(format!("Woke {}.", p.name)),
+        Msg::Woke { agents: 0 } => Ok(format!("Woke {}.", printable(&p.name))),
         Msg::Woke { agents } => Ok(format!(
             "Woke {}, {} {agents} {}.",
-            p.name,
+            printable(&p.name),
             if fresh { "starting" } else { "resuming" },
             if agents == 1 { "agent" } else { "agents" }
         )),

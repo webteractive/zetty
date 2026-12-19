@@ -163,3 +163,17 @@ fn run_execs_the_accounts_harness() {
         "{o:?}"
     );
 }
+
+#[test]
+fn a_project_name_cannot_write_escapes_to_the_terminal() {
+    let s = plain();
+    let evil = "a\u{1b}]52;c;aGk=\u{7}\u{9b}31m";
+    project(&s, evil);
+    ok(s.run(&["hibernate", evil, "--force"]));
+    let woke = ok(s.run(&["wake", evil]));
+    assert!(woke.starts_with("Woke a?]52;c;aGk=??31m"), "{woke:?}");
+    assert!(
+        !woke.chars().any(|c| c.is_control() && c != '\n'),
+        "{woke:?}"
+    );
+}

@@ -558,7 +558,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
 
 /// Prints the pane a verb made or moved, then asks the app to show it.
 fn made((mut sup, pane): (zettyd::client::Conn, String), focus: bool) {
-    println!("{pane}");
+    println!("{}", output::printable(&pane));
     if focus {
         layout::focus(&mut sup, &pane);
     }
@@ -610,7 +610,7 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
             };
             match request(&mut sup, Msg::Create(create))? {
                 Msg::Created(info) if as_json => println!("{}", json(&info)?),
-                Msg::Created(info) => println!("{}", info.name),
+                Msg::Created(info) => println!("{}", output::printable(&info.name)),
                 other => return Err(unexpected(&other)),
             }
         }

@@ -20,7 +20,7 @@ pub fn clone(project: Option<&str>, name: Option<String>) -> Result<(Conn, Strin
     match request(&mut sup, req)? {
         Msg::Cloned { pane, warning, .. } => {
             if let Some(w) = warning {
-                eprintln!("zetty-rs: warning: {w}");
+                eprintln!("zetty-rs: warning: {}", crate::output::printable(&w));
             }
             Ok((sup, crate::panes::short(&pane).to_owned()))
         }
@@ -76,7 +76,7 @@ pub fn sync(name: &str, verb: &str) -> Result<String, CliError> {
         _ => Msg::PushClone { project },
     };
     match request(&mut sup, req)? {
-        Msg::CloneDone { message } => Ok(message),
+        Msg::CloneDone { message } => Ok(crate::output::printable_text(&message)),
         other => Err(unexpected(&other)),
     }
 }
