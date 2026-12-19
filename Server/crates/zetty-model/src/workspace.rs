@@ -527,6 +527,17 @@ impl Workspace {
                     t.root.fit_ratios().map_err(EditError::Invalid)?;
                 }
                 let old = self.projects.remove(i);
+                // Only the server records a pane's agent; the app's copy
+                // carries none, and dropping it would lose its resume.
+                for t in &mut project.tabs {
+                    for pane in t.root.panes_mut() {
+                        if pane.agent.is_none()
+                            && let Some(was) = old.tabs.iter().find_map(|t| t.root.find(pane.id))
+                        {
+                            pane.agent = was.agent.clone();
+                        }
+                    }
+                }
                 if let Some(clash) = self.clash(&project) {
                     self.projects.insert(i, old);
                     return Err(EditError::Exists(clash));

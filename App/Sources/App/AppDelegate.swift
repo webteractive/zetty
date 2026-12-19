@@ -79,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// (`ServerPanes.backend`).
     private var existingPanes = ServerPanes.ExistingPanes([])
     /// Sends switched projects' layouts to the server (`Project.serverOwned`).
-    private let serverProjects = ServerProjectSync()
+    private lazy var serverProjects = ServerProjectSync(directory: appSupportDirectory)
     private var appConfig = AppConfig()
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
@@ -3307,6 +3307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let socket = serverPanes.socket
         let finish: @MainActor (Error?) -> Void = { [weak self] error in
             guard let self else { return }
+            defer { self.serverProjects.settle(project.id) }
             if let error {
                 let alert = NSAlert()
                 alert.messageText = on ? "Couldn't switch “\(project.name)” to Zetty's server"
@@ -3346,15 +3347,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverProjects.sync(socket: serverPanes.socket, switched: switched, marks: marks)
     }
 
+    /// How long launch waits for a server rebuilding after a reboot.
+    private static let rebuildWait: TimeInterval = 8
+
     /// After a reboot the server rebuilt each switched project's panes, zmx
     /// ones included: attach those on the server, not on a new zmx session.
     private func adoptRebuiltServerPanes(_ tvc: TerminalViewController) {
         let switched = tvc.workspace.projects.filter { $0.serverOwned && !$0.isHibernated }
         guard !switched.isEmpty else { return }
+        let zmxLive = ZmxBinaries.launchScan
+        // The server binds its socket before it rebuilds and answers only
+        // after: wait for an answer (briefly) so a pane mid-rebuild is not
+        // given a zmx session beside its server one.
+        if switched.contains(where: {
+            ServerPanes.awaitsRebuild($0.tabList.trees.flatMap { $0.layout.surfaces }, zmxLive: zmxLive)
+        }) {
+            let deadline = Date().addingTimeInterval(Self.rebuildWait)
+            while Date() < deadline {
+                do {
+                    _ = try ServerInfo.version(socket: serverPanes.socket, timeout: 2)
+                    break
+                } catch is ServerUnreachable {
+                    Thread.sleep(forTimeInterval: 0.25)
+                } catch { break }   // it answered (an older server)
+            }
+        }
         let serverLive = Set(ServerPane.holderPIDs(socket: serverPanes.socket).keys)
         for project in switched {
             let surfaces = project.tabList.trees.flatMap { $0.layout.surfaces }
-            for id in ServerPanes.adoptedAfterRestart(surfaces, zmxLive: ZmxBinaries.launchScan,
+            for id in ServerPanes.adoptedAfterRestart(surfaces, zmxLive: zmxLive,
                                                       serverLive: serverLive) {
                 _ = tvc.updateSurfaceAnywhere(id) { $0.onServer = true }
             }

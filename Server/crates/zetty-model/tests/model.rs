@@ -271,3 +271,32 @@ fn break_moves_a_pane_to_a_new_tab() {
         "right after its own"
     );
 }
+
+/// The app's copy of a switched project knows nothing of the agent the
+/// server saved for a pane; replacing the project must keep it, or the
+/// agent is not resumed after a reboot.
+#[test]
+fn replace_project_keeps_each_panes_agent() {
+    let (mut ws, project, _, pane) = ws_with_tab();
+    let agent = zetty_model::agents::AgentInfo {
+        harness: zetty_model::agents::Harness::Claude,
+        session: "s-1".into(),
+        cwd: None,
+        config: None,
+    };
+    ws.apply(Edit::SetAgent {
+        pane,
+        agent: Some(agent.clone()),
+    })
+    .unwrap();
+    let mut copy = ws.project(project).unwrap().clone();
+    for p in copy.tabs[0].root.panes_mut() {
+        p.agent = None;
+        p.cwd = "/tmp/p/src".into();
+    }
+    let applied = ws.apply(Edit::ReplaceProject { project: copy }).unwrap();
+    assert!(applied.created.is_empty() && applied.removed.is_empty());
+    let (_, _, p) = ws.find_pane(pane).unwrap();
+    assert_eq!(p.agent, Some(agent), "the server's agent survives");
+    assert_eq!(p.cwd, "/tmp/p/src", "the app's layout wins");
+}

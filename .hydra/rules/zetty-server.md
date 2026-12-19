@@ -134,15 +134,22 @@ accounts moving to the server, the Rust `zetty`, zmx leaving the app).
   ruling: the spec has the server own it; the app drawing the server's
   workspace is later work): after each save `ServerProjectSync` sends
   every switched project whose JSON changed (`ReplaceProject`, which starts
-  and ends nothing; the app opens and closes its panes), imports one the
-  server lost (`not_found`), and releases one removed. A send that fails is
-  logged and retried at the next save; the app keeps working. A switched
+  and ends nothing, and keeps each pane's agent: only the server records
+  it, and losing it loses the resume after a reboot), imports one the
+  server lost (`not_found`), and releases one removed. Every project handed
+  over is kept in `server-projects.json` beside `workspace.json`
+  (`ServerProjectRecord`), so one removed before its release reached the
+  server (a quit, the server down) is released at a later sync; a project
+  mid-switch is left alone until main marks it (`settle`). A send that
+  fails is logged and retried at the next save; the app keeps working. A switched
   project's panes are forgotten from `ExistingPanes` once it hibernates, so
   they wake on the server. **After a reboot** the server rebuilds every
   pane of a switched project, zmx ones too: at launch the app attaches a
   pane on the server when its zmx session is gone and its server session
   runs (`ServerPanes.adoptedAfterRestart`, from the zmx launch scan and the
-  holders' files). Switching back releases it (`ExportProject` with
+  holders' files). The server binds before it rebuilds and answers only
+  after, so when such a pane exists (`awaitsRebuild`) launch first waits up
+  to 8 s for an answer. Switching back releases it (`ExportProject` with
   `release`, every session running) and turns Server Panes off: a server
   pane stays there until it ends. An edit another client makes to a
   switched project while the app runs is overwritten by the app's next send.

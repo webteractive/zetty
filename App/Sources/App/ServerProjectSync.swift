@@ -5,13 +5,26 @@ import ZettyServer
 /// Keeps the server's copy of each switched project (`Project.serverOwned`,
 /// 7j) in step with the app's. The app keeps editing its own layout; after
 /// each save it sends every switched project that changed since the last
-/// send (`ReplaceProject`), and releases one that is gone. All server calls
-/// run on one serial queue, off main.
+/// send (`ReplaceProject`), and releases each one it handed over that is no
+/// longer switched, this run's or an earlier one's (`ServerProjectRecord`).
+/// All server calls run on one serial queue, off main.
 final class ServerProjectSync: @unchecked Sendable {
     private let queue = DispatchQueue(label: "co.webteractive.zetty.server-projects")
+    private let record: ServerProjectRecord
+    /// Queue only: every project handed to the server and not yet released,
+    /// as on disk.
+    private var known: Set<UUID>
     /// Queue only: what each switched project last sent, as sent.
     private var sent: [UUID: Data] = [:]
+    /// Queue only: projects being switched on or back, until main has
+    /// marked them (`settle`); a sync leaves them alone meanwhile.
+    private var switching: Set<UUID> = []
     private static let timeout: TimeInterval = 3
+
+    init(directory: URL) {
+        record = ServerProjectRecord(directory: directory)
+        known = record.load()
+    }
 
     /// A project as the server reads it: the app's `workspace.json` shape.
     private static func encoded(_ project: Project) -> (data: Data, json: [String: Any])? {
@@ -22,16 +35,28 @@ final class ServerProjectSync: @unchecked Sendable {
         return (data, json)
     }
 
+    private func remember(_ id: UUID) {
+        if known.insert(id).inserted { record.save(known) }
+    }
+
+    private func released(_ id: UUID) {
+        sent[id] = nil
+        if known.remove(id) != nil { record.save(known) }
+    }
+
     /// Switches `project` over (`ImportProject`); `done` runs on main with
-    /// nil on success or what went wrong.
+    /// nil on success or what went wrong, and must end with `settle`.
     func switchOn(socket: String, project: Project, elsewhere: [String: [String: String]],
                   done: @escaping @MainActor (Error?) -> Void) {
+        let payload = Self.encoded(project)
         queue.async { [self] in
+            switching.insert(project.id)
             var failure: Error?
-            if let payload = Self.encoded(project) {
+            if let payload {
                 do {
                     try ServerProjects.importProject(socket: socket, project: payload.json,
                                                      elsewhere: elsewhere, timeout: Self.timeout)
+                    remember(project.id)
                     sent[project.id] = payload.data
                 } catch { failure = error }
             } else {
@@ -43,37 +68,47 @@ final class ServerProjectSync: @unchecked Sendable {
 
     /// Takes `project` back from the server (`ExportProject` with release),
     /// every session still running. A server without it is done already.
+    /// `done` as `switchOn`.
     func switchOff(socket: String, project: UUID, done: @escaping @MainActor (Error?) -> Void) {
         queue.async { [self] in
+            switching.insert(project)
             var failure: Error?
             do {
                 _ = try ServerProjects.release(socket: socket, project: project, timeout: Self.timeout)
+                released(project)
             } catch let error as ServerError where Self.isUnknownProject(error) {
+                released(project)
             } catch { failure = error }
-            if failure == nil { sent[project] = nil }
             DispatchQueue.main.async { MainActor.assumeIsolated { done(failure) } }
         }
     }
 
+    /// Main has marked `project` after a switch: syncs see it again.
+    func settle(_ project: UUID) {
+        queue.async { [self] in _ = switching.remove(project) }
+    }
+
     /// Sends each switched project that changed since its last send, and
-    /// releases each one sent before that is no longer switched (removed, or
-    /// switched back elsewhere). A failure is logged and tried again at the
-    /// next save; the app keeps working on its own copy meanwhile.
+    /// releases each known one no longer switched (removed, or switched back
+    /// in a run whose release never reached the server). A failure is logged
+    /// and tried again at the next save; the app keeps working on its own
+    /// copy meanwhile.
     func sync(socket: String, switched: [Project], marks: [UUID: [String: [String: String]]]) {
         let payloads = switched.compactMap { p in Self.encoded(p).map { (p.id, $0) } }
         queue.async { [self] in
-            let current = Set(payloads.map(\.0))
-            for gone in sent.keys where !current.contains(gone) {
+            let releases = ServerProjectRecord.releases(known: known, switched: Set(payloads.map(\.0)),
+                                                        switching: switching)
+            for gone in releases {
                 do {
                     _ = try ServerProjects.release(socket: socket, project: gone, timeout: Self.timeout)
-                    sent[gone] = nil
+                    released(gone)
                 } catch let error as ServerError where Self.isUnknownProject(error) {
-                    sent[gone] = nil
+                    released(gone)
                 } catch {
                     ZettyLog.lifecycle.log("server: could not release project \(gone): \(error)")
                 }
             }
-            for (id, payload) in payloads where sent[id] != payload.data {
+            for (id, payload) in payloads where !switching.contains(id) && sent[id] != payload.data {
                 do {
                     do {
                         try ServerProjects.replace(socket: socket, project: payload.json,
@@ -83,6 +118,7 @@ final class ServerProjectSync: @unchecked Sendable {
                         try ServerProjects.importProject(socket: socket, project: payload.json,
                                                          elsewhere: marks[id] ?? [:], timeout: Self.timeout)
                     }
+                    remember(id)
                     sent[id] = payload.data
                 } catch {
                     ZettyLog.lifecycle.log("server: could not send project \(id): \(error)")

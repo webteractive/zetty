@@ -156,6 +156,15 @@ public enum ServerPanes {
     /// sessions were gone (a reboot): the app attaches them on the server
     /// rather than start a zmx session beside each. Nothing without a launch
     /// scan of zmx (`zmxLive` nil), when a live session cannot be told apart.
+    /// Whether a switched project's panes may be mid-rebuild on the server:
+    /// one is off the server and its zmx session is gone (a reboot). The app
+    /// waits for the server to answer, which it does once rebuilt, before
+    /// `adoptedAfterRestart`.
+    public static func awaitsRebuild(_ surfaces: [Surface], zmxLive: Set<String>?) -> Bool {
+        guard let zmxLive else { return false }
+        return surfaces.contains { !$0.onServer && !zmxLive.contains(SessionPersistence.sessionName(for: $0.id)) }
+    }
+
     public static func adoptedAfterRestart(_ surfaces: [Surface], zmxLive: Set<String>?,
                                            serverLive: Set<String>) -> [UUID] {
         guard let zmxLive else { return [] }
