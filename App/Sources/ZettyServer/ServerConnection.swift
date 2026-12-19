@@ -48,6 +48,19 @@ public final class ServerConnection: @unchecked Sendable {
         self.conn = conn
     }
 
+    /// Another server on the tailnet (`peer`, a name from `Peers`), through
+    /// the one at `socket`, which dials it only if it admits it; the rest
+    /// of this connection talks to the peer. `timeout` bounds the dial, the
+    /// hello and each request.
+    public init(socket: String, client: String, peer: String, timeout: TimeInterval) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        let ms = UInt32(clamping: max(1, Int((timeout * 1000).rounded(.up))))
+        guard let conn = zc_connect_peer(socket, client, peer, ms, &error) else {
+            throw failure(error, "cannot reach \(peer)")
+        }
+        self.conn = conn
+    }
+
     deinit { zc_close(conn) }
 
     /// Sends one message as JSON and returns the reply as JSON. An error
