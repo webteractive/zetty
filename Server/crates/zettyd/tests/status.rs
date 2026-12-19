@@ -214,3 +214,15 @@ fn a_request_from_a_newer_client_is_refused_not_dropped() {
     zetty_proto::write_frame(&mut again, &zetty_proto::Frame::Control(Msg::GetStatus)).unwrap();
     assert!(matches!(next(), Msg::Status { .. }));
 }
+
+/// The app compares this with its bundled `zettyd --version` to restart a
+/// server left running from before an update.
+#[test]
+fn get_version_answers_this_build() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    match s.conn().request(Msg::GetVersion).unwrap() {
+        Msg::Version { server } => assert_eq!(server, zetty_proto::VERSION),
+        other => panic!("{other:?}"),
+    }
+}

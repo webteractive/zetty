@@ -338,6 +338,12 @@ pub enum Msg {
         token: String,
     },
     Claimed,
+    /// Which build this server is (`VERSION`, with its commit): the app
+    /// restarts a server left running from before it was updated.
+    GetVersion,
+    Version {
+        server: String,
+    },
     /// The macOS grants of the holder identity (Full Disk Access,
     /// Accessibility, Screen Recording), read by a holder the server starts
     /// for it. Answered with `Permissions`.

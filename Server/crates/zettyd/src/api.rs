@@ -291,7 +291,7 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                     &mut s,
                     Msg::Welcome {
                         version,
-                        server: format!("zettyd {}", env!("CARGO_PKG_VERSION")),
+                        server: format!("zettyd {}", zetty_proto::VERSION),
                     },
                 )
                 .await?
@@ -712,6 +712,9 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             Some(id) if state.hibernations.cancel(id) => Msg::HibernateCancelled,
             Some(_) => error(ErrorCode::NotFound, "that project is not being hibernated"),
             None => error(ErrorCode::BadName, format!("not a project id: {project}")),
+        },
+        Msg::GetVersion => Msg::Version {
+            server: zetty_proto::VERSION.to_owned(),
         },
         Msg::GetPermissions => {
             let exe = state.holder_exe.clone();
