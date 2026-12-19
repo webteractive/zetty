@@ -284,7 +284,11 @@ here too). How each is carried out:
   `Exited`, and removes its two files.
 - **Directories are private.** Server and holders directories are 0700 and
   the user's own; one others can write to is refused, one that is only
-  readable is tightened. Connections from another uid are turned away.
+  readable is tightened. Connections from another uid are turned away, and
+  the other way round: a client (`Conn::connect`, `to_holder`, so the app,
+  `zetty-rs` and the supervisor) refuses a socket another user serves
+  (`local::check_own_peer`), since anyone may have made `/tmp/zetty-<uid>`
+  first and would read every keystroke (2026-12-19 security review).
 - **Socket paths must fit `sun_path`** (103 bytes macOS, 107 Linux), checked
   for a 64-character name before anything is created. That is why the
   runtime directory is `/tmp/zetty-<uid>` on macOS, not Application Support

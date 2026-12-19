@@ -4,7 +4,9 @@
 
 use std::fs::{self, DirBuilder};
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 /// The longest socket path `bind` accepts: `sun_path` is 104 bytes on macOS
@@ -66,4 +68,75 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+/// The uid of the process on the other end of a Unix socket.
+#[cfg(target_os = "macos")]
+pub fn peer_uid(s: &UnixStream) -> Option<u32> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: getpeereid writes two ids for a connected Unix socket.
+    let ok = unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) };
+    (ok == 0).then_some(uid)
+}
+
+/// The uid of the process on the other end of a Unix socket.
+#[cfg(target_os = "linux")]
+pub fn peer_uid(s: &UnixStream) -> Option<u32> {
+    // SAFETY: an all-zero ucred is a valid value to be overwritten.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED writes at most `len` bytes into cred.
+    let ok = unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    };
+    (ok == 0).then_some(cred.uid)
+}
+
+/// An error unless the socket's other end runs as `uid`. A server or
+/// holder socket can sit in a folder others can write to (`/tmp`); one
+/// served by another user would read every keystroke sent to it.
+pub fn check_own_peer(s: &UnixStream, uid: u32) -> io::Result<()> {
+    match peer_uid(s) {
+        Some(peer) if peer == uid => Ok(()),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the socket is served by another user; not connecting",
+        )),
+        None => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "cannot tell who serves the socket; not connecting",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod peer_tests {
+    use super::*;
+
+    #[test]
+    fn a_socket_pair_is_served_by_us() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        // SAFETY: getuid cannot fail.
+        let me = unsafe { libc::getuid() };
+        assert_eq!(peer_uid(&a), Some(me));
+        check_own_peer(&a, me).unwrap();
+    }
+
+    /// Anyone can bind a socket in a shared folder such as /tmp: a server
+    /// run by another user must be refused before a keystroke reaches it.
+    #[test]
+    fn a_server_of_another_user_is_refused() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        // SAFETY: getuid cannot fail.
+        let other = unsafe { libc::getuid() } + 1;
+        let e = check_own_peer(&a, other).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert!(e.to_string().contains("another user"), "{e}");
+    }
 }

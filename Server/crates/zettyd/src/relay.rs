@@ -103,40 +103,13 @@ pub fn connect() -> Result<UnixStream, RelayError> {
             )));
         }
     };
-    if peer_uid(&stream) != Some(uid()) {
+    if zetty_proto::local::peer_uid(&stream) != Some(uid()) {
         return Err(refused(format!(
             "{} is served by another user; not relaying",
             dirs.socket.display()
         )));
     }
     Ok(stream)
-}
-
-#[cfg(target_os = "macos")]
-fn peer_uid(s: &UnixStream) -> Option<u32> {
-    use std::os::fd::AsRawFd;
-    let (mut uid, mut gid) = (0, 0);
-    // SAFETY: getpeereid writes two ids for a connected Unix socket.
-    let ok = unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) };
-    (ok == 0).then_some(uid)
-}
-
-#[cfg(target_os = "linux")]
-fn peer_uid(s: &UnixStream) -> Option<u32> {
-    use std::os::fd::AsRawFd;
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: SO_PEERCRED writes at most `len` bytes into cred.
-    let ok = unsafe {
-        libc::getsockopt(
-            s.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut len,
-        )
-    };
-    (ok == 0).then_some(cred.uid)
 }
 
 /// Copies stdin to the server and the server to stdout until the server

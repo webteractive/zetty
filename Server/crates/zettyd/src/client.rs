@@ -63,6 +63,15 @@ impl std::fmt::Display for VersionMismatch {
 
 impl std::error::Error for VersionMismatch {}
 
+/// Connects to `path`, refusing a socket another user serves: the server's
+/// default folder is under `/tmp`, where anyone may have made it first.
+fn own_socket(path: &Path) -> io::Result<UnixStream> {
+    let stream = UnixStream::connect(path)?;
+    // SAFETY: getuid cannot fail.
+    zetty_proto::local::check_own_peer(&stream, unsafe { libc::getuid() })?;
+    Ok(stream)
+}
+
 impl Conn {
     /// Connects and says hello. A refusal is an error carrying its reason.
     pub fn connect(path: &Path, client: &str) -> io::Result<Conn> {
@@ -71,13 +80,13 @@ impl Conn {
 
     /// Like `connect`, with `timeout` for the hello as well as later replies.
     pub fn connect_within(path: &Path, client: &str, timeout: Duration) -> io::Result<Conn> {
-        Conn::over(UnixStream::connect(path)?, client, timeout)
+        Conn::over(own_socket(path)?, client, timeout)
     }
 
     /// Connects to a holder: offers every version a holder may still
     /// speak (`HOLDERS`), not only this build's window.
     pub fn to_holder(path: &Path, client: &str, timeout: Duration) -> io::Result<Conn> {
-        Conn::greet(UnixStream::connect(path)?, client, timeout, &HOLDERS)
+        Conn::greet(own_socket(path)?, client, timeout, &HOLDERS)
     }
 
     /// Says hello to a holder over a stream already open (a joined one).
