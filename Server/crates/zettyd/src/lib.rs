@@ -10,6 +10,7 @@ pub mod checkpoint;
 pub mod claude_hooks;
 pub mod client;
 pub mod clone;
+pub mod compact;
 pub mod dirs;
 pub mod durable;
 #[cfg(debug_assertions)]
