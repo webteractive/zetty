@@ -154,7 +154,9 @@ fn panes_of(ws: &Workspace, project: Id) -> Option<(BTreeSet<Id>, Vec<AgentPane>
     let mut agents = Vec::new();
     for pane in p.tabs.iter().flat_map(|t| t.root.panes()) {
         all.insert(pane.id);
+        // A pane in zmx or the app has no holder here to compact.
         if let Some(agent) = &pane.agent
+            && pane.elsewhere.is_none()
             && compaction_line(&agent.harness).is_some()
         {
             agents.push((pane.id, pane.session.clone(), agent.clone()));

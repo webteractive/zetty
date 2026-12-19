@@ -299,7 +299,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
             });
         }
     }
-    let workspace = Workspaces::load(&state_dirs, accounts.clone())?;
+    let mut workspace = Workspaces::load(&state_dirs, accounts.clone())?;
     let recovered = recover(
         &registry,
         &holder_exe,
@@ -307,6 +307,11 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         &accounts.all(),
         &state_dirs,
     );
+    if recovered.rebooted
+        && let Err(e) = workspace.bring_home()
+    {
+        eprintln!("zettyd: could not save the panes brought back from zmx and the app: {e}");
+    }
     if recovered.rebooted {
         eprintln!(
             "zettyd: after a reboot, rebuilt {} pane(s){}",

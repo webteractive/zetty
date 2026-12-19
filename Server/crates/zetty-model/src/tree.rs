@@ -107,6 +107,17 @@ impl Node {
         }
     }
 
+    pub fn panes_mut(&mut self) -> Vec<&mut Pane> {
+        match self {
+            Node::Pane(p) => vec![p],
+            Node::Split { first, second, .. } => {
+                let mut out = first.panes_mut();
+                out.extend(second.panes_mut());
+                out
+            }
+        }
+    }
+
     pub fn find(&self, id: Id) -> Option<&Pane> {
         self.panes().into_iter().find(|p| p.id == id)
     }

@@ -53,7 +53,10 @@ pub async fn round(state: &Arc<State>, snapshots: &Path) {
     let mut known = HashSet::new();
     for (project, _, pane) in ws.panes() {
         known.insert(pane.session.clone());
-        if project.hibernated || state.registry.get(&pane.session).is_none() {
+        if project.hibernated
+            || pane.elsewhere.is_some()
+            || state.registry.get(&pane.session).is_none()
+        {
             continue;
         }
         let path = snapshot_path(snapshots, &pane.session);

@@ -276,6 +276,21 @@ here too). How each is carried out:
   never replaced, and a session gone without a reboot is not restarted (its
   program ended). Failing to read or save the boot id is logged and never
   stops the server from starting.
+- **Panes that live elsewhere** (`Pane.elsewhere`: `Zmx { session, binary }`
+  or `App`), from `Edit::ImportProject` (a project switched over from the
+  app, its ids kept): the server keeps them in its tree but never starts,
+  ends, probes, checkpoints, compacts or types into them, and never runs
+  zmx; `busy` names them busy (`in zmx`, `in the app`) and `restart-agent`
+  refuses with where they live. `Edit::MoveToServer` starts one here; a
+  hibernate clears every mark (the app ends its zmx) so the wake starts
+  them here; after a reboot (zmx gone too) recovery starts them and
+  `Workspaces::bring_home` clears the marks before the server serves. A
+  plain restart leaves them alone. `Edit::ReleaseProject` takes a project
+  out for the app (`Applied::released`) and ends none of its sessions;
+  importing it again adopts the sessions still running rather than
+  restarting them. An id the workspace has already (project, tab, pane or
+  session name) is `Exists`. A removed pane that lived elsewhere ends no
+  holder, whatever runs under its name.
 - **Replays keep text and colours only** (`replay::text_and_colours`), so a
   saved screen cannot leave the alternate screen, mouse reporting or a title
   set in the new session. A dim `── restored ──` line follows it.

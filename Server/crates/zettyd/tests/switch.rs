@@ -1,0 +1,335 @@
+//! Panes taken from the app that still live in zmx or the app: the server
+//! keeps them in its tree and leaves them alone until they move here.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use common::{Server, server_dir};
+use serde_json::{Value, json};
+use zetty_model::app_format::{AppProject, import};
+use zetty_model::{Elsewhere, Id, Project};
+use zetty_proto::{ErrorCode, Msg};
+use zettyd::client::Conn;
+
+const FIXTURE: &str =
+    include_str!("../../../../Tests/ZettyCoreTests/Fixtures/app-format/project.json");
+const A: &str = "aaaaaaaabbbb4ccc8dddeeeeeeeeeeee";
+const B: &str = "bbbbbbbbcccc4ddd8eeeffffffffffff";
+const D: &str = "ddddddddeeee4fff8000111111111111";
+
+fn id(s: &str) -> Id {
+    Id::parse(s).unwrap()
+}
+
+/// The fixture as the server's, with A in a zmx whose binary records any
+/// run of it, and D in the app.
+fn project(dir: &Path) -> Project {
+    let zmx = dir.join("fake-zmx");
+    std::fs::write(
+        &zmx,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> {}\n",
+            dir.join("zmx-ran").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&zmx, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let marks = BTreeMap::from([
+        (
+            id(A),
+            Elsewhere::Zmx {
+                session: "zetty-aaaaaaaa".into(),
+                binary: zmx.display().to_string(),
+            },
+        ),
+        (id(D), Elsewhere::App),
+    ]);
+    let app: AppProject = serde_json::from_str(FIXTURE).unwrap();
+    import(&app, &marks, None).unwrap()
+}
+
+fn try_edit(conn: &mut Conn, e: Value) -> Msg {
+    conn.request(Msg::Edit { edit: e }).unwrap()
+}
+
+fn edit(conn: &mut Conn, e: Value) -> Value {
+    match try_edit(conn, e.clone()) {
+        Msg::Edited { applied, .. } => applied,
+        other => panic!("{e} not applied: {other:?}"),
+    }
+}
+
+fn import_edit(p: &Project) -> Value {
+    json!({"type": "import_project", "project": p})
+}
+
+fn pane(conn: &mut Conn, pane: &str) -> Value {
+    let ws = match conn.request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => workspace,
+        other => panic!("{other:?}"),
+    };
+    let mut found = None;
+    fn walk(n: &Value, pane: &str, found: &mut Option<Value>) {
+        if let Some(p) = n.get("pane") {
+            if p["id"] == pane {
+                *found = Some(p.clone());
+            }
+        } else if let Some(s) = n.get("split") {
+            walk(&s["first"], pane, found);
+            walk(&s["second"], pane, found);
+        }
+    }
+    for p in ws["projects"].as_array().unwrap() {
+        for t in p["tabs"].as_array().unwrap() {
+            walk(&t["root"], pane, &mut found);
+        }
+    }
+    found.unwrap_or_else(|| panic!("no pane {pane} in {ws}"))
+}
+
+fn session_of(pane: &str) -> String {
+    format!("p-{}", &pane[..12])
+}
+
+fn running(conn: &mut Conn, name: &str) -> bool {
+    match conn.request(Msg::List).unwrap() {
+        Msg::Sessions { sessions } => sessions.iter().any(|s| s.name == name),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn created(applied: &Value) -> Vec<String> {
+    applied["created"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn an_imported_zmx_pane_gets_no_server_session() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let p = project(dir.path());
+    let applied = edit(&mut c, import_edit(&p));
+    assert_eq!(applied["project"], p.id.to_string());
+    let made = created(&applied);
+    assert_eq!(made.len(), 2, "B and C only: {made:?}");
+    assert!(!made.contains(&A.to_owned()) && !made.contains(&D.to_owned()));
+    assert!(running(&mut c, &session_of(B)));
+    assert!(!running(&mut c, &session_of(A)));
+    assert!(!running(&mut c, &session_of(D)));
+    assert_eq!(pane(&mut c, A)["elsewhere"]["kind"], "zmx");
+    assert_eq!(pane(&mut c, D)["elsewhere"]["kind"], "app");
+    assert!(!dir.path().join("zmx-ran").exists(), "zmx is never run");
+}
+
+#[test]
+fn move_to_server_starts_it_here() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    edit(&mut c, import_edit(&project(dir.path())));
+    let applied = edit(&mut c, json!({"type": "move_to_server", "pane": A}));
+    assert_eq!(created(&applied), vec![A.to_owned()]);
+    assert!(running(&mut c, &session_of(A)));
+    assert!(pane(&mut c, A).get("elsewhere").is_none());
+    match try_edit(&mut c, json!({"type": "move_to_server", "pane": A})) {
+        Msg::Error { message, .. } => assert!(message.contains("already"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!dir.path().join("zmx-ran").exists());
+}
+
+#[test]
+fn hibernate_clears_elsewhere_and_wake_starts_it_here() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let p = project(dir.path());
+    edit(&mut c, import_edit(&p));
+    let project = p.id.to_string();
+    edit(
+        &mut c,
+        json!({"type": "set_hibernated", "project": project, "hibernated": true}),
+    );
+    assert!(pane(&mut c, A).get("elsewhere").is_none());
+    assert!(pane(&mut c, D).get("elsewhere").is_none());
+    assert!(!dir.path().join("zmx-ran").exists(), "the app ends its zmx");
+    let applied = edit(
+        &mut c,
+        json!({"type": "set_hibernated", "project": project, "hibernated": false}),
+    );
+    assert_eq!(created(&applied).len(), 4);
+    for p in [A, B, D] {
+        assert!(running(&mut c, &session_of(p)), "{p}");
+    }
+}
+
+#[test]
+fn a_restart_leaves_elsewhere_alone_but_a_reboot_brings_it_here() {
+    let dir = server_dir();
+    let mut s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-a")]);
+    edit(&mut s.conn(), import_edit(&project(dir.path())));
+    s.kill();
+    drop(s);
+
+    let mut s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-a")]);
+    let mut c = s.conn();
+    assert_eq!(pane(&mut c, A)["elsewhere"]["kind"], "zmx");
+    assert!(!running(&mut c, &session_of(A)));
+    s.kill();
+    drop((s, c));
+
+    let s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-b")]);
+    let mut c = s.conn();
+    for p in [A, D] {
+        assert!(pane(&mut c, p).get("elsewhere").is_none(), "{p}");
+        assert!(running(&mut c, &session_of(p)), "{p}");
+    }
+    assert!(!dir.path().join("zmx-ran").exists());
+}
+
+#[test]
+fn release_keeps_the_sessions_running() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let p = project(dir.path());
+    edit(&mut c, import_edit(&p));
+    let applied = edit(
+        &mut c,
+        json!({"type": "release_project", "project": p.id.to_string()}),
+    );
+    assert_eq!(applied["project"], p.id.to_string());
+    assert_eq!(applied["released"]["id"], p.id.to_string());
+    assert_eq!(applied["released"]["tabs"].as_array().unwrap().len(), 2);
+    assert!(applied["removed"].as_array().unwrap().is_empty());
+    match c.request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => {
+            assert!(workspace["projects"].as_array().unwrap().is_empty())
+        }
+        other => panic!("{other:?}"),
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(running(&mut c, &session_of(B)), "its sessions go on");
+}
+
+#[test]
+fn importing_an_id_twice_is_refused() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let p = project(dir.path());
+    edit(&mut c, import_edit(&p));
+    match try_edit(&mut c, import_edit(&p)) {
+        Msg::Error { code, .. } => assert_eq!(code, ErrorCode::Exists),
+        other => panic!("{other:?}"),
+    }
+    // Another project id holding the same panes is the same panes twice.
+    let mut again = p.clone();
+    again.id = Id::random();
+    for t in &mut again.tabs {
+        t.id = Id::random();
+    }
+    match try_edit(&mut c, import_edit(&again)) {
+        Msg::Error { code, message } => {
+            assert_eq!(code, ErrorCode::Exists);
+            assert!(message.contains(A), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn busy_and_restart_agent_name_where_it_lives() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    edit(&mut c, import_edit(&project(dir.path())));
+    let busy = match c
+        .request(Msg::Busy {
+            panes: vec![A.into(), B.into(), D.into()],
+        })
+        .unwrap()
+    {
+        Msg::BusyPanes { busy } => busy,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        busy,
+        vec![
+            json!({"pane": &A[..8], "command": "in zmx"}),
+            json!({"pane": &D[..8], "command": "in the app"}),
+        ],
+        "B runs only its shell"
+    );
+    match c
+        .request(Msg::RestartAgent {
+            pane: A.into(),
+            force: true,
+        })
+        .unwrap()
+    {
+        Msg::Error { message, .. } => assert!(message.contains("zmx"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_released_project_imported_again_keeps_its_sessions() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let p = project(dir.path());
+    edit(&mut c, import_edit(&p));
+    let pid = |c: &mut Conn| match c.request(Msg::List).unwrap() {
+        Msg::Sessions { sessions } => sessions
+            .into_iter()
+            .find(|s| s.name == session_of(B))
+            .map(|s| s.holder_pid),
+        other => panic!("{other:?}"),
+    };
+    let before = pid(&mut c).unwrap();
+    edit(
+        &mut c,
+        json!({"type": "release_project", "project": p.id.to_string()}),
+    );
+    // Switched back and then over again: the server's panes are adopted.
+    edit(&mut c, import_edit(&p));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(pid(&mut c), Some(before));
+}
+
+#[test]
+fn closing_an_elsewhere_pane_touches_no_holder_named_after_it() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let mut p = project(dir.path());
+    // A holder already runs under the name A would have here.
+    let name = session_of(A);
+    match c
+        .request(Msg::Create(zetty_proto::CreateSession {
+            name: Some(name.clone()),
+            cwd: "/".into(),
+            command: Vec::new(),
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+        }))
+        .unwrap()
+    {
+        Msg::Created(_) => {}
+        other => panic!("{other:?}"),
+    }
+    p.name = "other".into();
+    edit(&mut c, import_edit(&p));
+    edit(&mut c, json!({"type": "close_pane", "pane": A}));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(running(&mut c, &name), "it was never this pane's");
+}

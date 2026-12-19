@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
-use zetty_model::Id;
+use zetty_model::{Elsewhere, Id};
 use zetty_proto::Msg;
 
 use crate::agents::{Front, front};
@@ -29,7 +29,19 @@ pub async fn busy(state: &Arc<State>, panes: Vec<String>) -> Msg {
         let Some((project, _, pane)) = ws.find_pane(id) else {
             continue;
         };
-        if project.hibernated || state.registry.get(&pane.session).is_none() {
+        if project.hibernated {
+            continue;
+        }
+        // Its front cannot be read from here: busy, named where it lives.
+        if let Some(e) = &pane.elsewhere {
+            let place = match e {
+                Elsewhere::Zmx { .. } => "in zmx",
+                Elsewhere::App => "in the app",
+            };
+            asks.spawn(std::future::ready(Some((id, place.to_owned()))));
+            continue;
+        }
+        if state.registry.get(&pane.session).is_none() {
             continue;
         }
         let (holders, session) = (state.registry.holders().to_path_buf(), pane.session.clone());

@@ -127,6 +127,22 @@ pub enum Edit {
         pane: Id,
         agent: Option<AgentInfo>,
     },
+    /// A project taken from the app, its ids kept. Sessions start for the
+    /// panes of an awake project that do not live elsewhere; an id the
+    /// workspace has already is `Exists`.
+    ImportProject {
+        project: Project,
+    },
+    /// A pane that lived in zmx or the app is the server's now: its
+    /// session starts here.
+    MoveToServer {
+        pane: Id,
+    },
+    /// Takes a project out of the tree for the app to take back. Its
+    /// sessions go on; `Applied::released` holds it as it was.
+    ReleaseProject {
+        project: Id,
+    },
 }
 
 /// What an edit did to sessions: which panes need a session started, and
@@ -137,6 +153,9 @@ pub struct Applied {
     pub project: Option<Id>,
     pub created: Vec<Pane>,
     pub removed: Vec<Pane>,
+    /// The project `ReleaseProject` took out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released: Option<Box<Project>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,6 +163,8 @@ pub enum EditError {
     NotFound(Id),
     /// The pane is a tab's only pane: there is no split to size.
     NoSplit(Id),
+    /// An imported id the workspace already has.
+    Exists(Id),
     Invalid(String),
 }
 
@@ -152,6 +173,7 @@ impl fmt::Display for EditError {
         match self {
             EditError::NotFound(id) => write!(f, "nothing with id {id}"),
             EditError::NoSplit(id) => write!(f, "pane {id} is not in a split"),
+            EditError::Exists(id) => write!(f, "the workspace has {id} already"),
             EditError::Invalid(why) => f.write_str(why),
         }
     }
@@ -210,6 +232,55 @@ impl Workspace {
             }
         }
         Err(EditError::NotFound(id))
+    }
+
+    /// After a reboot: zmx and the app lost their sessions, so every pane
+    /// of an awake project that lived there is the server's now. The
+    /// panes it changed (recovery starts their sessions).
+    pub fn bring_home(&mut self) -> Vec<Id> {
+        let mut moved = Vec::new();
+        for p in self.projects.iter_mut().filter(|p| !p.hibernated) {
+            for t in &mut p.tabs {
+                for pane in t.root.panes_mut() {
+                    if pane.elsewhere.take().is_some() {
+                        moved.push(pane.id);
+                    }
+                }
+            }
+        }
+        if !moved.is_empty() {
+            self.seq += 1;
+        }
+        moved
+    }
+
+    /// Every id `project` brings that the workspace has already.
+    fn clash(&self, project: &Project) -> Option<Id> {
+        let mut ids = vec![project.id];
+        let mut sessions = Vec::new();
+        for t in &project.tabs {
+            ids.push(t.id);
+            for pane in t.root.panes() {
+                ids.push(pane.id);
+                sessions.push(&pane.session);
+            }
+        }
+        for p in &self.projects {
+            if ids.contains(&p.id) {
+                return Some(p.id);
+            }
+            for t in &p.tabs {
+                if ids.contains(&t.id) {
+                    return Some(t.id);
+                }
+                for pane in t.root.panes() {
+                    if ids.contains(&pane.id) || sessions.contains(&&pane.session) {
+                        return Some(pane.id);
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Applies one edit. On error nothing changed and `seq` stays.
@@ -390,11 +461,67 @@ impl Workspace {
                         .cloned()
                         .collect();
                     if hibernated {
+                        // The app ends what lived in its zmx; a wake
+                        // starts every pane here.
+                        for t in &mut p.tabs {
+                            for pane in t.root.panes_mut() {
+                                pane.elsewhere = None;
+                            }
+                        }
                         out.removed = panes;
                     } else {
                         out.created = panes;
                     }
                 }
+                out.project = Some(project);
+            }
+            Edit::ImportProject { mut project } => {
+                if let Some(id) = self.clash(&project) {
+                    return Err(EditError::Exists(id));
+                }
+                if project.hibernated {
+                    for t in &mut project.tabs {
+                        for pane in t.root.panes_mut() {
+                            pane.elsewhere = None;
+                        }
+                    }
+                } else {
+                    out.created = project
+                        .tabs
+                        .iter()
+                        .flat_map(|t| t.root.panes())
+                        .filter(|p| p.elsewhere.is_none())
+                        .cloned()
+                        .collect();
+                }
+                out.project = Some(project.id);
+                self.projects.push(project);
+            }
+            Edit::MoveToServer { pane } => {
+                let (pi, ti) = self.locate(pane)?;
+                let p = &mut self.projects[pi];
+                let hibernated = p.hibernated;
+                let node = p.tabs[ti]
+                    .root
+                    .find_mut(pane)
+                    .ok_or(EditError::NotFound(pane))?;
+                if node.elsewhere.take().is_none() {
+                    return Err(EditError::Invalid(format!(
+                        "pane {pane} is the server's already"
+                    )));
+                }
+                if !hibernated {
+                    out.created = vec![node.clone()];
+                }
+                out.project = Some(p.id);
+            }
+            Edit::ReleaseProject { project } => {
+                let i = self
+                    .projects
+                    .iter()
+                    .position(|p| p.id == project)
+                    .ok_or(EditError::NotFound(project))?;
+                out.released = Some(Box::new(self.projects.remove(i)));
                 out.project = Some(project);
             }
         }

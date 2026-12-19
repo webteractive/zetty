@@ -253,7 +253,9 @@ async fn probe_round(state: &Arc<State>) {
             .filter(|(id, a)| a.state != AgentState::Ended || ending.contains_key(id))
             .filter_map(|(id, _)| ws.find_pane(id))
             .map(|(project, _, pane)| {
-                (pane.id, (!project.hibernated).then(|| pane.session.clone()))
+                // A pane in zmx or the app has no holder here to ask.
+                let here = !project.hibernated && pane.elsewhere.is_none();
+                (pane.id, here.then(|| pane.session.clone()))
             })
             .collect()
     };
@@ -335,6 +337,18 @@ impl Drop for RestartGuard<'_> {
 /// types the line that resumes the same conversation. Nothing is done
 /// unless the program in front is that agent, and nothing typed if it does
 /// not quit; one restart per pane at a time.
+/// Why the server cannot reach a pane in zmx or the app.
+pub fn lives_elsewhere(e: &zetty_model::Elsewhere) -> &'static str {
+    match e {
+        zetty_model::Elsewhere::Zmx { .. } => {
+            "the pane lives in zmx until it next restarts or hibernates; ask the app"
+        }
+        zetty_model::Elsewhere::App => {
+            "the pane lives in the app until it next restarts or hibernates; ask the app"
+        }
+    }
+}
+
 pub async fn restart(state: &Arc<State>, pane: &str, force: bool) -> Msg {
     let Ok(pane) = serde_json::from_value::<Id>(serde_json::Value::String(pane.to_owned())) else {
         return error(ErrorCode::Unsupported, format!("not a pane id: {pane}"));
@@ -345,6 +359,9 @@ pub async fn restart(state: &Arc<State>, pane: &str, force: bool) -> Msg {
     };
     if project.hibernated {
         return error(ErrorCode::Unsupported, "the pane's project is hibernated");
+    }
+    if let Some(e) = &p.elsewhere {
+        return error(ErrorCode::Refused, lives_elsewhere(e));
     }
     let Some(agent) = &p.agent else {
         return error(

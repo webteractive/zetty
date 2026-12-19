@@ -139,6 +139,23 @@ impl Workspaces {
         })
     }
 
+    /// After a reboot, before the server serves: every pane of an awake
+    /// project that lived in zmx or the app is the server's (recovery has
+    /// started it). Saved at once; an error leaves the marks for the next
+    /// reboot, and the panes running here meanwhile.
+    pub fn bring_home(&mut self) -> io::Result<usize> {
+        let ws = self.current.get_mut();
+        let moved = ws.bring_home();
+        if moved.is_empty() {
+            return Ok(0);
+        }
+        let bytes = serde_json::to_vec_pretty(&*ws).map_err(io::Error::other)?;
+        durable::write(&self.file, &bytes)?;
+        *self.latest.get_mut().unwrap_or_else(|e| e.into_inner()) =
+            (change(ws), Arc::new(ws.clone()));
+        Ok(moved.len())
+    }
+
     pub fn accounts(&self) -> &Arc<AccountStore> {
         &self.accounts
     }
@@ -176,24 +193,31 @@ impl Workspaces {
     ) -> Result<(u64, Applied), Msg> {
         let mut current = self.current.lock().await;
         let mut next = current.clone();
+        // A project switched back to the app and then over again: its
+        // panes that stayed on the server are adopted, not restarted.
+        let adopt = matches!(edit, Edit::ImportProject { .. });
         let applied = next.apply(edit).map_err(|e| match e {
             EditError::NotFound(_) => error(ErrorCode::NotFound, e.to_string()),
+            EditError::Exists(_) => error(ErrorCode::Exists, e.to_string()),
             _ => error(ErrorCode::Unsupported, e.to_string()),
         })?;
 
         // The holders an edit removes, as they are now: ending them later
-        // must not reach a newer holder that takes the same name.
+        // must not reach a newer holder that takes the same name. A pane in
+        // zmx or the app has none here, whatever runs under its name.
         let removed: Vec<SessionInfo> = applied
             .removed
             .iter()
+            .filter(|p| p.elsewhere.is_none())
             .filter_map(|p| registry.get(&p.session))
             .collect();
-        let (reg, exe, created, accounts) = (
-            registry.clone(),
-            holder_exe.clone(),
-            applied.created.clone(),
-            self.accounts.all(),
-        );
+        let created: Vec<Pane> = applied
+            .created
+            .iter()
+            .filter(|p| !(adopt && registry.get(&p.session).is_some()))
+            .cloned()
+            .collect();
+        let (reg, exe, accounts) = (registry.clone(), holder_exe.clone(), self.accounts.all());
         let started =
             tokio::task::spawn_blocking(move || start_all(&reg, &exe, &created, &accounts))
                 .await
