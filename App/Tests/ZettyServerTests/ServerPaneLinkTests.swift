@@ -1,0 +1,78 @@
+import Foundation
+import Testing
+@testable import ZettyServer
+
+/// Stands in for libghostty's in-memory terminal.
+final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes = Data()
+    private var exit: UInt32?
+    func receive(_ data: Data) { lock.lock(); bytes.append(data); lock.unlock() }
+    func finish(exitCode: UInt32, runtimeMilliseconds: UInt64) { lock.lock(); exit = exitCode; lock.unlock() }
+    var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: bytes, as: UTF8.self) }
+    var exitCode: UInt32? { lock.lock(); defer { lock.unlock() }; return exit }
+
+    func wait(_ seconds: Double = 5, until test: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !test() {
+            if Date() > deadline { return false }
+            usleep(20_000)
+        }
+        return true
+    }
+}
+
+@Suite(.serialized) struct ServerPaneLinkTests {
+    private func link(_ socket: String, _ name: String) -> (ServerPaneLink, FakeTerminal) {
+        let link = ServerPaneLink(socket: socket, name: name, cwd: "/tmp", env: [:])
+        let term = FakeTerminal()
+        link.terminal = term
+        return (link, term)
+    }
+
+    @Test func aLinkFeedsTheTerminal() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let (link, term) = link(s.serverSocket, "p-111111111111")
+        defer { link.end(kill: true) }
+        link.input(Data("echo typed-early-$((2+3))\r".utf8))   // before the first size: held
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { term.text.contains("typed-early-5") }, "\(term.text)")
+    }
+
+    @Test func anExitedShellFinishesTheTerminal() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let (link, term) = link(s.serverSocket, "p-222222222222")
+        link.resized(cols: 80, rows: 24)
+        link.input(Data("exit 3\r".utf8))
+        #expect(term.wait { term.exitCode != nil }, "\(term.text)")
+        #expect(term.exitCode == 3)
+    }
+
+    /// Closing a pane whose program is not reading (an input stuck in the
+    /// stream) must still end its session at once.
+    @Test func endKillsWhileAnInputIsStuck() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let (link, term) = link(s.serverSocket, "p-333333333333")
+        link.onStreamOpened = { $0.beforeCall = { usleep(4_000_000) } }
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { (try? ServerPane.sessions(socket: s.serverSocket))?.contains("p-333333333333") == true })
+        #expect(term.wait { !term.text.isEmpty })
+        link.input(Data("x".utf8))
+        usleep(200_000)
+        let start = Date()
+        link.end(kill: true)
+        #expect(term.wait(3) { (try? ServerPane.sessions(socket: s.serverSocket))?.contains("p-333333333333") == false })
+        #expect(Date().timeIntervalSince(start) < 2, "the kill waited behind the stuck input")
+    }
+
+    /// What is typed at a pane whose server cannot be reached is dropped,
+    /// never sent when the server comes back.
+    @Test func inputTypedWhileUnreachableIsDropped() throws {
+        let (link, term) = link("/tmp/zst-none/zettyd.sock", "p-444444444444")
+        defer { link.end(kill: false) }
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { term.text.contains("not reachable") }, "\(term.text)")
+        link.input(Data("rm -rf build\r".utf8))
+        #expect(link.pendingBytes == 0)
+    }
+}

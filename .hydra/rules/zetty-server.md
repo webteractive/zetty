@@ -129,11 +129,20 @@ screen, and the rest of phase 7.
   the first resize, at that size, and feeds it. The stream goes to the
   holder directly, so the pane keeps working with the server stopped; a
   relaunch then cannot open it until the server is back (the pane says so
-  and retries). Close, hibernate, `quit --kill-sessions` and
-  `--simulate-power-loss` end the session; a plain quit keeps it, and the
-  relaunch reattaches with the screen. `capture` and copy mode read it
-  from the server. The recovery checkpoint records it `unpreserved` (no
-  zmx session to miss or snapshot). At launch, with the setting on, `p-`
+  and retries; what is typed meanwhile is dropped, never run later).
+  Close, hibernate, `quit --kill-sessions` and `--simulate-power-loss` end
+  the session, also for a pane not shown since launch (`ServerPaneHost`
+  knows every `onServer` pane, not only built ones; the kill never waits
+  behind an input stuck on a program that is not reading); a plain quit
+  keeps it, and the relaunch reattaches with the screen. `capture` reads
+  it from the server; copy mode and path hover read the pane's own
+  terminal (`readViewportText`), never a server call on main. The recovery
+  checkpoint records it `unpreserved` (no zmx session to miss or
+  snapshot), and recovery queues no agent resume for a server pane whose
+  session is still alive (`ServerPanes.liveSessions`, read from the
+  holders' files): its agent never stopped, and a resume would be typed
+  into its prompt. A server pane closed while the server is off leaves
+  its holder until a launch with the setting on reaps it. At launch, with the setting on, `p-`
   sessions no pane and no server-owned project owns are ended
   (`ServerPanes.orphans`). Not yet for server panes: the foreground probe
   (tool logos, busy checks before close/quit/hibernate, the ⟳ button and

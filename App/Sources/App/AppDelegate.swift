@@ -1535,6 +1535,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// program of its own.
     private func applyServerPanes(to tvc: TerminalViewController) {
         tvc.serverPanes = serverPanes
+        // Every server pane, built in this run or not: closing or hibernating
+        // one never seen since launch must still end its session.
+        let serverIDs = tvc.workspace.projects.flatMap {
+            $0.tabList.trees.flatMap { $0.layout.surfaces.filter(\.onServer).map(\.id) }
+        }
+        MainActor.assumeIsolated { serverPanes.register(serverIDs) }
         tvc.surfaceBackendProvider = { [weak self, weak tvc] surface in
             guard let self, let tvc else { return nil }
             let project = tvc.workspace.project(containing: surface.id)
@@ -3118,9 +3124,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         inheritedCheckpoint = .recovered(RestartRecovery.Manifest(
             version: manifest.version, writtenAt: manifest.writtenAt, entries: kept, bootSession: manifest.bootSession))
         var resumes: [UUID: String] = [:]
+        // A server pane whose session outlived the app (a restart that was
+        // cancelled or simulated, zmx gone but the server not) still runs its
+        // agent: a resume typed into it would land in the agent's prompt.
+        let serverPaneIDs = Set(tvc.workspace.projects.flatMap {
+            $0.tabList.trees.flatMap { $0.layout.surfaces.filter(\.onServer).map(\.id) }
+        })
+        let liveServerSessions = serverPaneIDs.isEmpty ? [] : ServerPanes.liveSessions(socket: serverPanes.socket)
         for entry in kept {
             if let path = entry.snapshot { recoverySnapshotPaths[entry.surface] = path }
             guard let agent = entry.agent, let id = entry.agentSession, let cwd = entry.agentCwd
+            else { continue }
+            guard !ServerPanes.resumes([entry.surface: ""], serverPanes: serverPaneIDs,
+                                       live: liveServerSessions).isEmpty
             else { continue }
             // The pane respawns carrying the account it was SPAWNED with; an
             // agent that ran under another login is pinned back to that one.

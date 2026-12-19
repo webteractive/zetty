@@ -68,4 +68,39 @@ public enum ServerPanes {
             $0.hasPrefix("p-") && !owned.contains($0) && !workspaceSessions.contains($0)
         }
     }
+
+    /// The server sessions alive right now, read from the holders' own
+    /// files beside the socket (`holders/<name>.json` naming a running
+    /// holder, and its socket present: zettyd's `registry.rs` rule). Local
+    /// and quick, with no server call, so launch can ask it on main.
+    public static func liveSessions(socket: String) -> Set<String> {
+        let holders = (socket as NSString).deletingLastPathComponent + "/holders"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: holders)) ?? []
+        var live = Set<String>()
+        for file in names where file.hasSuffix(".json") {
+            let name = String(file.dropLast(5))
+            guard FileManager.default.fileExists(atPath: "\(holders)/\(name).sock"),
+                  let data = FileManager.default.contents(atPath: "\(holders)/\(file)"),
+                  let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let pid = (info["holder_pid"] as? NSNumber)?.int32Value, pid > 0,
+                  kill(pid, 0) == 0 || errno == EPERM
+            else { continue }
+            live.insert(name)
+        }
+        return live
+    }
+
+    /// Recovery's resumes minus those for server panes whose session is
+    /// still alive: their agent never stopped, and a resume typed into it
+    /// lands in its prompt.
+    public static func resumes(_ resumes: [UUID: String], serverPanes: Set<UUID>, live: Set<String>) -> [UUID: String] {
+        resumes.filter { !serverPanes.contains($0.key) || !live.contains(sessionName(for: $0.key)) }
+    }
+
+    /// The server panes among `among` whose zmx-shaped names (`zetty-<8 hex>`,
+    /// as hibernation's teardown plan carries them) are in `names`.
+    public static func panes(named names: [String], among: Set<UUID>) -> [UUID] {
+        let wanted = Set(names)
+        return among.filter { wanted.contains(SessionPersistence.sessionName(for: $0)) }
+    }
 }

@@ -105,3 +105,45 @@ import Testing
     #expect(back.tabList.trees.first?.layout.surfaces.first?.onServer == true)
     #expect(restored.projects.first { $0.isHome }?.newPanesOnServer == false)
 }
+
+// MARK: - Final review fixes (7f)
+
+/// A session is live when its holder's file names a running holder and its
+/// socket is there, as zettyd's own registry decides (`registry.rs`).
+@Test func liveSessionsAreReadFromTheHolderFiles() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("sp-\(UUID().uuidString.prefix(8))")
+    let holders = root.appendingPathComponent("holders")
+    try FileManager.default.createDirectory(at: holders, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    func holder(_ name: String, pid: Int32, socket: Bool) throws {
+        try Data(#"{"name":"\#(name)","holder_pid":\#(pid),"child_pid":1}"#.utf8)
+            .write(to: holders.appendingPathComponent("\(name).json"))
+        if socket { try Data().write(to: holders.appendingPathComponent("\(name).sock")) }
+    }
+    try holder("p-aaaaaaaaaaaa", pid: getpid(), socket: true)
+    try holder("p-bbbbbbbbbbbb", pid: 999_999, socket: true)
+    try holder("p-cccccccccccc", pid: getpid(), socket: false)
+    try Data("not json".utf8).write(to: holders.appendingPathComponent("p-dddddddddddd.json"))
+
+    let live = ServerPanes.liveSessions(socket: root.appendingPathComponent("zettyd.sock").path)
+    #expect(live == ["p-aaaaaaaaaaaa"])
+    #expect(ServerPanes.liveSessions(socket: "/nonexistent/zettyd.sock").isEmpty)
+}
+
+/// Recovery must never type `claude --resume` into an agent that is still
+/// running: a server pane whose session outlived the app keeps its agent.
+@Test func aServerPaneWithALiveSessionGetsNoResume() {
+    let zmxPane = UUID(), liveServer = UUID(), goneServer = UUID()
+    let resumes = [zmxPane: "claude --resume a", liveServer: "claude --resume b", goneServer: "claude --resume c"]
+    let kept = ServerPanes.resumes(resumes, serverPanes: [liveServer, goneServer],
+                                   live: [ServerPanes.sessionName(for: liveServer)])
+    #expect(kept == [zmxPane: "claude --resume a", goneServer: "claude --resume c"])
+}
+
+/// Hibernation hands over zmx-shaped names; every server pane among them is
+/// ended, built in this run or not.
+@Test func serverPanesAreFoundByTheirZmxNames() {
+    let a = UUID(), b = UUID(), local = UUID()
+    let named = ServerPanes.panes(named: [a, b, local].map(SessionPersistence.sessionName(for:)), among: [a, b])
+    #expect(Set(named) == [a, b])
+}

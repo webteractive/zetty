@@ -1,0 +1,186 @@
+import Foundation
+
+/// What a server pane's link feeds: the app's terminal (libghostty's
+/// `InMemoryTerminalSession`), or a test's stand-in.
+public protocol ServerPaneTerminal: AnyObject, Sendable {
+    func receive(_ data: Data)
+    func finish(exitCode: UInt32, runtimeMilliseconds: UInt64)
+}
+
+/// One server pane's connection: opens its session (created if missing) at
+/// the terminal's first size, feeds the terminal its output, and passes on
+/// what is typed. The stream and `ended` are guarded by `lock`; the rest
+/// lives on `queue`, where the terminal's callbacks and the stream's events
+/// hop, so a stream is never closed from its own reader thread.
+public final class ServerPaneLink: @unchecked Sendable {
+    public let socket: String
+    public let name: String
+    private let cwd: String
+    private let env: [String: String]
+    private let queue: DispatchQueue
+    /// Set once, before the first `resized`.
+    public var terminal: ServerPaneTerminal?
+
+    private let lock = NSLock()
+    private var stream: ServerStream?
+    private var ended = false
+
+    private var size: (cols: UInt16, rows: UInt16)?
+    private var pending: [Data] = []
+    private var exited = false
+    private var attachedOnce = false
+    private var lastError: String?
+    private var retries = 0
+    private let started = Date()
+
+    /// Test seam: called on `queue` with each stream as it opens.
+    var onStreamOpened: ((ServerStream) -> Void)?
+
+    /// How often, and how many times, a failed open is tried again on its own
+    /// (the server may still be starting); a resize tries again after that.
+    static let retryDelay: TimeInterval = 2
+    static let retryLimit = 30
+    /// Typed input held while the session first opens, at most this much.
+    private static let pendingLimit = 64 * 1024
+
+    public init(socket: String, name: String, cwd: String, env: [String: String]) {
+        self.socket = socket
+        self.name = name
+        self.cwd = cwd
+        self.env = env
+        queue = DispatchQueue(label: "co.webteractive.zetty.server-pane.\(name)")
+    }
+
+    /// Typed into the pane (the terminal's write callback).
+    public func input(_ data: Data) {
+        queue.async { [self] in
+            if let open = current() {
+                open.input(data)
+            } else if !isEnded, lastError == nil,
+                      pending.reduce(0, { $0 + $1.count }) + data.count <= Self.pendingLimit {
+                // Held only until the first open: what is typed at a pane
+                // that cannot reach its server is dropped, never run later.
+                pending.append(data)
+            }
+        }
+    }
+
+    /// The terminal's size changed; the first real size opens the session.
+    public func resized(cols: UInt16, rows: UInt16) {
+        queue.async { [self] in
+            guard cols > 0, rows > 0 else { return }
+            size = (cols, rows)
+            if let open = current() {
+                open.resize(cols: cols, rows: rows)
+            } else {
+                retries = 0
+                open()
+            }
+        }
+    }
+
+    /// Stops feeding the terminal; with `kill`, ends the server session too.
+    /// Never waits behind the pane's queue, where an input may be stuck on a
+    /// program that is not reading: the kill goes first, from elsewhere.
+    public func end(kill: Bool) {
+        lock.lock()
+        ended = true
+        let open = stream
+        stream = nil
+        lock.unlock()
+        let socket = socket, name = name
+        DispatchQueue.global(qos: .userInitiated).async {
+            if kill { ServerPane.kill(socket: socket, names: [name]) }
+            open?.close()
+        }
+    }
+
+    /// Bytes typed and held for the first open (tests).
+    var pendingBytes: Int { queue.sync { pending.reduce(0) { $0 + $1.count } } }
+
+    // MARK: - On `queue`
+
+    private func current() -> ServerStream? {
+        lock.lock(); defer { lock.unlock() }
+        return stream
+    }
+
+    private var isEnded: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return ended
+    }
+
+    private func open() {
+        guard current() == nil, !isEnded, !exited, let size else { return }
+        do {
+            let opened = try ServerPane.open(
+                socket: socket, name: name, cwd: cwd, env: env, cols: size.cols, rows: size.rows
+            ) { [weak self] event in self?.handle(event) }
+            lock.lock()
+            if ended {
+                lock.unlock()
+                opened.close()
+                return
+            }
+            stream = opened
+            lock.unlock()
+            onStreamOpened?(opened)
+            attachedOnce = true
+            lastError = nil
+            for data in pending { opened.input(data) }
+            pending.removeAll()
+        } catch {
+            pending.removeAll()
+            let message = "\(error)"
+            if message != lastError {
+                lastError = message
+                terminal?.receive(Data(
+                    "\r\n\u{1b}[2mZetty's server is not reachable at \(socket): \(message)\u{1b}[0m\r\n".utf8))
+            }
+            guard retries < Self.retryLimit else { return }
+            retries += 1
+            queue.asyncAfter(deadline: .now() + Self.retryDelay) { [weak self] in self?.open() }
+        }
+    }
+
+    /// On the stream's reader thread: output goes straight to the terminal
+    /// (its own queue keeps the order); the rest hops onto `queue`.
+    private func handle(_ event: ServerEvent) {
+        switch event {
+        case .output(let data):
+            terminal?.receive(data)
+        case .control(let json):
+            guard let msg = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+                  msg["type"] as? String == "exited"
+            else { return }
+            let status = (msg["status"] as? Int).map { UInt32(truncatingIfNeeded: $0) } ?? 0
+            queue.async { [self] in
+                guard !exited else { return }
+                exited = true
+                // The real runtime: a short one with a failure status makes
+                // Ghostty keep the pane open to show it, as for a local shell.
+                let runtime = UInt64(max(0, Date().timeIntervalSince(started)) * 1000)
+                terminal?.finish(exitCode: status, runtimeMilliseconds: runtime)
+            }
+        case .end:
+            queue.async { [self] in
+                lock.lock()
+                let lost = stream
+                stream = nil
+                lock.unlock()
+                lost?.close()
+                // The holder's connection broke while the session may live
+                // on: attach again, onto a clean screen.
+                guard !isEnded, !exited else { return }
+                retries = 0
+                queue.asyncAfter(deadline: .now() + 1) { [weak self] in self?.reattach() }
+            }
+        }
+    }
+
+    private func reattach() {
+        guard current() == nil, !isEnded, !exited else { return }
+        if attachedOnce { terminal?.receive(Data("\u{1b}[H\u{1b}[2J\u{1b}[3J".utf8)) }
+        open()
+    }
+}

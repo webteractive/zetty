@@ -1793,7 +1793,9 @@ final class TerminalViewController: NSViewController {
         copyMode.captureLines = { [weak self] id, rows in
             let history: String?
             if let host = self?.serverPanes, host.contains(id) {
-                history = host.capture(id, vt: false)
+                // The visible screen, from the pane's own terminal: a server
+                // call here would block the main thread.
+                history = host.viewportText(id)
             } else if let zmx = ZmxRunner.locate() {
                 history = ZmxRunner.history(session: SessionPersistence.sessionName(for: id), zmxPath: zmx)
             } else {
