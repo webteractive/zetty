@@ -195,7 +195,9 @@ fn a_request_from_a_newer_client_is_refused_not_dropped() {
     frame.push(0); // a control frame
     frame.extend_from_slice(json);
     stream.write_all(&frame).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let mut again = stream.try_clone().unwrap();
     let mut next = || match zetty_proto::read_frame(&mut stream) {
         Ok(Some(zetty_proto::Frame::Control(m))) => m,

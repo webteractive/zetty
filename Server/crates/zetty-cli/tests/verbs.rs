@@ -58,7 +58,12 @@ fn status_prints_the_apps_tree() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "○ alpha", "{out}");
     assert!(lines[1].starts_with("    "), "a tab, indented: {out}");
-    assert_eq!(lines[2], format!("      {}  — /tmp", &pane[..8]), "{out}");
+    // The program in front may show between them while the shell starts.
+    let line = lines[2];
+    assert!(
+        line.starts_with(&format!("      {}  ", &pane[..8])) && line.ends_with("  — /tmp"),
+        "{out}"
+    );
     let json: serde_json::Value = serde_json::from_str(&ok(s.run(&["status", "--json"]))).unwrap();
     assert_eq!(json["projects"][0]["tabs"][0]["panes"][0]["id"], &pane[..8]);
 }
