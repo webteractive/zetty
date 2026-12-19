@@ -30,19 +30,6 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// Holders exit on their own; the supervisor never waits for them, so the
-/// kernel must not keep them as zombies.
-fn ignore_children() {
-    // SAFETY: plain sigaction with SIG_IGN.
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = libc::SIG_IGN;
-        sa.sa_flags = libc::SA_NOCLDWAIT;
-        libc::sigemptyset(&mut sa.sa_mask);
-        libc::sigaction(libc::SIGCHLD, &sa, std::ptr::null_mut());
-    }
-}
-
 fn main() -> ExitCode {
     #[cfg(feature = "tailnet")]
     zettyd::tailnet::prepare_env();
@@ -165,7 +152,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     lock.rewind()?;
     write!(lock, "{}", std::process::id())?;
 
-    ignore_children();
+    zettyd::reap::start();
     let registry = Registry::new(dirs.holders.clone());
     registry.scan()?;
 

@@ -41,6 +41,7 @@ fn split_then_close_promotes_the_sibling() {
             pane,
             dir: Dir::Vertical,
             cwd: "/tmp/q".into(),
+            account: None,
         })
         .unwrap();
     let new = a.created[0].id;
@@ -68,6 +69,7 @@ fn ratio_is_clamped() {
         pane,
         dir: Dir::Horizontal,
         cwd: "/".into(),
+        account: None,
     })
     .unwrap();
     ws.apply(Edit::SetRatio { pane, ratio: 2.0 }).unwrap();
@@ -91,6 +93,7 @@ fn hibernate_reports_every_pane_as_removed_and_wake_as_created() {
         pane,
         dir: Dir::Horizontal,
         cwd: "/".into(),
+        account: None,
     })
     .unwrap();
     let a = ws
@@ -203,6 +206,7 @@ fn panes_inherit_their_tabs_owner_on_split() {
             pane: a.created[0].id,
             dir: Dir::Vertical,
             cwd: "/".into(),
+            account: None,
         })
         .unwrap();
     assert_eq!(a.created[0].owner, Owner::Client("tok".into()));
@@ -215,6 +219,7 @@ fn json_round_trips() {
         pane,
         dir: Dir::Vertical,
         cwd: "/".into(),
+        account: None,
     })
     .unwrap();
     let json = serde_json::to_string(&ws).unwrap();
@@ -224,4 +229,43 @@ fn json_round_trips() {
     let ej = serde_json::to_string(&edit).unwrap();
     assert!(ej.contains("\"type\":\"close_pane\""), "{ej}");
     assert_eq!(serde_json::from_str::<Edit>(&ej).unwrap(), edit);
+}
+
+#[test]
+fn break_moves_a_pane_to_a_new_tab() {
+    let (mut ws, project, tab, pane) = ws_with_tab();
+    // A tab's only pane has nowhere to break from.
+    assert!(matches!(
+        ws.apply(Edit::BreakPane { pane }),
+        Err(EditError::Invalid(_))
+    ));
+    ws.apply(Edit::NewTab {
+        project,
+        cwd: "/tmp/p".into(),
+        owner: Owner::Server,
+        account: None,
+    })
+    .unwrap();
+    let a = ws
+        .apply(Edit::Split {
+            pane,
+            dir: Dir::Horizontal,
+            cwd: "/tmp/q".into(),
+            account: None,
+        })
+        .unwrap();
+    let new = a.created[0].id;
+    let seq = ws.seq;
+    let a = ws.apply(Edit::BreakPane { pane: new }).unwrap();
+    // The session goes on: nothing is started or ended.
+    assert!(a.created.is_empty() && a.removed.is_empty());
+    assert_eq!(ws.seq, seq + 1);
+    let tabs = &ws.projects[0].tabs;
+    assert_eq!(tabs.len(), 3);
+    assert_eq!(tabs[0].id, tab, "the old tab keeps its place");
+    assert!(matches!(&tabs[0].root, Node::Pane(p) if p.id == pane));
+    assert!(
+        matches!(&tabs[1].root, Node::Pane(p) if p.id == new && p.cwd == "/tmp/q"),
+        "right after its own"
+    );
 }

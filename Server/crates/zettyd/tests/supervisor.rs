@@ -315,3 +315,26 @@ fn a_dead_holder_whose_pid_was_reused_is_swept() {
     );
     assert!(!meta.exists());
 }
+
+/// The process's state letter from `ps`, or none once it is gone.
+fn ps_state(pid: i32) -> Option<String> {
+    let out = Command::new("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!s.is_empty()).then_some(s)
+}
+
+#[test]
+fn an_ended_holder_is_not_left_a_zombie() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let info = created(&mut c, Some("brief"), "sleep 0.3");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        match ps_state(info.holder_pid) {
+            None => break,
+            Some(st) => assert!(Instant::now() < deadline, "holder {} still {st}", info.holder_pid),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

@@ -5,6 +5,7 @@ mod attach;
 mod client;
 mod drive;
 mod hooks;
+mod layout;
 mod output;
 mod panes;
 mod status;
@@ -22,7 +23,7 @@ use client::{CliError, EXIT_ERROR, request, unexpected};
     name = "zetty-rs",
     version = zetty_proto::VERSION,
     about = "Start, list and attach to sessions kept by Zetty's session server (zettyd).",
-    after_help = "Exit codes: 0 ok, 1 error, 2 no such session, 3 zettyd not running or not reachable.\nZETTY_SERVER_DIR picks another server directory; ZETTY_SERVER another server."
+    after_help = "Exit codes: 0 ok, 1 error, 2 not found (no such session, pane, project or folder), 3 zettyd not running or not reachable.\nZETTY_SERVER_DIR picks another server directory; ZETTY_SERVER another server."
 )]
 struct Cli {
     /// The server to talk to: ssh:<host> (through `zettyd relay` there), a
@@ -52,6 +53,65 @@ enum Command {
         /// Claude Code's config folder (default: $CLAUDE_CONFIG_DIR, else ~/.claude)
         #[arg(long, global = true)]
         claude_dir: Option<std::path::PathBuf>,
+    },
+    /// Open a tab in a project (default: this pane's, else the only one);
+    /// prints its pane's id
+    NewTab {
+        #[arg(long)]
+        project: Option<String>,
+        /// The agent account its sessions run under
+        #[arg(long)]
+        account: Option<String>,
+        /// Show it in the attached app
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Split a pane, side by side (stacked with --horizontal); prints the
+    /// new pane's id
+    Split {
+        #[command(flatten)]
+        target: drive::PaneArgs,
+        /// One above the other
+        #[arg(long, conflicts_with = "vertical")]
+        horizontal: bool,
+        /// Side by side (the default)
+        #[arg(long)]
+        vertical: bool,
+        /// The agent account the new pane runs under (default: the split pane's)
+        #[arg(long)]
+        account: Option<String>,
+        /// Show it in the attached app
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Move a pane out of its split into a tab of its own
+    Break {
+        #[command(flatten)]
+        target: drive::PaneArgs,
+        /// Show it in the attached app
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Add a folder as a project; prints its first pane's id
+    AddProject {
+        path: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Show it in the attached app
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Make a new folder (refusing one that exists) and add it as a project
+    NewProject {
+        path: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Run git init in it
+        #[arg(long)]
+        git: bool,
+        /// Show it in the attached app
+        #[arg(long)]
+        focus: bool,
     },
     /// Type into a pane: the text, then each --key, then Enter. A
     /// hibernated pane's project is woken first.
@@ -176,6 +236,34 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 HooksAction::Status => hooks::status(claude_dir),
             };
         }
+        Command::NewTab {
+            project,
+            account,
+            focus,
+        } => made(
+            layout::new_tab(project.as_deref(), account.as_deref())?,
+            focus,
+        ),
+        Command::Split {
+            target,
+            horizontal,
+            account,
+            focus,
+            ..
+        } => made(
+            layout::split(&target, horizontal, account.as_deref())?,
+            focus,
+        ),
+        Command::Break { target, focus } => made(layout::break_pane(&target)?, focus),
+        Command::AddProject { path, name, focus } => {
+            made(layout::open_project(&path, name, false, false)?, focus)
+        }
+        Command::NewProject {
+            path,
+            name,
+            git,
+            focus,
+        } => made(layout::open_project(&path, name, true, git)?, focus),
         Command::Send {
             target,
             keys,
@@ -216,6 +304,14 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         Command::Session { verb } => return session(verb),
     }
     Ok(0)
+}
+
+/// Prints the pane a verb made or moved, then asks the app to show it.
+fn made((mut sup, pane): (zettyd::client::Conn, String), focus: bool) {
+    println!("{pane}");
+    if focus {
+        layout::focus(&mut sup, &pane);
+    }
 }
 
 /// `zetty-rs session …`: raw sessions by name.

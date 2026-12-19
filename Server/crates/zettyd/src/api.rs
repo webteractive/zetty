@@ -593,6 +593,16 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             },
             Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
         },
+        Msg::OpenProject {
+            path,
+            name,
+            create,
+            git,
+        } => crate::projects::open(state, path, name, create, git).await,
+        Msg::AppRequest { .. } => error(
+            ErrorCode::Unsupported,
+            "no Zetty app is attached to this server",
+        ),
         Msg::AgentReport { report } => agents::report(state, report).await,
         Msg::RestartAgent { pane } => agents::restart(state, &pane).await,
         Msg::GetAccounts => state.workspace.accounts().msg(),
@@ -686,6 +696,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
 fn unknown_account(state: &State, edit: &zetty_model::Edit) -> bool {
     let named = match edit {
         zetty_model::Edit::NewTab { account, .. }
+        | zetty_model::Edit::Split { account, .. }
         | zetty_model::Edit::SetAccount { account, .. } => account.as_deref(),
         _ => None,
     };

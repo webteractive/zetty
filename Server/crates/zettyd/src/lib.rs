@@ -15,6 +15,8 @@ pub mod loopback;
 pub mod node_state;
 pub mod owners;
 pub mod pipe;
+pub mod projects;
+pub mod reap;
 pub mod recovery;
 pub mod registry;
 pub mod relay;

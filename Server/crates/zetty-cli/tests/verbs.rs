@@ -31,34 +31,6 @@ fn the_top_level_names_zettys_verbs() {
     );
 }
 
-/// An edit applied through the server's API.
-fn edit(s: &Server, e: serde_json::Value) -> serde_json::Value {
-    let mut c = zettyd::client::Conn::connect(&s.socket(), "test").unwrap();
-    match c.request(zetty_proto::Msg::Edit { edit: e }).unwrap() {
-        zetty_proto::Msg::Edited { applied, .. } => applied,
-        other => panic!("{other:?}"),
-    }
-}
-
-/// A project with one tab, made through the server's edit API.
-fn project(s: &Server, name: &str) -> String {
-    let edit = |e: serde_json::Value| {
-        let mut c = zettyd::client::Conn::connect(&s.socket(), "test").unwrap();
-        match c.request(zetty_proto::Msg::Edit { edit: e }).unwrap() {
-            zetty_proto::Msg::Edited { applied, .. } => applied,
-            other => panic!("{other:?}"),
-        }
-    };
-    let a = edit(
-        serde_json::json!({"type": "new_project", "name": name, "root": "/tmp", "preserve": true}),
-    );
-    let p = a["project"].as_str().unwrap().to_owned();
-    let a = edit(
-        serde_json::json!({"type": "new_tab", "project": p, "cwd": "/tmp", "owner": "server"}),
-    );
-    a["created"][0]["id"].as_str().unwrap().to_owned()
-}
-
 #[test]
 fn status_prints_the_apps_tree() {
     let s = Server::start();
@@ -75,28 +47,6 @@ fn status_prints_the_apps_tree() {
     );
     let json: serde_json::Value = serde_json::from_str(&ok(s.run(&["status", "--json"]))).unwrap();
     assert_eq!(json["projects"][0]["tabs"][0]["panes"][0]["id"], &pane[..8]);
-}
-
-/// A server whose panes run a plain `sh`, so nothing a login shell prints
-/// gets in the way.
-fn plain() -> Server {
-    Server::start_env(&[("SHELL", "/bin/sh"), ("PS1", "$ ")])
-}
-
-/// Waits for the pane's screen to hold a line equal to `line`.
-fn screen_shows(s: &Server, pane: &str, line: &str) -> String {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let shown = stdout(&s.run(&["capture", "--pane", &pane[..8]]));
-        if shown.lines().any(|l| l.trim_end() == line) {
-            return shown;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "no line {line:?} in:\n{shown}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
 }
 
 #[test]

@@ -48,6 +48,10 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   each for Info, 1 s including the hello), answers
   List / Create / Resolve / `To { name, msg }` (Info, Capture, Kill passed to
   that holder), Join / Dial / Peers / the tailnet messages (Reach), and
+  `OpenProject` (the folder is made and `git init`ed on the server's
+  machine, so `new-project` over SSH makes it there; an absolute path, and a
+  relative one only from the local CLI), `AppRequest` (answered
+  "no Zetty app is attached" until phase 7), and
   `GetStatus`: the app's `StatusSnapshot` keys (`status.rs`; no view
   state, so `isActive`/`isFocused` are false and `space`, `layout`,
   `tiles` absent), `tool` asked of each live holder at once (1 s each).
@@ -69,7 +73,11 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   writes text, each key (50 ms apart) and Enter (300 ms, the app's
   `enterDelay`) separately; a hibernated pane's project is woken first and
   its session waited for (10 s). `capture` of a hibernated pane is an
-  error, not a wake.
+  error, not a wake. `split` follows the app's words: side by side by
+  default, stacked with `--horizontal` (the app names a split by its
+  divider; the model's `Dir` by how the panes lie, so `--horizontal` is
+  `Dir::Vertical`). `--focus` on the pane verbs is an `AppRequest`; without
+  an app it is a warning and the verb still succeeds.
 
 ## Rules that matter
 
@@ -94,9 +102,13 @@ the Claude Code mod, hibernate handoffs, the app switching over.
 - **macOS privacy grants reach pane programs** because each holder is spawned
   with `responsibility_spawnattrs_setdisclaim`: the holder, and every program
   in its session, is its own responsible process. `posix_spawn` also sets
-  SETSID, CLOEXEC_DEFAULT (macOS), and every signal to its default: the
-  supervisor ignores SIGCHLD (so exited holders are never zombies), and a
-  holder that inherited that would lose its own child's exit status.
+  SETSID, CLOEXEC_DEFAULT (macOS), and every signal to its default.
+- **The supervisor never ignores SIGCHLD.** It reaps the holders it started,
+  by pid, every 0.5 s (`reap.rs`; `spawn_holder` adopts each), so an ended
+  holder is a zombie for at most that long. Ignoring SIGCHLD (as phases 1–4
+  did, with SA_NOCLDWAIT) makes every wait fail with ECHILD, and the server
+  runs commands whose status it needs (`git init`, the clone verbs).
+  `an_ended_holder_is_not_left_a_zombie` guards it.
 - **Nothing in a holder blocks.** Input waits in a queue (8 MiB; past it the
   holder stops reading clients and drops query replies). A client more than
   8 MiB behind on output is disconnected; a snapshot or capture it asked for

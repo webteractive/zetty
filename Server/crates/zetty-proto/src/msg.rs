@@ -82,6 +82,29 @@ pub enum Msg {
     Status {
         status: serde_json::Value,
     },
+    /// A project for the folder at `path` (absolute, on the server's
+    /// machine) with one tab there; `create` makes the folder, refusing one
+    /// that exists, and `git` runs `git init` in it.
+    OpenProject {
+        path: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        create: bool,
+        #[serde(default)]
+        git: bool,
+    },
+    Opened {
+        project: String,
+        pane: String,
+    },
+    /// Something only the app can do (show, focus, tiles, edit, reload, quit,
+    /// Spaces, scratch panes, handoffs), for the app attached to this server.
+    AppRequest {
+        verb: String,
+        #[serde(default)]
+        args: serde_json::Value,
+    },
     GetWorkspace,
     WorkspaceState {
         workspace: serde_json::Value,

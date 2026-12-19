@@ -120,7 +120,7 @@ pub fn spawn_holder(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32, Se
             "posix_spawnattr_setflags",
         )?;
         // Every signal at its default and none blocked: the supervisor's own
-        // dispositions (it ignores SIGCHLD) must not reach the holder.
+        // dispositions must not reach the holder.
         let mut all: libc::sigset_t = std::mem::zeroed();
         libc::sigfillset(&mut all);
         check(
@@ -195,6 +195,7 @@ pub fn spawn_holder(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32, Se
         pid
     };
     drop(write_end);
+    crate::reap::adopt(pid);
 
     match read_ready(read_end, READY_TIMEOUT) {
         Ok(line) => parse_ready(pid, &line),

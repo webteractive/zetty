@@ -86,8 +86,16 @@ pub enum Edit {
         pane: Id,
         dir: Dir,
         cwd: String,
+        /// The new pane's account; none inherits the split pane's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
     },
     ClosePane {
+        pane: Id,
+    },
+    /// Moves `pane` out of its split into a tab of its own, right after its
+    /// tab; its session goes on. A tab's only pane is `Invalid`.
+    BreakPane {
         pane: Id,
     },
     /// The ratio of the split directly holding `pane`.
@@ -272,7 +280,12 @@ impl Workspace {
                 let (pi, ti) = self.locate_tab(tab)?;
                 self.projects[pi].tabs[ti].title = title;
             }
-            Edit::Split { pane, dir, cwd } => {
+            Edit::Split {
+                pane,
+                dir,
+                cwd,
+                account: chosen,
+            } => {
                 let (pi, ti) = self.locate(pane)?;
                 let p = &mut self.projects[pi];
                 let (owner, account) = p.tabs[ti]
@@ -281,7 +294,7 @@ impl Workspace {
                     .map(|x| (x.owner.clone(), x.account.clone()))
                     .unwrap_or_default();
                 let mut new = Pane::new(cwd, owner);
-                new.account = account;
+                new.account = chosen.or(account);
                 p.tabs[ti].root.split(pane, dir, new.clone());
                 if !p.hibernated {
                     out.created.push(new);
@@ -304,6 +317,27 @@ impl Workspace {
                 if !p.hibernated {
                     out.removed.push(removed);
                 }
+            }
+            Edit::BreakPane { pane } => {
+                let (pi, ti) = self.locate(pane)?;
+                let p = &mut self.projects[pi];
+                if matches!(p.tabs[ti].root, Node::Pane(_)) {
+                    return Err(EditError::Invalid(format!(
+                        "pane {pane} is its tab's only pane"
+                    )));
+                }
+                let moved = p.tabs[ti]
+                    .root
+                    .remove(pane)
+                    .ok_or(EditError::NotFound(pane))?;
+                p.tabs.insert(
+                    ti + 1,
+                    Tab {
+                        id: Id::random(),
+                        title: String::new(),
+                        root: Node::Pane(moved),
+                    },
+                );
             }
             Edit::SetRatio { pane, ratio } => {
                 if !ratio.is_finite() {
