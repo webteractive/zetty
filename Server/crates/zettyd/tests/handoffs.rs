@@ -19,6 +19,7 @@ use utf8;
 binmode(STDOUT, ':utf8');
 $| = 1;
 my $mode = $ENV{FAKE_MODE} // 'compacts';
+if (open(my $starts, '>>', "$ENV{HOME}/claude-starts.log")) { print $starts "@ARGV\n"; close $starts; }
 my $t = "$ENV{HOME}/.claude/projects/-tmp/$ENV{FAKE_SESSION}.jsonl";
 system('stty raw -echo');
 my $rule = "─" x 24;
@@ -256,6 +257,42 @@ impl World {
         names
     }
 
+    /// The arguments of every start of the fake claude, oldest first.
+    fn starts(&self) -> Vec<String> {
+        std::fs::read_to_string(self.home.join("claude-starts.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn wake(&mut self, mode: &str) -> Msg {
+        self.c
+            .request(Msg::Wake {
+                project: self.project.clone(),
+                mode: mode.into(),
+            })
+            .unwrap()
+    }
+
+    /// Hibernates with handoffs and waits for the put-away.
+    fn hibernate_with_handoffs(&mut self) {
+        assert!(matches!(
+            self.hibernate(true, None),
+            Msg::Hibernating { .. }
+        ));
+        wait_for("the project to be put away", 30, || self.hibernated());
+        assert_eq!(self.records().len(), self.panes.len());
+    }
+
+    fn transcript(&self, n: usize) -> PathBuf {
+        let pane = &self.panes[n].0;
+        self.home.join(format!(
+            ".claude/projects/-tmp/conv-{n}-{}.jsonl",
+            &pane[..8]
+        ))
+    }
+
     fn markers(&self, n: usize) -> usize {
         let pane = &self.panes[n].0;
         let path = self.home.join(format!(
@@ -427,4 +464,73 @@ fn a_restarted_server_forgets_a_preparation() {
         "/tmp/fake-claude-typed-conv-0-{}",
         &w.panes[0].0[..8]
     ));
+}
+
+#[test]
+fn wake_resumes_from_the_handoff_with_the_wake_line() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    let conv = format!("conv-0-{}", &w.panes[0].0[..8]);
+    assert_eq!(
+        w.starts()[1],
+        format!("--resume {conv} {}", zetty_model::handoff::WAKE_LINE)
+    );
+}
+
+#[test]
+fn a_gone_conversation_wakes_fresh() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    std::fs::remove_file(w.transcript(0)).unwrap();
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    assert_eq!(w.starts()[1], "", "started afresh, with no arguments");
+}
+
+#[test]
+fn wake_shell_drops_the_handoffs() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    assert!(matches!(w.wake("shell"), Msg::Woke { agents: 0 }));
+    assert!(w.records().is_empty(), "{:?}", w.records());
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(w.starts().len(), 1, "nothing started: {:?}", w.starts());
+    assert_eq!(w.handoff_states(), [None]);
+}
+
+#[test]
+fn records_are_gone_after_wake() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    assert_eq!(w.handoff_states(), [Some("ready".to_owned())]);
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    wait_for("the record to go", 5, || w.records().is_empty());
+}
+
+#[test]
+fn a_hibernate_without_handoffs_drops_old_ones() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    assert!(matches!(w.wake("fresh"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    // The fresh start reports a new conversation; hibernate without
+    // handoffs must not leave the old record to be woken from.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(matches!(
+        w.hibernate(false, None),
+        Msg::Hibernating { compacting: 0, .. }
+    ));
+    wait_for("the project to be put away", 5, || w.hibernated());
+    assert!(w.records().is_empty(), "{:?}", w.records());
 }

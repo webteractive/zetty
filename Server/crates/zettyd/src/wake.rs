@@ -4,11 +4,13 @@
 
 use std::sync::Arc;
 
+use zetty_model::handoff::{WakeChoice, wake_plan};
 use zetty_model::{Edit, Id};
 use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
 use crate::recovery::{self, Resume};
+use crate::{hibernate, sessions, transcripts};
 
 fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
     Msg::Error {
@@ -18,10 +20,10 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
 }
 
 pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
-    let resume = match mode {
-        "resume" => Some(true),
-        "fresh" => Some(false),
-        "shell" => None,
+    let choice = match mode {
+        "resume" => WakeChoice::Resume,
+        "fresh" => WakeChoice::Fresh,
+        "shell" => WakeChoice::Shell,
         other => {
             return error(
                 ErrorCode::Unsupported,
@@ -56,8 +58,24 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
     for pane in &agents {
         state.agents.forget(pane.id);
     }
+    // A pane's handoff is used once: shell drops them all now, the others
+    // as each pane's line is typed.
+    let records = hibernate::records_dir(&state.state_root);
+    let handed_off: std::collections::HashSet<Id> = p
+        .tabs
+        .iter()
+        .flat_map(|t| t.root.panes())
+        .filter(|pane| {
+            let kept = hibernate::load(&records, pane.id).is_some();
+            if kept && (choice == WakeChoice::Shell || pane.agent.is_none()) {
+                hibernate::remove(&records, pane.id);
+            }
+            kept
+        })
+        .map(|pane| pane.id)
+        .collect();
     let edit = |e| state.workspace.edit(&state.registry, &state.holder_exe, e);
-    if resume.is_none() {
+    if choice == WakeChoice::Shell {
         for pane in &agents {
             if let Err(e) = edit(Edit::SetAgent {
                 pane: pane.id,
@@ -77,13 +95,32 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
     {
         return e;
     }
-    let Some(resume) = resume else {
+    if choice == WakeChoice::Shell {
         return Msg::Woke { agents: 0 };
-    };
+    }
     let accounts = state.workspace.accounts().all();
+    let home = std::path::PathBuf::from(sessions::home());
     let mut typed = 0;
     for pane in agents {
-        let Some(line) = recovery::line_for(&pane, &accounts, resume) else {
+        let handoff = handed_off.contains(&pane.id);
+        let line = if handoff {
+            let exists = pane
+                .agent
+                .as_ref()
+                .is_some_and(|a| transcripts::conversation_exists(&home, a, &accounts));
+            wake_plan(
+                choice,
+                exists,
+                recovery::line_for(&pane, &accounts, true),
+                recovery::line_for(&pane, &accounts, false),
+            )
+        } else {
+            recovery::line_for(&pane, &accounts, choice == WakeChoice::Resume)
+        };
+        let Some(line) = line else {
+            if handoff {
+                hibernate::remove(&records, pane.id);
+            }
             eprintln!(
                 "zettyd: wake: pane {} keeps a conversation that cannot be started safely",
                 pane.id
@@ -96,10 +133,14 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
             session: pane.session.clone(),
             line,
         };
+        let records = records.clone();
         // Typed once the new shell has drawn; the answer does not wait.
         tokio::task::spawn_blocking(move || {
             if let Err(why) = recovery::type_resume(&holders, &job) {
                 eprintln!("zettyd: wake: {} left as a shell: {why}", job.session);
+            }
+            if handoff {
+                hibernate::remove(&records, pane.id);
             }
         });
     }
