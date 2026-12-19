@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::unix::OwnedReadHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc};
 use zetty_proto::local::socket_path;
@@ -16,6 +17,7 @@ use zetty_proto::{
 
 use crate::agents::{self, Agents};
 use crate::owners::Owners;
+use crate::pipe;
 use crate::registry::{Registry, holder_call, nobody_listening};
 use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
 use crate::workspace::{Change, Workspaces};
@@ -121,28 +123,41 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<(
     // never cut short by the client going: it answers every request read
     // before the end (a client may close its sending side and wait for the
     // replies), and a request it has started, an edit above all, finishes.
-    let (mut rd, mut wr) = s.into_split();
-    let (tx, mut requests) = mpsc::channel::<Frame>(16);
-    let reader = tokio::spawn(async move {
-        while let Ok(Some(frame)) = read_frame_async(&mut rd).await {
-            if tx.send(frame).await.is_err() {
-                break;
-            }
-        }
-    });
-    let _stop_reading = AbortOnDrop(reader);
+    let (rd, mut wr) = s.into_split();
+    // The writer holds no sender: the channel closes when the reader ends.
+    let (tx, mut requests) = mpsc::channel::<Incoming>(16);
+    let mut reading = AbortOnDrop(tokio::spawn(read_requests(rd, tx)));
     let mut claim = ClaimGuard {
         state: state.clone(),
         token: None,
     };
-    let writer = async move {
+    let writer = async {
         let mut changes: Option<broadcast::Receiver<Change>> = None;
         let mut statuses: Option<broadcast::Receiver<StatusChange>> = None;
         let mut last_seq = 0u64;
         loop {
             tokio::select! {
-                frame = requests.recv() => {
-                    let Some(frame) = frame else { break };
+                incoming = requests.recv() => {
+                    let frame = match incoming {
+                        None => break,
+                        Some(Incoming::Frame(frame)) => frame,
+                        Some(Incoming::Join(name, rd)) => match join(state, &name).await {
+                            Ok(holder) => {
+                                send(&mut wr, Msg::Joined).await?;
+                                let client = rd.reunite(wr).map_err(io::Error::other)?;
+                                pipe::splice(client, holder).await;
+                                return Ok(());
+                            }
+                            Err(refusal) => {
+                                send(&mut wr, refusal).await?;
+                                // Not joined: read requests again.
+                                let (tx, rx) = mpsc::channel::<Incoming>(16);
+                                requests = rx;
+                                reading.0 = tokio::spawn(read_requests(rd, tx));
+                                continue;
+                            }
+                        },
+                    };
                     let reply = match frame {
                         Frame::Control(Msg::Claim { token }) => {
                             if let Some(old) = claim.token.replace(token.clone()) {
@@ -196,6 +211,44 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>) -> io::Result<(
         Ok::<(), io::Error>(())
     };
     writer.await
+}
+
+/// What a connection's reader hands its writer: a request, or a `Join`
+/// together with the reading half, which then belongs to the holder's
+/// protocol (nothing after the `Join` is read here).
+enum Incoming {
+    Frame(Frame),
+    Join(String, OwnedReadHalf),
+}
+
+async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
+    while let Ok(Some(frame)) = read_frame_async(&mut rd).await {
+        let item = match frame {
+            Frame::Control(Msg::Join { name }) => {
+                let _ = tx.send(Incoming::Join(name, rd)).await;
+                return;
+            }
+            frame => Incoming::Frame(frame),
+        };
+        if tx.send(item).await.is_err() {
+            break;
+        }
+    }
+}
+
+/// Opens a connection to the session's holder, for `Join`.
+async fn join(state: &Arc<State>, name: &str) -> Result<UnixStream, Msg> {
+    if state.registry.get(name).is_none() {
+        return Err(error(ErrorCode::NotFound, format!("no session {name:?}")));
+    }
+    UnixStream::connect(socket_path(state.registry.holders(), name))
+        .await
+        .map_err(|e| {
+            error(
+                ErrorCode::NotFound,
+                format!("session {name:?} is not answering: {e}"),
+            )
+        })
 }
 
 /// Stops the reading task when the connection's writer is done.

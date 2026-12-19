@@ -147,6 +147,10 @@ impl Server {
         self.dir.join("zettyd.sock")
     }
 
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn conn(&self) -> Conn {
         Conn::connect(&self.socket(), "test").unwrap()
     }

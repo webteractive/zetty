@@ -33,7 +33,12 @@ impl Conn {
 
     /// Like `connect`, with `timeout` for the hello as well as later replies.
     pub fn connect_within(path: &Path, client: &str, timeout: Duration) -> io::Result<Conn> {
-        let stream = UnixStream::connect(path)?;
+        Conn::over(UnixStream::connect(path)?, client, timeout)
+    }
+
+    /// Says hello over a stream already open: a joined or dialled
+    /// connection, whose next peer is a holder or another server.
+    pub fn over(stream: UnixStream, client: &str, timeout: Duration) -> io::Result<Conn> {
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
         let mut conn = Conn {
@@ -97,5 +102,10 @@ impl Conn {
 
     pub fn stream(&self) -> &UnixStream {
         &self.stream
+    }
+
+    /// The stream, for a protocol that follows this one (after `Joined`).
+    pub fn into_stream(self) -> UnixStream {
+        self.stream
     }
 }

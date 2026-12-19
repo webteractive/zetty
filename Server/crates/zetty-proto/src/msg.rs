@@ -105,6 +105,14 @@ pub enum Msg {
         pane: String,
         agent: serde_json::Value,
     },
+    /// Turns this supervisor connection into one to the session's holder:
+    /// after `Joined` every byte goes to the holder and back, starting with
+    /// the client's `Hello` to it. For clients that cannot reach the
+    /// holder's socket (over Tailscale or SSH).
+    Join {
+        name: String,
+    },
+    Joined,
     /// Quits the pane's agent and resumes its conversation in the same
     /// pane, keeping the session and its scrollback. Answered with
     /// `Restarted` once the resume line is typed.
