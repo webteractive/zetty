@@ -76,5 +76,9 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   in `ServerService`). Off with nothing installed, it runs nothing at all.
   While on, Project Settings shows **Server Panes**, which starts a
   project's new panes on the server, and **Server Project**, which switches
-  the whole project over; every other pane still uses zmx. The server's
-  rules are in `zetty-server.md` ("Server panes", "Switched projects").
+  the whole project over; every other pane still uses zmx. While on, it
+  also points the installed `zetty` link at the bundled `zetty-rs` (7l),
+  and Settings shows the holder's grants and the server's own Tailscale
+  device with Sign In… / Sign Out (7m). The server's rules are in
+  `zetty-server.md` ("Server panes", "Switched projects", "The `zetty`
+  command", "Reach").

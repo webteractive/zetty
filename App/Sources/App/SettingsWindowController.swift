@@ -106,6 +106,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private lazy var serverStatusCaption = caption("")
     /// The holder identity's grants, shown while `zetty-server` is on.
     private let holderGrants = HolderGrantsView()
+    private let serverTailnet = ServerTailnetView()
     private let hibernatePopup = NSPopUpButton()
     private let handoffsSwitch = NSSwitch()
     private let sidebarHibernatingSwitch = NSSwitch()
@@ -226,10 +227,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var tailnetStateProvider: (() -> TailnetState)?
     /// The bundled server's last status line (`ServerServiceRunner`).
     var serverStatusProvider: (() -> String)?
-    /// The bundled server's socket, for the grants it reports.
+    /// The bundled server's socket, for the grants it reports and its
+    /// Tailscale device.
     var serverSocketProvider: (() -> String?)? {
         get { holderGrants.socketProvider }
-        set { holderGrants.socketProvider = newValue }
+        set {
+            holderGrants.socketProvider = newValue
+            serverTailnet.socketProvider = newValue
+        }
     }
     /// The device name now (`zetty-…`).
     var deviceNameProvider: (() -> String)?
@@ -725,6 +730,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         ))
         stack.addArrangedSubview(serverStatusCaption)
         stack.addArrangedSubview(holderGrants)
+        stack.addArrangedSubview(serverTailnet)
 
         stack.addArrangedSubview(spacer())
         stack.addArrangedSubview(sectionHeader("Hibernation"))
@@ -1538,6 +1544,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         showServerStatus(serverStatusProvider?() ?? "")
         holderGrants.isHidden = !config.serverEnabled
         holderGrants.refresh()
+        serverTailnet.isHidden = !config.serverEnabled
+        serverTailnet.refresh()
         populateHibernatePopup(selecting: config.hibernateAfter)
 
         showHiddenSwitch.state = config.fileTree.showHidden ? .on : .off
@@ -1724,6 +1732,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         // server starts.
         holderGrants.isHidden = sender.state != .on
         holderGrants.refresh(pollFor: 15)
+        serverTailnet.isHidden = sender.state != .on
+        serverTailnet.refresh(pollFor: 15)
     }
 
     /// The server's service line (`zettyd service status`, or an error).

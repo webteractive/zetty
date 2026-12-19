@@ -47,8 +47,9 @@ panes" below), at parity with zmx panes (7g), and the permissions screen
 switching a whole project over and back from the app (7j, "Switched
 projects" below), and the app answering `zetty-rs`'s window verbs (7k),
 and `zetty` being the bundled `zetty-rs` while the setting is on (7l,
-"The `zetty` command" below). Not yet: the rest of phase 7 (the server's
-Tailscale node in the app, Other Macs through the server). Glen's rulings
+"The `zetty` command" below), and the app shipping the server with its
+Tailscale node and signing it in from Settings (7m). Not yet: Other Macs
+through the server. Glen's rulings
 (2026-12-19): the server keeps a tailnet node of its own (the app's device
 and Keychain item stay untouched); `zetty` is zetty-rs only while the
 setting is on; zmx stays bundled as the fallback whenever it is off.
@@ -756,7 +757,15 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   <hardware uuid>`, so a test server never finds the real one) and
   `<state>/tailnet-state` (0600) on Linux. The device is
   `zetty-<machine>-server` (`ZETTY_TAILNET_NAME` overrides with any `zetty-`
-  name) until phase 7 moves the app's device to the server.
+  name); Glen ruled (2026-12-19) it stays the server's own device: the
+  app's device and Keychain item are never moved. The app ships zettyd
+  with the feature (7m: `build-server.sh` passes `--features
+  zettyd/tailnet`, its stamp covers `Bridge/tailnet`; `build.rs` gives
+  cgo `CC="xcrun --sdk macosx clang -arch …"` on macOS, without which the
+  Xcode build finds no SDK headers). Settings → the server's section shows
+  the device (`ServerTailnetView`, wording in `ServerTailnetLine`, client
+  `ServerTailnet`): Sign In… opens the page `TailnetLogin` answers (https
+  only) and polls every 2 s for 2 min; Sign Out sends `TailnetLogout`.
 - **`Join { name }`** turns a supervisor connection into one to that
   session's holder (`Joined`, then the holder's own protocol, starting with
   the client's `Hello`): for clients that cannot reach a holder's socket.
