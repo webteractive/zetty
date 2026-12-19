@@ -159,6 +159,29 @@ pub enum Msg {
         #[serde(default)]
         output: String,
     },
+    /// Sent by this machine's Zetty app: this connection is the app, and
+    /// the server pushes it each `AppRequest` as an `AppCall`. One at a
+    /// time; never over the relay or from a peer. Answered `AppAttached`.
+    AttachApp,
+    AppAttached,
+    /// An `AppRequest` for the app to carry out; `origin` is where it came
+    /// from: `local`, `relayed` (over SSH) or `peer` (the tailnet).
+    AppCall {
+        id: u64,
+        verb: String,
+        #[serde(default)]
+        args: serde_json::Value,
+        origin: String,
+    },
+    /// The app's answer to `AppCall` `id`: what the verb prints, or why it
+    /// failed. Not answered.
+    AppReply {
+        id: u64,
+        #[serde(default)]
+        output: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     GetWorkspace,
     WorkspaceState {
         workspace: serde_json::Value,

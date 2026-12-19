@@ -36,10 +36,35 @@ pub struct State {
     pub owners: Owners,
     pub agents: Agents,
     pub hibernations: crate::hibernate::Hibernations,
+    /// The Zetty app attached to this server, if any.
+    pub app: crate::app_link::AppLink,
     /// This server's tailnet node, once it runs one (it is never stopped).
     pub transport: OnceLock<Arc<dyn Transport>>,
     /// The state directory, where the node keeps its working files.
     pub state_root: PathBuf,
+}
+
+/// Numbers each connection, for the app link.
+static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Detaches the app when its connection ends, however it ends.
+struct AppGuard {
+    state: Arc<State>,
+    conn: u64,
+}
+
+impl Drop for AppGuard {
+    fn drop(&mut self) {
+        self.state.app.detach(self.conn);
+    }
+}
+
+fn origin_word(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Local => "local",
+        Origin::Relayed => "relayed",
+        Origin::Peer => "peer",
+    }
 }
 
 /// Releases a connection's claim when the connection ends, however it ends.
@@ -282,6 +307,12 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
         state: state.clone(),
         token: None,
     };
+    let conn = CONNECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let _app = AppGuard {
+        state: state.clone(),
+        conn,
+    };
+    let mut app_calls: Option<mpsc::UnboundedReceiver<Msg>> = None;
     let writer = async {
         let mut changes: Option<broadcast::Receiver<Change>> = None;
         let mut statuses: Option<broadcast::Receiver<StatusChange>> = None;
@@ -310,6 +341,29 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                         },
                     };
                     let reply = match frame {
+                        Frame::Control(Msg::AppReply { id, output, error }) => {
+                            // Not answered: the caller is.
+                            state.app.reply(conn, id, output, error);
+                            continue;
+                        }
+                        Frame::Control(Msg::AttachApp) if origin != Origin::Local => error(
+                            ErrorCode::Refused,
+                            "only this machine's Zetty app can attach",
+                        ),
+                        Frame::Control(Msg::AttachApp) => match state.app.attach(conn) {
+                            Ok(calls) => {
+                                app_calls = Some(calls);
+                                Msg::AppAttached
+                            }
+                            Err(refusal) => refusal,
+                        },
+                        Frame::Control(Msg::AppRequest { .. }) if state.app.is_app(conn) => error(
+                            ErrorCode::Unsupported,
+                            "the Zetty app cannot ask itself for a window verb",
+                        ),
+                        Frame::Control(Msg::AppRequest { verb, args }) => {
+                            state.app.call(verb, args, origin_word(origin)).await
+                        }
                         Frame::Control(Msg::Claim { token }) => {
                             if let Some(old) = claim.token.replace(token.clone()) {
                                 state.owners.release(state, &old);
@@ -332,6 +386,10 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                     };
                     send(&mut wr, reply).await?;
                 }
+                call = next_call(&mut app_calls) => match call {
+                    Some(call) => send(&mut wr, call).await?,
+                    None => app_calls = None,
+                },
                 status = next(&mut statuses) => match status {
                     Ok(c) => send(&mut wr, agents::status_msg(&c)).await?,
                     // Fell behind: every status again.
@@ -521,6 +579,13 @@ struct AbortOnDrop(tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+async fn next_call(calls: &mut Option<mpsc::UnboundedReceiver<Msg>>) -> Option<Msg> {
+    match calls {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
     }
 }
 

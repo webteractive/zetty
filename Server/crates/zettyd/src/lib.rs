@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod agents;
 pub mod api;
+pub mod app_link;
 pub mod busy;
 pub mod checkpoint;
 pub mod claude_hooks;
