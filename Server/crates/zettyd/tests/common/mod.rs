@@ -300,3 +300,23 @@ impl FakeHolder {
         String::from_utf8_lossy(&self.typed.lock().unwrap()).into_owned()
     }
 }
+
+/// The holder of every session `c`'s server runs.
+pub fn holder_pids(c: &mut Conn) -> Vec<i32> {
+    match c.request(zetty_proto::Msg::List).unwrap() {
+        zetty_proto::Msg::Sessions { sessions } => sessions.iter().map(|s| s.holder_pid).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Waits up to 3 s for every pid to be gone; the ones still alive.
+pub fn still_alive(pids: &[i32]) -> Vec<i32> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let left: Vec<i32> = pids.iter().copied().filter(|p| alive(*p)).collect();
+        if left.is_empty() || Instant::now() > deadline {
+            return left;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

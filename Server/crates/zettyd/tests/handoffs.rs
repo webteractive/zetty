@@ -18,10 +18,12 @@ const FAKE_CLAUDE: &str = include_str!("fixtures/fake-claude.pl");
 const CHAT: &str = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n\
 {\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[]}}\n";
 
+/// Fields drop in order: the server (which ends its holders, listed in
+/// its dir) before the dir.
 struct World {
-    _dir: tempfile::TempDir,
     s: Server,
     c: Conn,
+    _dir: tempfile::TempDir,
     home: PathBuf,
     project: String,
     /// (pane, session) of each tab.
@@ -569,5 +571,18 @@ fn a_compaction_still_running_is_not_asked_for_again() {
             .matches("/compact")
             .count(),
         1
+    );
+}
+
+#[test]
+fn dropping_a_world_ends_its_holders() {
+    let mut w = world(&["compacts"]);
+    let pids = common::holder_pids(&mut w.c);
+    assert!(!pids.is_empty());
+    drop(w);
+    assert_eq!(
+        common::still_alive(&pids),
+        Vec::<i32>::new(),
+        "holders outlived the test"
     );
 }

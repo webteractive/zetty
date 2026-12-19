@@ -44,10 +44,12 @@ fn commit(dir: &Path, file: &str, text: &str) {
     git(dir, &["commit", "-qm", file]);
 }
 
+/// Fields drop in order: the server (which ends its holders, listed in
+/// its dir) before the dirs.
 struct Setup {
-    _dirs: (tempfile::TempDir, tempfile::TempDir),
     _s: Server,
     c: Conn,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
     source: PathBuf,
     clones: PathBuf,
     project: String,
@@ -426,4 +428,22 @@ fn fetch_refuses_uncommitted_work() {
         .unwrap(),
     );
     assert_eq!(git(&x.source, &["show", "fix:a.txt"]), "not committed");
+}
+
+#[test]
+fn dropping_a_setup_ends_its_holders() {
+    let mut s = setup();
+    let e = json!({"type": "new_tab", "project": s.project, "cwd": "/tmp", "owner": "server"});
+    assert!(matches!(
+        s.c.request(Msg::Edit { edit: e }).unwrap(),
+        Msg::Edited { .. }
+    ));
+    let pids = common::holder_pids(&mut s.c);
+    assert!(!pids.is_empty());
+    drop(s);
+    assert_eq!(
+        common::still_alive(&pids),
+        Vec::<i32>::new(),
+        "holders outlived the test"
+    );
 }
