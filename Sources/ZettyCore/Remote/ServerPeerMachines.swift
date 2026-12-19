@@ -20,8 +20,18 @@ public enum ServerPeerMachines {
         } else {
             .offline
         }
+        // `address` is what a relay dials while the feed is live: for a
+        // server, the peer's name (this Mac's server dials it).
         return RemoteMachine(stableID: prefix + peer, name: peer, state: state,
-                             lastSeen: state == .online ? now : nil, workspace: workspace)
+                             lastSeen: state == .online ? now : nil, workspace: workspace,
+                             address: state == .online ? peer : nil)
+    }
+
+    /// Whether a tailnet device is a Zetty server (`zetty-<machine>-server`)
+    /// rather than a Mac's app device (`zetty-<mac>`), which speaks Other
+    /// Macs' protocol on the same port.
+    public static func isServer(name: String) -> Bool {
+        name.hasPrefix("zetty-") && name.hasSuffix("-server") && name.count > "zetty--server".count
     }
 
     /// The peer a server machine names; nil for an app's own device.

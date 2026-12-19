@@ -964,7 +964,9 @@ public enum ControlCLI {
         open    show that Mac's project in the window, as clicking it in the
                 sidebar does. <machine> is its name or Tailscale node id,
                 <project> a project's name or id there (`remote list --json`).
-                Each pane of the shown tab runs its own `zetty attach` relay.
+                Each pane of the shown tab runs its own `zetty attach` relay
+                (`zetty-rs --server <machine> attach` for another machine's
+                server, listed while zetty-server is on).
         close   leave it and show this Mac's project as it was.
         sign-in ask Tailscale for a fresh sign-in page for this Mac and print
                 it with a QR code (in a terminal), so a Mac you reach over SSH

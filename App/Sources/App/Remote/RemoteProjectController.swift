@@ -26,6 +26,11 @@ final class RemoteProjectController {
 
     private let registry = SurfaceRegistry()
     private let zettyExecutable: String
+    /// The bundled `zetty-rs`, beside the app's binary: a server pane's relay.
+    private var zettyRsExecutable: String {
+        URL(fileURLWithPath: zettyExecutable).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Helpers/zetty-rs").path
+    }
     private var ids = RemoteSurfaceIDs()
 
     private(set) var machine: RemoteMachine?
@@ -109,7 +114,13 @@ final class RemoteProjectController {
             // The relay dials this app's port, moved or not, even if the
             // pane's login shell would not pass the variable on.
             self?.machine.map {
-                ["ZETTY_REMOTE_MACHINE": $0.name, RemoteProtocol.portVariable: String(RemoteProtocol.port)]
+                var env = ["ZETTY_REMOTE_MACHINE": $0.name, RemoteProtocol.portVariable: String(RemoteProtocol.port)]
+                // A server pane's relay (zetty-rs) finds this Mac's server
+                // where the app does.
+                if ServerPeerMachines.peer(of: $0) != nil, let dir = ServerServiceRunner.serverDir {
+                    env["ZETTY_SERVER_DIR"] = dir
+                }
+                return env
             }
         }
         // `onSurfacesRemoved` stays nil: freeing a remote surface ends only
@@ -119,6 +130,14 @@ final class RemoteProjectController {
     /// The command line can't quote, so the machine's name (which may have
     /// spaces) travels in the environment and only the target is an argument.
     private func command(for surface: Surface) -> String? {
+        if let machine, ServerPeerMachines.peer(of: machine) != nil, let peer = machine.address,
+           let pane = paneBySurface[surface.id] {
+            // Another machine's server (7n): through this Mac's, by name.
+            relayTargets.record(surface.id, address: peer, pane: pane.id)
+            startedAt[surface.id] = Date()
+            return RemoteAttachTarget.serverRelayCommand(executable: zettyRsExecutable, peer: peer, pane: pane.id)
+                ?? "/usr/bin/false"
+        }
         guard let address = machine?.address, let pane = paneBySurface[surface.id] else { return nil }
         relayTargets.record(surface.id, address: address, pane: pane.id)
         startedAt[surface.id] = Date()

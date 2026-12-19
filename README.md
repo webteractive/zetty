@@ -380,6 +380,13 @@ Keychain and click **Try Again**, or **Sign Out** to start over with a fresh one
 **Try Again** also restarts Other Macs when Tailscale reports an error. A Mac set up from another with Migration Assistant signs in
 as its own device.
 
+With `zetty-server` on as well, the sidebar also lists other machines'
+Zetty servers on your tailnet (`zetty-<machine>-server`, a Mac or a Linux
+box): their projects show and their panes open in the window, reached
+through this Mac's server, which signs in to Tailscale on its own (Settings
+→ Server). You see and type into their panes; editing their layout from
+the window comes later.
+
 Click one of another Mac's projects to open it in this window: its tabs and
 splits take the place of yours, and you type in its panes as if you sat at
 that Mac. The tab and pane you pick are yours alone, so that Mac's own screen

@@ -21,6 +21,12 @@ final class ServerServiceRunner: @unchecked Sendable {
     /// Which server this copy installs: the real one, or under another home
     /// (the isolated test app) a label and folders of its own
     /// (`ServerService.identity`).
+    /// The server's directory when it is not zettyd's default: the
+    /// service's own (a moved home) or this process's `ZETTY_SERVER_DIR`.
+    static var serverDir: String? {
+        identity.environment["ZETTY_SERVER_DIR"] ?? ProcessInfo.processInfo.environment["ZETTY_SERVER_DIR"]
+    }
+
     static let identity: ServerServiceIdentity = {
         let accountHome = getpwuid(getuid()).flatMap { $0.pointee.pw_dir.map { String(cString: $0) } }
             ?? NSHomeDirectory()

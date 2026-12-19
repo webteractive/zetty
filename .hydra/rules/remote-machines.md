@@ -625,6 +625,11 @@ refusal must explain itself rather than leave a Mac missing.
 from the last snapshot. An idle Mac sends none for hours. With the node not
 running, every Mac shows offline, reasons included.
 
+Other machines' Zetty **servers** (`server:<name>`) are listed after these,
+from this Mac's server rather than the app's node (`zetty-server.md`,
+"Other servers in the app's sidebar"). Their `address` is the peer's name,
+and their panes relay through `zetty-rs`, not `zetty attach`.
+
 ## Cache
 
 `~/.zetty/remote-machines-v2.json`, mode **0600**, because it holds other

@@ -788,6 +788,26 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   `Dial`, past the server's own worst case). Everything a server sends is
   printed with control characters as `?`: a peer's device name is another
   user's text.
+- **Other servers in the app's sidebar (7n).** With `zetty-server` and
+  `zetty-remote-machines` both on, `ServerPeersWatcher` asks this Mac's
+  server every 10 s, off main, for `Peers`, keeps the `zetty-…-server`
+  devices (`ServerPeerMachines.isServer`: a Mac's app device, `zetty-<mac>`,
+  speaks Other Macs' protocol on the same port), and for each admitted,
+  online one asks its `GetStatus` through `zc_connect_peer` (local connect,
+  `Dial`, then hello to the peer over the same stream). Each becomes a
+  `RemoteMachine` keyed `server:<name>` with the peer's name as its
+  `address`, merged after the app's Other Macs list in `AppDelegate`. A
+  pane's relay is `<app>/Contents/Helpers/zetty-rs --server <peer> attach
+  --pane <id>` with `ZETTY_SERVER_DIR` set (`--server` keeps it with
+  zetty-rs; a plain `attach` would go to the app's Other Macs), and
+  `RelayProcesses` finds it by `<peer>:<id>` to end it. The line runs
+  through a shell, so `serverRelayCommand` lets in only a `zetty-` name of
+  letters, digits and dashes and a hex pane id. Server machines are
+  see-and-type only: `takesCommands` stays false, so no layout edits. The
+  release zettyd has no loopback tailnet (debug only), so the app is
+  checked against two hand-run debug servers, one in the test app's
+  server directory, on a `ZETTY_TEST_TAILNET` with `zetty-one-server` and
+  `zetty-two-server` in its `whois.json`.
 - **Tests never sign in to Tailscale.** The app's server tests
   (`ServerFixture`) run `Derived/server/zettyd`, which carries the node
   since 7m: never send it `TailnetLogin` (it starts a real node and asks

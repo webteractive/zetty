@@ -11,6 +11,8 @@ private var snapshot: [String: Any] { ["projects": [[String: Any]]()] }
     #expect(m.name == "zetty-beam-server")
     #expect(m.workspace != nil)
     #expect(m.lastSeen == Date(timeIntervalSince1970: 100))
+    // What the relay dials while its feed is live: the peer, by name.
+    #expect(m.address == "zetty-beam-server")
 }
 
 @Test func aRefusedPeerKeepsTheWords() {
@@ -27,6 +29,7 @@ private var snapshot: [String: Any] { ["projects": [[String: Any]]()] }
                                             status: nil, now: Date())
     #expect(silent.state == .offline)
     #expect(silent.workspace == nil)
+    #expect(silent.address == nil)
 }
 
 /// The same Mac can show twice, by its app's device and its server's: the
@@ -52,4 +55,13 @@ private var snapshot: [String: Any] { ["projects": [[String: Any]]()] }
     }
     #expect(RemoteAttachTarget.serverRelayCommand(executable: rs, peer: "zetty-a", pane: "zz;") == nil)
     #expect(RemoteAttachTarget.serverRelayCommand(executable: "/a b/zetty-rs", peer: "zetty-a", pane: "ab12cd34") == nil)
+}
+
+/// The tailnet also lists the Macs' app devices (`zetty-<mac>`), which speak
+/// Other Macs' protocol on the same port: only server devices are dialled.
+@Test func onlyServerDevicesAreServers() {
+    #expect(ServerPeerMachines.isServer(name: "zetty-beam-server"))
+    #expect(!ServerPeerMachines.isServer(name: "zetty-mini"))
+    #expect(!ServerPeerMachines.isServer(name: "zetty--server"))
+    #expect(!ServerPeerMachines.isServer(name: "beam-server"))
 }

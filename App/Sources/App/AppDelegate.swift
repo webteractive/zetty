@@ -70,9 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Panes on Zetty's own server (`Surface.onServer`). Idle, with no
     /// server call, until a pane is on the server.
     private lazy var serverPanes = ServerPaneHost(socket: ServerPanes.socketPath(
-        serverDir: ServerServiceRunner.identity.environment["ZETTY_SERVER_DIR"]
-            ?? ProcessInfo.processInfo.environment["ZETTY_SERVER_DIR"],
-        uid: getuid()))
+        serverDir: ServerServiceRunner.serverDir, uid: getuid()))
     /// Every pane in the workspace at launch, and the zmx migration's
     /// replacements of them: each keeps the path it had (its zmx session or a
     /// plain shell); only panes made since may start on the server
@@ -287,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverService.apply(enabled: appConfig.serverEnabled,
                             socket: appConfig.serverEnabled ? serverPanes.socket : "")
         serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
+        syncServerPeers()
         CLILink.serverOn = appConfig.serverEnabled
         CLILink.follow()
         refreshCLIStatus()
@@ -955,6 +954,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverService.apply(enabled: appConfig.serverEnabled,
                             socket: appConfig.serverEnabled ? serverPanes.socket : "")
         serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
+        syncServerPeers()
         CLILink.serverOn = appConfig.serverEnabled
         CLILink.follow()
         refreshCLIStatus()                 // zetty-server
@@ -2369,12 +2369,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         settingsWindowController?.showTailnetState(state)
     }
 
+    /// Other Macs' apps (Other Macs) and other machines' servers (7n), as
+    /// the sidebar shows them.
+    private var appMachines: [RemoteMachine] = []
+    private var serverMachines: [RemoteMachine] = []
+    private lazy var serverPeersWatcher = ServerPeersWatcher { [weak self] in
+        self?.serverMachines = $0
+        self?.showRemoteMachines()
+    }
+
+    private func showRemoteMachines() {
+        terminalViewController?.setRemoteMachines(appMachines + serverMachines)
+    }
+
+    /// Other machines' servers show while both `zetty-server` and
+    /// `zetty-remote-machines` are on.
+    private func syncServerPeers() {
+        serverPeersWatcher.apply(socket: appConfig.serverEnabled && appConfig.showRemoteMachines
+            ? serverPanes.socket : nil)
+    }
+
     /// Mirrors the other Macs while `zetty-remote-machines` is on.
     private func syncRemoteMachinesClient() {
         guard appConfig.showRemoteMachines else {
             remoteMachinesClient?.stop()
             remoteMachinesClient = nil
-            terminalViewController?.setRemoteMachines([])
+            appMachines = []
+            showRemoteMachines()
             return
         }
         guard remoteMachinesClient == nil else { return }
@@ -2385,7 +2406,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let client = RemoteMachinesClient(
             cache: RemoteMachineCache(url: zettyDir.appendingPathComponent("remote-machines-v2.json")),
             machineName: thisMachineName, zettyVersion: zettyVersion, machineID: machineID, tailnet: tailnet,
-            onChange: { [weak self] in self?.terminalViewController?.setRemoteMachines($0) })
+            onChange: { [weak self] in
+                self?.appMachines = $0
+                self?.showRemoteMachines()
+            })
         remoteMachinesClient = client
         client.update(tailnetState)
     }

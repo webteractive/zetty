@@ -29,3 +29,15 @@ import Testing
     #expect(targets.take([a]) == [])
     #expect(targets.take([b]) == ["100.64.0.5:ef56"])
 }
+
+/// A server pane's relay (7n) is `zetty-rs --server <peer> attach --pane
+/// <id>`; teardown finds it by `<peer>:<id>`, as `RelayTargets` records it.
+@Test func findsAServerPanesRelay() {
+    let ps = """
+      601   500   601 S    ??    0:00.01  1200 /Applications/zetty.app/Contents/Helpers/zetty-rs --server zetty-beam-server attach --pane ab12cd34
+      602   500   602 S    ??    0:00.01  1200 /Applications/zetty.app/Contents/Helpers/zetty-rs --server zetty-beam-server attach --pane ffff0000
+      603   500   603 S    ??    0:00.01  1200 /Applications/zetty.app/Contents/Helpers/zetty-rs --server zetty-other attach --pane ab12cd34
+      701   700   701 S    ??    0:00.01  1200 /Applications/zetty.app/Contents/Helpers/zetty-rs --server zetty-beam-server attach --pane ab12cd34
+    """
+    #expect(RelayProcesses.pids(relaying: ["zetty-beam-server:ab12cd34"], under: 500, psOutput: ps) == [601])
+}
