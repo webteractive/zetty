@@ -32,10 +32,12 @@ public final class ServerConnection: @unchecked Sendable {
     public static var protocolRange: String { takeString(zc_protocol()) ?? "" }
 
     /// Connects to the server listening at `socket` (its `zettyd.sock`);
-    /// `client` names this side in the server's logs.
-    public init(socket: String, client: String) throws {
+    /// `client` names this side in the server's logs. `timeout` bounds the
+    /// hello and each request (the library's defaults otherwise).
+    public init(socket: String, client: String, timeout: TimeInterval? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
-        guard let conn = zc_connect(socket, client, &error) else {
+        let ms = timeout.map { UInt32(clamping: max(1, Int(($0 * 1000).rounded(.up)))) } ?? 0
+        guard let conn = zc_connect_within(socket, client, ms, &error) else {
             throw failure(error, "cannot reach \(socket)")
         }
         self.conn = conn

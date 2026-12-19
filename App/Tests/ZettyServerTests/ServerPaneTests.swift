@@ -111,4 +111,19 @@ import Testing
         defer { stream.close() }
         #expect(events.wait { $0.output.contains("given-42") }, "\(events.output)")
     }
+
+    /// A server that is alive but not answering (stopped, wedged) must not
+    /// hold a screen read past the caller's timeout: hello included.
+    @Test func captureFromAStalledServerKeepsToItsTimeout() throws {
+        let s = try ServerFixture(); defer { kill(s.process.processIdentifier, SIGCONT); s.stop() }
+        kill(s.process.processIdentifier, SIGSTOP)
+        let start = Date()
+        #expect(throws: (any Error).self) {
+            try ServerPane.capture(socket: s.serverSocket, name: "p-131313131313", vt: false, timeout: 0.5)
+        }
+        #expect(Date().timeIntervalSince(start) < 1.5, "took \(Date().timeIntervalSince(start)) s")
+        let sendStart = Date()
+        #expect(!ServerPane.send(socket: s.serverSocket, name: "p-131313131313", data: Data("x".utf8), timeout: 0.5))
+        #expect(Date().timeIntervalSince(sendStart) < 1.5)
+    }
 }

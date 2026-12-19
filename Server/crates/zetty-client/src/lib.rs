@@ -94,18 +94,47 @@ pub unsafe extern "C" fn zc_connect(
     client: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
+    connect_with(socket, client, None, error)
+}
+
+/// `zc_connect` bounded by `timeout_ms`: the hello and, until
+/// `zc_set_timeout` says otherwise, every request (0: the defaults).
+///
+/// # Safety
+/// As `zc_connect`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_connect_within(
+    socket: *const c_char,
+    client: *const c_char,
+    timeout_ms: u32,
+    error: *mut *mut c_char,
+) -> *mut ZcConn {
+    let within = (timeout_ms > 0).then(|| Duration::from_millis(u64::from(timeout_ms)));
+    connect_with(socket, client, within, error)
+}
+
+fn connect_with(
+    socket: *const c_char,
+    client: *const c_char,
+    within: Option<Duration>,
+    error: *mut *mut c_char,
+) -> *mut ZcConn {
+    let timeout = within.unwrap_or(REQUEST_TIMEOUT);
     let opened = arg(socket, "socket path")
         .and_then(|s| Ok((s, arg(client, "client name")?)))
-        .and_then(|(s, c)| open(s, c));
+        .and_then(|(s, c)| match within {
+            None => open(s, c),
+            Some(t) => Conn::connect_within(Path::new(s), c, t)
+                .map_err(|e| format!("cannot reach {s}: {e}")),
+        });
     let made = opened.and_then(|conn| {
-        conn.set_timeout(Some(REQUEST_TIMEOUT))
-            .map_err(|e| e.to_string())?;
+        conn.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
         let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
         Ok(ZcConn {
             conn: Mutex::new(conn),
             socket,
             dead: AtomicBool::new(false),
-            timeout_ms: AtomicU64::new(REQUEST_TIMEOUT.as_millis() as u64),
+            timeout_ms: AtomicU64::new(timeout.as_millis() as u64),
         })
     });
     match made {

@@ -128,7 +128,7 @@ screen, and the rest of phase 7.
   (`p-<12 hex>`, created by `ServerPane.open` running the app's own
   `$SHELL -l`, never the server's, with the pane's env plus terminfo and
   Ghostty's shell integration set up as Ghostty does it,
-  `ServerPanes.launch`: zsh by ZDOTDIR, bash by `--posix` and ENV (not
+  `ServerPanes.launch`: zsh by ZDOTDIR, bash by `--posix`, ENV and HISTFILE (not
   Apple's `/bin/bash`, which ignores ENV), fish by XDG_DATA_DIRS; none
   with `shell-integration = none`) on
   the first resize, at that size, and feeds it. The stream goes to the

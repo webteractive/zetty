@@ -72,6 +72,12 @@ public enum ServerPanes {
             if let user = app["ENV"], !user.isEmpty { env["GHOSTTY_BASH_ENV"] = user }
             env["ENV"] = integrationDir + "/bash/ghostty.bash"
             env["GHOSTTY_BASH_INJECT"] = "1"
+            // POSIX mode keeps history in ~/.sh_history; point it back.
+            if env["HISTFILE"] == nil, app["HISTFILE"] == nil,
+               let home = env["HOME"] ?? app["HOME"], !home.isEmpty {
+                env["HISTFILE"] = home + "/.bash_history"
+                env["GHOSTTY_BASH_UNEXPORT_HISTFILE"] = "1"
+            }
             return ([shell, "--posix", "-l"], env)
         case "fish":
             env["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] = integrationDir

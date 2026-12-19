@@ -39,6 +39,11 @@ typedef struct ZcConn ZcConn;
 /* Connects to the server listening at `socket` (its zettyd.sock). */
 ZcConn *zc_connect(const char *socket, const char *client, char **error);
 
+/* zc_connect bounded by `timeout_ms`: the hello and, until zc_set_timeout
+ * says otherwise, every request (0: the defaults). */
+ZcConn *zc_connect_within(const char *socket, const char *client,
+                          uint32_t timeout_ms, char **error);
+
 /* One Msg as JSON in, the reply as JSON out (an error reply is a reply).
  * NULL when no reply came: bad JSON, a lost connection, a timeout, an
  * interrupt. Replies carry no request id, so after a timeout or an

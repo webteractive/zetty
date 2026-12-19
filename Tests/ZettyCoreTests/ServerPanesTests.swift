@@ -194,3 +194,13 @@ private func launch(_ shell: String, app extra: [String: String] = [:], integrat
     existing.replaced(c, by: d)
     #expect(!existing.contains(d))
 }
+
+/// `--posix` moves bash's history to ~/.sh_history; Ghostty points it back.
+@Test func bashKeepsItsHistory() {
+    let (_, env) = launch("/opt/homebrew/bin/bash", app: ["HOME": "/Users/me"])
+    #expect(env["HISTFILE"] == "/Users/me/.bash_history")
+    #expect(env["GHOSTTY_BASH_UNEXPORT_HISTFILE"] == "1")
+    let (_, own) = launch("/opt/homebrew/bin/bash", app: ["HOME": "/Users/me", "HISTFILE": "/Users/me/.hist"])
+    #expect(own["HISTFILE"] == nil)
+    #expect(own["GHOSTTY_BASH_UNEXPORT_HISTFILE"] == nil)
+}

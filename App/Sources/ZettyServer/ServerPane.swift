@@ -43,12 +43,11 @@ public enum ServerPane {
     }
 
     /// The session's screen and scrollback, as text or VT sequences.
-    /// `timeout` bounds the wait for the reply (the library's default
-    /// otherwise).
+    /// `timeout` bounds the connect and the wait for the reply (the
+    /// library's defaults otherwise).
     public static func capture(socket: String, name: String, vt: Bool,
                                timeout: TimeInterval? = nil) throws -> String {
-        let conn = try ServerConnection(socket: socket, client: client)
-        if let timeout { _ = conn.setTimeout(timeout) }
+        let conn = try ServerConnection(socket: socket, client: client, timeout: timeout)
         let reply = try conn.request(["type": "to", "name": name, "msg": ["type": "capture", "vt": vt]])
         guard reply["type"] as? String == "captured", let text = reply["text"] as? String else {
             throw replyError(reply)

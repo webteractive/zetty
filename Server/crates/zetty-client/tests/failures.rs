@@ -127,3 +127,43 @@ fn an_interrupt_unblocks_a_stalled_input() {
     assert!(!unsafe { zc_stream_input(st, b"x".as_ptr(), 1) });
     unsafe { zc_stream_close(st) };
 }
+
+/// A server that accepts but never says hello (stopped, wedged): the
+/// connect gives up at the caller's timeout, not the library's.
+#[test]
+fn connect_within_gives_up_on_a_silent_server() {
+    let dir = private_dir("zcs");
+    let path = dir.path().join("zettyd.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let held = std::thread::spawn(move || listener.accept().map(|(c, _)| c));
+    let (p, client) = (cstr(&path.display().to_string()), cstr("t"));
+    let mut err = null_mut();
+    let start = Instant::now();
+    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 300, &mut err) };
+    assert!(c.is_null());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(!take(err).is_empty());
+    drop(held.join());
+}
+
+#[test]
+fn connect_within_sets_the_request_timeout() {
+    let (_d, path) = slow_server(Duration::from_millis(600));
+    let (p, client) = (cstr(&path.display().to_string()), cstr("t"));
+    let mut err = null_mut();
+    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 200, &mut err) };
+    assert!(!c.is_null(), "{}", take(err));
+    let start = Instant::now();
+    let e = request(c, r#"{"type":"list"}"#).unwrap_err();
+    assert!(e.contains("timed out"), "{e}");
+    assert!(
+        start.elapsed() < Duration::from_millis(550),
+        "{:?}",
+        start.elapsed()
+    );
+    unsafe { zc_close(c) };
+}
