@@ -33,7 +33,9 @@ the Claude Code mod, hibernate handoffs, the app switching over.
 
 - `zetty-proto`: frames `[u32 BE length][u8 kind: 0 control JSON, 1 output,
   2 input][payload]`, at most 16 MiB; `Msg` (serde, `"type"` tag);
-  `negotiate` (protocol 1, supported 1..=1); `valid_name`
+  `negotiate` (protocol 1, supported 1..=1); a message a build does not know
+  decodes as `Msg::Unknown` and is answered `Unsupported`, never by closing
+  the connection (a newer client on an older server); `valid_name`
   (`^[A-Za-z0-9._-]{1,64}$`, not `.`/`..`); `local` (socket and meta file
   names, the `sun_path` limit, the private-directory rule); `VERSION`.
 - `zetty-holder`: one process per session. The pty, the program's process
@@ -45,7 +47,12 @@ the Claude Code mod, hibernate handoffs, the app switching over.
 - `zettyd`: the supervisor. Spawns holders, finds them again on start (asks
   each for Info, 1 s including the hello), answers
   List / Create / Resolve / `To { name, msg }` (Info, Capture, Kill passed to
-  that holder), and Join / Dial / Peers / the tailnet messages (Reach).
+  that holder), Join / Dial / Peers / the tailnet messages (Reach), and
+  `GetStatus`: the app's `StatusSnapshot` keys (`status.rs`; no view
+  state, so `isActive`/`isFocused` are false and `space`, `layout`,
+  `tiles` absent), `tool` asked of each live holder at once (1 s each).
+  `tests/status.rs` reads the app's `CodingKeys` from
+  `ControlProtocol.swift`, so a key either side renames fails it.
 - `zetty-model`: the workspace as content only (projects, tabs, split trees,
   panes; no I/O). `Workspace::apply(Edit)` changes it, bumps `seq`, and
   reports the panes whose sessions start (`created`) and end (`removed`). A

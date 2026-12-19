@@ -228,6 +228,7 @@ target/debug/zettyd serve             # one terminal (ZETTY_SERVER_DIR picks ano
 target/debug/zetty-rs session new --name demo # another
 target/debug/zetty-rs session attach demo # no detach key: the session ends it, or close stdin
 target/debug/zetty-rs session list    # --json for scripts
+target/debug/zetty-rs status          # projects, tabs and panes, as zetty status prints them
 target/debug/zetty-rs hooks status    # Claude Code hooks; install/uninstall take --claude-dir DIR
 target/debug/zetty-rs --server ssh:<host> list  # another machine's server, through `zettyd relay` there
 target/debug/zettyd tailnet status    # the server's Tailscale node (built with --features zettyd/tailnet)

@@ -75,6 +75,13 @@ pub enum Msg {
     },
     /// The workspace the server owns (projects, tabs, panes), as JSON in
     /// `zetty-model`'s shape, so this crate stays free of the model.
+    /// The workspace as the app's `zetty status` shows it: its
+    /// `StatusSnapshot` keys, with which sessions are live, the program in
+    /// front of each and its agent's state.
+    GetStatus,
+    Status {
+        status: serde_json::Value,
+    },
     GetWorkspace,
     WorkspaceState {
         workspace: serde_json::Value,
@@ -179,6 +186,10 @@ pub enum Msg {
         code: ErrorCode,
         message: String,
     },
+    /// A message from a newer peer that this build does not know; answered
+    /// with `Unsupported` rather than ending the connection.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How a server's Tailscale node stands.

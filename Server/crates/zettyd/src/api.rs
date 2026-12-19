@@ -570,6 +570,9 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 Err(e) => e,
             },
         },
+        Msg::GetStatus => Msg::Status {
+            status: crate::status::snapshot(state).await,
+        },
         Msg::GetWorkspace => Msg::WorkspaceState {
             workspace: (*state.workspace.current().workspace).clone(),
         },
@@ -668,6 +671,10 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 Err(e) => e,
             }
         }
+        Msg::Unknown => error(
+            ErrorCode::Unsupported,
+            "this zettyd does not know that request: its client is newer; update zettyd",
+        ),
         other => error(
             ErrorCode::Unsupported,
             format!("the supervisor does not take {}", kind(&other)),

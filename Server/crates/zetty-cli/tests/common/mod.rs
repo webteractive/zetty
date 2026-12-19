@@ -63,6 +63,10 @@ impl Server {
         s
     }
 
+    pub fn socket(&self) -> PathBuf {
+        self.dir.path().join("zettyd.sock")
+    }
+
     pub fn cli(&self) -> Command {
         let mut c = Command::new(CLI);
         c.env("ZETTY_SERVER_DIR", self.dir.path());

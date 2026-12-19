@@ -6,6 +6,7 @@ mod client;
 mod hooks;
 mod output;
 mod panes;
+mod status;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -50,6 +51,13 @@ enum Command {
         /// Claude Code's config folder (default: $CLAUDE_CONFIG_DIR, else ~/.claude)
         #[arg(long, global = true)]
         claude_dir: Option<std::path::PathBuf>,
+    },
+    /// Show projects, tabs and panes: each pane's short id, whether it is
+    /// live, the program in front, its agent's state and its folder
+    Status {
+        /// Print the app's StatusSnapshot JSON for scripts
+        #[arg(long)]
+        json: bool,
     },
     /// List this server and the Zettys on its tailnet
     Servers {
@@ -142,6 +150,20 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 HooksAction::Uninstall => hooks::uninstall(claude_dir),
                 HooksAction::Status => hooks::status(claude_dir),
             };
+        }
+        Command::Status { json: as_json } => {
+            let mut sup = client::supervisor()?;
+            let status = match request(&mut sup, Msg::GetStatus)? {
+                Msg::Status { status } => status,
+                other => return Err(unexpected(&other)),
+            };
+            if as_json {
+                println!("{}", json(&status)?);
+            } else {
+                for line in status::lines(&status) {
+                    println!("{line}");
+                }
+            }
         }
         Command::Servers { json: as_json } => {
             let mut sup = client::local()?;

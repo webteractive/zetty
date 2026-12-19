@@ -21,6 +21,7 @@ pub mod relay;
 pub mod sessions;
 pub mod spawn;
 pub mod state;
+pub mod status;
 #[cfg(feature = "tailnet")]
 pub mod tailnet;
 pub mod transport;

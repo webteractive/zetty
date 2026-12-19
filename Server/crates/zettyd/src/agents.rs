@@ -92,6 +92,11 @@ impl Agents {
         self.changes.subscribe()
     }
 
+    /// The state of the agent in `pane`, if one has reported.
+    pub fn state_of(&self, pane: Id) -> Option<AgentState> {
+        self.board().status(pane).map(|a| a.state)
+    }
+
     /// Every pane's status, keyed by pane id.
     pub fn all(&self) -> serde_json::Value {
         let board = self.board();
