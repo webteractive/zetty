@@ -26,6 +26,8 @@ impl FakeSsh {
              echo $$ > '{pid}'\n\
              while [ \"$1\" != -- ]; do shift; done\n\
              [ \"$2\" = nowhere ] && {{ echo 'ssh: Could not resolve hostname nowhere' >&2; exit 255; }}\n\
+             [ \"$2\" = mute ] && exit 1\n\
+             [ \"$2\" = slow ] && sleep 3\n\
              ZETTY_SERVER_DIR='{server}' exec '{zettyd}' relay\n",
             args = dir.path().join("args").display(),
             pid = dir.path().join("pid").display(),
@@ -112,6 +114,27 @@ fn an_unreachable_host_is_named() {
     let why = over(&fake, "nowhere").unwrap_err();
     assert!(why.contains("nowhere"), "{why}");
     assert!(why.contains("ssh could not connect"), "{why}");
+}
+
+// A login slower than a request's timeout (a jump host, a busy box) is
+// still a login: the hello waits on ssh's own connect timeout as well.
+#[test]
+fn a_slow_login_is_waited_for() {
+    let s = Server::start();
+    let fake = FakeSsh::new(&s);
+    let conn = connect_ssh_with(&fake.program(), "slow", "t", Duration::from_secs(1))
+        .unwrap_or_else(|(why, _)| panic!("{why}"));
+    let args = fake.args();
+    assert!(args.iter().any(|a| a == "ConnectTimeout=10"), "{args:?}");
+    drop(conn);
+}
+
+#[test]
+fn a_failed_login_names_the_host_once() {
+    let s = Server::start();
+    let fake = FakeSsh::new(&s);
+    let why = over(&fake, "mute").unwrap_err();
+    assert_eq!(why.matches("cannot reach ssh:mute").count(), 1, "{why}");
 }
 
 #[test]

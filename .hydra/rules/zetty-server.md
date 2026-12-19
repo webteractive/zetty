@@ -824,16 +824,23 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   PATH="$PATH:$HOME/.local/bin" zettyd relay` on a socket pair and owns
   that ssh (killed and reaped on `zc_close`): BatchMode, so a poll never
   waits on a password or host-key question, and such a host shows offline.
+  ssh gets `ConnectTimeout=10` and the hello waits the request timeout
+  plus those 10 s, so a slow login (a jump host) still connects.
   The pane's relay (`zetty-rs --server ssh:<host> attach`) stays
   interactive. A host is `[A-Za-z0-9_][A-Za-z0-9._@-]*`, at most 255 bytes
   (`SSHServerHost.isValid`, `is_ssh_host` in zetty-client): never an
   option, nothing a shell reads, since the relay line runs through one.
   The watcher keeps one connection per host between polls (no ssh login
   every 10 s), drops it when a request fails and tries once afresh, and
-  closes it off main when the host leaves the list or watching stops. A
+  closes it when the host leaves the list or watching stops, taking it out
+  of the cache inside a background block so main never holds the last
+  reference (freeing one kills and reaps its ssh). A
   host's row is `server:ssh:<host>`, so `peer(of:)` is `ssh:<host>` and
   7n's tracker, relay command and `RelayProcesses` teardown apply as they
-  are. A host taken off the list goes at once, its relays with it; closing
+  are. Rows go through `ServerPeerRows`, the last poll kept whole and
+  filtered by the settings in force, so a host taken off the list goes at
+  once, its relays with it, and one put back (or Other Macs turned on
+  again) returns at once rather than at the next poll that changes; closing
   a view keeps its panes connected, as for any machine (they age out).
   Checked against the Lima VM through an `ssh` wrapper on the test app's
   PATH that adds the VM's ssh config: one ssh carried every poll, the

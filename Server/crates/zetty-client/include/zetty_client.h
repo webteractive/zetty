@@ -70,7 +70,9 @@ ZcConn *zc_connect_peer(const char *socket, const char *client, const char *peer
 
 /* A server over SSH: runs `ssh -T -o BatchMode=yes -- <host> … zettyd relay`
  * (never prompting; `host` is a name or user@name, resolved with the
- * user's ssh config) and says hello through it. The connection owns that
+ * user's ssh config) and says hello through it; `timeout_ms` as for
+ * zc_connect_peer, with 10 s more on the hello for ssh to connect and log
+ * in. The connection owns that
  * ssh and ends it on zc_close. NULL with *error naming the host when it
  * cannot be reached; *theirs as for zc_connect_peer. */
 ZcConn *zc_connect_ssh(const char *host, const char *client, uint32_t timeout_ms,

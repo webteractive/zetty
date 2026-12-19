@@ -32,7 +32,8 @@ pub use stream::*;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(65);
 /// The least a peer's `Dial` is given: past zettyd's own dial timeout.
 const DIAL_WAIT: Duration = Duration::from_secs(15);
-/// How long ssh may take to connect, within the hello's own timeout.
+/// How long ssh may take to connect; the hello over ssh waits this long
+/// on top of its own timeout.
 const SSH_CONNECT_SECS: u64 = 10;
 
 /// A connection to one server. Calls on it are serialized. Replies carry
@@ -218,10 +219,7 @@ pub fn connect_ssh_with(
     // remote PATH reaches where install.sh puts zettyd, as zetty-rs does.
     let mut ssh = Command::new(program)
         .args(["-T", "-o", "BatchMode=yes", "-o"])
-        .arg(format!(
-            "ConnectTimeout={}",
-            SSH_CONNECT_SECS.min(timeout.as_secs().max(1))
-        ))
+        .arg(format!("ConnectTimeout={SSH_CONNECT_SECS}"))
         .args([
             "--",
             host,
@@ -235,7 +233,10 @@ pub fn connect_ssh_with(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| unreachable(format!("cannot run ssh: {e}")))?;
-    let conn = match hello(mine, client, timeout, &whom) {
+    // The hello waits out the login too: ssh's connect, the remote shell
+    // and `zettyd relay` starting all come before the server's hello.
+    let login = timeout + Duration::from_secs(SSH_CONNECT_SECS);
+    let conn = match hello(mine, client, login, &whom) {
         Ok(conn) => conn,
         Err(mismatch @ (_, Some(_))) => {
             let _ = ssh.kill();
@@ -244,12 +245,12 @@ pub fn connect_ssh_with(
         }
         Err((why, None)) => {
             let _ = ssh.kill();
-            let why = match ssh.wait().ok().and_then(|s| s.code()) {
-                Some(3) => "zettyd is not running there".to_owned(),
-                Some(255) => "ssh could not connect".to_owned(),
-                _ => why,
-            };
-            return Err(unreachable(why));
+            // `hello` already named the host.
+            return Err(match ssh.wait().ok().and_then(|s| s.code()) {
+                Some(3) => unreachable("zettyd is not running there".to_owned()),
+                Some(255) => unreachable("ssh could not connect".to_owned()),
+                _ => (why, None),
+            });
         }
     };
     let mut handle = handle(conn, timeout).map_err(unreachable)?;
@@ -322,8 +323,9 @@ pub unsafe extern "C" fn zc_connect_peer(
 /// zettyd relay` (as `zetty-rs --server ssh:<host>` does, but never
 /// prompting) and says hello through it; the connection owns that ssh and
 /// ends it on `zc_close`. `host` is a name or `user@name` ssh resolves with
-/// the user's own config. `timeout_ms` bounds the hello and each request
-/// (0: the defaults). NULL with `*error` naming the host when it cannot be
+/// the user's own config. `timeout_ms` bounds each request (0: the
+/// defaults), and the hello with 10 s more for ssh to connect and log in.
+/// NULL with `*error` naming the host when it cannot be
 /// reached; when it speaks another protocol, `*theirs` (if not NULL) is the
 /// newest version it speaks, else it is left alone.
 ///
