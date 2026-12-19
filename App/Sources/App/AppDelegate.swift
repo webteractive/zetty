@@ -1,5 +1,6 @@
 import AppKit
 import ZettyGhostty
+import ZettyServer
 import ServiceManagement
 import UserNotifications
 
@@ -66,6 +67,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let configStore = ConfigStore()
     /// The bundled server's LaunchAgent, kept in step with `zetty-server`.
     let serverService = ServerServiceRunner()
+    /// Panes on Zetty's own server (`Surface.onServer`). Idle, with no
+    /// server call, until a pane is on the server.
+    private lazy var serverPanes = ServerPaneHost(socket: ServerPanes.socketPath(
+        serverDir: ServerServiceRunner.identity.environment["ZETTY_SERVER_DIR"]
+            ?? ProcessInfo.processInfo.environment["ZETTY_SERVER_DIR"],
+        uid: getuid()))
+    /// Every pane in the workspace at launch: each keeps the path it had (its
+    /// zmx session or a plain shell); only panes made since may start on the
+    /// server (`ServerPanes.backend`).
+    private var panesAtLaunch: Set<UUID> = []
     private var appConfig = AppConfig()
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
@@ -247,10 +258,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // Session preservation must be threaded before the view loads (the
         // launch command is consulted when each pane spawns).
+        panesAtLaunch = Set(tvc.workspace.projects.flatMap {
+            $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
+        })
         applySessionPreservation(to: tvc)
         // Reap only against a successfully restored layout — after a fallback
         // every preserved session would look like an orphan and be killed.
-        if restoredFromDisk { reapOrphanSessions(tvc) }
+        if restoredFromDisk {
+            reapOrphanSessions(tvc)
+            reapServerOrphans(tvc)
+        }
         startControlSocket()
         // Before the Tailscale node: its Go runtime forks, and a fork while
         // ghostty_init is inside setlocale deadlocks the app (TerminalRuntime).
@@ -1423,6 +1440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// closing panes after disabling still cleans up).
     private func applySessionPreservation(to tvc: TerminalViewController) {
         let zmxPath = ZmxRunner.locate()
+        applyServerPanes(to: tvc)
 
         // The provider must be installed if ANY project can preserve — the
         // global toggle or a per-project override forcing it on. The
@@ -1485,16 +1503,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if anyPreserve { presentZmxMissingAlertOnce() }
         }
 
+        // Server panes end with their pane too; the host ignores the rest.
+        let server = serverPanes
         if let zmx = zmxPath {
             tvc.onSurfacesClosed = { ids in
+                MainActor.assumeIsolated { server.end(ids) }
                 ZmxRunner.kill(sessions: ids.map(SessionPersistence.sessionName(for:)), zmxPath: zmx)
             }
             tvc.onSurfacesHibernating = { plan, completion in
+                MainActor.assumeIsolated { server.end(zmxNames: plan.all) }
                 ZmxRunner.endSessions(plan, zmxPath: zmx, completion: completion)
             }
         } else {
-            tvc.onSurfacesClosed = nil
+            tvc.onSurfacesClosed = { ids in MainActor.assumeIsolated { server.end(ids) } }
             tvc.onSurfacesHibernating = nil
+        }
+    }
+
+    // MARK: - Server panes (zetty-server.md, "Server panes")
+
+    /// Threads server panes into the terminal VC: a pane already on the
+    /// server, or a new one in a project opted in while `zetty-server` is on,
+    /// gets a host-fed terminal attached to its server session instead of a
+    /// program of its own.
+    private func applyServerPanes(to tvc: TerminalViewController) {
+        tvc.serverPanes = serverPanes
+        tvc.surfaceBackendProvider = { [weak self, weak tvc] surface in
+            guard let self, let tvc else { return nil }
+            let project = tvc.workspace.project(containing: surface.id)
+            let choice = ServerPanes.backend(
+                onServer: surface.onServer,
+                projectWantsServer: project.map { $0.newPanesOnServer && !$0.isScratch } ?? false,
+                serverEnabled: self.appConfig.serverEnabled,
+                zmxSessionLive: self.panesAtLaunch.contains(surface.id),
+                preserve: false)
+            guard choice == .server else { return nil }
+            if !surface.onServer {
+                tvc.updateSurfaceAnywhere(surface.id) { $0.onServer = true }
+                self.scheduleSave()
+            }
+            let env = self.serverPaneEnvironment(for: surface, in: tvc)
+            // The registry asks on main, as it builds the pane's view.
+            return MainActor.assumeIsolated {
+                self.serverPanes.backend(for: surface.id, cwd: surface.workingDir, env: env)
+            }
+        }
+    }
+
+    /// A server pane's environment: what a local pane gets (its per-pane
+    /// variables, `ZETTY`, the app's PATH and locale) plus what libghostty
+    /// would have given its child (terminfo, shell integration), since the
+    /// server's holder spawns it, not libghostty.
+    private func serverPaneEnvironment(for surface: Surface, in tvc: TerminalViewController) -> [String: String] {
+        let app = ProcessInfo.processInfo.environment
+        var env = tvc.surfaceEnvironmentProvider?(surface) ?? [:]
+        for key in ["ZETTY", "PATH", "LANG", "LC_ALL", "LC_CTYPE"] where env[key] == nil {
+            env[key] = app[key]
+        }
+        env["COLORTERM"] = "truecolor"
+        env["TERM_PROGRAM"] = "ghostty"
+        let key = "shell-integration-features"
+        let features = (Self.defaultGhosttyDirectives.map { ($0.key, $0.value) }
+                        + appConfig.ghostty.map { ($0.key, $0.value) })
+            .last { $0.0 == key }
+            .map { $0.1.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? []
+        return ServerPanes.environment(
+            surface: env, app: app, shell: app["SHELL"] ?? "/bin/zsh", features: features)
+    }
+
+    /// Ends server sessions named like a pane's that no pane owns any more
+    /// (a pane closed while the app was not running to hear it), never one of
+    /// the server's own workspace. Ownership is checked again on main before
+    /// anything is killed, as `reconcileSessions` does for zmx.
+    private func reapServerOrphans(_ tvc: TerminalViewController) {
+        guard appConfig.serverEnabled else { return }
+        let socket = serverPanes.socket
+        DispatchQueue.global(qos: .utility).async { [weak self, weak tvc] in
+            guard let listed = try? ServerPane.sessions(socket: socket),
+                  let owned = try? ServerPane.workspaceSessions(socket: socket)
+            else { return }
+            DispatchQueue.main.async {
+                guard let self, let tvc else { return }
+                let panes = tvc.workspace.projects.flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) } }
+                let orphans = ServerPanes.orphans(serverSessions: listed, workspaceSessions: owned, appSurfaces: panes)
+                guard !orphans.isEmpty, self.appConfig.serverEnabled else { return }
+                ZettyLog.lifecycle.log("server: ending \(orphans.count) session(s) no pane owns")
+                DispatchQueue.global(qos: .utility).async { ServerPane.kill(socket: socket, names: orphans) }
+            }
         }
     }
 
@@ -1905,14 +2000,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         // Sessions ended on purpose must not come back after a reboot.
         if killingSessions { checkpointWriter?.discard() }
-        guard killingSessions, let zmx = ZmxRunner.locate() else {
+        let serverSessions = killingSessions ? (terminalViewController?.serverSessionNames ?? []) : []
+        guard killingSessions, ZmxRunner.locate() != nil || !serverSessions.isEmpty else {
             NSApp.terminate(nil)
             return
         }
+        let zmx = ZmxRunner.locate()
+        let socket = serverPanes.socket
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let sessions = ZmxRunner.listZettySessions(zmxPath: zmx)
-            ZmxRunner.killAndWait(sessions: sessions, zmxPath: zmx)
+            ServerPane.kill(socket: socket, names: serverSessions)
+            if let zmx {
+                ZmxRunner.killAndWait(sessions: ZmxRunner.listZettySessions(zmxPath: zmx), zmxPath: zmx)
+            }
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
@@ -1925,11 +2025,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func simulatePowerLoss() {
         precondition(Thread.isMainThread)
         checkpointWriter?.writeFinalRecords()
+        let serverSessions = terminalViewController?.serverSessionNames ?? []
+        let socket = serverPanes.socket
         guard let zmx = ZmxRunner.locate() else {
             NSApp.terminate(nil)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
+            // A power cut ends the server's sessions with everything else.
+            ServerPane.kill(socket: socket, names: serverSessions)
             let sessions = ZmxRunner.listZettySessions(zmxPath: zmx)
             ZmxRunner.killAndWait(sessions: sessions, zmxPath: zmx)
             DispatchQueue.main.async { NSApp.terminate(nil) }
@@ -2020,7 +2124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var snapshotCandidates: [UUID] = []
         for project in tvc.workspace.projects where !project.isHibernated && !project.isScratch {
             guard resolvedSettings(for: project).preserveSessions else { continue }
-            snapshotCandidates += project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
+            // A server pane has no zmx session to snapshot.
+            snapshotCandidates += project.tabList.trees.flatMap {
+                $0.layout.surfaces.filter { !$0.onServer }.map(\.id)
+            }
         }
         // Tally candidates: every session owner (a plain-shell pane has no
         // scrollback to snapshot but can still resume its agent).
@@ -2411,7 +2518,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 case .failure(let error):
                     return .error(error.localizedDescription)
                 case .success(let source):
-                    guard let history = ZmxRunner.history(session: source.session, zmxPath: source.zmxPath) else {
+                    let read = source.read ?? { ZmxRunner.history(session: source.session, zmxPath: source.zmxPath) }
+                    guard let history = read() else {
                         return .error(
                             "no captured output — pane \(source.paneID) has no preserved session (preserve-sessions off?)"
                         )
@@ -2984,7 +3092,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard let self, let tvc else { return [] }
                 return tvc.workspace.projects
                     .filter { !$0.isHibernated && !$0.isScratch && self.resolvedSettings(for: $0).preserveSessions }
-                    .flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) } }
+                    // A server pane is no zmx session: recorded `unpreserved`,
+                    // so its absence from zmx never reads as sessions lost.
+                    .flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces.filter { !$0.onServer }.map(\.id) } }
             })
     }
 

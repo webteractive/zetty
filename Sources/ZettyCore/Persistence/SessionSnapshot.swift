@@ -76,7 +76,7 @@ public enum SessionSnapshot {
                     layout: tree.layout,
                     focusedSurfaceID: tree.focusedSurfaceID)
             }
-            return Project(
+            var project = Project(
                 id: runtime.id,
                 name: runtime.name,
                 rootPath: runtime.rootPath,
@@ -89,6 +89,8 @@ public enum SessionSnapshot {
                 keptAwake: runtime.keptAwake,
                 sessions: [Session(title: "main", tabs: tabs, activeTabIndex: runtime.tabList.activeIndex)]
             )
+            project.newPanesOnServer = runtime.newPanesOnServer
+            return project
         }
         // Map the model's active index into the filtered list; fall back to 0
         // when the active project is a scratch one (not saved).
@@ -130,6 +132,7 @@ public enum SessionSnapshot {
             )
             runtime.lastUsedAt = project.lastUsedAt
             runtime.keptAwake = project.keptAwake
+            runtime.newPanesOnServer = project.newPanesOnServer
             return runtime
         }
     }

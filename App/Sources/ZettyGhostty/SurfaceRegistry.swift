@@ -130,6 +130,13 @@ public final class SurfaceRegistry {
     /// preservation). Consulted once, at surface creation; nil → default shell.
     public var surfaceCommand: ((Surface) -> String?)?
 
+    /// When set and non-nil for a surface, its terminal is fed by the host
+    /// (a pane on Zetty's own server, `.inMemory`) instead of a program
+    /// libghostty spawns: `surfaceCommand` and `surfaceEnvironment` are not
+    /// consulted for it, since there is no child to give them to. Consulted
+    /// once, at surface creation.
+    public var surfaceBackend: ((Surface) -> TerminalSessionBackend?)?
+
     /// When set, supplies environment variables for a surface's pane (e.g.
     /// per-project env). Injected as repeated ghostty `env` directives at
     /// surface creation; nil/empty → nothing added.
@@ -388,19 +395,22 @@ public final class SurfaceRegistry {
             return existing
         }
         let ctrl = controllerFactory(surface)
-        // Apply the app's terminal theme before the surface renders so the very
-        // first frame is already in-palette (no flash of default colors).
+        // A host-fed pane has no child: no command, no env for it.
+        let backend = surfaceBackend?(surface)
+        let command = backend == nil ? surfaceCommand?(surface) : nil
+        // Sanitized at the boundary: a value libghostty rejects would free
+        // the WHOLE config (see EnvDirective), and rung 2 below re-applies
+        // our own env, so a bad pair would poison that rung too. Dropping
+        // one variable is always cheaper than losing `command`.
+        let environment = backend == nil
+            ? EnvDirective.sanitized(surfaceEnvironment?(surface) ?? [:]) : [:]
         if let tc = ctrl as? TerminalController {
+            // Apply the app's terminal theme before the surface renders so the very
+            // first frame is already in-palette (no flash of default colors).
             if let theme = terminalTheme { tc.setTheme(theme) }
             // Merge the shared passthrough config with this surface's launch
             // command (session preservation) and env vars (per-project
             // settings), when any is present.
-            let command = surfaceCommand?(surface)
-            // Sanitized at the boundary: a value libghostty rejects would free
-            // the WHOLE config (see EnvDirective), and rung 2 below re-applies
-            // our own env, so a bad pair would poison that rung too. Dropping
-            // one variable is always cheaper than losing `command`.
-            let environment = EnvDirective.sanitized(surfaceEnvironment?(surface) ?? [:])
             if terminalConfiguration != nil || command != nil || !environment.isEmpty {
                 // Zetty's own per-surface directives. Env keys are sorted for a
                 // deterministic config; ghostty's `env` directive repeats, one
@@ -458,6 +468,9 @@ public final class SurfaceRegistry {
             }
         }
         let (view, state) = viewFactory(surface, ctrl)
+        if let backend, let terminal = view as? TerminalView {
+            terminal.configuration = TerminalSurfaceOptions(backend: backend, workingDirectory: surface.workingDir)
+        }
         // Put the proxy in front of the state, so signals the state doesn't
         // publish (progress) or that shouldn't wake the chrome on their own
         // reach `onTerminalSignal` instead of the title subscription.

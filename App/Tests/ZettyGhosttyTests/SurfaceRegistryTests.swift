@@ -5,6 +5,7 @@
 
 import XCTest
 @testable import ZettyGhostty
+import GhosttyTerminal
 
 // MARK: - Mocks
 
@@ -154,5 +155,40 @@ final class SurfaceRegistryTests: XCTestCase {
             ObjectIdentifier(first as AnyObject) == ObjectIdentifier(second as AnyObject),
             "pruned entry must not be reused"
         )
+    }
+}
+
+// MARK: - Server panes
+
+/// A pane fed by the host (a server pane) has no program of libghostty's
+/// own: it gets the in-memory backend and never the `command` (a zmx attach)
+/// other panes launch.
+@MainActor
+final class SurfaceRegistryBackendTests: XCTestCase {
+    func testASurfaceWithABackendGetsNoCommand() throws {
+        let reg = SurfaceRegistry(
+            controllerFactory: { _ in MockTerminalController() },
+            viewFactory: { _, _ in (AppTerminalView(frame: .zero), nil) }
+        )
+        let server = Surface(workingDir: "/tmp/srv")
+        let local = Surface(workingDir: "/tmp")
+        let session = InMemoryTerminalSession(write: { _ in }, resize: { _ in })
+        var asked: [UUID] = []
+        reg.surfaceCommand = { asked.append($0.id); return "zmx attach x" }
+        reg.surfaceEnvironment = { asked.append($0.id); return ["A": "1"] }
+        reg.surfaceBackend = { $0.id == server.id ? .inMemory(session) : nil }
+
+        let serverView = try XCTUnwrap(reg.terminalView(for: server) as? TerminalView)
+        let localView = try XCTUnwrap(reg.terminalView(for: local) as? TerminalView)
+
+        if case .inMemory = serverView.configuration.backend {} else {
+            XCTFail("a server pane uses the in-memory backend")
+        }
+        XCTAssertEqual(serverView.configuration.workingDirectory, "/tmp/srv")
+        if case .inMemory = localView.configuration.backend {
+            XCTFail("another pane keeps the view's own backend")
+        }
+        XCTAssertFalse(asked.contains(server.id), "no command or env is asked for a server pane")
+        XCTAssertEqual(asked.filter { $0 == local.id }.count, 2)
     }
 }

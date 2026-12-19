@@ -30,6 +30,9 @@ public final class ProjectRuntime {
     /// alone, or a project somebody just asked for would be put away again
     /// as soon as the timer allowed.
     public var keptAwake: Bool = false
+    /// New panes start on Zetty's own server while `zetty-server` is on
+    /// (`ServerPanes.backend`).
+    public var newPanesOnServer: Bool = false
     public let tabList: TabList
 
     public init(id: UUID = UUID(), name: String, rootPath: String,

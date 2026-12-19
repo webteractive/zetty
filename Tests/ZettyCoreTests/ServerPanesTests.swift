@@ -86,3 +86,22 @@ import Testing
         workspaceSessions: ["p-bbbbbbbbbbbb"], appSurfaces: [live])
     #expect(orphans == ["p-aaaaaaaaaaaa"])
 }
+
+/// The opt-in and a pane's place on the server survive a save and a relaunch.
+@Test func serverPanesSurviveARoundTrip() throws {
+    let model = WorkspaceModel(homeRoot: "/Users/test")
+    model.addProject(name: "app", rootPath: "/tmp/app", makeActive: false)
+    let app = try #require(model.projects.first { $0.name == "app" })
+    app.newPanesOnServer = true
+    let pane = try #require(app.tabList.trees.first?.layout.surfaces.first)
+    #expect(app.tabList.updateSurface(pane.id) { $0.onServer = true })
+
+    let data = try JSONEncoder().encode(SessionSnapshot.workspace(from: model))
+    let saved = try JSONDecoder().decode(Workspace.self, from: data)
+    let restored = try #require(WorkspaceModel.restored(
+        from: SessionSnapshot.projectRuntimes(from: saved), homeRoot: "/Users/test"))
+    let back = try #require(restored.projects.first { $0.name == "app" })
+    #expect(back.newPanesOnServer)
+    #expect(back.tabList.trees.first?.layout.surfaces.first?.onServer == true)
+    #expect(restored.projects.first { $0.isHome }?.newPanesOnServer == false)
+}

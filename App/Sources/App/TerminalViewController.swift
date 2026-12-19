@@ -1,5 +1,6 @@
 import AppKit
 import ZettyGhostty
+import ZettyServer
 
 struct MenuBarTabSnapshot {
     let index: Int
@@ -397,6 +398,24 @@ final class TerminalViewController: NSViewController {
                 { surface in provider(surface.id) }
             }
         }
+    }
+
+    /// Panes on Zetty's own server (`Surface.onServer`): their terminals,
+    /// capture and teardown. Set by the owner before the view loads.
+    var serverPanes: ServerPaneHost?
+
+    /// When set and non-nil for a surface, the pane's terminal is fed by the
+    /// host (a server pane) instead of a program: see
+    /// `SurfaceRegistry.surfaceBackend`.
+    var surfaceBackendProvider: ((Surface) -> TerminalSessionBackend?)? {
+        didSet { registry.surfaceBackend = surfaceBackendProvider }
+    }
+
+    /// The server sessions of every server pane in the workspace, hibernated
+    /// projects' included.
+    var serverSessionNames: [String] {
+        workspace.projects.flatMap { $0.tabList.trees.flatMap { $0.layout.surfaces } }
+            .filter(\.onServer).map { ServerPanes.sessionName(for: $0.id) }
     }
 
     /// When set, new panes get these environment variables (per-project env
@@ -1771,10 +1790,16 @@ final class TerminalViewController: NSViewController {
     func installKeyBindings(_ configuration: KeyBindingConfiguration) {
         copyMode.terminalView = { [weak self] id in self?.registry.appTerminalView(for: id) }
         copyMode.gridMetrics = { [weak self] id in self?.registry.viewState(for: id)?.surfaceSize }
-        copyMode.captureLines = { id, rows in
-            guard let zmx = ZmxRunner.locate(),
-                  let history = ZmxRunner.history(session: SessionPersistence.sessionName(for: id), zmxPath: zmx)
-            else { return nil }
+        copyMode.captureLines = { [weak self] id, rows in
+            let history: String?
+            if let host = self?.serverPanes, host.contains(id) {
+                history = host.capture(id, vt: false)
+            } else if let zmx = ZmxRunner.locate() {
+                history = ZmxRunner.history(session: SessionPersistence.sessionName(for: id), zmxPath: zmx)
+            } else {
+                history = nil
+            }
+            guard let history else { return nil }
             let all = history.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             return Array(all.suffix(rows))
         }
@@ -5641,6 +5666,9 @@ final class TerminalViewController: NSViewController {
         let session: String
         let zmxPath: String
         let paneID: String
+        /// For a server pane: reads its screen from the server instead of
+        /// `zmx history` (blocking; call off main).
+        var read: (@Sendable () -> String?)? = nil
     }
 
     /// Resolves the target pane to its preserved zmx session (CLI `capture`).
@@ -5661,6 +5689,12 @@ final class TerminalViewController: NSViewController {
                 return .failure(.noSuchPane(
                     "project \"\(project.name)\" is hibernated — its sessions were freed, "
                     + "so there is no captured output; `zetty wake \"\(project.name)\"` starts fresh shells"))
+            }
+            if let host = serverPanes, host.contains(surface.id) {
+                let socket = host.socket, name = ServerPanes.sessionName(for: surface.id)
+                return .success(CaptureSource(
+                    session: name, zmxPath: "", paneID: pane.id,
+                    read: { try? ServerPane.capture(socket: socket, name: name, vt: false) }))
             }
             guard let zmx = ZmxRunner.locate() else {
                 return .failure(.noSuchPane("Zetty's zmx is missing; reinstall Zetty"))
