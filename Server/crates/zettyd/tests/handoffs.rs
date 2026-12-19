@@ -484,3 +484,90 @@ fn a_hibernate_without_handoffs_drops_old_ones() {
     wait_for("the project to be put away", 5, || w.hibernated());
     assert!(w.records().is_empty(), "{:?}", w.records());
 }
+
+#[test]
+fn an_already_compacted_chat_still_wakes_from_its_handoff() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    wait_for("the record to go", 5, || w.records().is_empty());
+    // Nothing said since the compaction: a handoff already, typed nothing.
+    match w.hibernate(true, None) {
+        Msg::Hibernating { compacting: 0, .. } => {}
+        other => panic!("{other:?}"),
+    }
+    wait_for("the project to be put away", 10, || w.hibernated());
+    assert_eq!(w.markers(0), 1, "compacted again");
+    assert_eq!(w.records().len(), 1, "{:?}", w.records());
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 3
+    });
+    assert!(
+        w.starts()[2].ends_with(zetty_model::handoff::WAKE_LINE),
+        "{:?}",
+        w.starts()
+    );
+}
+
+#[test]
+fn a_wake_inside_the_asking_panes_grace_types_nothing() {
+    let mut w = world(&["compacts", "compacts"]);
+    let own = w.panes[0].0.clone();
+    // Mid-turn: its job would start with an interrupt.
+    let report = json!({"pane": w.panes[1].0, "harness": "claude", "state": "running",
+                        "at": 2.0, "session": format!("conv-1-{}", &w.panes[1].0[..8]),
+                        "cwd": "/tmp", "config": ""});
+    assert!(matches!(
+        w.c.request(Msg::AgentReport { report }).unwrap(),
+        Msg::Reported
+    ));
+    assert!(matches!(
+        w.hibernate(true, Some(&own)),
+        Msg::Hibernating { compacting: 2, .. }
+    ));
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 0 }));
+    std::thread::sleep(Duration::from_secs(3));
+    let keys = w
+        .home
+        .join(format!("fake-claude-keys-conv-1-{}", &w.panes[1].0[..8]));
+    assert!(
+        !keys.exists(),
+        "keys sent after the cancel: {:?}",
+        std::fs::read(&keys)
+    );
+    assert_eq!(w.markers(1), 0);
+    assert!(!w.hibernated());
+}
+
+#[test]
+fn a_compaction_still_running_is_not_asked_for_again() {
+    let mut w = world(&["busy"]);
+    assert!(matches!(w.hibernate(true, None), Msg::Hibernating { .. }));
+    let typed = w
+        .home
+        .join(format!("fake-claude-typed-conv-0-{}", &w.panes[0].0[..8]));
+    wait_for("the request to be typed", 15, || typed.exists());
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 0 }));
+    // Still compacting from the attempt just called off.
+    match w.hibernate(true, None) {
+        Msg::Error { message, .. } => assert!(message.contains("still finishing"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let asked = std::fs::read_to_string(&typed).unwrap();
+    assert_eq!(asked.matches("/compact").count(), 1, "{asked}");
+    let keys = w
+        .home
+        .join(format!("fake-claude-keys-conv-0-{}", &w.panes[0].0[..8]));
+    assert_eq!(
+        std::fs::read_to_string(keys)
+            .unwrap()
+            .matches("/compact")
+            .count(),
+        1
+    );
+}

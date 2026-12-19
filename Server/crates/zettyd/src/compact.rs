@@ -112,24 +112,35 @@ pub fn submit(
         pane.screen()
             .map_err(|_| "its screen could not be read".to_owned())
     };
+    let stop = || {
+        if cancelled.load(Ordering::SeqCst) {
+            Err("cancelled".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    // Each key only while the attempt stands: a cancel never interrupts.
     let key = |k: &[u8]| {
+        stop()?;
         let _ = pane.send(k);
         std::thread::sleep(t.settle);
+        Ok::<(), String>(())
     };
+    stop()?;
     let screen = read()?;
     if !box_is_empty(&screen, harness) {
         return Err(DRAFT.into());
     }
     let mut state = readiness(&screen, harness);
     if mid_turn || state == Readiness::Working {
-        key(keys::ESCAPE);
+        key(keys::ESCAPE)?;
         state = readiness(&read()?, harness);
         if state == Readiness::Working {
-            key(keys::BARE_ESCAPE);
+            key(keys::BARE_ESCAPE)?;
             state = readiness(&read()?, harness);
         }
         if state == Readiness::Blocked {
-            key(keys::CTRL_C);
+            key(keys::CTRL_C)?;
             state = readiness(&read()?, harness);
         }
         if state != Readiness::Ready {
@@ -139,9 +150,7 @@ pub fn submit(
     if state != Readiness::Ready {
         return Err(DRAFT.into());
     }
-    if cancelled.load(Ordering::SeqCst) {
-        return Err("cancelled".into());
-    }
+    stop()?;
     pane.send(line.as_bytes())
         .map_err(|_| "the request could not be typed".to_owned())?;
     std::thread::sleep(t.enter_delay);
@@ -150,7 +159,10 @@ pub fn submit(
     std::thread::sleep(t.settle);
     // An unreadable screen here counts as submitted.
     if pane.screen().is_ok_and(|s| !box_is_empty(&s, harness)) {
-        key(keys::ENTER);
+        // Submitted already: the Enter retry and its Ctrl+C clean-up go
+        // ahead even after a cancel, as the app's do.
+        let _ = pane.send(keys::ENTER);
+        std::thread::sleep(t.settle);
         if pane.screen().is_ok_and(|s| !box_is_empty(&s, harness)) {
             let _ = pane.send(keys::CTRL_C);
             return Err("the request sat in its prompt box unsent".into());
@@ -167,13 +179,32 @@ fn conversation(home: &Path, agent: &AgentInfo) -> Option<PathBuf> {
     (head.len() as u64 >= TRANSCRIPT_READ || has_reply(&agent.harness, &head)).then_some(path)
 }
 
+/// Where a pane's conversation stands before a hibernate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handoff {
+    /// No conversation, or nothing in it to hand off.
+    Nothing,
+    /// Compacted already, with nothing said since: a handoff as it is.
+    Ready,
+    /// Still to compact.
+    Needed,
+}
+
+pub fn handoff(home: &Path, agent: &AgentInfo) -> Handoff {
+    let Some(path) = conversation(home, agent) else {
+        return Handoff::Nothing;
+    };
+    match transcripts::read_tail(&path, TRANSCRIPT_READ) {
+        Ok(tail) if !needs_compaction(&agent.harness, &tail) => Handoff::Ready,
+        // Unreadable now: let the job try, and fail with its reason.
+        _ => Handoff::Needed,
+    }
+}
+
 /// Whether the pane's agent has a conversation still to compact: `false`
 /// for one with nothing to hand off, or compacted already.
 pub fn needs_handoff(home: &Path, agent: &AgentInfo) -> bool {
-    conversation(home, agent).is_some_and(|path| {
-        transcripts::read_tail(&path, TRANSCRIPT_READ)
-            .is_ok_and(|tail| needs_compaction(&agent.harness, &tail))
-    })
+    handoff(home, agent) == Handoff::Needed
 }
 
 /// One pane's handoff: skipped with nothing to hand off, compacted already
@@ -206,10 +237,10 @@ pub fn compact(
     }
     let mut next_screen = Instant::now() + t.screen;
     let mut resting = 0;
+    // Asked for: the agent compacts whatever happens to this attempt, so
+    // the job watches to the end (a cancel only drops its answer), and
+    // while it does, its pane is not asked again.
     while started.elapsed() < t.deadline {
-        if cancelled.load(Ordering::SeqCst) {
-            return PaneResult::Failed("cancelled".into());
-        }
         std::thread::sleep(t.poll);
         if let Ok((appended, at)) = transcripts::read_from(&path, offset) {
             offset = at;

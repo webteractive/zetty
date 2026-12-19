@@ -109,6 +109,7 @@ pub fn server_dir() -> tempfile::TempDir {
 pub struct Server {
     pub child: Child,
     pub dir: PathBuf,
+    _home: tempfile::TempDir,
 }
 
 impl Server {
@@ -117,10 +118,15 @@ impl Server {
     }
 
     pub fn start_env(dir: &Path, env: &[(&str, &str)]) -> Server {
+        // Never the real home: hibernate reads agents' transcripts there.
+        // Its own dir: creating one inside `dir` would make `dir` too,
+        // group-writable under Ubuntu's umask, which zettyd refuses.
+        let home = private_dir("zhome");
         let child = Command::new(ZETTYD)
             .args(["serve", "--holder"])
             .arg(holder_exe())
             .env("ZETTY_SERVER_DIR", dir)
+            .env("HOME", home.path())
             // Pane sessions run $SHELL -l: keep the user's shell setup out.
             .env("SHELL", "/bin/sh")
             .env_remove("ZETTY_STATE_DIR")
@@ -131,6 +137,7 @@ impl Server {
         let s = Server {
             child,
             dir: dir.to_owned(),
+            _home: home,
         };
         let deadline = Instant::now() + Duration::from_secs(5);
         while let Err(e) = Conn::connect(&s.socket(), "test") {

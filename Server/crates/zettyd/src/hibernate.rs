@@ -5,7 +5,7 @@
 //! during one) leaves the project as it was
 //! (`.hydra/rules/hibernation-handoffs.md`).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,7 @@ use zetty_model::{Edit, Id, Workspace};
 use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
-use crate::compact::{self, HolderPane, Timing};
+use crate::compact::{self, Handoff, HolderPane, Timing};
 use crate::{durable, sessions, transcripts};
 
 /// Shortened timings for tests (`ZETTY_HANDOFF_TIMING=test`).
@@ -42,6 +42,9 @@ struct Running {
 /// The hibernates in progress, and the last failure of each project.
 pub struct Hibernations {
     running: Mutex<HashMap<Id, Running>>,
+    /// Panes whose compaction job is still going, perhaps for an attempt
+    /// already called off.
+    live: Arc<Mutex<HashSet<Id>>>,
     failures: Mutex<HashMap<Id, (Id, String)>>,
     timing: Timing,
 }
@@ -50,6 +53,7 @@ impl Default for Hibernations {
     fn default() -> Hibernations {
         Hibernations {
             running: Mutex::new(HashMap::new()),
+            live: Arc::default(),
             failures: Mutex::new(HashMap::new()),
             timing: match std::env::var("ZETTY_HANDOFF_TIMING").as_deref() {
                 Ok("test") => TEST_TIMING,
@@ -212,9 +216,22 @@ pub async fn hibernate(
         })
         .collect();
     // Reading transcripts: off the async threads.
-    let Ok(jobs) = tokio::task::spawn_blocking(move || jobs_for(agents, own, handoff)).await else {
+    let Ok((jobs, ready)) =
+        tokio::task::spawn_blocking(move || jobs_for(agents, own, handoff)).await
+    else {
         return error(ErrorCode::Internal, "the handoff jobs could not be planned");
     };
+    if jobs.iter().any(|j| match j {
+        Job::Pane { pane, .. } => lock(&h.live).contains(pane),
+        Job::Own { .. } => false,
+    }) {
+        return error(
+            ErrorCode::Unsupported,
+            format!(
+                "project \"{name}\" is still finishing a compaction it was asked for; try again in a moment"
+            ),
+        );
+    }
     let compacting = jobs.len() as u32;
     let own_answer = own.map(|_| {
         if jobs.iter().any(|j| matches!(j, Job::Own { .. })) {
@@ -236,10 +253,13 @@ pub async fn hibernate(
             );
         }
         lock(&h.failures).remove(&id);
+        let mut prep = Preparation::new(id, panes, awaiting);
+        // A handoff already: recorded at put-away, nothing typed.
+        prep.compacted.extend(ready);
         running.insert(
             id,
             Running {
-                prep: Preparation::new(id, panes, awaiting),
+                prep,
                 cancelled: cancelled.clone(),
             },
         );
@@ -269,30 +289,61 @@ pub async fn hibernate(
     }
 }
 
-/// One job per agent with a conversation to hand off; an agent with
-/// nothing in its conversation yet is left out.
-fn jobs_for(agents: Vec<(AgentPane, bool)>, own: Option<Id>, handoff: bool) -> Vec<Job> {
+/// One job per agent with a conversation to compact, and the agents whose
+/// conversation is compacted already (a handoff as it is). An agent with
+/// nothing in its conversation yet is left out of both.
+fn jobs_for(
+    agents: Vec<(AgentPane, bool)>,
+    own: Option<Id>,
+    handoff: bool,
+) -> (Vec<Job>, BTreeSet<Id>) {
+    let mut jobs = Vec::new();
+    let mut ready = BTreeSet::new();
     if !handoff {
-        return Vec::new();
+        return (jobs, ready);
     }
     let home = home();
-    agents
-        .into_iter()
-        .filter(|((_, _, agent), _)| compact::needs_handoff(&home, agent))
-        .map(|((pane, session, agent), mid_turn)| {
-            if Some(pane) == own {
-                let from = compact::transcript_end(&home, &agent).unwrap_or(0);
-                Job::Own { pane, agent, from }
-            } else {
-                Job::Pane {
-                    pane,
-                    session,
-                    agent,
-                    mid_turn,
-                }
+    for ((pane, session, agent), mid_turn) in agents {
+        match compact::handoff(&home, &agent) {
+            Handoff::Nothing => {}
+            Handoff::Ready => {
+                ready.insert(pane);
             }
-        })
-        .collect()
+            Handoff::Needed if Some(pane) == own => {
+                let from = compact::transcript_end(&home, &agent).unwrap_or(0);
+                jobs.push(Job::Own { pane, agent, from });
+            }
+            Handoff::Needed => jobs.push(Job::Pane {
+                pane,
+                session,
+                agent,
+                mid_turn,
+            }),
+        }
+    }
+    (jobs, ready)
+}
+
+/// A pane's place in `live` while its job runs, however the job ends.
+struct LiveJob {
+    live: Arc<Mutex<HashSet<Id>>>,
+    pane: Id,
+}
+
+impl LiveJob {
+    fn start(live: &Arc<Mutex<HashSet<Id>>>, pane: Id) -> LiveJob {
+        lock(live).insert(pane);
+        LiveJob {
+            live: live.clone(),
+            pane,
+        }
+    }
+}
+
+impl Drop for LiveJob {
+    fn drop(&mut self) {
+        lock(&self.live).remove(&self.pane);
+    }
 }
 
 enum Job {
@@ -321,6 +372,11 @@ impl Job {
 /// done, or as soon as one fails, the attempt is cancelled, or a pane is
 /// added to the project or closed.
 async fn run(state: Arc<State>, project: Id, jobs: Vec<Job>, cancelled: Arc<AtomicBool>) {
+    // Called off before any job started (inside the asking pane's grace):
+    // nothing is read or typed.
+    if !state.hibernations.preparing(project) || cancelled.load(Ordering::SeqCst) {
+        return;
+    }
     let (tx, mut rx) = mpsc::unbounded_channel();
     let timing = state.hibernations.timing;
     let holders = state.registry.holders().to_path_buf();
@@ -328,7 +384,9 @@ async fn run(state: Arc<State>, project: Id, jobs: Vec<Job>, cancelled: Arc<Atom
     for job in jobs {
         let (tx, cancelled, holders, home) =
             (tx.clone(), cancelled.clone(), holders.clone(), home.clone());
+        let live = LiveJob::start(&state.hibernations.live, job.pane());
         tokio::task::spawn_blocking(move || {
+            let _live = live;
             let pane = job.pane();
             let result = match job {
                 Job::Pane {

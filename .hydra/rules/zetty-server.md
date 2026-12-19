@@ -359,13 +359,18 @@ here too). How each is carried out:
 - **Hibernate handoffs** (`hibernate.rs`, `compact.rs`, the rules in
   zetty-model's `handoff` and `prompt_box`, the app's behavior in
   `hibernation-handoffs.md`). `Hibernate { project, handoff, own }` answers
-  at once with `Hibernating { compacting, own }`; each agent pane whose
-  conversation has a reply (`needs_handoff`) gets a blocking job, all at
-  once: read its prompt box through the holder (`Capture{vt}`), type the
+  at once with `Hibernating { compacting, own }`. Each agent pane is
+  planned by `compact::handoff`: nothing said yet (left out), compacted
+  already with nothing said since (a handoff as it is: recorded, nothing
+  typed), or to compact, which gets a blocking job, all at once: read its prompt box through the holder (`Capture{vt}`), type the
   harness's compaction (`/compact <instructions>`, the app's keys and
   timings, `Timing::APP`) only into an empty box, interrupting a running
-  Codex turn first, and wait for the transcript's marker (`compact_boundary`
-  / `context_compacted`). The asking pane (`own`, `--self`) is never read
+  Codex turn first, and wait for the transcript's marker (`compact_boundary`;
+  Codex's `{"type":"compacted"}`). A cancel stops a job before each key it
+  would send, so a called-off attempt never interrupts a turn; once the
+  request is typed, the job watches to the end (the agent compacts anyway)
+  and only its answer is dropped. While it does, a new hibernate of its
+  project is refused ("still finishing a compaction it was asked for"). The asking pane (`own`, `--self`) is never read
   or typed into: its mod compacts it, and its transcript is watched from
   where it ended before the reply (`transcript_end`); its job starts 0.5 s
   after the reply. All compacted: records go to `<state>/handoffs/<pane>.json`

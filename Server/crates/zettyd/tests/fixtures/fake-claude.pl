@@ -4,7 +4,8 @@
 # compaction marker to its transcript, `draft` keeps a draft in its box,
 # `busy` shows a compaction running and never finishes. Each start's
 # arguments go to $HOME/claude-starts.log, what it was asked to /compact
-# to $HOME/fake-claude-typed-$FAKE_SESSION.
+# to $HOME/fake-claude-typed-$FAKE_SESSION, every byte it reads to
+# $HOME/fake-claude-keys-$FAKE_SESSION.
 use utf8;
 binmode(STDOUT, ':utf8');
 $| = 1;
@@ -22,6 +23,7 @@ sub draw {
 draw();
 my $buf = '';
 while (sysread(STDIN, my $c, 4096)) {
+  if (open(my $keys, '>>', "$ENV{HOME}/fake-claude-keys-$ENV{FAKE_SESSION}")) { print $keys $c; close $keys; }
   $buf .= $c;
   $buf =~ s/\x1b\[[0-9;]*[A-Za-z~]//g;
   $buf =~ s/\x1b//g;

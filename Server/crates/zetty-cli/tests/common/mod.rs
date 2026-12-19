@@ -43,10 +43,14 @@ impl Server {
 
     pub fn start_env(env: &[(&str, &str)]) -> Server {
         let dir = private_dir("zc");
+        // Never the real home: hibernate reads agents' transcripts there.
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
         let child = Command::new(sibling("zettyd"))
             .args(["serve", "--holder"])
             .arg(sibling("zetty-holder"))
             .env("ZETTY_SERVER_DIR", dir.path())
+            .env("HOME", &home)
             // The host's own Zetty (these tests may run in one of its panes).
             .env_remove("ZETTY_BIN")
             .env_remove("CLAUDE_CODE_PLUGIN_DIRS")

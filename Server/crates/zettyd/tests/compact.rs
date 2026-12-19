@@ -290,3 +290,20 @@ fn own_compaction_is_read_from_the_transcript() {
         PaneResult::Failed("it did not compact itself within 5 minutes".into())
     );
 }
+
+#[test]
+fn a_cancelled_attempt_never_interrupts_a_turn() {
+    let home = private_dir("zco");
+    let (_, path) = conversation(home.path(), Harness::Claude, Some(CLAUDE_CHAT));
+    let pane = FakeAgent::new(Harness::Claude, Mode::Working, &path);
+    let r = submit(
+        &pane,
+        "/compact",
+        &Harness::Claude,
+        true,
+        &TIMING,
+        &AtomicBool::new(true),
+    );
+    assert!(r.is_err());
+    assert!(pane.sent().is_empty(), "{:?}", pane.sent());
+}
