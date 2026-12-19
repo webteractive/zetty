@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Writes the license texts of what the server's binaries link, for the
-notices that ship in the Linux tarball (and in the app once it carries the
-server):
+notices that ship in the Linux tarball and the app:
 
-  licenses/zetty-server-rust-crates.txt    every crate zettyd, zetty-holder
-                                           and zetty-rs link (normal deps,
+  licenses/zetty-server-rust-crates.txt    every crate zettyd, zetty-holder,
+                                           zetty-rs and the app's zetty-client
+                                           link (normal deps,
                                            any platform, tailnet on)
   licenses/tailscale-go-modules-linux.txt  Go modules the Linux build of the
                                            Tailscale bridge links beyond the
@@ -24,7 +24,7 @@ SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(SERVER)
 LICENSES = os.path.join(REPO, "licenses")
 BRIDGE = os.path.join(REPO, "Bridge", "tailnet")
-BINARIES = ("zettyd", "zetty-holder", "zetty-cli")
+BINARIES = ("zettyd", "zetty-holder", "zetty-cli", "zetty-client")
 # Ghostty's own crates: covered by ghostty-MIT.txt.
 COVERED = ("libghostty-vt", "libghostty-vt-sys")
 LICENSE_PREFIXES = ("LICEN", "COPYING", "NOTICE", "PATENTS", "COPYRIGHT", "UNLICENSE")
@@ -91,7 +91,8 @@ def main():
     crates = rust_crates()
     with open(os.path.join(LICENSES, "zetty-server-rust-crates.txt"), "w", encoding="utf-8") as fh:
         fh.write("Licenses of the Rust crates linked into the Zetty server (zettyd,\n"
-                 "zetty-holder, zetty-rs). Regenerate with Server/scripts/server-notices.py.\n\n")
+                 "zetty-holder, zetty-rs, and the app's zetty-client). Regenerate with\n"
+                 "Server/scripts/server-notices.py.\n\n")
         for p in crates:
             fh.write(block(f"{p['name']} {p['version']} ({p['license']})",
                            os.path.dirname(p["manifest_path"])))

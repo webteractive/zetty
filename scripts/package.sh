@@ -76,8 +76,16 @@ ZMX_PIN=$(sed -n 's/^version=//p' scripts/zmx.pin | head -1)
 ZMX_GOT=$("$APP/Contents/Helpers/zmx" version 2>/dev/null | awk '$1 == "zmx" { print $2; exit }')
 [ "$ZMX_GOT" = "$ZMX_PIN" ] \
   || die "Contents/Helpers/zmx reports '${ZMX_GOT:-nothing}', scripts/zmx.pin says $ZMX_PIN"
-lipo "$APP/Contents/Helpers/zmx" -verify_arch arm64 x86_64 \
-  || die "Contents/Helpers/zmx is not universal (arm64 + x86_64)"
+for helper in zmx zettyd zetty-holder; do
+  lipo "$APP/Contents/Helpers/$helper" -verify_arch arm64 x86_64 \
+    || die "Contents/Helpers/$helper is not universal (arm64 + x86_64)"
+done
+# Zetty's own server, built from this commit's Server/.
+SERVER_GOT=$("$APP/Contents/Helpers/zettyd" --version 2>/dev/null || true)
+case "$SERVER_GOT" in
+  "zettyd "*) ;;
+  *) die "Contents/Helpers/zettyd does not run (got '${SERVER_GOT:-nothing}')" ;;
+esac
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
 COMMIT=$(/usr/libexec/PlistBuddy -c "Print :ZettyBuildCommit" "$PLIST")
 
@@ -92,6 +100,11 @@ if [ "$MODE" = release ]; then
   done
   # The bundled zmx (session preservation), before the app that seals it.
   sign --identifier co.webteractive.zetty.zmx "$APP/Contents/Helpers/zmx"
+  # Zetty's server; the holder is what macOS charges a pane program to, so it
+  # carries the app's privacy entitlements.
+  sign --identifier co.webteractive.zetty.server "$APP/Contents/Helpers/zettyd"
+  sign --identifier co.webteractive.zetty.session --entitlements App/Zetty.entitlements \
+    "$APP/Contents/Helpers/zetty-holder"
   sign --entitlements App/Zetty.entitlements "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
 

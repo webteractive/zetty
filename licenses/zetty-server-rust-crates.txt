@@ -1,5 +1,6 @@
 Licenses of the Rust crates linked into the Zetty server (zettyd,
-zetty-holder, zetty-rs). Regenerate with Server/scripts/server-notices.py.
+zetty-holder, zetty-rs, and the app's zetty-client). Regenerate with
+Server/scripts/server-notices.py.
 
 ==== anstream 1.0.1 (MIT OR Apache-2.0) ====
 --- LICENSE-APACHE ---

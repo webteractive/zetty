@@ -75,6 +75,22 @@ ditto "${SRC}" "${DEST}/zmx"
 codesign --force --options runtime --timestamp=none --identifier co.webteractive.zetty.zmx --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "${DEST}/zmx"
 """
 
+// zettyd and zetty-holder ship beside zmx in Contents/Helpers, each with its
+// own signing identifier: macOS judges a disclaimed pane session by the
+// holder's identity, not the app's (zetty-server.md), so the holder carries
+// the app's privacy entitlements, without which the hardened runtime refuses
+// a pane program Apple Events, the microphone or the camera unasked
+// (releasing.md). Nothing runs them unless zetty-server is on.
+let bundleServer = """
+set -euo pipefail
+DEST="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
+mkdir -p "${DEST}"
+ditto "${SRCROOT}/Derived/server/zettyd" "${DEST}/zettyd"
+ditto "${SRCROOT}/Derived/server/zetty-holder" "${DEST}/zetty-holder"
+codesign --force --options runtime --timestamp=none --identifier co.webteractive.zetty.server --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "${DEST}/zettyd"
+codesign --force --options runtime --timestamp=none --identifier co.webteractive.zetty.session --entitlements "${SRCROOT}/App/Zetty.entitlements" --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "${DEST}/zetty-holder"
+"""
+
 let project = Project(
     name: "zetty",
     packages: [
@@ -190,9 +206,13 @@ let project = Project(
                 .post(script: bundleZmx,
                       name: "Bundle zmx",
                       basedOnDependencyAnalysis: false),
+                .post(script: bundleServer,
+                      name: "Bundle the server",
+                      basedOnDependencyAnalysis: false),
             ],
             dependencies: [
                 .target(name: "ZettyGhostty"),
+                .target(name: "ZettyServer"),
                 // Xcode runs its App Intents metadata pass for app targets even
                 // when they define no intents. Declaring the system framework
                 // keeps that no-op pass valid instead of emitting a warning.
@@ -204,7 +224,9 @@ let project = Project(
                 .sdk(name: "resolv", type: .library),
             ],
             settings: .settings(base: [
-                "SWIFT_INCLUDE_PATHS": "$(inherited) $(SRCROOT)/Derived/tailnet/include",
+                // The Tailscale bridge's module, and ZettyServer's C module,
+                // which whoever imports ZettyServer loads too.
+                "SWIFT_INCLUDE_PATHS": "$(inherited) $(SRCROOT)/Derived/tailnet/include $(SRCROOT)/Derived/server/include",
                 "LIBRARY_SEARCH_PATHS": "$(inherited) $(SRCROOT)/Derived/tailnet",
                 "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
             ])

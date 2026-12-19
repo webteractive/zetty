@@ -79,20 +79,22 @@ ship as part of Zetty's binary. Every license text, with copyright lines, is in
 Tailscale's code is © Tailscale Inc & contributors. "Tailscale" is a trademark
 of Tailscale Inc.; Zetty is not affiliated with or endorsed by Tailscale.
 
-## The server's Linux tarball (zettyd, zetty-holder, zetty-rs)
+## The server (in the app, and the Linux tarball)
 
-Zetty's session server is built from this repository's `Server/` folder
-into three programs, shipped for Linux as `zetty-server-<version>-linux-<arch>.tar.gz`
-with this file, [`licenses/`](licenses/) and Zetty's Claude Code mod. It is
-not part of the app yet.
+Zetty's session server is built from this repository's `Server/` folder.
+The app carries two of its programs at `Contents/Helpers/zettyd` and
+`Contents/Helpers/zetty-holder` and links its client library (`zetty-client`,
+in `ZettyServer.framework`); for Linux, three programs (with `zetty-rs`)
+ship as `zetty-server-<version>-linux-<arch>.tar.gz` with this file,
+[`licenses/`](licenses/) and Zetty's Claude Code mod.
 
 They link Ghostty's terminal library (libghostty-vt) and with it simdutf,
 Highway and Wuffs, covered by the [`ghostty-MIT.txt`](licenses/ghostty-MIT.txt),
 [`simdutf-MIT.txt`](licenses/simdutf-MIT.txt), [`highway.txt`](licenses/highway.txt)
 and [`wuffs-Apache-2.0.txt`](licenses/wuffs-Apache-2.0.txt) texts above,
 plus the Zig standard library and compiler-rt (MIT), which require no
-notice in binary form. `zettyd` also links the Tailscale bridge: the Go
-modules listed above, and on Linux these as well, whose texts are in
+notice in binary form. The Linux `zettyd` also links the Tailscale bridge
+(the app's is built without it): the Go modules listed above, and these as well, whose texts are in
 [`tailscale-go-modules-linux.txt`](licenses/tailscale-go-modules-linux.txt):
 
 | Module (Linux only) | Version |
