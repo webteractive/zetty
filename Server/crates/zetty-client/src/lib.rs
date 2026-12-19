@@ -10,8 +10,11 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use std::ffi::{CStr, CString, c_char};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use zetty_proto::Msg;
@@ -24,10 +27,27 @@ pub use stream::*;
 /// otherwise: past the server's own wait for the app (60 s).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(65);
 
-/// A connection to one server. Calls on it are serialized.
+/// A connection to one server. Calls on it are serialized. Replies carry
+/// no request id, so once a request fails part-way (a timeout, an
+/// interrupt) a late reply could answer the next one: the connection is
+/// then dead, and every later call says to reconnect.
 pub struct ZcConn {
     conn: Mutex<Conn>,
+    /// The same socket, shut down from outside the lock (`zc_conn_interrupt`).
+    socket: UnixStream,
+    dead: AtomicBool,
+    /// The reply timeout in milliseconds (0: none), for the error's words.
+    timeout_ms: AtomicU64,
 }
+
+impl ZcConn {
+    fn kill(&self) {
+        self.dead.store(true, Ordering::SeqCst);
+        let _ = self.socket.shutdown(Shutdown::Both);
+    }
+}
+
+const LOST: &str = "the connection was lost; reconnect";
 
 /// A string for C: NULs (which C cannot carry) become spaces.
 pub(crate) fn c_string(s: &str) -> *mut c_char {
@@ -77,13 +97,19 @@ pub unsafe extern "C" fn zc_connect(
     let opened = arg(socket, "socket path")
         .and_then(|s| Ok((s, arg(client, "client name")?)))
         .and_then(|(s, c)| open(s, c));
-    match opened {
-        Ok(conn) => {
-            let _ = conn.set_timeout(Some(REQUEST_TIMEOUT));
-            Box::into_raw(Box::new(ZcConn {
-                conn: Mutex::new(conn),
-            }))
-        }
+    let made = opened.and_then(|conn| {
+        conn.set_timeout(Some(REQUEST_TIMEOUT))
+            .map_err(|e| e.to_string())?;
+        let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
+        Ok(ZcConn {
+            conn: Mutex::new(conn),
+            socket,
+            dead: AtomicBool::new(false),
+            timeout_ms: AtomicU64::new(REQUEST_TIMEOUT.as_millis() as u64),
+        })
+    });
+    match made {
+        Ok(conn) => Box::into_raw(Box::new(conn)),
         Err(why) => fail(error, &why),
     }
 }
@@ -114,17 +140,32 @@ pub unsafe extern "C" fn zc_request(
         Err(why) => return fail(error, &why),
     };
     let mut c = conn.conn.lock().unwrap_or_else(|e| e.into_inner());
+    if conn.dead.load(Ordering::SeqCst) {
+        return fail(error, LOST);
+    }
     match c.request(msg) {
         Ok(reply) => match serde_json::to_string(&reply) {
             Ok(json) => c_string(&json),
             Err(e) => fail(error, &e.to_string()),
         },
-        Err(e) => fail(error, &format!("no reply: {e}")),
+        Err(e) => {
+            let interrupted = conn.dead.load(Ordering::SeqCst);
+            conn.kill();
+            let why = match e.kind() {
+                _ if interrupted => "interrupted".to_owned(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                    let ms = conn.timeout_ms.load(Ordering::SeqCst);
+                    format!("timed out after {:.1} s", ms as f64 / 1000.0)
+                }
+                _ => format!("no reply: {e}"),
+            };
+            fail(error, &format!("{why}; {LOST}"))
+        }
     }
 }
 
 /// How long `zc_request` waits for a reply: `millis`, or 0 for no limit.
-/// False for a NULL connection.
+/// False for a NULL or dead connection.
 ///
 /// # Safety
 /// `conn` is NULL or from `zc_connect` and not closed.
@@ -137,7 +178,28 @@ pub unsafe extern "C" fn zc_set_timeout(conn: *mut ZcConn, millis: u64) -> bool 
     let conn = unsafe { &*conn };
     let limit = (millis > 0).then(|| Duration::from_millis(millis));
     let c = conn.conn.lock().unwrap_or_else(|e| e.into_inner());
+    if conn.dead.load(Ordering::SeqCst) {
+        return false;
+    }
+    conn.timeout_ms.store(millis, Ordering::SeqCst);
     c.set_timeout(limit).is_ok()
+}
+
+/// Ends the connection without freeing it: a `zc_request` blocked on it
+/// in another thread returns NULL at once, and every later call says to
+/// reconnect. Safe while another thread is inside `zc_request`; never
+/// blocks. False for NULL.
+///
+/// # Safety
+/// `conn` is NULL or from `zc_connect` and not closed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_conn_interrupt(conn: *mut ZcConn) -> bool {
+    if conn.is_null() {
+        return false;
+    }
+    // SAFETY: a live handle from zc_connect.
+    unsafe { &*conn }.kill();
+    true
 }
 
 /// Closes a connection. NULL is ignored.

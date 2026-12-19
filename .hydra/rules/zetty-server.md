@@ -94,7 +94,14 @@ yet: the app's half of switching over (the rest of phase 7).
   control `Msg`, 1 output, 2 the end: once, always last). After
   `zc_stream_close` returns no callback runs (it joins the reader);
   called from inside the callback it returns at once. A close is not an
-  end. NULL handles and strings are errors, never crashes. Local servers
+  end. NULL handles and strings are errors, never crashes. Replies carry
+  no request id, so a request that times out or is interrupted kills its
+  connection (every later call says to reconnect) rather than let a late
+  reply answer the next one. `zc_conn_interrupt` / `zc_stream_interrupt`
+  shut the socket down from outside the handle's lock (safe from any
+  thread, never blocking); a close frees the handle and comes after every
+  other call on it has returned. The header's "Threads" note is the
+  contract the Swift side is written against. Local servers
   only for now: attaching another machine's pane comes with the
   switch-over.
 - `zetty-cli` (binary `zetty-rs`, to become `zetty` at the switch-over):

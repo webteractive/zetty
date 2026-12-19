@@ -7,6 +7,20 @@
  * A NULL handle or string argument is an error, never a crash. Where a call
  * takes `char **error`, a failure stores a message there (free it) when the
  * slot is not NULL.
+ *
+ * Threads:
+ *  - zc_request calls on one connection are serialized; zc_conn_interrupt
+ *    and zc_stream_interrupt are safe at any time from any thread and
+ *    never block.
+ *  - zc_stream_input and zc_stream_resize may run alongside each other and
+ *    the stream's callback. They can block while the session is not
+ *    reading (10 s per write at most): keep them off the main thread.
+ *  - zc_close and zc_stream_close free the handle: call each once, after
+ *    every other call on that handle has returned. To unblock a call stuck
+ *    in another thread first, interrupt the handle.
+ *  - zc_stream_close waits for a running callback to return. A callback
+ *    must therefore never wait (e.g. a synchronous hop to the main thread)
+ *    on a thread that may close its stream.
  */
 #ifndef ZETTY_CLIENT_H
 #define ZETTY_CLIENT_H
@@ -26,11 +40,18 @@ typedef struct ZcConn ZcConn;
 ZcConn *zc_connect(const char *socket, const char *client, char **error);
 
 /* One Msg as JSON in, the reply as JSON out (an error reply is a reply).
- * NULL when no reply came: bad JSON, a lost connection, a timeout. */
+ * NULL when no reply came: bad JSON, a lost connection, a timeout, an
+ * interrupt. Replies carry no request id, so after a timeout or an
+ * interrupt the connection is dead: every later call says to reconnect. */
 char *zc_request(ZcConn *conn, const char *msg_json, char **error);
 
-/* How long zc_request waits: `millis`, or 0 for no limit (default 65 s). */
+/* How long zc_request waits: `millis`, or 0 for no limit (default 65 s).
+ * False for a dead connection. */
 bool zc_set_timeout(ZcConn *conn, uint64_t millis);
+
+/* Ends the connection without freeing it: a zc_request blocked in another
+ * thread returns NULL at once. */
+bool zc_conn_interrupt(ZcConn *conn);
 
 void zc_close(ZcConn *conn);
 
@@ -42,7 +63,11 @@ void zc_string_free(char *s);
 /* A subscription or an attached session. Its callback runs on the
  * stream's own thread, never the caller's: kind 0 is a control Msg as
  * JSON, 1 output bytes, 2 the end (why, possibly empty; always the last).
- * `ctx` must stay valid until zc_stream_close returns. */
+ * `bytes` is valid only during the call and is not NUL-terminated. The
+ * first event can arrive before zc_subscribe / zc_attach has returned the
+ * handle. The callback must not unwind (no C++ throw, Objective-C
+ * exception or longjmp out of it). `ctx` must stay valid until
+ * zc_stream_close returns. */
 typedef struct ZcStream ZcStream;
 typedef void (*zc_on_event)(void *ctx, uint8_t kind, const uint8_t *bytes, size_t len);
 
@@ -59,6 +84,11 @@ ZcStream *zc_attach(const char *socket, const char *client, const char *session,
 /* False once the stream has ended or been closed. */
 bool zc_stream_input(ZcStream *stream, const uint8_t *bytes, size_t len);
 bool zc_stream_resize(ZcStream *stream, uint16_t cols, uint16_t rows);
+
+/* Stops a stream without freeing it: a zc_stream_input blocked in another
+ * thread returns false at once; no end (kind 2) follows; a callback already
+ * running may finish. */
+bool zc_stream_interrupt(ZcStream *stream);
 
 /* Once it returns, the callback never runs again. Called from inside the
  * callback it returns at once, and that call is the last. A close is not

@@ -4,6 +4,7 @@
 
 use std::ffi::{c_char, c_void};
 use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,6 +49,9 @@ impl Sink {
 pub struct ZcStream {
     /// Input and resizes go here; after the end, nothing more is written.
     writer: Mutex<Conn>,
+    /// The same socket, shut down from outside the writer's lock, so an
+    /// interrupt or a close never waits behind a stalled write.
+    socket: UnixStream,
     /// Set by `zc_stream_close`: the reader delivers nothing after it.
     closed: Arc<AtomicBool>,
     /// Set by the reader once it delivered the end.
@@ -61,6 +65,7 @@ pub struct ZcStream {
 fn start(conn: Conn, first: Msg, sink: Sink) -> Result<*mut ZcStream, String> {
     conn.set_timeout(None).map_err(|e| e.to_string())?;
     let mut reader = conn.stream().try_clone().map_err(|e| e.to_string())?;
+    let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
     let closed = Arc::new(AtomicBool::new(false));
     let ended = Arc::new(AtomicBool::new(false));
     let (c, e) = (closed.clone(), ended.clone());
@@ -106,6 +111,7 @@ fn start(conn: Conn, first: Msg, sink: Sink) -> Result<*mut ZcStream, String> {
     let reader_id = handle.thread().id();
     Ok(Box::into_raw(Box::new(ZcStream {
         writer: Mutex::new(conn),
+        socket,
         closed,
         ended,
         reader: Some(handle),
@@ -251,13 +257,29 @@ pub unsafe extern "C" fn zc_stream_close(stream: *mut ZcStream) {
     // SAFETY: from Box::into_raw in start, closed once.
     let mut stream = unsafe { Box::from_raw(stream) };
     stream.closed.store(true, Ordering::SeqCst);
-    {
-        let w = stream.writer.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = w.stream().shutdown(Shutdown::Both);
-    }
+    let _ = stream.socket.shutdown(Shutdown::Both);
     if let Some(reader) = stream.reader.take()
         && std::thread::current().id() != stream.reader_id
     {
         let _ = reader.join();
     }
+}
+
+/// Stops a stream without freeing it: a `zc_stream_input` blocked in
+/// another thread returns false at once, later input fails, and no end
+/// (kind 2) follows; a callback already running may finish. Safe while
+/// other threads use the stream; never blocks. False for NULL.
+///
+/// # Safety
+/// `stream` is NULL or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_stream_interrupt(stream: *mut ZcStream) -> bool {
+    if stream.is_null() {
+        return false;
+    }
+    // SAFETY: a live handle from zc_subscribe or zc_attach.
+    let stream = unsafe { &*stream };
+    stream.closed.store(true, Ordering::SeqCst);
+    let _ = stream.socket.shutdown(Shutdown::Both);
+    true
 }
