@@ -285,3 +285,17 @@ import Testing
     #expect(AppConfig.defaultFileContents.contains("preserve-sessions = true"))
     #expect(!AppConfig.defaultFileContents.contains("brew install"))
 }
+
+@Test func zettyServerDefaultsOff() {
+    let empty = AppConfig.parse("")
+    #expect(!empty.serverEnabled)
+    #expect(empty.rendered().contains("zetty-server = false"))
+    #expect(!AppConfig.parse(empty.rendered()).serverEnabled)
+}
+
+@Test func zettyServerParses() {
+    let on = AppConfig.parse("zetty-server = true")
+    #expect(on.serverEnabled)
+    #expect(!on.ghostty.contains { $0.key == "zetty-server" })
+    #expect(AppConfig.parse(on.rendered()).serverEnabled)
+}

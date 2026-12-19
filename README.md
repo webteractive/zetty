@@ -444,6 +444,7 @@ they couldn't use.
 | `restore-scrollback` | `true` | Replay preserved panes' scrollback on relaunch |
 | `zetty-restart-recovery` | `true` | Recover panes and agent conversations after a macOS restart or a power cut |
 | `zetty-zmx-auto-migrate` | `true` | After an update, move idle panes still on an older zmx onto the bundled one |
+| `zetty-server` | `false` | Preview: run Zetty's own session server in the background (panes still use zmx) |
 | `hibernate-after` | `off` | Hibernate a project after it has been idle this long (e.g. `60m`, `2h`) |
 | `zetty-hibernate-handoffs` | `true` | Hibernating has each Claude or Codex pane leave a handoff, and waking starts a fresh agent from it (needs `preserve-sessions`) |
 | `check-updates` | `true` | Notify when a newer release is available |

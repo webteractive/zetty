@@ -69,6 +69,10 @@ public struct AppConfig: Equatable, Sendable {
     /// (`zetty-zmx-auto-migrate`). Off, a dead session still comes back on
     /// the bundled zmx, but nothing live is moved.
     public var zmxAutoMigrate: Bool
+    /// Run Zetty's own session server (`zetty-server`, default false): the
+    /// app installs the bundled `zettyd` as the user's LaunchAgent, and
+    /// removes it when turned off. A preview; panes still use zmx.
+    public var serverEnabled: Bool
     /// Poll GitHub for newer releases and show an update pill (default true).
     /// Only gates automatic checks; the manual menu item always runs.
     public var checkUpdates: Bool
@@ -189,6 +193,7 @@ public struct AppConfig: Equatable, Sendable {
         restoreScrollback: Bool = true,
         restartRecovery: Bool = true,
         zmxAutoMigrate: Bool = true,
+        serverEnabled: Bool = false,
         checkUpdates: Bool = true,
         serveRemote: Bool = false,
         showRemoteMachines: Bool = false,
@@ -220,6 +225,7 @@ public struct AppConfig: Equatable, Sendable {
         self.restoreScrollback = restoreScrollback
         self.restartRecovery = restartRecovery
         self.zmxAutoMigrate = zmxAutoMigrate
+        self.serverEnabled = serverEnabled
         self.checkUpdates = checkUpdates
         self.serveRemote = serveRemote
         self.showRemoteMachines = showRemoteMachines
@@ -347,6 +353,8 @@ public struct AppConfig: Equatable, Sendable {
                 config.restartRecovery = ["true", "yes", "on", "1"].contains(value.lowercased())
             case "zetty-zmx-auto-migrate":
                 config.zmxAutoMigrate = ["true", "yes", "on", "1"].contains(value.lowercased())
+            case "zetty-server":
+                config.serverEnabled = ["true", "yes", "on", "1"].contains(value.lowercased())
             case "zetty-serve":
                 config.serveRemote = ["true", "yes", "on", "1"].contains(value.lowercased())
             case "zetty-remote-machines":
@@ -500,6 +508,10 @@ public struct AppConfig: Equatable, Sendable {
         # once they are at rest (an idle shell keeps its screen, an idle Claude
         # its conversation). Off: only a pane whose session ended comes back on it.
         zetty-zmx-auto-migrate = \(zmxAutoMigrate)
+
+        # Run Zetty's own session server in the background (a preview: panes
+        # still use zmx, and nothing else changes yet).
+        zetty-server = \(serverEnabled)
 
         # Check GitHub for newer Zetty releases and show an update pill.
         check-updates = \(checkUpdates)

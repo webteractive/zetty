@@ -111,6 +111,8 @@ cd Bridge/tailnet && go test -tags ts_omit_peerapiserver,ts_omit_logtail .
 swift test                 # the pure ZettyCore suite — fast
 swift test --filter <name> # a single test
 tuist test                 # all unit tests (ZettyCore + ZettyGhostty)
+tuist test ZettyServerTests --no-selective-testing
+                           # the app's server client, against a real zettyd
 ```
 
 `tuist test` rewrites the Xcode project without its build-stamp phase; run

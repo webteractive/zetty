@@ -101,6 +101,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let restoreScrollbackSwitch = NSSwitch()
     private let restartRecoverySwitch = NSSwitch()
     private let zmxAutoMigrateSwitch = NSSwitch()
+    private let serverSwitch = NSSwitch()
+    /// The bundled server's service state (`zetty-server`), hidden while empty.
+    private lazy var serverStatusCaption = caption("")
     private let hibernatePopup = NSPopUpButton()
     private let handoffsSwitch = NSSwitch()
     private let sidebarHibernatingSwitch = NSSwitch()
@@ -219,6 +222,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     /// Zetty's own Tailscale node, read on main.
     var tailnetStateProvider: (() -> TailnetState)?
+    /// The bundled server's last status line (`ServerServiceRunner`).
+    var serverStatusProvider: (() -> String)?
     /// The device name now (`zetty-…`).
     var deviceNameProvider: (() -> String)?
     var onSignIn: (() -> Void)?
@@ -704,6 +709,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             "After a Zetty update, a pane still on an older zmx is moved onto the bundled one once "
             + "it is idle, with its screen, directory and agent conversation. zetty zmx migrate moves one now."
         ))
+        serverSwitch.target = self
+        serverSwitch.action = #selector(serverToggled(_:))
+        addFullWidth(switchRow("Run Zetty's own session server (preview)", control: serverSwitch), to: stack)
+        stack.addArrangedSubview(caption(
+            "Starts Zetty's new session server in the background, as your login item. "
+            + "Panes still use zmx; nothing else changes yet."
+        ))
+        stack.addArrangedSubview(serverStatusCaption)
 
         stack.addArrangedSubview(spacer())
         stack.addArrangedSubview(sectionHeader("Hibernation"))
@@ -1513,6 +1526,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         restoreScrollbackSwitch.state = config.restoreScrollback ? .on : .off
         restartRecoverySwitch.state = config.restartRecovery ? .on : .off
         zmxAutoMigrateSwitch.state = config.zmxAutoMigrate ? .on : .off
+        serverSwitch.state = config.serverEnabled ? .on : .off
+        showServerStatus(serverStatusProvider?() ?? "")
         populateHibernatePopup(selecting: config.hibernateAfter)
 
         showHiddenSwitch.state = config.fileTree.showHidden ? .on : .off
@@ -1691,6 +1706,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func zmxAutoMigrateToggled(_ sender: NSSwitch) {
         updateConfig { $0.zmxAutoMigrate = sender.state == .on }
+    }
+
+    @objc private func serverToggled(_ sender: NSSwitch) {
+        updateConfig { $0.serverEnabled = sender.state == .on }
+    }
+
+    /// The server's service line (`zettyd service status`, or an error).
+    func showServerStatus(_ line: String) {
+        serverStatusCaption.stringValue = line.isEmpty ? "" : "Server: \(line)"
+        serverStatusCaption.isHidden = line.isEmpty
     }
 
     @objc private func hibernateAfterPicked(_ sender: NSPopUpButton) {

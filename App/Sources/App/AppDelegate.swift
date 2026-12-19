@@ -64,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// User config (`~/.config/zetty/config`) and its store.
     private let configStore = ConfigStore()
+    /// The bundled server's LaunchAgent, kept in step with `zetty-server`.
+    let serverService = ServerServiceRunner()
     private var appConfig = AppConfig()
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
@@ -256,6 +258,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         TerminalRuntime.start()
         ZettyLog.lifecycle.log("ghostty: runtime started")
         applyRemoteConfig()
+        // zetty-server: off and never installed, this runs nothing.
+        serverService.onStatus = { [weak self] line in self?.settingsWindowController?.showServerStatus(line) }
+        serverService.apply(enabled: appConfig.serverEnabled)
 
         // Agent needs-attention notifications (two levels, config-gated).
         UNUserNotificationCenter.current().delegate = self
@@ -918,6 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             tvc.applyKeyBindings(appConfig.keybindings)                       // prefix/bind/copy-bind lines
         }
         applyRemoteConfig()                                                   // zetty-serve / zetty-remote-machines
+        serverService.apply(enabled: appConfig.serverEnabled)                 // zetty-server
     }
 
     /// ⌘K's Show/Hide Hibernating in Sidebar: saves the key, applies it live,
@@ -1726,6 +1732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controller.onCheckAccounts = { [weak self] done in self?.refreshAccountIdentities(then: done) }
         controller.onHooksChanged = { [weak self] in self?.installHooksForAccounts() }
         controller.tailnetStateProvider = { [weak self] in self?.tailnetState ?? .off }
+        controller.serverStatusProvider = { [weak self] in self?.serverService.status ?? "" }
         controller.deviceNameProvider = { [weak self] in self?.tailnetDeviceName ?? ZettyDeviceName.prefix + "mac" }
         controller.onSignIn = { [weak self] in self?.signInToTailscale() }
         controller.onSignOut = { [weak self] in self?.tailnet.logout() }

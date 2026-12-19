@@ -75,6 +75,14 @@ security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/t
 ```
 
 ## What is NOT isolated, and how to get around it
+- **`zetty-server` installs a real LaunchAgent** in the real launchd domain.
+  Before turning it on in a test app, launch the copy with
+  `ZETTY_SERVICE_LABEL=co.webteractive.zetty.server.zti` and
+  `ZETTY_SERVER_DIR=/tmp/zti/server` (add both to the `env -i` line): the
+  plist then lands in `/tmp/zti/Library/LaunchAgents` under its own label,
+  and the real `co.webteractive.zetty.server` is never touched. Turn the
+  setting off before quitting, or `launchctl bootout
+  gui/$UID/co.webteractive.zetty.server.zti` after (2026-12-19).
 
 - **`zetty` on `PATH` is the INSTALLED CLI** (`~/.local/bin/zetty` links into
   `/Applications`). Driving the test app with it tests the old CLI against

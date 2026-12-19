@@ -19,9 +19,9 @@ triggers:
 
 ## Status
 
-Phases 1 to 6 and 7a to 7d are built: a standalone server beside today's app, which
-still uses zmx and is untouched. Nothing ships to users yet; the app does not
-talk to it. Built: holders, the supervisor, the CLI, the workspace the server
+Phases 1 to 6 and 7a to 7e are built. The app carries the server but its
+panes still use zmx: with `zetty-server` off (the default) it runs no server
+code and starts nothing. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
 reboot, client-owned panes, agents (hook reports, status, resume after a
 reboot, restart in place, accounts per server), and reach (SSH relay, a
@@ -33,8 +33,9 @@ update`, hibernate with handoffs (7a) and the app link that forwards the
 window verbs to an attached app (7b), and the server's half of switching
 a project over and back (7c: the app's project format, panes that live in
 zmx or the app, `import-project` / `export-project`), and the app's client
-library behind a C ABI (7d, `zetty-client`, not linked by the app yet). Not
-yet: the app's half of switching over (the rest of phase 7).
+library behind a C ABI (7d, `zetty-client`), and the app carrying the server
+(7e: built with the app, bundled, `ZettyServer.framework`, the `zetty-server`
+setting). Not yet: the app's panes on the server, and the rest of phase 7.
 
 ## Shape
 
@@ -81,6 +82,25 @@ yet: the app's half of switching over (the rest of phase 7).
   pane's session is `p-` and 12 hex digits of its id; a split inherits the
   owner of the pane it splits. View state (focus, zoom, sidebar order, Spaces)
   stays in each app.
+- **In the app (7e).** `scripts/build-server.sh $ARCHS` (the
+  `ZettyServer` target's "Build the server" phase) cargo-builds `zettyd`,
+  `zetty-holder` and `zetty-client` for each architecture (no features;
+  libghostty-vt cross-built by Zig into `Server/.ghostty-<arch>` for the one
+  that is not this Mac's) and lipos them into `Derived/server`, with the
+  header and a module map (`ZettyClientC`); a stamp skips it when `Server/`
+  is unchanged. `ZettyServer.framework` wraps the C ABI
+  (`ServerConnection`, `ServerStream`; the C module is an `internal import`,
+  but whoever imports the framework still needs `Derived/server/include` on
+  `SWIFT_INCLUDE_PATHS`, as without library evolution a client loads a
+  framework's internal imports too). Its tests (`tuist test
+  ZettyServerTests --no-selective-testing`) run a real `zettyd` from
+  `Derived/server`. The app bundles `Contents/Helpers/zettyd`
+  (`co.webteractive.zetty.server`) and `zetty-holder`
+  (`co.webteractive.zetty.session`, with the app's privacy entitlements:
+  macOS charges a disclaimed pane program to it). `zetty-server`
+  (`configuration.md`) installs that `zettyd` as the LaunchAgent; the
+  isolated test app sets `ZETTY_SERVICE_LABEL` and `ZETTY_SERVER_DIR` of
+  its own before trying it (`isolated-test-app.md`).
 - `zetty-client` (7d): the app's client library, a `staticlib` behind a C
   ABI whose contract is the hand-written `include/zetty_client.h` (a C
   program built against it with `cc -Werror` runs in the tests, so a

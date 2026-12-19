@@ -67,3 +67,11 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   agent conversation. Read at each pass, so it needs no reload hook. `false`
   stops only the automatic pass: `zetty zmx migrate` still moves panes. The
   rules are in `session-preservation.md` → "The bundled zmx".
+- **`zetty-server = true|false`** (default false; Settings → Sessions, "Run
+  Zetty's own session server (preview)") — installs the bundled
+  `Contents/Helpers/zettyd` as the user's LaunchAgent (`zettyd service
+  install --bin-dir`), reinstalls it when the app's helpers moved, and
+  removes it when turned off; Settings shows `zettyd service status`.
+  Applied at launch and on every reload (`ServerServiceRunner`, the decision
+  in `ServerService`). Off with nothing installed, it runs nothing at all.
+  Panes still use zmx. The server's rules are in `zetty-server.md`.
