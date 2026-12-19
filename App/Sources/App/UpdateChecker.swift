@@ -1,4 +1,5 @@
 import Foundation
+import ZettyCore
 import ZettyGhostty
 
 /// A newer release available for download.
@@ -12,10 +13,11 @@ struct AvailableUpdate: Equatable {
     var isInstallable: Bool { dmgURL != nil && checksumURL != nil }
 }
 
-/// Checks the public GitHub releases API for a newer version.
+/// Checks the public GitHub releases API for a newer version (or a local
+/// release's feed, `UpdateFeed`).
 final class UpdateChecker {
-    private static let endpoint = URL(string:
-        "https://api.github.com/repos/webteractive/zetty/releases/latest")!
+    /// GitHub's latest release, or a local release's (`ZETTY_UPDATE_URL`).
+    private static let endpoint = UpdateFeed.endpoint(environment: ProcessInfo.processInfo.environment)
     private static let releasesPage = URL(string:
         "https://github.com/webteractive/zetty/releases/latest")!
 

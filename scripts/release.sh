@@ -20,6 +20,15 @@
 #
 # Usage:
 #   scripts/release.sh --notes <file> --review <file> (patch | minor | major | X.Y.Z) [--yes] [--dry-run]
+#   scripts/release.sh --local --notes <file> [--linux <dir>] (patch | … | X.Y.Z) [--yes] [--dry-run]
+#
+# --local builds what that release would ship (the same tests, bump and
+# signed, notarized package) but keeps it on this Mac: no commit, tag, push
+# or GitHub release, and Project.swift is put back. The files and a
+# GitHub-shaped release.json go to $ZETTY_LOCAL_RELEASES (default
+# ~/.zetty/local-releases), which `tailscale serve` shares on the tailnet
+# only, so the app (ZETTY_UPDATE_URL) and `zettyd update` (the same) on the
+# test machines can update from it. See .hydra/rules/releasing.md.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -30,12 +39,16 @@ NOTES=
 REVIEW=
 ASSUME_YES=0
 DRY_RUN=0
+LOCAL=0
+LINUX_DIR=
+SERVE_PATH=/zetty-releases
 
 die() { printf '%s\n' "error: $*" >&2; exit 1; }
 
 usage() {
   cat <<'USAGE'
 usage: scripts/release.sh --notes <file> --review <file> (patch | minor | major | X.Y.Z) [--yes] [--dry-run]
+       scripts/release.sh --local --notes <file> [--linux <dir>] (patch | minor | major | X.Y.Z) [--yes] [--dry-run]
 
   --notes <file>  release notes body (required — releases ship human-written
                   notes; see .hydra/rules/releasing.md)
@@ -48,6 +61,12 @@ usage: scripts/release.sh --notes <file> --review <file> (patch | minor | major 
                   how to bump CFBundleShortVersionString in Project.swift
   --yes, -y       skip the confirmation prompt
   --dry-run       print the plan and exit without changing anything
+  --local         a local release: build and sign it as above, keep it in
+                  $ZETTY_LOCAL_RELEASES (~/.zetty/local-releases) and share it
+                  on the tailnet with `tailscale serve`; nothing is committed,
+                  tagged, pushed or published, and --review is not needed
+  --linux <dir>   (--local) also ship the server tarballs in <dir>
+                  (Server/scripts/package-linux.sh's dist/, with SHA256SUMS)
 USAGE
 }
 
@@ -58,6 +77,9 @@ while [ $# -gt 0 ]; do
     --review) [ $# -ge 2 ] || die "--review needs a file"; REVIEW=$2; shift 2 ;;
     --review=*) REVIEW=${1#--review=}; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
+    --local) LOCAL=1; shift ;;
+    --linux) [ $# -ge 2 ] || die "--linux needs a directory"; LINUX_DIR=$2; shift 2 ;;
+    --linux=*) LINUX_DIR=${1#--linux=}; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     patch|minor|major) LEVEL=$1; shift ;;
     [0-9]*.[0-9]*.[0-9]*) LEVEL=$1; shift ;;
@@ -70,42 +92,58 @@ done
 [ -n "$NOTES" ] || die "--notes <file> is required; releases ship human-written notes (see .hydra/rules/releasing.md)"
 [ -f "$NOTES" ] || die "notes file not found: $NOTES"
 [ -s "$NOTES" ] || die "notes file is empty: $NOTES"
-[ -n "$REVIEW" ] || die "--review <file> is required: run the pre-release bug sweep and security review first (.hydra/rules/releasing.md)"
-[ -f "$REVIEW" ] || die "review file not found: $REVIEW"
-LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || die "no earlier tag to review from"
-# Compared after dropping CRs and trailing blanks; the commit is compared by
-# what it resolves to, since a short sha's length differs between clones.
-REVIEW_TEXT=$(tr -d '\r' < "$REVIEW" | sed 's/[[:space:]]*$//')
-HEAD_SHORT=$(git rev-parse --short HEAD)
-reviewed=$(printf '%s\n' "$REVIEW_TEXT" | sed -n 's/^Reviewed: //p')
-[ "$(printf '%s\n' "$reviewed" | grep -c . || true)" -eq 1 ] \
-  || die "the review record must have one \"Reviewed: $LAST_TAG..$HEAD_SHORT\" line"
-reviewed_tag=${reviewed%%..*}
-reviewed_sha=${reviewed#*..}
-[ "$reviewed_tag" = "$LAST_TAG" ] \
-  && [ "$(git rev-parse --verify --quiet "$reviewed_sha^{commit}" || true)" = "$(git rev-parse HEAD)" ] \
-  || die "the review record must say \"Reviewed: $LAST_TAG..$HEAD_SHORT\": it covers a different range ($reviewed), so review what is being released"
-unresolved=$(printf '%s\n' "$REVIEW_TEXT" | grep -E '^Unresolved:' || true)
-[ "$(printf '%s\n' "$unresolved" | grep -c . || true)" -eq 1 ] \
-  && printf '%s\n' "$unresolved" | grep -qE '^Unresolved: (none|accepted by Glen( .*)?)$' \
-  || die "the review record must have one \"Unresolved: none\" line (only Glen can accept a finding unfixed: \"Unresolved: accepted by Glen …\")"
+[ -z "$LINUX_DIR" ] || [ "$LOCAL" -eq 1 ] || die "--linux is for --local; a published release attaches the tarballs by hand (.hydra/rules/releasing.md)"
+# A local release is never published, so it needs no review record; the
+# real release of the same commits still does.
+if [ "$LOCAL" -eq 0 ]; then
+  [ -n "$REVIEW" ] || die "--review <file> is required: run the pre-release bug sweep and security review first (.hydra/rules/releasing.md)"
+  [ -f "$REVIEW" ] || die "review file not found: $REVIEW"
+  LAST_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null) || die "no earlier tag to review from"
+  # Compared after dropping CRs and trailing blanks; the commit is compared by
+  # what it resolves to, since a short sha's length differs between clones.
+  REVIEW_TEXT=$(tr -d '\r' < "$REVIEW" | sed 's/[[:space:]]*$//')
+  HEAD_SHORT=$(git rev-parse --short HEAD)
+  reviewed=$(printf '%s\n' "$REVIEW_TEXT" | sed -n 's/^Reviewed: //p')
+  [ "$(printf '%s\n' "$reviewed" | grep -c . || true)" -eq 1 ] \
+    || die "the review record must have one \"Reviewed: $LAST_TAG..$HEAD_SHORT\" line"
+  reviewed_tag=${reviewed%%..*}
+  reviewed_sha=${reviewed#*..}
+  [ "$reviewed_tag" = "$LAST_TAG" ] \
+    && [ "$(git rev-parse --verify --quiet "$reviewed_sha^{commit}" || true)" = "$(git rev-parse HEAD)" ] \
+    || die "the review record must say \"Reviewed: $LAST_TAG..$HEAD_SHORT\": it covers a different range ($reviewed), so review what is being released"
+  unresolved=$(printf '%s\n' "$REVIEW_TEXT" | grep -E '^Unresolved:' || true)
+  [ "$(printf '%s\n' "$unresolved" | grep -c . || true)" -eq 1 ] \
+    && printf '%s\n' "$unresolved" | grep -qE '^Unresolved: (none|accepted by Glen( .*)?)$' \
+    || die "the review record must have one \"Unresolved: none\" line (only Glen can accept a finding unfixed: \"Unresolved: accepted by Glen …\")"
+fi
 
 # --- Preconditions -----------------------------------------------------------
-command -v gh >/dev/null 2>&1 || die "gh (GitHub CLI) is required"
-gh auth status >/dev/null 2>&1 || die "gh is not authenticated — run: gh auth login"
+if [ "$LOCAL" -eq 0 ]; then
+  command -v gh >/dev/null 2>&1 || die "gh (GitHub CLI) is required"
+  gh auth status >/dev/null 2>&1 || die "gh is not authenticated — run: gh auth login"
+else
+  command -v tailscale >/dev/null 2>&1 || die "tailscale (its CLI) is required to share a local release"
+  if [ -n "$LINUX_DIR" ]; then
+    [ -f "$LINUX_DIR/SHA256SUMS" ] || die "no SHA256SUMS in $LINUX_DIR (Server/scripts/package-linux.sh writes one)"
+    ls "$LINUX_DIR"/zetty-server-*-linux-*.tar.gz >/dev/null 2>&1 || die "no zetty-server-*-linux-*.tar.gz in $LINUX_DIR"
+    (cd "$LINUX_DIR" && shasum -a 256 -c SHA256SUMS >/dev/null) || die "the tarballs in $LINUX_DIR do not match their SHA256SUMS"
+  fi
+fi
 
 [ -z "$(git status --porcelain)" ] || die "working tree is dirty — commit or stash first"
 
 current_branch=$(git rev-parse --abbrev-ref HEAD)
-[ "$current_branch" = "$BRANCH" ] || die "on branch '$current_branch', expected '$BRANCH'"
+[ "$LOCAL" -eq 1 ] || [ "$current_branch" = "$BRANCH" ] || die "on branch '$current_branch', expected '$BRANCH'"
 
 # Signing is checked here, before the bump is pushed: package.sh runs after the
 # release commit, and failing there leaves a pushed bump with no tag (v0.1.49).
 ./scripts/package.sh --preflight >/dev/null || die "signing is not ready — see scripts/package.sh --preflight"
 
-git fetch --quiet "$REMOTE" "$BRANCH"
-if [ -n "$(git rev-list "HEAD..$REMOTE/$BRANCH")" ]; then
-  die "behind $REMOTE/$BRANCH — pull first"
+if [ "$LOCAL" -eq 0 ]; then
+  git fetch --quiet "$REMOTE" "$BRANCH"
+  if [ -n "$(git rev-list "HEAD..$REMOTE/$BRANCH")" ]; then
+    die "behind $REMOTE/$BRANCH — pull first"
+  fi
 fi
 
 PLIST_KEY=CFBundleShortVersionString
@@ -130,13 +168,33 @@ TAG="v$VERSION"
 
 # A tag that already exists means someone (or some earlier half-run) got here
 # first; resolving that is a judgement call, not something to paper over.
-[ "$(git tag -l "$TAG" | wc -l)" -eq 0 ] || die "tag $TAG already exists locally"
-[ "$(git ls-remote --tags "$REMOTE" "refs/tags/$TAG" | wc -l)" -eq 0 ] \
-  || die "tag $TAG already exists on $REMOTE"
+if [ "$LOCAL" -eq 0 ]; then
+  [ "$(git tag -l "$TAG" | wc -l)" -eq 0 ] || die "tag $TAG already exists locally"
+  [ "$(git ls-remote --tags "$REMOTE" "refs/tags/$TAG" | wc -l)" -eq 0 ] \
+    || die "tag $TAG already exists on $REMOTE"
+fi
 
 DMG="dist/Zetty-$VERSION.dmg"
 SHA="$DMG.sha256"
 
+if [ "$LOCAL" -eq 1 ]; then
+  LOCAL_ROOT=${ZETTY_LOCAL_RELEASES:-$HOME/.zetty/local-releases}
+  # The tailnet name of this Mac, for the download links in release.json.
+  DNS=$(tailscale status --json 2>/dev/null | plutil -extract Self.DNSName raw -o - - 2>/dev/null || true)
+  DNS=${DNS%.}
+  [ -n "$DNS" ] || die "tailscale has no name for this Mac: is it signed in?"
+  BASE="https://$DNS$SERVE_PATH"
+  cat <<PLAN
+Local release plan (nothing is committed, tagged, pushed or published)
+  version      $CURRENT -> $VERSION   (Project.swift, put back afterwards)
+  assets       $DMG
+               $SHA${LINUX_DIR:+
+               the server tarballs and SHA256SUMS in $LINUX_DIR}
+  notes        $NOTES ($(wc -l < "$NOTES" | tr -d ' ') lines)
+  kept in      $LOCAL_ROOT/$VERSION, with $LOCAL_ROOT/release.json
+  shared at    $BASE/release.json (tailscale serve, tailnet only)
+PLAN
+else
 cat <<PLAN
 Release plan
   version      $CURRENT -> $VERSION   (Project.swift: $PLIST_KEY)
@@ -147,6 +205,7 @@ Release plan
   notes        $NOTES ($(wc -l < "$NOTES" | tr -d ' ') lines)
   remote       $REMOTE/$BRANCH
 PLAN
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "[dry run] nothing was changed."
@@ -166,13 +225,17 @@ mise exec -- swift test >/dev/null || die "tests failed — not releasing"
 
 # --- Bump + commit -----------------------------------------------------------
 echo "==> bumping $PLIST_KEY to $VERSION"
+# A local release puts Project.swift back however the script ends.
+[ "$LOCAL" -eq 0 ] || trap 'git checkout --quiet -- Project.swift' EXIT
 sed -i '' "s/\"$PLIST_KEY\": \"$CURRENT\"/\"$PLIST_KEY\": \"$VERSION\"/" Project.swift
 git diff --quiet -- Project.swift && die "version bump changed nothing — check Project.swift"
 
-git add Project.swift
-git commit -m "chore(release): $TAG"
-RELEASE_COMMIT=$(git rev-parse HEAD)
-git push "$REMOTE" "$BRANCH"
+if [ "$LOCAL" -eq 0 ]; then
+  git add Project.swift
+  git commit -m "chore(release): $TAG"
+  RELEASE_COMMIT=$(git rev-parse HEAD)
+  git push "$REMOTE" "$BRANCH"
+fi
 
 # --- Package -----------------------------------------------------------------
 # Runs tuist generate + a Release build, so it must come AFTER the bump for the
@@ -192,6 +255,46 @@ built_version=$(/usr/libexec/PlistBuddy -c "Print :$PLIST_KEY" \
   build/Build/Products/Release/zetty.app/Contents/Info.plist)
 [ "$built_version" = "$VERSION" ] \
   || die "packaged app reports $built_version, expected $VERSION"
+
+# --- Keep it here (--local) -------------------------------------------------
+if [ "$LOCAL" -eq 1 ]; then
+  dest="$LOCAL_ROOT/$VERSION"
+  echo "==> keeping it in $dest"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  cp "$DMG" "$SHA" "$dest/"
+  cp "$NOTES" "$dest/notes.md"
+  if [ -n "$LINUX_DIR" ]; then
+    cp "$LINUX_DIR"/zetty-server-*-linux-*.tar.gz "$LINUX_DIR/SHA256SUMS" "$dest/"
+  fi
+  # GitHub's release shape, which both updaters read; the newest local
+  # release is the root's release.json.
+  /usr/bin/python3 - "$dest" "$BASE/$VERSION" "$TAG" "$LOCAL_ROOT/release.json" <<'PY'
+import json, os, sys
+dest, base, tag, out = sys.argv[1:]
+names = sorted(n for n in os.listdir(dest) if n != "notes.md")
+release = {
+    "tag_name": tag,
+    "name": tag + " (local)",
+    "html_url": base + "/notes.md",
+    "body": open(os.path.join(dest, "notes.md")).read(),
+    "assets": [{"name": n, "browser_download_url": base + "/" + n} for n in names],
+}
+for path in (os.path.join(dest, "release.json"), out):
+    with open(path, "w") as f:
+        json.dump(release, f, indent=2)
+PY
+  echo "==> sharing $LOCAL_ROOT on the tailnet"
+  tailscale serve --bg --yes --https=443 --set-path "$SERVE_PATH" "$LOCAL_ROOT" >/dev/null \
+    || die "tailscale serve could not share $LOCAL_ROOT (the files are there; share them another way)"
+  echo
+  echo "Local release $TAG, from $(git rev-parse --short HEAD) (Project.swift is put back)"
+  echo "  feed     $BASE/release.json"
+  echo "  app      open -a <the test copy> --env ZETTY_UPDATE_URL=$BASE/release.json"
+  echo "  server   ZETTY_UPDATE_URL=$BASE/release.json zettyd update"
+  echo "  stop     tailscale serve --https=443 --set-path $SERVE_PATH off"
+  exit 0
+fi
 
 # --- Tag + release -----------------------------------------------------------
 echo "==> tagging $TAG"

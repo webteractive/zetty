@@ -176,3 +176,29 @@ to Zetty's own server ships, each release attaches
 as a cross build) with their lines in the release's
 `SHA256SUMS`, which `zettyd update` checks before it changes anything. Not
 wired into `release.sh`; `zetty-server.md` has the layout.
+
+## Local release (`release.sh --local`, 2026-12-20)
+
+A release-ready build kept off GitHub, to test on the VM, beam and the
+other Mac before a real release (Glen's ruling). `scripts/release.sh
+--local --notes <file> [--linux <dir>] patch` runs what a release runs, the
+test gate, the bump and `package.sh` (signed and notarized), but commits,
+tags, pushes and publishes nothing, and puts `Project.swift` back (a trap,
+so a failure does too). It needs no `--review`: the real release of the
+same commits still does. The build stamp reads `<sha>*`, the bump being
+uncommitted.
+
+- Its files go to `$ZETTY_LOCAL_RELEASES` (default
+  `~/.zetty/local-releases`)`/<version>/`: the DMG, its `.sha256`,
+  `notes.md`, the server tarballs and `SHA256SUMS` with `--linux <dir>`
+  (package-linux.sh's `dist/`, checked against its sums first), and a
+  GitHub-shaped `release.json`. The root's `release.json` is the newest.
+- `tailscale serve --bg --https=443 --set-path /zetty-releases` shares the
+  root on the tailnet only; the script prints the feed URL and how to stop
+  (`tailscale serve --https=443 --set-path /zetty-releases off`). Glen's
+  other serve config (another port) is left alone.
+- **Updating from it:** both updaters read `ZETTY_UPDATE_URL` (https only
+  in the app, `UpdateFeed`): `open -a <copy> --env ZETTY_UPDATE_URL=<feed>`
+  for the app, `ZETTY_UPDATE_URL=<feed> zettyd update` for a server. The
+  links in `release.json` carry this Mac's tailnet name: never copy one
+  into a tracked file.
