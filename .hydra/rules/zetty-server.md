@@ -790,11 +790,19 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   user's text.
 - **Other servers in the app's sidebar (7n).** With `zetty-server` and
   `zetty-remote-machines` both on, `ServerPeersWatcher` asks this Mac's
-  server every 10 s, off main, for `Peers`, keeps the `zetty-…-server`
-  devices (`ServerPeerMachines.isServer`: a Mac's app device, `zetty-<mac>`,
-  speaks Other Macs' protocol on the same port), and for each admitted,
-  online one asks its `GetStatus` through `zc_connect_peer` (local connect,
-  `Dial`, then hello to the peer over the same stream). Each becomes a
+  server every 10 s, off main (`ServerPoller`), for `Peers`, keeps the
+  `zetty-…-server` devices (`ServerPeerMachines.isServer`: a Mac's app
+  device, `zetty-<mac>`, speaks Other Macs' protocol on the same port), and
+  asks every admitted, online one for its `GetStatus` at once
+  (`ServerPeers.statuses`: one slow peer never holds up the rest) through
+  `zc_connect_peer` (local connect, `Dial`, then hello to the peer over the
+  same stream; the dial gets at least 15 s, past zettyd's own 10 s, and a
+  peer on another protocol hands back its newest version, shown as needing
+  an update). Going offline closes an open view and ends its relays, so
+  `ServerPeerTracker` keeps an online server online through two polls that
+  miss it, and an unreadable `Peers` (this Mac's server restarting) changes
+  nothing. Switching either setting off empties the rows at once, and a
+  poll in flight is dropped (`ServerPoller`'s generation). Each becomes a
   `RemoteMachine` keyed `server:<name>` with the peer's name as its
   `address`, merged after the app's Other Macs list in `AppDelegate`. A
   pane's relay is `<app>/Contents/Helpers/zetty-rs --server <peer> attach

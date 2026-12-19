@@ -51,12 +51,17 @@ public final class ServerConnection: @unchecked Sendable {
     /// Another server on the tailnet (`peer`, a name from `Peers`), through
     /// the one at `socket`, which dials it only if it admits it; the rest
     /// of this connection talks to the peer. `timeout` bounds the dial, the
-    /// hello and each request.
+    /// hello and each request (the dial gets at least 15 s, past the
+    /// server's own). A peer on another protocol throws
+    /// `ServerVersionMismatch`.
     public init(socket: String, client: String, peer: String, timeout: TimeInterval) throws {
         var error: UnsafeMutablePointer<CChar>?
+        var theirs: UInt16 = 0
         let ms = UInt32(clamping: max(1, Int((timeout * 1000).rounded(.up))))
-        guard let conn = zc_connect_peer(socket, client, peer, ms, &error) else {
-            throw failure(error, "cannot reach \(peer)")
+        guard let conn = zc_connect_peer(socket, client, peer, ms, &theirs, &error) else {
+            let failed = failure(error, "cannot reach \(peer)")
+            if theirs > 0 { throw ServerVersionMismatch(message: failed.message, theirs: Int(theirs)) }
+            throw failed
         }
         self.conn = conn
     }

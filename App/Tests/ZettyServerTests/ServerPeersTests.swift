@@ -27,3 +27,18 @@ import Testing
         #expect(ServerPeer(json: ["online": true]) == nil)
     }
 }
+
+/// One slow peer must not hold up the others: three peers that each take
+/// a second are asked together.
+@Test func peersAreAskedTogether() {
+    let start = Date()
+    let found = ServerPeers.statuses(of: ["zetty-a-server", "zetty-b-server", "zetty-c-server"]) { name in
+        Thread.sleep(forTimeInterval: 1)
+        return name == "zetty-b-server" ? .needsUpdate(theirs: 9) : .unreachable
+    }
+    #expect(Date().timeIntervalSince(start) < 2)
+    #expect(found.count == 3)
+    if case .needsUpdate(let theirs) = found["zetty-b-server"] { #expect(theirs == 9) } else {
+        Issue.record("zetty-b-server: \(String(describing: found["zetty-b-server"]))")
+    }
+}

@@ -60,11 +60,13 @@ bool zc_conn_interrupt(ZcConn *conn);
 
 /* Another server on the tailnet (`peer`, a name or address from Peers),
  * through the server at `socket`, which dials it (only peers it admits);
- * then this client says hello to the peer. `timeout_ms` bounds the dial,
- * the hello and each request (0: the defaults). NULL with *error naming
- * the peer when it cannot be reached. */
+ * then this client says hello to the peer. `timeout_ms` bounds the hello
+ * and each request (0: the defaults); the dial gets at least 15 s, past the
+ * server's own. NULL with *error naming the peer when it cannot be reached;
+ * when it speaks another protocol, *theirs (if not NULL) is the newest
+ * version it speaks, else it is left alone. */
 ZcConn *zc_connect_peer(const char *socket, const char *client, const char *peer,
-                        uint32_t timeout_ms, char **error);
+                        uint32_t timeout_ms, uint16_t *theirs, char **error);
 
 void zc_close(ZcConn *conn);
 

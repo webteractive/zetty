@@ -28,6 +28,8 @@ pub use stream::*;
 /// How long a request waits for its reply unless `zc_set_timeout` says
 /// otherwise: past the server's own wait for the app (60 s).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(65);
+/// The least a peer's `Dial` is given: past zettyd's own dial timeout.
+const DIAL_WAIT: Duration = Duration::from_secs(15);
 
 /// A connection to one server. Calls on it are serialized. Replies carry
 /// no request id, so once a request fails part-way (a timeout, an
@@ -150,18 +152,21 @@ fn handle(conn: Conn, timeout: Duration) -> Result<ZcConn, String> {
 /// through the one at `socket`: it dials the peer (`Dial`, only peers it
 /// admits), then this client says hello to the peer over the same
 /// connection, as `zetty-rs --server <peer>` does. `timeout_ms` bounds the
-/// dial, the hello and each request (0: the defaults). NULL with `*error`
-/// naming the peer when it cannot be reached.
+/// hello and each request (0: the defaults); the dial gets at least 15 s,
+/// past the server's own. NULL with `*error` naming the peer when it cannot
+/// be reached; when it speaks another protocol, `*theirs` (if not NULL) is
+/// the newest version it speaks, else it is left alone.
 ///
 /// # Safety
-/// `socket`, `client` and `peer` are NULL or NUL-terminated; `error` is
-/// NULL or writable.
+/// `socket`, `client` and `peer` are NULL or NUL-terminated; `theirs` and
+/// `error` are NULL or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zc_connect_peer(
     socket: *const c_char,
     client: *const c_char,
     peer: *const c_char,
     timeout_ms: u32,
+    theirs: *mut u16,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
     let timeout = if timeout_ms > 0 {
@@ -175,7 +180,10 @@ pub unsafe extern "C" fn zc_connect_peer(
         let peer = arg(peer, "peer")?;
         let mut conn = Conn::connect_within(Path::new(socket), client, timeout)
             .map_err(|e| format!("cannot reach {socket}: {e}"))?;
-        conn.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        // The server's own dial may take its DIAL_TIMEOUT (10 s): a shorter
+        // bound would call a slow but healthy peer unreachable.
+        conn.set_timeout(Some(timeout.max(DIAL_WAIT)))
+            .map_err(|e| e.to_string())?;
         match conn.request(Msg::Dial {
             peer: peer.to_owned(),
         }) {
@@ -186,8 +194,21 @@ pub unsafe extern "C" fn zc_connect_peer(
             Ok(other) => return Err(format!("cannot reach {peer}: unexpected reply {other:?}")),
             Err(e) => return Err(format!("cannot reach {peer}: {e}")),
         }
-        let conn = Conn::over(conn.into_stream(), client, timeout)
-            .map_err(|e| format!("cannot reach {peer}: {e}"))?;
+        let conn = Conn::over(conn.into_stream(), client, timeout).map_err(|e| {
+            let mismatch = e
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<zettyd::client::VersionMismatch>());
+            match mismatch {
+                Some(m) => {
+                    if !theirs.is_null() {
+                        // SAFETY: the caller passes a writable slot or NULL.
+                        unsafe { *theirs = *m.theirs.end() };
+                    }
+                    m.advice("zettyd", "Zetty", &format!("on {peer}"))
+                }
+                None => format!("cannot reach {peer}: {e}"),
+            }
+        })?;
         handle(conn, timeout)
     })();
     match made {

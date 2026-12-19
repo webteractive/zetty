@@ -23,6 +23,22 @@ public struct ServerPeer: Sendable, Equatable {
     }
 }
 
+/// What asking one peer for its status found.
+public enum ServerPeerStatus: @unchecked Sendable {
+    /// Its `GetStatus` answer (the app's `StatusSnapshot` as JSON).
+    case status([String: Any])
+    /// It speaks another protocol; `theirs` is the newest it speaks.
+    case needsUpdate(theirs: Int)
+    case unreachable
+}
+
+/// A peer on another protocol version, with the words to show.
+public struct ServerVersionMismatch: Error, CustomStringConvertible, Sendable {
+    public let message: String
+    public let theirs: Int
+    public var description: String { message }
+}
+
 /// Other machines' Zetty servers, through this Mac's (7n). Blocking: never
 /// on the main thread. No server answering is `ServerUnreachable`.
 public enum ServerPeers {
@@ -36,6 +52,34 @@ public enum ServerPeers {
                               code: reply["code"] as? String)
         }
         return peers.compactMap(ServerPeer.init(json:))
+    }
+
+    /// Asks each of `names` with `ask`, all at once (one slow peer never
+    /// holds up the others), blocking until all have answered.
+    public static func statuses(of names: [String],
+                                ask: @escaping @Sendable (String) -> ServerPeerStatus) -> [String: ServerPeerStatus] {
+        let lock = NSLock()
+        nonisolated(unsafe) var found: [String: ServerPeerStatus] = [:]
+        let group = DispatchGroup()
+        for name in names {
+            DispatchQueue.global(qos: .utility).async(group: group) {
+                let answer = ask(name)
+                lock.withLock { found[name] = answer }
+            }
+        }
+        group.wait()
+        return lock.withLock { found }
+    }
+
+    /// One peer's status, as `statuses` wants it.
+    public static func ask(socket: String, peer: String, timeout: TimeInterval) -> ServerPeerStatus {
+        do {
+            return .status(try status(socket: socket, peer: peer, timeout: timeout))
+        } catch let mismatch as ServerVersionMismatch {
+            return .needsUpdate(theirs: mismatch.theirs)
+        } catch {
+            return .unreachable
+        }
     }
 
     /// The peer's `GetStatus` answer (the app's `StatusSnapshot` as JSON),

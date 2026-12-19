@@ -65,3 +65,64 @@ private var snapshot: [String: Any] { ["projects": [[String: Any]]()] }
     #expect(!ServerPeerMachines.isServer(name: "zetty--server"))
     #expect(!ServerPeerMachines.isServer(name: "beam-server"))
 }
+
+/// A peer on another protocol version shows as needing an update, not as
+/// offline (Other Macs does the same).
+@Test func aPeerOnAnotherProtocolNeedsAnUpdate() {
+    let m = ServerPeerMachines.machine(peer: "zetty-old-server", online: true, admitted: true, refusal: nil,
+                                       status: nil, theirs: 51, now: Date())
+    #expect(m.state == .needsUpdate(theirs: 51))
+    #expect(m.address == nil)
+}
+
+private func online(_ name: String) -> RemoteMachine {
+    ServerPeerMachines.machine(peer: name, online: true, admitted: true, refusal: nil,
+                               status: ["projects": [[String: Any]]()], now: Date(timeIntervalSince1970: 1))
+}
+
+private func offline(_ name: String) -> RemoteMachine {
+    ServerPeerMachines.machine(peer: name, online: false, admitted: true, refusal: nil, status: nil, now: Date())
+}
+
+/// One poll that times out over a slow path must not close a view the
+/// user is typing into: an online server stays online through two missed
+/// polls, and goes offline on the third.
+@Test func aServerRidesOutTwoMissedPolls() {
+    var tracker = ServerPeerTracker()
+    #expect(tracker.update([online("zetty-a-server")]).map(\.state) == [.online])
+    #expect(tracker.update([offline("zetty-a-server")]).map(\.state) == [.online])
+    let kept = tracker.update([offline("zetty-a-server")])
+    #expect(kept.map(\.state) == [.online])
+    #expect(kept.first?.address == "zetty-a-server")
+    #expect(tracker.update([offline("zetty-a-server")]).map(\.state) == [.offline])
+    // A good poll starts the count again.
+    _ = tracker.update([online("zetty-a-server")])
+    #expect(tracker.update([offline("zetty-a-server")]).map(\.state) == [.online])
+}
+
+/// While this Mac's server restarts its list cannot be read: nothing
+/// changes, rather than every server vanishing.
+@Test func anUnreadableListChangesNothing() {
+    var tracker = ServerPeerTracker()
+    _ = tracker.update([online("zetty-a-server")])
+    #expect(tracker.update(nil).map(\.name) == ["zetty-a-server"])
+}
+
+/// A server gone from the list is kept the same two polls, then dropped;
+/// one never seen online is not kept at all.
+@Test func aServerLeavingTheListIsKeptBriefly() {
+    var tracker = ServerPeerTracker()
+    _ = tracker.update([online("zetty-a-server"), offline("zetty-b-server")])
+    #expect(tracker.update([]).map(\.name) == ["zetty-a-server"])
+    #expect(tracker.update([]).map(\.name) == ["zetty-a-server"])
+    #expect(tracker.update([]).isEmpty)
+}
+
+/// A refusal or a version mismatch is news, not a missed poll.
+@Test func aRefusalShowsAtOnce() {
+    var tracker = ServerPeerTracker()
+    _ = tracker.update([online("zetty-a-server")])
+    let refused = ServerPeerMachines.machine(peer: "zetty-a-server", online: true, admitted: false,
+                                             refusal: "not yours", status: nil, now: Date())
+    #expect(tracker.update([refused]).map(\.state) == [.refused("not yours")])
+}
