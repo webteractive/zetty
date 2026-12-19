@@ -85,12 +85,22 @@ public enum ServerPeers {
     /// The peer's `GetStatus` answer (the app's `StatusSnapshot` as JSON),
     /// dialled through this Mac's server.
     public static func status(socket: String, peer: String, timeout: TimeInterval) throws -> [String: Any] {
-        let reply = try ServerConnection(socket: socket, client: client, peer: peer, timeout: timeout)
-            .request(["type": "get_status"])
+        try status(over: ServerConnection(socket: socket, client: client, peer: peer, timeout: timeout))
+    }
+
+    /// A server's `GetStatus` answer over a connection already made (an
+    /// SSH server's, kept between polls).
+    public static func status(over conn: ServerConnection) throws -> [String: Any] {
+        let reply = try conn.request(["type": "get_status"])
         guard reply["type"] as? String == "status", let status = reply["status"] as? [String: Any] else {
-            throw ServerError(message: reply["message"] as? String ?? "unexpected reply from \(peer)",
+            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)",
                               code: reply["code"] as? String)
         }
         return status
+    }
+
+    /// Connects to an SSH server (7p) as this app's client.
+    public static func connect(sshHost host: String, timeout: TimeInterval) throws -> ServerConnection {
+        try ServerConnection(sshHost: host, client: client, timeout: timeout)
     }
 }

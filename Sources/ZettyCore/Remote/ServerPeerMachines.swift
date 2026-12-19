@@ -130,7 +130,7 @@ public enum SSHServerHost {
     }
 
     /// `hosts` trimmed, the valid ones, each once, in order.
-    static func usable(_ hosts: [String]) -> [String] {
+    public static func usable(_ hosts: [String]) -> [String] {
         var seen = Set<String>()
         return hosts.map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { isValid($0) && seen.insert($0).inserted }

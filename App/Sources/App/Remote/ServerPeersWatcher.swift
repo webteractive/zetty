@@ -2,69 +2,150 @@ import Foundation
 import ZettyCore
 import ZettyServer
 
-/// Other machines' Zetty servers as sidebar machines (7n), while
-/// `zetty-server` and `zetty-remote-machines` are both on: every 10 s, off
-/// the main thread, it asks this Mac's server for its peers and every
-/// admitted, online server peer for its status at once (each dialled
-/// through this Mac's server, which checks who it is). A missed poll does
-/// not take a server offline (`ServerPeerTracker`). `onChange` runs on main.
+/// Other machines' Zetty servers as sidebar machines, while `zetty-server`
+/// is on: every 10 s, off the main thread, it asks this Mac's server for
+/// its tailnet peers (7n, with `zetty-remote-machines` on) and every
+/// admitted, online server peer for its status, and each SSH server named
+/// in `zetty-server-ssh-hosts` (7p) too, all at once. A peer is dialled
+/// through this Mac's server, which checks who it is; an SSH server keeps
+/// one connection (one ssh) between polls. A missed poll does not take a
+/// server offline (`ServerPeerTracker`); a host taken off the list goes at
+/// once. `onChange` runs on main.
 final class ServerPeersWatcher {
     private static let timeout: TimeInterval = 5
 
-    private let poller: ServerPoller<[RemoteMachine]>
+    private let state = TrackerBox()
+    private var poller: ServerPoller<[RemoteMachine]>!
+    private let onChange: ([RemoteMachine]) -> Void
+    /// What was last shown, so a narrower list can show at once (main).
+    private var shown: [RemoteMachine] = []
 
     init(onChange: @escaping ([RemoteMachine]) -> Void) {
-        let state = TrackerBox()
+        self.onChange = onChange
+        let state = self.state
         poller = ServerPoller(
             interval: 10, empty: [],
             // A poll that only moves "last seen" is not news: the sidebar
             // would redraw every 10 s.
             same: { Self.seenless($0) == Self.seenless($1) },
             poll: { socket in state.poll(socket: socket) },
-            onChange: onChange)
+            onChange: { [weak self] machines in self?.show(machines) })
     }
 
-    /// Watches the server at `socket`, or stops (and empties the list at
-    /// once) on nil. Main thread.
-    func apply(socket: String?) {
+    /// Watches the server at `socket` (its tailnet peers only with
+    /// `tailnet`) and `sshHosts`, or stops on nil: the list empties at once
+    /// and the SSH connections close. Main thread.
+    func apply(socket: String?, tailnet: Bool, sshHosts: [String]) {
+        let hosts = socket == nil ? [] : sshHosts
+        state.set(tailnet: tailnet, sshHosts: hosts)
         poller.apply(socket: socket)
+        // Rows the new settings rule out go now, not at the next poll.
+        let kept = shown.filter { Self.allowed($0, tailnet: tailnet, sshHosts: hosts) }
+        if kept != shown { show(kept) }
+    }
+
+    private func show(_ machines: [RemoteMachine]) {
+        let (tailnet, hosts) = state.settings()
+        shown = machines.filter { Self.allowed($0, tailnet: tailnet, sshHosts: hosts) }
+        onChange(shown)
+    }
+
+    private static func allowed(_ machine: RemoteMachine, tailnet: Bool, sshHosts: [String]) -> Bool {
+        guard let peer = ServerPeerMachines.peer(of: machine) else { return false }
+        if peer.hasPrefix("ssh:") { return sshHosts.contains(String(peer.dropFirst("ssh:".count))) }
+        return tailnet
     }
 
     private static func seenless(_ list: [RemoteMachine]) -> [RemoteMachine] {
         list.map { var m = $0; m.lastSeen = nil; return m }
     }
 
-    /// The tracker, touched only on the poller's queue (one poll at a time).
+    /// The tracker (touched only on the poller's queue, one poll at a
+    /// time), and the settings and SSH connections (under `lock`: set on
+    /// main, read by the poll and by each host's ask).
     private final class TrackerBox: @unchecked Sendable {
         private var tracker = ServerPeerTracker()
         private var socket: String?
+        private let lock = NSLock()
+        private var tailnet = false
+        private var sshHosts: [String] = []
+        private var connections: [String: ServerConnection] = [:]
+
+        func set(tailnet: Bool, sshHosts: [String]) {
+            let dropped: [ServerConnection] = lock.withLock {
+                self.tailnet = tailnet
+                self.sshHosts = sshHosts
+                let gone = connections.filter { !sshHosts.contains($0.key) }
+                for host in gone.keys { connections[host] = nil }
+                return Array(gone.values)
+            }
+            // Freeing one ends its ssh (kill and reap): never on main.
+            if !dropped.isEmpty { DispatchQueue.global(qos: .utility).async { _ = dropped } }
+        }
+
+        func settings() -> (tailnet: Bool, sshHosts: [String]) {
+            lock.withLock { (tailnet, sshHosts) }
+        }
 
         func poll(socket: String) -> [RemoteMachine]? {
             if socket != self.socket {
                 self.socket = socket
                 tracker = ServerPeerTracker()
             }
-            // Unreadable (this Mac's server restarting): no change.
-            guard let peers = try? ServerPeers.list(socket: socket, timeout: ServerPeersWatcher.timeout) else {
-                return nil
+            let (tailnet, hosts) = settings()
+            var servers: [ServerPeer] = []
+            if tailnet {
+                // Unreadable (this Mac's server restarting): no change.
+                guard let peers = try? ServerPeers.list(socket: socket, timeout: ServerPeersWatcher.timeout) else {
+                    return nil
+                }
+                servers = peers.filter { ServerPeerMachines.isServer(name: $0.name) }
             }
-            let servers = peers.filter { ServerPeerMachines.isServer(name: $0.name) }
-            let reachable = servers.filter { $0.admitted && $0.online }.map(\.name)
-            let found = ServerPeers.statuses(of: reachable) {
-                ServerPeers.ask(socket: socket, peer: $0, timeout: ServerPeersWatcher.timeout)
+            // Peer names start "zetty-", so an "ssh:" key is always a host.
+            let asked = servers.filter { $0.admitted && $0.online }.map(\.name) + hosts.map { "ssh:" + $0 }
+            let found = ServerPeers.statuses(of: asked) { name in
+                name.hasPrefix("ssh:")
+                    ? self.ask(sshHost: String(name.dropFirst("ssh:".count)))
+                    : ServerPeers.ask(socket: socket, peer: name, timeout: ServerPeersWatcher.timeout)
             }
             let now = Date()
-            return tracker.update(servers.map { peer in
-                var status: [String: Any]?
-                var theirs: Int?
-                switch found[peer.name] {
-                case .status(let s): status = s
-                case .needsUpdate(let t): theirs = t
-                case .unreachable, nil: break
+            func parts(_ key: String) -> (status: [String: Any]?, theirs: Int?) {
+                switch found[key] {
+                case .status(let s): (s, nil)
+                case .needsUpdate(let t): (nil, t)
+                case .unreachable, nil: (nil, nil)
                 }
+            }
+            let peerMachines = servers.map { peer in
+                let (status, theirs) = parts(peer.name)
                 return ServerPeerMachines.machine(peer: peer.name, online: peer.online, admitted: peer.admitted,
                                                   refusal: peer.refusal, status: status, theirs: theirs, now: now)
-            })
+            }
+            let sshMachines = hosts.map { host in
+                let (status, theirs) = parts("ssh:" + host)
+                return ServerPeerMachines.machine(sshHost: host, status: status, theirs: theirs, now: now)
+            }
+            return tracker.update(peerMachines + sshMachines)
+        }
+
+        /// One SSH server's status, on its kept connection; a connection
+        /// that fails is dropped and one fresh try made (the server may
+        /// have restarted since the last poll).
+        private func ask(sshHost host: String) -> ServerPeerStatus {
+            let kept = lock.withLock { connections[host] }
+            if let kept, let status = try? ServerPeers.status(over: kept) { return .status(status) }
+            lock.withLock { if connections[host] === kept { connections[host] = nil } }
+            do {
+                let conn = try ServerPeers.connect(sshHost: host, timeout: ServerPeersWatcher.timeout)
+                let status = try ServerPeers.status(over: conn)
+                // Kept only while the host is still listed.
+                lock.withLock { if sshHosts.contains(host) { connections[host] = conn } }
+                return .status(status)
+            } catch let mismatch as ServerVersionMismatch {
+                return .needsUpdate(theirs: mismatch.theirs)
+            } catch {
+                return .unreachable
+            }
         }
     }
 }

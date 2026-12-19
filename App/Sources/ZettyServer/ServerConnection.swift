@@ -66,6 +66,22 @@ public final class ServerConnection: @unchecked Sendable {
         self.conn = conn
     }
 
+    /// A server over SSH (7p): `ssh -o BatchMode=yes <host> … zettyd relay`,
+    /// never prompting; the connection owns that ssh and ends it when
+    /// freed. Throws `ServerVersionMismatch` for a server on another
+    /// protocol. Blocking: never on the main thread.
+    public init(sshHost host: String, client: String, timeout: TimeInterval) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        var theirs: UInt16 = 0
+        let ms = UInt32(clamping: max(1, Int((timeout * 1000).rounded(.up))))
+        guard let conn = zc_connect_ssh(host, client, ms, &theirs, &error) else {
+            let failed = failure(error, "cannot reach ssh:\(host)")
+            if theirs > 0 { throw ServerVersionMismatch(message: failed.message, theirs: Int(theirs)) }
+            throw failed
+        }
+        self.conn = conn
+    }
+
     deinit { zc_close(conn) }
 
     /// Sends one message as JSON and returns the reply as JSON. An error

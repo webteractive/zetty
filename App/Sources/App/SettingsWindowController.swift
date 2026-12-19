@@ -107,6 +107,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// The holder identity's grants, shown while `zetty-server` is on.
     private let holderGrants = HolderGrantsView()
     private let serverTailnet = ServerTailnetView()
+    /// `zetty-server-ssh-hosts` (7p): SSH servers to list in the sidebar,
+    /// shown while `zetty-server` is on.
+    private let sshHostsField = NSTextField(string: "")
+    private var sshHostsRow: NSView?
+    private var sshHostsCaption: NSView?
     private let hibernatePopup = NSPopUpButton()
     private let handoffsSwitch = NSSwitch()
     private let sidebarHibernatingSwitch = NSSwitch()
@@ -731,6 +736,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         stack.addArrangedSubview(serverStatusCaption)
         stack.addArrangedSubview(holderGrants)
         stack.addArrangedSubview(serverTailnet)
+        let sshLabel = NSTextField(labelWithString: "SSH servers")
+        sshLabel.font = ZTheme.chromeFont(size: 13, weight: .medium)
+        sshLabel.textColor = ZTheme.current.fgColor
+        sshHostsField.font = ZTheme.chromeFont(size: 13)
+        sshHostsField.placeholderString = "web1, me@box"
+        sshHostsField.target = self
+        sshHostsField.action = #selector(sshHostsEntered(_:))
+        // Saved on leaving the field too, not only on Return.
+        sshHostsField.cell?.sendsActionOnEndEditing = true
+        sshHostsField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+        let sshRow = NSStackView(views: [sshLabel, sshHostsField, NSView()])
+        sshRow.orientation = .horizontal
+        sshRow.spacing = 6
+        addFullWidth(sshRow, to: stack)
+        let sshCaption = caption(
+            "Zetty servers on other machines to list in the sidebar, reached over SSH: comma-separated "
+            + "names or user@host from your ssh config. Each must log in without a prompt (a key in "
+            + "ssh-agent) and have the Zetty server installed with install.sh."
+        )
+        stack.addArrangedSubview(sshCaption)
+        sshHostsRow = sshRow
+        sshHostsCaption = sshCaption
 
         stack.addArrangedSubview(spacer())
         stack.addArrangedSubview(sectionHeader("Hibernation"))
@@ -1546,6 +1573,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         holderGrants.refresh()
         serverTailnet.isHidden = !config.serverEnabled
         serverTailnet.refresh()
+        sshHostsRow?.isHidden = !config.serverEnabled
+        sshHostsCaption?.isHidden = !config.serverEnabled
+        if sshHostsField.currentEditor() == nil {
+            sshHostsField.stringValue = config.serverSSHHosts.joined(separator: ", ")
+        }
         populateHibernatePopup(selecting: config.hibernateAfter)
 
         showHiddenSwitch.state = config.fileTree.showHidden ? .on : .off
@@ -1734,6 +1766,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         holderGrants.refresh(pollFor: 15)
         serverTailnet.isHidden = sender.state != .on
         serverTailnet.refresh(pollFor: 15)
+        sshHostsRow?.isHidden = sender.state != .on
+        sshHostsCaption?.isHidden = sender.state != .on
+    }
+
+    /// Keeps the usable names, each once, and shows what was kept.
+    @objc private func sshHostsEntered(_ sender: NSTextField) {
+        let hosts = SSHServerHost.usable(sender.stringValue.split(separator: ",").map(String.init))
+        sender.stringValue = hosts.joined(separator: ", ")
+        updateConfig { $0.serverSSHHosts = hosts }
     }
 
     /// The server's service line (`zettyd service status`, or an error).

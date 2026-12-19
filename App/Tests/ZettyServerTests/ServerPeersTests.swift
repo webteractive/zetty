@@ -19,6 +19,19 @@ import Testing
         }
     }
 
+    /// 7p: an SSH server's name is checked before ssh is run, so it can
+    /// never reach ssh as an option.
+    @Test func anSSHHostThatReadsAsAnOptionIsRefused() {
+        do {
+            _ = try ServerConnection(sshHost: "-oProxyCommand=x", client: "t", timeout: 2)
+            Issue.record("connected to an option")
+        } catch let error as ServerError {
+            #expect(error.message.contains("not an ssh host"), "\(error.message)")
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+    }
+
     @Test func aPeerEntryReadsTheServersFields() {
         let peer = ServerPeer(json: ["name": "zetty-beam-server", "address": "192.0.2.15", "os": "linux",
                                      "online": true, "admitted": false, "refusal": "another user's"])

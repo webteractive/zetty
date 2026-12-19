@@ -2382,11 +2382,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         terminalViewController?.setRemoteMachines(appMachines + serverMachines)
     }
 
-    /// Other machines' servers show while both `zetty-server` and
-    /// `zetty-remote-machines` are on.
+    /// Other machines' servers show while `zetty-server` is on: tailnet
+    /// peers with `zetty-remote-machines` on too (7n), SSH servers when
+    /// `zetty-server-ssh-hosts` names any (7p).
     private func syncServerPeers() {
-        serverPeersWatcher.apply(socket: appConfig.serverEnabled && appConfig.showRemoteMachines
-            ? serverPanes.socket : nil)
+        let hosts = appConfig.serverSSHHosts
+        let on = appConfig.serverEnabled && (appConfig.showRemoteMachines || !hosts.isEmpty)
+        serverPeersWatcher.apply(socket: on ? serverPanes.socket : nil,
+                                 tailnet: appConfig.showRemoteMachines, sshHosts: hosts)
     }
 
     /// Mirrors the other Macs while `zetty-remote-machines` is on.
