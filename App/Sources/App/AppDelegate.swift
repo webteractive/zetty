@@ -73,10 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverDir: ServerServiceRunner.identity.environment["ZETTY_SERVER_DIR"]
             ?? ProcessInfo.processInfo.environment["ZETTY_SERVER_DIR"],
         uid: getuid()))
-    /// Every pane in the workspace at launch: each keeps the path it had (its
-    /// zmx session or a plain shell); only panes made since may start on the
-    /// server (`ServerPanes.backend`).
-    private var panesAtLaunch: Set<UUID> = []
+    /// Every pane in the workspace at launch, and the zmx migration's
+    /// replacements of them: each keeps the path it had (its zmx session or a
+    /// plain shell); only panes made since may start on the server
+    /// (`ServerPanes.backend`).
+    private var existingPanes = ServerPanes.ExistingPanes([])
     private var appConfig = AppConfig()
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
@@ -258,9 +259,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // Session preservation must be threaded before the view loads (the
         // launch command is consulted when each pane spawns).
-        panesAtLaunch = Set(tvc.workspace.projects.flatMap {
+        existingPanes = ServerPanes.ExistingPanes(Set(tvc.workspace.projects.flatMap {
             $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
-        })
+        }))
+        tvc.onPaneReplaced = { [weak self] old, new in self?.existingPanes.replaced(old, by: new) }
         applySessionPreservation(to: tvc)
         // Reap only against a successfully restored layout — after a fallback
         // every preserved session would look like an orphan and be killed.
@@ -1553,7 +1555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 onServer: surface.onServer,
                 projectWantsServer: project.map { $0.newPanesOnServer && !$0.isScratch } ?? false,
                 serverEnabled: self.appConfig.serverEnabled,
-                zmxSessionLive: self.panesAtLaunch.contains(surface.id),
+                zmxSessionLive: self.existingPanes.contains(surface.id),
                 preserve: false)
             guard choice == .server else { return nil }
             if !surface.onServer {

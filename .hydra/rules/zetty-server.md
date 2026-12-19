@@ -119,8 +119,9 @@ screen, and the rest of phase 7.
   **Server Panes** (`ProjectRuntime.newPanesOnServer`, saved in the
   workspace, not the settings file: it is this machine's state) starts the
   project's NEW panes on the server; a pane in the workspace at launch
-  keeps its zmx session or plain shell (`AppDelegate.panesAtLaunch`, the
-  `zmxSessionLive` input of `ServerPanes.backend`). A server pane is
+  keeps its zmx session or plain shell, and so does the pane the zmx
+  auto-migration puts in its place (`ServerPanes.ExistingPanes`, fed by
+  `onPaneReplaced`; the `zmxSessionLive` input of `ServerPanes.backend`). A server pane is
   `Surface.onServer` for good, setting off or not: never both paths.
   `SurfaceRegistry.surfaceBackend` gives it libghostty's in-memory backend
   and no `command`/`env`; `ServerPaneHost` opens its session

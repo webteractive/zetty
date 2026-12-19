@@ -177,3 +177,20 @@ private func launch(_ shell: String, app extra: [String: String] = [:], integrat
     let named = ServerPanes.panes(named: [a, b, local].map(SessionPersistence.sessionName(for:)), among: [a, b])
     #expect(Set(named) == [a, b])
 }
+
+/// A pane the zmx migration replaces is still the pane that was there: it
+/// stays on zmx, as its migration snapshot expects.
+@Test func aReplacementOfAnExistingPaneStaysOffTheServer() {
+    let a = UUID(), b = UUID()
+    var existing = ServerPanes.ExistingPanes([a])
+    existing.replaced(a, by: b)
+    #expect(existing.contains(b))
+    #expect(existing.contains(a))
+}
+
+@Test func aReplacementOfANewPaneIsNew() {
+    let a = UUID(), c = UUID(), d = UUID()
+    var existing = ServerPanes.ExistingPanes([a])
+    existing.replaced(c, by: d)
+    #expect(!existing.contains(d))
+}

@@ -106,4 +106,20 @@ public enum ServerPanes {
         let wanted = Set(names)
         return among.filter { wanted.contains(SessionPersistence.sessionName(for: $0)) }
     }
+
+    /// The panes in the workspace before this run decided anything about the
+    /// server: each keeps the path it had (its zmx session or a plain shell).
+    /// A pane the zmx migration replaces in place counts as the one it
+    /// replaced, so it stays on zmx with the snapshot its move took.
+    public struct ExistingPanes: Sendable {
+        private var ids: Set<UUID>
+
+        public init(_ ids: Set<UUID>) { self.ids = ids }
+
+        public mutating func replaced(_ old: UUID, by new: UUID) {
+            if ids.contains(old) { ids.insert(new) }
+        }
+
+        public func contains(_ id: UUID) -> Bool { ids.contains(id) }
+    }
 }

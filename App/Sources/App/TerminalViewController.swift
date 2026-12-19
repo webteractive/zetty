@@ -437,6 +437,10 @@ final class TerminalViewController: NSViewController {
     /// `reconcileSessions()`, which is the actual guarantee.
     var onSurfacesClosed: (([UUID]) -> Void)?
 
+    /// Called when the zmx migration replaces a pane in place (old id, new
+    /// id), so the new pane keeps the old one's path (`ServerPanes.ExistingPanes`).
+    var onPaneReplaced: ((UUID, UUID) -> Void)?
+
     /// Hibernation's teardown: exits idle shells, kills the rest, and calls
     /// back on main once the plan's sessions are gone. Wired only when zmx
     /// exists; without it hibernation falls back to `onSurfacesClosed`.

@@ -404,6 +404,7 @@ extension TerminalViewController {
                                   fileTreeVisible: old.fileTreeVisible, fileTreeWidth: old.fileTreeWidth,
                                   accountID: old.accountID, currentDirectory: directory)
         guard swapPaneSurface(oldID, with: replacement) else { return false }
+        onPaneReplaced?(oldID, newID)
         if let snapshot { zmxMigration.snapshots[newID] = snapshot }
         if let stamp = zmxMigration.lastKeyInput.removeValue(forKey: oldID) { zmxMigration.lastKeyInput[newID] = stamp }
         if resume, let line = decision.resumeLine {
