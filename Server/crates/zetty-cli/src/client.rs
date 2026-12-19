@@ -140,15 +140,27 @@ fn unreachable(target: &Target, why: impl fmt::Display) -> CliError {
     )
 }
 
-/// Runs `ssh -T <host> zettyd relay` with one end of a socket pair as its
+/// Runs `ssh -T <host> … zettyd relay` with one end of a socket pair as its
 /// stdin and stdout, and says hello over the other. ssh's own messages (a
 /// password prompt, an unknown host) reach this terminal as they are.
+///
+/// The remote command adds `~/.local/bin`, where `install.sh` links zettyd,
+/// to the PATH: a command run over SSH gets a non-login shell, and Ubuntu's
+/// adds that folder only at login. Written so sh, bash, zsh and fish all
+/// read it alike (fish joins a quoted `$PATH` with colons too).
 fn over_ssh(host: &str) -> Result<Conn, CliError> {
     let target = Target::Ssh(host.to_owned());
     let (mine, theirs) = UnixStream::pair()?;
     let theirs_out = theirs.try_clone()?;
     let mut ssh = Command::new("ssh")
-        .args(["-T", host, "zettyd", "relay"])
+        .args([
+            "-T",
+            host,
+            "env",
+            "PATH=\"$PATH:$HOME/.local/bin\"",
+            "zettyd",
+            "relay",
+        ])
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::from(OwnedFd::from(theirs_out)))
         .spawn()

@@ -19,7 +19,7 @@ triggers:
 
 ## Status
 
-Phases 1 to 5 are built: a standalone server beside today's app, which
+Phases 1 to 6 are built: a standalone server beside today's app, which
 still uses zmx and is untouched. Nothing ships to users yet; the app does not
 talk to it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
@@ -448,8 +448,10 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   policy, not a boundary: an SSH user is the owner). `Peers` lists the
   `zetty-` peers with `admitted` and the refusal's words.
 - **The CLI**: `zetty-rs --server <target>` (or `ZETTY_SERVER`): `ssh:<host>`
-  runs `ssh -T <host> zettyd relay` on one end of a socket pair (zettyd must
-  be on the remote PATH until phase 6 installs it); anything else is a peer
+  runs `ssh -T <host> env PATH="$PATH:$HOME/.local/bin" zettyd relay` on
+  one end of a socket pair (a command over SSH gets a non-login shell, and
+  Ubuntu's adds `~/.local/bin`, where `install.sh` links zettyd, only at
+  login; the quoting reads the same in sh, bash, zsh and fish); anything else is a peer
   this machine's server dials. `zetty-rs servers` lists this server and its
   peers. An unreachable server is named, exit 3 (the CLI waits 30 s for a
   `Dial`, past the server's own worst case). Everything a server sends is

@@ -79,6 +79,86 @@ ship as part of Zetty's binary. Every license text, with copyright lines, is in
 Tailscale's code is © Tailscale Inc & contributors. "Tailscale" is a trademark
 of Tailscale Inc.; Zetty is not affiliated with or endorsed by Tailscale.
 
+## The server's Linux tarball (zettyd, zetty-holder, zetty-rs)
+
+Zetty's session server is built from this repository's `Server/` folder
+into three programs, shipped for Linux as `zetty-server-<version>-linux-<arch>.tar.gz`
+with this file, [`licenses/`](licenses/) and Zetty's Claude Code mod. It is
+not part of the app yet.
+
+They link Ghostty's terminal library (libghostty-vt) and with it simdutf,
+Highway and Wuffs, covered by the [`ghostty-MIT.txt`](licenses/ghostty-MIT.txt),
+[`simdutf-MIT.txt`](licenses/simdutf-MIT.txt), [`highway.txt`](licenses/highway.txt)
+and [`wuffs-Apache-2.0.txt`](licenses/wuffs-Apache-2.0.txt) texts above,
+plus the Zig standard library and compiler-rt (MIT), which require no
+notice in binary form. `zettyd` also links the Tailscale bridge: the Go
+modules listed above, and on Linux these as well, whose texts are in
+[`tailscale-go-modules-linux.txt`](licenses/tailscale-go-modules-linux.txt):
+
+| Module (Linux only) | Version |
+|---|---|
+| `github.com/godbus/dbus/v5` | v5.2.2 |
+| `github.com/jsimonetti/rtnetlink` | v1.4.2 |
+| `github.com/mdlayher/netlink` | v1.11.2 |
+| `github.com/mdlayher/socket` | v0.7.0 |
+| `github.com/safchain/ethtool` | v0.7.0 |
+
+And these Rust crates, whose license texts, with copyright lines, are in
+[`zetty-server-rust-crates.txt`](licenses/zetty-server-rust-crates.txt):
+
+| Crate | Version | License |
+|---|---|---|
+| `anstream` | 1.0.1 | MIT OR Apache-2.0 |
+| `anstyle` | 1.0.15 | MIT OR Apache-2.0 |
+| `anstyle-parse` | 1.0.1 | MIT OR Apache-2.0 |
+| `anstyle-query` | 1.1.6 | MIT OR Apache-2.0 |
+| `anstyle-wincon` | 3.0.12 | MIT OR Apache-2.0 |
+| `bitflags` | 2.13.2 | MIT OR Apache-2.0 |
+| `bytes` | 1.12.2 | MIT |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 |
+| `clap` | 4.6.10 | MIT OR Apache-2.0 |
+| `clap_builder` | 4.6.10 | MIT OR Apache-2.0 |
+| `clap_derive` | 4.6.9 | MIT OR Apache-2.0 |
+| `clap_lex` | 1.1.2 | MIT OR Apache-2.0 |
+| `colorchoice` | 1.0.6 | MIT OR Apache-2.0 |
+| `core-foundation` | 0.10.1 | MIT OR Apache-2.0 |
+| `core-foundation-sys` | 0.8.7 | MIT OR Apache-2.0 |
+| `errno` | 0.3.15 | MIT OR Apache-2.0 |
+| `heck` | 0.5.0 | MIT OR Apache-2.0 |
+| `int-enum` | 1.3.0 | MIT OR Apache-2.0 |
+| `is_terminal_polyfill` | 1.70.2 | MIT OR Apache-2.0 |
+| `itoa` | 1.0.19 | MIT OR Apache-2.0 |
+| `libc` | 0.2.191 | MIT OR Apache-2.0 |
+| `memchr` | 2.8.4 | Unlicense OR MIT |
+| `memoffset` | 0.9.1 | MIT |
+| `mio` | 1.2.6 | MIT |
+| `nix` | 0.30.1 | MIT |
+| `once_cell_polyfill` | 1.70.2 | MIT OR Apache-2.0 |
+| `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT |
+| `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 |
+| `proc-macro2-diagnostics` | 0.11.0 | MIT or Apache-2.0 |
+| `quote` | 1.0.47 | MIT OR Apache-2.0 |
+| `security-framework` | 3.7.0 | MIT OR Apache-2.0 |
+| `security-framework-sys` | 2.17.0 | MIT OR Apache-2.0 |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 |
+| `serde_core` | 1.0.230 | MIT OR Apache-2.0 |
+| `serde_derive` | 1.0.230 | MIT OR Apache-2.0 |
+| `serde_json` | 1.0.157 | MIT OR Apache-2.0 |
+| `signal-hook-registry` | 1.4.9 | MIT OR Apache-2.0 |
+| `socket2` | 0.6.7 | MIT OR Apache-2.0 |
+| `strsim` | 0.11.1 | MIT |
+| `syn` | 3.0.10 | MIT OR Apache-2.0 |
+| `tokio` | 1.54.2 | MIT |
+| `tokio-macros` | 2.7.2 | MIT |
+| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
+| `utf8parse` | 0.2.2 | Apache-2.0 OR MIT |
+| `wasi` | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| `windows-link` | 0.101.0 | MIT OR Apache-2.0 |
+| `windows-link` | 0.2.1 | MIT OR Apache-2.0 |
+| `windows-sys` | 0.101.0 | MIT OR Apache-2.0 |
+| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 |
+| `zmij` | 1.0.23 | MIT |
+
 ## Bundled executable: zmx
 
 Session preservation runs [zmx](https://github.com/neurosnap/zmx), shipped

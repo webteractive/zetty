@@ -66,3 +66,15 @@ pulls new modules) regenerates both: list the linked modules with
 `GOOS=darwin go list -deps -f '{{if .Module}}{{if not .Module.Main}}{{.Module.Path}} {{.Module.Version}}{{end}}{{end}}' . | sort -u`
 in `Bridge/tailnet`, and copy each module's LICENSE/NOTICE/PATENTS files from
 the module cache (`go list -m -f '{{.Dir}}' <module>`).
+
+**The server's Linux tarball ships the same notices** (`package-linux.sh`
+copies `THIRD_PARTY_NOTICES.md` and `licenses/`), and its binaries link
+more than the app does: every Rust crate `zettyd`, `zetty-holder` and
+`zetty-rs` reach through normal dependencies, and on Linux five more Go
+modules of the Tailscale bridge. After any `Server/Cargo.lock` or
+`Bridge/tailnet/go.mod` change, run `Server/scripts/server-notices.py`: it
+rewrites `licenses/zetty-server-rust-crates.txt` and
+`licenses/tailscale-go-modules-linux.txt` and prints the two tables for the
+"server's Linux tarball" section. It stops on a crate with no license file
+(add its text by hand); Ghostty's own crates are covered by
+`ghostty-MIT.txt`.

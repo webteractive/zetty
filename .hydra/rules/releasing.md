@@ -163,3 +163,10 @@ note to the GitHub release body summarizing the updates and new features it
 introduces — a short, user-facing "What's new" list, not just the
 auto-generated "Full Changelog" link. Group by feature/fix and phrase it for
 users, mirroring the same changes documented in `README.md`.
+
+**The server's Linux tarballs are not released yet.** Once the switch-over
+to Zetty's own server ships, each release attaches
+`zetty-server-<version>-linux-{x86_64,aarch64}.tar.gz` (built on Linux by
+`Server/scripts/package-linux.sh`) with their lines in the release's
+`SHA256SUMS`, which `zettyd update` checks before it changes anything. Not
+wired into `release.sh`; `zetty-server.md` has the layout.

@@ -13,13 +13,13 @@ use std::time::{Duration, Instant};
 
 use common::*;
 
-/// A directory holding a fake `ssh`: `ssh [options] <host> zettyd relay`
+/// A directory holding a fake `ssh`: `ssh -T <host> … zettyd relay`
 /// runs this machine's relay; host `nowhere` cannot be resolved.
 fn fake_ssh() -> tempfile::TempDir {
     let dir = private_dir("zs");
     let script = format!(
         "#!/bin/sh\n\
-         eval host=\\${{$(($# - 2))}}\n\
+         host=$2\n\
          eval a=\\${{$(($# - 1))}}\n\
          eval b=\\${{$#}}\n\
          [ \"$a $b\" = \"zettyd relay\" ] || {{ echo \"fake ssh: unexpected $*\" >&2; exit 64; }}\n\
@@ -279,4 +279,37 @@ fn send_over_ssh() {
         assert!(Instant::now() < deadline, "{shown}");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// A fake `ssh` to a box set up by `install.sh`: the remote command runs
+/// in `sh -c` with a bare PATH, as a non-interactive SSH command does, and
+/// zettyd is only in `~/.local/bin`.
+fn fake_ssh_to_a_fresh_install() -> (tempfile::TempDir, tempfile::TempDir) {
+    let dir = private_dir("zs");
+    let home = private_dir("zh");
+    std::fs::create_dir_all(home.path().join(".local/bin")).unwrap();
+    std::os::unix::fs::symlink(sibling("zettyd"), home.path().join(".local/bin/zettyd")).unwrap();
+    let script = format!(
+        "#!/bin/sh\n\
+         [ \"$1\" = -T ] && shift\n\
+         shift\n\
+         HOME='{}' PATH=/usr/bin:/bin exec /bin/sh -c \"$*\"\n",
+        home.path().display()
+    );
+    let path = dir.path().join("ssh");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (dir, home)
+}
+
+#[test]
+fn ssh_finds_zettyd_where_install_sh_puts_it() {
+    let s = Server::start();
+    new_session(&s, "far");
+    let (ssh, _home) = fake_ssh_to_a_fresh_install();
+    let out = ok(with_ssh(&s, ssh.path(), "ssh:box")
+        .args(["session", "list", "--json"])
+        .output()
+        .unwrap());
+    assert!(out.contains("\"far\""), "{out}");
 }
