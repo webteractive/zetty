@@ -7,10 +7,11 @@ internal import ZettyClientC
 public enum ServerPane {
     private static let client = "zetty-app"
 
-    /// Attaches to session `name`, creating it first (the server's login
-    /// shell, in `cwd` with `env`) when the server has none by that name.
+    /// Attaches to session `name`, creating it first (running `command`, or
+    /// the server's login shell when it is empty, in `cwd` with `env`) when
+    /// the server has none by that name.
     public static func open(
-        socket: String, name: String, cwd: String, env: [String: String],
+        socket: String, name: String, cwd: String, command: [String] = [], env: [String: String],
         cols: UInt16, rows: UInt16,
         onEvent: @escaping @Sendable (ServerEvent) -> Void
     ) throws -> ServerStream {
@@ -19,7 +20,7 @@ public enum ServerPane {
         if found["type"] as? String != "resolved" {
             guard found["code"] as? String == "not_found" else { throw replyError(found) }
             let created = try conn.request([
-                "type": "create", "name": name, "cwd": cwd, "command": [] as [String],
+                "type": "create", "name": name, "cwd": cwd, "command": command,
                 "env": env.sorted { $0.key < $1.key }.map { [$0.key, $0.value] },
                 "cols": Int(cols), "rows": Int(rows),
             ])

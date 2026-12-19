@@ -1560,19 +1560,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 tvc.updateSurfaceAnywhere(surface.id) { $0.onServer = true }
                 self.scheduleSave()
             }
-            let env = self.serverPaneEnvironment(for: surface, in: tvc)
+            let launch = self.serverPaneLaunch(for: surface, in: tvc)
             // The registry asks on main, as it builds the pane's view.
             return MainActor.assumeIsolated {
-                self.serverPanes.backend(for: surface.id, cwd: surface.workingDir, env: env)
+                self.serverPanes.backend(for: surface.id, cwd: surface.workingDir,
+                                         command: launch.command, env: launch.env)
             }
         }
     }
 
-    /// A server pane's environment: what a local pane gets (its per-pane
+    /// A server pane's program and environment: the app's own shell, as a
+    /// local pane runs it, with what a local pane gets (its per-pane
     /// variables, `ZETTY`, the app's PATH and locale) plus what libghostty
     /// would have given its child (terminfo, shell integration), since the
     /// server's holder spawns it, not libghostty.
-    private func serverPaneEnvironment(for surface: Surface, in tvc: TerminalViewController) -> [String: String] {
+    private func serverPaneLaunch(for surface: Surface,
+                                  in tvc: TerminalViewController) -> (command: [String], env: [String: String]) {
         let app = ProcessInfo.processInfo.environment
         var env = tvc.surfaceEnvironmentProvider?(surface) ?? [:]
         for key in ["ZETTY", "PATH", "LANG", "LC_ALL", "LC_CTYPE"] where env[key] == nil {
@@ -1580,13 +1583,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         env["COLORTERM"] = "truecolor"
         env["TERM_PROGRAM"] = "ghostty"
-        let key = "shell-integration-features"
-        let features = (Self.defaultGhosttyDirectives.map { ($0.key, $0.value) }
-                        + appConfig.ghostty.map { ($0.key, $0.value) })
-            .last { $0.0 == key }
-            .map { $0.1.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? []
-        return ServerPanes.environment(
-            surface: env, app: app, shell: app["SHELL"] ?? "/bin/zsh", features: features)
+        let directives = Self.defaultGhosttyDirectives.map { ($0.key, $0.value) }
+            + appConfig.ghostty.map { ($0.key, $0.value) }
+        func last(_ key: String) -> String? { directives.last { $0.0 == key }?.1 }
+        let features = last("shell-integration-features")
+            .map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? []
+        let shell = app["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
+        return ServerPanes.launch(
+            surface: env, app: app, shell: shell,
+            integration: last("shell-integration")?.trimmingCharacters(in: .whitespaces) != "none",
+            features: features)
     }
 
     /// Ends server sessions named like a pane's that no pane owns any more

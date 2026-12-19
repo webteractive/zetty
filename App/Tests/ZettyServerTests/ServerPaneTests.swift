@@ -98,4 +98,17 @@ import Testing
             try ServerPane.capture(socket: s.serverSocket, name: "p-ffffffffffff", vt: false, timeout: 0.5)
         }
     }
+
+    /// The app names the program (its own shell): the server's default is
+    /// only for a create that names none.
+    @Test func openRunsTheGivenCommand() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let events = Events()
+        let stream = try ServerPane.open(
+            socket: s.serverSocket, name: "p-121212121212", cwd: "/tmp",
+            command: ["/bin/sh", "-c", "echo given-$((40+2)); exec /bin/sh"], env: [:], cols: 80, rows: 24
+        ) { events.add($0) }
+        defer { stream.close() }
+        #expect(events.wait { $0.output.contains("given-42") }, "\(events.output)")
+    }
 }

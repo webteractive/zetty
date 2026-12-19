@@ -43,13 +43,14 @@ final class ServerPaneHost {
     /// The backend for a server pane's new terminal. The session is opened
     /// (created first if the server has none by that name) when libghostty
     /// reports the terminal's size, so the program starts at the pane's size.
-    func backend(for id: UUID, cwd: String, env: [String: String]) -> TerminalSessionBackend {
+    func backend(for id: UUID, cwd: String, command: [String], env: [String: String]) -> TerminalSessionBackend {
         known.insert(id)
         route(id)
         // A pane built again in this run (woken, rebuilt) gets a new link to
         // the same session; the old one only lets go of its stream.
         links[id]?.end(kill: false)
-        let link = ServerPaneLink(socket: socket, name: ServerPanes.sessionName(for: id), cwd: cwd, env: env)
+        let link = ServerPaneLink(socket: socket, name: ServerPanes.sessionName(for: id), cwd: cwd,
+                                  command: command, env: env)
         let session = InMemoryTerminalSession(
             write: { [weak link] data in link?.input(data) },
             resize: { [weak link] viewport in link?.resized(cols: viewport.columns, rows: viewport.rows) })

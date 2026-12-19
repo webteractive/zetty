@@ -16,6 +16,7 @@ public final class ServerPaneLink: @unchecked Sendable {
     public let socket: String
     public let name: String
     private let cwd: String
+    private let command: [String]
     private let env: [String: String]
     private let queue: DispatchQueue
     /// Set once, before the first `resized`.
@@ -43,10 +44,11 @@ public final class ServerPaneLink: @unchecked Sendable {
     /// Typed input held while the session first opens, at most this much.
     private static let pendingLimit = 64 * 1024
 
-    public init(socket: String, name: String, cwd: String, env: [String: String]) {
+    public init(socket: String, name: String, cwd: String, command: [String] = [], env: [String: String]) {
         self.socket = socket
         self.name = name
         self.cwd = cwd
+        self.command = command
         self.env = env
         queue = DispatchQueue(label: "co.webteractive.zetty.server-pane.\(name)")
     }
@@ -114,7 +116,7 @@ public final class ServerPaneLink: @unchecked Sendable {
         guard current() == nil, !isEnded, !exited, let size else { return }
         do {
             let opened = try ServerPane.open(
-                socket: socket, name: name, cwd: cwd, env: env, cols: size.cols, rows: size.rows
+                socket: socket, name: name, cwd: cwd, command: command, env: env, cols: size.cols, rows: size.rows
             ) { [weak self] event in self?.handle(event) }
             lock.lock()
             if ended {

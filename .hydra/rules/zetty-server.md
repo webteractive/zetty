@@ -124,8 +124,12 @@ screen, and the rest of phase 7.
   `Surface.onServer` for good, setting off or not: never both paths.
   `SurfaceRegistry.surfaceBackend` gives it libghostty's in-memory backend
   and no `command`/`env`; `ServerPaneHost` opens its session
-  (`p-<12 hex>`, created by `ServerPane.open` with the pane's env plus
-  terminfo and Ghostty's zsh integration, since the holder spawns it) on
+  (`p-<12 hex>`, created by `ServerPane.open` running the app's own
+  `$SHELL -l`, never the server's, with the pane's env plus terminfo and
+  Ghostty's shell integration set up as Ghostty does it,
+  `ServerPanes.launch`: zsh by ZDOTDIR, bash by `--posix` and ENV (not
+  Apple's `/bin/bash`, which ignores ENV), fish by XDG_DATA_DIRS; none
+  with `shell-integration = none`) on
   the first resize, at that size, and feeds it. The stream goes to the
   holder directly, so the pane keeps working with the server stopped; a
   relaunch then cannot open it until the server is back (the pane says so

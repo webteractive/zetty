@@ -59,24 +59,76 @@ import Testing
     #expect(try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(opted)).newPanesOnServer)
 }
 
-@Test func zshGetsShellIntegration() {
-    let app = ["GHOSTTY_RESOURCES_DIR": "/A/ghostty", "TERMINFO_DIRS": "/A/ghostty/terminfo:", "ZDOTDIR": "/Users/me/.zsh"]
-    let env = ServerPanes.environment(surface: ["ZETTY_SURFACE": "x"], app: app, shell: "/bin/zsh",
-                                      features: ["ssh-env", "ssh-terminfo"])
+private let res = "/A/ghostty"
+private func launch(_ shell: String, app extra: [String: String] = [:], integration: Bool = true,
+                    features: [String] = [], isDarwin: Bool = true) -> (command: [String], env: [String: String]) {
+    var app = ["GHOSTTY_RESOURCES_DIR": res, "TERMINFO_DIRS": "/A/ghostty/terminfo:"]
+    app.merge(extra) { _, new in new }
+    return ServerPanes.launch(surface: ["ZETTY_SURFACE": "x"], app: app, shell: shell,
+                              integration: integration, features: features, isDarwin: isDarwin)
+}
+
+@Test func zshGetsItsZdotdir() {
+    let (command, env) = launch("/bin/zsh", app: ["ZDOTDIR": "/Users/me/.zsh"], features: ["ssh-env", "ssh-terminfo"])
+    #expect(command == ["/bin/zsh", "-l"])
     #expect(env["ZETTY_SURFACE"] == "x")
     #expect(env["TERMINFO_DIRS"] == "/A/ghostty/terminfo:")
-    #expect(env["GHOSTTY_RESOURCES_DIR"] == "/A/ghostty")
-    #expect(env["ZDOTDIR"] == "/A/ghostty/shell-integration/zsh")
+    #expect(env["GHOSTTY_RESOURCES_DIR"] == res)
+    #expect(env["ZDOTDIR"] == res + "/shell-integration/zsh")
     #expect(env["GHOSTTY_ZSH_ZDOTDIR"] == "/Users/me/.zsh")
     #expect(env["GHOSTTY_SHELL_FEATURES"] == "cursor,title,ssh-env,ssh-terminfo")
 }
 
-@Test func bashGetsNoZdotdir() {
-    let env = ServerPanes.environment(surface: [:], app: ["GHOSTTY_RESOURCES_DIR": "/A/ghostty"],
-                                      shell: "/bin/bash", features: [])
+/// Ghostty's bash integration: POSIX mode reads `ENV`, which sources the
+/// integration script, which then reads the user's own startup files.
+@Test func homebrewBashGetsPosixAndEnv() {
+    let (command, env) = launch("/opt/homebrew/bin/bash")
+    #expect(command == ["/opt/homebrew/bin/bash", "--posix", "-l"])
+    #expect(env["ENV"] == res + "/shell-integration/bash/ghostty.bash")
+    #expect(env["GHOSTTY_BASH_INJECT"] == "1")
+    #expect(env["GHOSTTY_BASH_ENV"] == nil)
     #expect(env["ZDOTDIR"] == nil)
-    #expect(env["GHOSTTY_ZSH_ZDOTDIR"] == nil)
-    #expect(env["GHOSTTY_SHELL_FEATURES"] == "cursor,title")
+}
+
+@Test func aUsersEnvIsKeptForBash() {
+    let (_, env) = launch("/opt/homebrew/bin/bash", app: ["ENV": "/Users/me/.envrc"])
+    #expect(env["GHOSTTY_BASH_ENV"] == "/Users/me/.envrc")
+    #expect(env["ENV"] == res + "/shell-integration/bash/ghostty.bash")
+}
+
+/// Apple's bash 3.2 has the ENV startup path patched out: as in Ghostty,
+/// no injection at all.
+@Test func appleBashGetsNoInjection() {
+    let (command, env) = launch("/bin/bash")
+    #expect(command == ["/bin/bash", "-l"])
+    #expect(env["ENV"] == nil)
+    #expect(env["GHOSTTY_BASH_INJECT"] == nil)
+    // Linux's /bin/bash is a real bash.
+    #expect(launch("/bin/bash", isDarwin: false).command == ["/bin/bash", "--posix", "-l"])
+}
+
+@Test func fishKeepsTheUsersDataDirs() {
+    let (command, env) = launch("/opt/homebrew/bin/fish", app: ["XDG_DATA_DIRS": "/a:/b"])
+    #expect(command == ["/opt/homebrew/bin/fish", "-l"])
+    #expect(env["XDG_DATA_DIRS"] == res + "/shell-integration:/a:/b")
+    #expect(env["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] == res + "/shell-integration")
+}
+
+@Test func fishWithoutDataDirsGetsTheDefaults() {
+    let (_, env) = launch("/opt/homebrew/bin/fish")
+    #expect(env["XDG_DATA_DIRS"] == res + "/shell-integration:/usr/local/share:/usr/share")
+}
+
+/// `shell-integration = none`: the shell as is, nothing injected.
+@Test func integrationNoneSetsNothing() {
+    for shell in ["/bin/zsh", "/opt/homebrew/bin/bash", "/opt/homebrew/bin/fish"] {
+        let (command, env) = launch(shell, integration: false)
+        #expect(command == [shell, "-l"])
+        for key in ["ZDOTDIR", "ENV", "GHOSTTY_BASH_INJECT", "XDG_DATA_DIRS", "GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] {
+            #expect(env[key] == nil, "\(shell) \(key)")
+        }
+        #expect(env["TERMINFO_DIRS"] == "/A/ghostty/terminfo:")
+    }
 }
 
 @Test func orphansSkipTheServersWorkspaceAndLivePanes() {

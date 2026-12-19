@@ -40,23 +40,47 @@ public enum ServerPanes {
         return "/tmp/zetty-\(uid)/zettyd.sock"
     }
 
-    /// A server pane's environment: the surface's own, plus what libghostty
-    /// gives a pane it spawns itself, since the server's holder spawns this
-    /// one: the app's terminfo (`TERM=xterm-ghostty`) and, for zsh, Ghostty's
-    /// shell integration (OSC 7 cwd, titles, the `ssh` wrapper).
-    public static func environment(
-        surface: [String: String], app: [String: String], shell: String, features: [String]
-    ) -> [String: String] {
+    /// A server pane's program and environment: the app's login shell, with
+    /// the surface's own variables plus what libghostty gives a pane it
+    /// spawns itself, since the server's holder spawns this one: the app's
+    /// terminfo (`TERM=xterm-ghostty`) and Ghostty's shell integration (OSC 7
+    /// cwd, titles, the `ssh` wrapper) for zsh, bash and fish, set up as
+    /// Ghostty's `shell_integration.zig` does. `integration` false is the
+    /// config's `shell-integration = none`.
+    public static func launch(
+        surface: [String: String], app: [String: String], shell: String,
+        integration: Bool, features: [String], isDarwin: Bool = true
+    ) -> (command: [String], env: [String: String]) {
         var env = surface
         for key in ["TERMINFO_DIRS", "GHOSTTY_RESOURCES_DIR"] {
             if let value = app[key], !value.isEmpty { env[key] = value }
         }
         env["GHOSTTY_SHELL_FEATURES"] = (["cursor", "title"] + features).joined(separator: ",")
-        if (shell as NSString).lastPathComponent == "zsh", let resources = app["GHOSTTY_RESOURCES_DIR"] {
-            env["ZDOTDIR"] = resources + "/shell-integration/zsh"
-            if let user = app["ZDOTDIR"], !user.isEmpty { env["GHOSTTY_ZSH_ZDOTDIR"] = user }
+        let plain = [shell, "-l"]
+        guard integration, let resources = app["GHOSTTY_RESOURCES_DIR"], !resources.isEmpty else {
+            return (plain, env)
         }
-        return env
+        let integrationDir = resources + "/shell-integration"
+        switch (shell as NSString).lastPathComponent {
+        case "zsh":
+            env["ZDOTDIR"] = integrationDir + "/zsh"
+            if let user = app["ZDOTDIR"], !user.isEmpty { env["GHOSTTY_ZSH_ZDOTDIR"] = user }
+            return (plain, env)
+        case "bash":
+            // Apple's bash 3.2 has the ENV startup path patched out.
+            if isDarwin, shell == "/bin/bash" { return (plain, env) }
+            if let user = app["ENV"], !user.isEmpty { env["GHOSTTY_BASH_ENV"] = user }
+            env["ENV"] = integrationDir + "/bash/ghostty.bash"
+            env["GHOSTTY_BASH_INJECT"] = "1"
+            return ([shell, "--posix", "-l"], env)
+        case "fish":
+            env["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] = integrationDir
+            let dirs = app["XDG_DATA_DIRS"].flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/local/share:/usr/share"
+            env["XDG_DATA_DIRS"] = integrationDir + ":" + dirs
+            return (plain, env)
+        default:
+            return (plain, env)
+        }
     }
 
     /// Server sessions the app may end at launch: named like a pane's
