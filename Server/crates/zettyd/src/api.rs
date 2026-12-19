@@ -593,6 +593,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             },
             Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
         },
+        Msg::Busy { panes } => crate::busy::busy(state, panes).await,
         Msg::OpenProject {
             path,
             name,

@@ -115,7 +115,10 @@ fn new_project_with_git() {
     assert_eq!(workspace(&s)["projects"][1]["name"], "Named");
     let o = s.run(&["add-project", tmp.path().join("missing").to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(2), "not found: {o:?}");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("no folder"), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("no folder"),
+        "{o:?}"
+    );
 }
 
 #[test]
@@ -147,5 +150,115 @@ fn an_unknown_account_is_an_error() {
             .unwrap()
             .len(),
         1
+    );
+}
+
+/// Starts `sleep 30` in the pane and waits until status shows it in front.
+fn make_busy(s: &Server, pane: &str) {
+    ok(s.run(&["send", "--pane", &pane[..8], "sleep", "30", "--enter"]));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let st: Value = serde_json::from_str(&ok(s.run(&["status", "--json"]))).unwrap();
+        let shown = st["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["tabs"].as_array().unwrap().iter())
+            .flat_map(|t| t["panes"].as_array().unwrap().iter())
+            .any(|p| p["id"] == pane[..8] && p["tool"] == "sleep");
+        if shown {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "sleep never showed: {st}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn pane_count(s: &Server) -> usize {
+    let ws = workspace(s);
+    ws["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["tabs"].as_array().unwrap().iter())
+        .map(|t| t.to_string().matches("\"session\"").count())
+        .sum()
+}
+
+#[test]
+fn close_refuses_a_busy_pane() {
+    let s = plain();
+    let pane = project(&s, "a");
+    make_busy(&s, &pane);
+    let o = s.run(&["close", "--pane", &pane[..8]]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr).trim(),
+        format!(
+            "zetty-rs: 1 busy pane: {} (sleep) — pass --force to close it anyway",
+            &pane[..8]
+        )
+    );
+    assert_eq!(pane_count(&s), 1);
+}
+
+#[test]
+fn close_force_ends_it() {
+    let s = plain();
+    let pane = project(&s, "a");
+    make_busy(&s, &pane);
+    ok(s.run(&["close", "--pane", &pane[..8], "--force"]));
+    assert_eq!(pane_count(&s), 0);
+    let session = format!("p-{}", &pane[..12]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while ok(s.run(&["session", "list"])).contains(&session) {
+        assert!(std::time::Instant::now() < deadline, "{session} still runs");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn close_tab_closes_every_pane() {
+    let s = plain();
+    let pane = project(&s, "a");
+    id(ok(s.run(&["split", "--pane", &pane[..8]])));
+    assert_eq!(pane_count(&s), 2);
+    ok(s.run(&["close", "--pane", &pane[..8], "--tab"]));
+    assert_eq!(pane_count(&s), 0);
+    assert!(
+        workspace(&s)["projects"][0]["tabs"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn remove_project_refuses_then_forces() {
+    let s = plain();
+    project(&s, "keep");
+    let other = project(&s, "gone");
+    make_busy(&s, &other);
+    let o = s.run(&["remove-project", "GONE"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("1 busy pane"),
+        "{o:?}"
+    );
+    ok(s.run(&["remove-project", "gone", "--force"]));
+    let names: Vec<String> = workspace(&s)["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["keep"]);
+    let o = s.run(&["remove-project", "nope"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("no project named"),
+        "{o:?}"
     );
 }

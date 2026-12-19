@@ -318,7 +318,10 @@ fn a_dead_holder_whose_pid_was_reused_is_swept() {
 
 /// The process's state letter from `ps`, or none once it is gone.
 fn ps_state(pid: i32) -> Option<String> {
-    let out = Command::new("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    let out = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
     let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     (!s.is_empty()).then_some(s)
 }
@@ -333,7 +336,11 @@ fn an_ended_holder_is_not_left_a_zombie() {
     loop {
         match ps_state(info.holder_pid) {
             None => break,
-            Some(st) => assert!(Instant::now() < deadline, "holder {} still {st}", info.holder_pid),
+            Some(st) => assert!(
+                Instant::now() < deadline,
+                "holder {} still {st}",
+                info.holder_pid
+            ),
         }
         std::thread::sleep(Duration::from_millis(100));
     }

@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod agents;
 pub mod api;
+pub mod busy;
 pub mod checkpoint;
 pub mod client;
 pub mod dirs;

@@ -19,6 +19,8 @@ pub struct PaneRef {
     pub project: String,
     /// Its project's id.
     pub project_id: String,
+    /// Its tab's id.
+    pub tab_id: String,
     /// Whether its project is hibernated (its session is not running).
     pub hibernated: bool,
     pub cwd: String,
@@ -47,7 +49,7 @@ pub fn resolve(
 ) -> Result<PaneRef, CliError> {
     let all: Vec<PaneRef> = ws
         .panes()
-        .map(|(project, _, p)| {
+        .map(|(project, tab, p)| {
             let id = p.id.to_string();
             PaneRef {
                 short: short(&id).to_owned(),
@@ -55,6 +57,7 @@ pub fn resolve(
                 session: p.session.clone(),
                 project: project.name.clone(),
                 project_id: project.id.to_string(),
+                tab_id: tab.id.to_string(),
                 hibernated: project.hibernated,
                 cwd: p.cwd.clone(),
             }

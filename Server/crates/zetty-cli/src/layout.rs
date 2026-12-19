@@ -177,3 +177,88 @@ pub fn open_project(
         other => Err(unexpected(&other)),
     }
 }
+
+/// Refuses, in the app's words (`BusyPaneGate.refusal`), when any of
+/// `panes` (full ids) runs a program and nothing was forced.
+fn gate(sup: &mut Conn, panes: Vec<String>, force: bool) -> Result<(), CliError> {
+    if force || panes.is_empty() {
+        return Ok(());
+    }
+    let busy = match request(sup, Msg::Busy { panes })? {
+        Msg::BusyPanes { busy } => busy,
+        other => return Err(unexpected(&other)),
+    };
+    if busy.is_empty() {
+        return Ok(());
+    }
+    let one = busy.len() == 1;
+    let list: Vec<String> = busy
+        .iter()
+        .map(|b| {
+            format!(
+                "{} ({})",
+                b["pane"].as_str().unwrap_or("?"),
+                b["command"].as_str().unwrap_or("?")
+            )
+        })
+        .collect();
+    Err(CliError::new(
+        EXIT_ERROR,
+        format!(
+            "{} busy {}: {} — pass --force to close {} anyway",
+            busy.len(),
+            if one { "pane" } else { "panes" },
+            list.join(", "),
+            if one { "it" } else { "them" }
+        ),
+    ))
+}
+
+/// `close`: the pane, or with `tab` its whole tab.
+pub fn close(args: &PaneArgs, tab: bool, force: bool) -> Result<(), CliError> {
+    let mut sup = client::supervisor()?;
+    let ws = drive::workspace(&mut sup)?;
+    let here = client::is_local()
+        .then(|| std::env::var("ZETTY_PANE").ok())
+        .flatten();
+    let pane = panes::resolve(
+        &ws,
+        args.pane.as_deref(),
+        args.cwd.as_deref(),
+        here.as_deref(),
+    )?;
+    let ending: Vec<String> = if tab {
+        ws.panes()
+            .filter(|(_, t, _)| t.id.to_string() == pane.tab_id)
+            .map(|(_, _, p)| p.id.to_string())
+            .collect()
+    } else {
+        vec![pane.id.clone()]
+    };
+    gate(&mut sup, ending, force)?;
+    let e = if tab {
+        json!({"type": "close_tab", "tab": pane.tab_id})
+    } else {
+        json!({"type": "close_pane", "pane": pane.id})
+    };
+    edit(&mut sup, e)?;
+    Ok(())
+}
+
+/// `remove-project`: the project and every session in it.
+pub fn remove_project(name: &str, force: bool) -> Result<(), CliError> {
+    let mut sup = client::supervisor()?;
+    let ws = drive::workspace(&mut sup)?;
+    let p = project(&ws, Some(name))?;
+    let ending = ws
+        .panes()
+        .filter(|(q, _, _)| q.id == p.id)
+        .map(|(_, _, pane)| pane.id.to_string())
+        .collect();
+    gate(&mut sup, ending, force)?;
+    edit(
+        &mut sup,
+        json!({"type": "remove_project", "project": p.id.to_string()}),
+    )?;
+    Ok(())
+}

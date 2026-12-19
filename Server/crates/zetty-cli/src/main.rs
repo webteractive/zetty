@@ -113,6 +113,26 @@ enum Command {
         #[arg(long)]
         focus: bool,
     },
+    /// Close a pane (or with --tab its whole tab), ending its session;
+    /// refused while a program runs in it unless --force
+    Close {
+        #[command(flatten)]
+        target: drive::PaneArgs,
+        /// Close the pane's whole tab
+        #[arg(long)]
+        tab: bool,
+        /// Close even panes that are running something
+        #[arg(long)]
+        force: bool,
+    },
+    /// Remove a project and end its sessions (its folder stays); refused
+    /// while a program runs in one of its panes unless --force
+    RemoveProject {
+        name: String,
+        /// Remove it even when its panes are running something
+        #[arg(long)]
+        force: bool,
+    },
     /// Type into a pane: the text, then each --key, then Enter. A
     /// hibernated pane's project is woken first.
     Send {
@@ -264,6 +284,8 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             git,
             focus,
         } => made(layout::open_project(&path, name, true, git)?, focus),
+        Command::Close { target, tab, force } => layout::close(&target, tab, force)?,
+        Command::RemoveProject { name, force } => layout::remove_project(&name, force)?,
         Command::Send {
             target,
             keys,

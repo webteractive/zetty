@@ -48,7 +48,11 @@ the Claude Code mod, hibernate handoffs, the app switching over.
   each for Info, 1 s including the hello), answers
   List / Create / Resolve / `To { name, msg }` (Info, Capture, Kill passed to
   that holder), Join / Dial / Peers / the tailnet messages (Reach), and
-  `OpenProject` (the folder is made and `git init`ed on the server's
+  `Busy` (which of some panes run a program in front, read fresh from
+  each holder, 1 s each; a front that cannot be read, a stopped holder
+  included, is busy as "unknown"; `close`, `remove-project` and later
+  `hibernate` refuse busy panes in the app's `BusyPaneGate` words unless
+  `--force`), `OpenProject` (the folder is made and `git init`ed on the server's
   machine, so `new-project` over SSH makes it there; an absolute path, and a
   relative one only from the local CLI), `AppRequest` (answered
   "no Zetty app is attached" until phase 7), and

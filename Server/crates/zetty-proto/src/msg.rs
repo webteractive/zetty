@@ -82,6 +82,15 @@ pub enum Msg {
     Status {
         status: serde_json::Value,
     },
+    /// Which of `panes` (full ids) run a program in front of their shell,
+    /// read fresh from each holder; one that cannot be read counts as busy.
+    Busy {
+        panes: Vec<String>,
+    },
+    BusyPanes {
+        /// `{pane (short id), command}` each, in workspace order.
+        busy: Vec<serde_json::Value>,
+    },
     /// A project for the folder at `path` (absolute, on the server's
     /// machine) with one tab there; `create` makes the folder, refusing one
     /// that exists, and `git` runs `git init` in it.

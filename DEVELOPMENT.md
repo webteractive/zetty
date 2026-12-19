@@ -232,6 +232,7 @@ target/debug/zetty-rs status          # projects, tabs and panes, as zetty statu
 target/debug/zetty-rs send --pane ab12 echo hi --enter   # --key Escape/C-c/...; wakes a hibernated pane
 target/debug/zetty-rs capture --pane ab12 --lines 20
 target/debug/zetty-rs new-project ~/code/thing --git  # also add-project, new-tab, split, break
+target/debug/zetty-rs close --pane ab12 [--tab] [--force]  # remove-project NAME too; busy panes refuse
 target/debug/zetty-rs hooks status    # Claude Code hooks; install/uninstall take --claude-dir DIR
 target/debug/zetty-rs --server ssh:<host> list  # another machine's server, through `zettyd relay` there
 target/debug/zettyd tailnet status    # the server's Tailscale node (built with --features zettyd/tailnet)
