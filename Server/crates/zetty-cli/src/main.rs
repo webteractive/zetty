@@ -6,6 +6,7 @@ mod attach;
 mod client;
 mod clones;
 mod drive;
+mod handoff;
 mod hooks;
 mod layout;
 mod output;
@@ -730,6 +731,9 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
 }
 
 fn main() -> ExitCode {
+    if let Err(e) = handoff::hand_to_app() {
+        return fail(&e);
+    }
     let mut cli = Cli::parse();
     // `remote run MACHINE VERB …` is `--server MACHINE VERB …`.
     if let Command::Remote {
