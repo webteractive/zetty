@@ -23,7 +23,7 @@ const READY_FD: i32 = 3;
 /// Harness logins zettyd's own environment may carry (it was started from
 /// an account's pane, say) that a holder must not pass on: a pane runs under
 /// its own account, set through `--env`, or the harness's default login.
-const NOT_PASSED_ON: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
+const NOT_PASSED_ON: [&str; 3] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", zetty_proto::HOLDER_ENV];
 
 /// Variables zettyd set for itself (the Tailscale node's tuning, `TS_*`),
 /// each with the value it had before, which a holder gets instead (None:
@@ -98,16 +98,27 @@ impl Drop for Actions {
 }
 
 /// Starts a holder with `args` (its command line without `--ready-fd`) and
-/// waits for its ready line. Returns its pid and what it reported.
-pub fn spawn_holder(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32, SessionInfo)> {
-    let (pid, line) = spawn_disclaimed(holder_exe, args)?;
+/// `env`, its session's own variables, which go in its environment
+/// (`zetty_proto::HOLDER_ENV`), never on its command line. Waits for its
+/// ready line; returns its pid and what it reported.
+pub fn spawn_holder(
+    holder_exe: &Path,
+    args: &[OsString],
+    env: &[(String, String)],
+) -> io::Result<(i32, SessionInfo)> {
+    let (pid, line) = spawn_disclaimed(holder_exe, args, env)?;
     parse_ready(pid, &line)
 }
 
 /// Starts `holder_exe` with `args` as a holder is started (disclaimed, its
 /// own session, nothing inherited but the ready pipe) and returns its pid
 /// and the line it wrote to the ready pipe. Killed if it writes none in time.
-pub fn spawn_disclaimed(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32, String)> {
+/// A non-empty `env` reaches it as `zetty_proto::HOLDER_ENV`.
+pub fn spawn_disclaimed(
+    holder_exe: &Path,
+    args: &[OsString],
+    env: &[(String, String)],
+) -> io::Result<(i32, String)> {
     let (read_end, write_end) = nix::unistd::pipe().map_err(io::Error::from)?;
     for fd in [&read_end, &write_end] {
         nix::fcntl::fcntl(
@@ -128,7 +139,7 @@ pub fn spawn_disclaimed(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32
     let mut argv: Vec<*mut libc::c_char> =
         argv_owned.iter().map(|c| c.as_ptr().cast_mut()).collect();
     argv.push(ptr::null_mut());
-    let env_owned: Vec<CString> = holder_env()
+    let mut env_owned: Vec<CString> = holder_env()
         .filter_map(|(k, v)| {
             let mut kv = k.as_bytes().to_vec();
             kv.push(b'=');
@@ -136,6 +147,12 @@ pub fn spawn_disclaimed(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32
             CString::new(kv).ok()
         })
         .collect();
+    if !env.is_empty() {
+        let pairs = serde_json::to_string(env).map_err(io::Error::other)?;
+        env_owned.push(cstring(
+            format!("{}={pairs}", zetty_proto::HOLDER_ENV).as_bytes(),
+        )?);
+    }
     let mut envp: Vec<*mut libc::c_char> =
         env_owned.iter().map(|c| c.as_ptr().cast_mut()).collect();
     envp.push(ptr::null_mut());

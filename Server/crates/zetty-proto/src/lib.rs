@@ -22,6 +22,12 @@ pub use version::{
 /// git checkout. Every Zetty server binary reports it for `--version`.
 pub const VERSION: &str = env!("ZETTY_VERSION");
 
+/// The variable a holder finds its session's own environment in (a JSON
+/// list of `[name, value]` pairs), read and removed first thing: a
+/// process's command line is open to every user on the machine (`ps`),
+/// its environment only to its owner.
+pub const HOLDER_ENV: &str = "ZETTY_HOLDER_ENV";
+
 /// How long the server waits for the attached app to answer an
 /// `AppRequest`; a client waiting on one waits a little longer, so it
 /// hears the server's answer rather than its own timeout.

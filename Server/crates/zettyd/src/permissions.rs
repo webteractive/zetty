@@ -15,7 +15,7 @@ const KINDS: [&str; 3] = ["full_disk", "accessibility", "screen_recording"];
 fn run(holder_exe: &Path, args: &[&str]) -> Result<Value, String> {
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
     let (_pid, line) =
-        crate::spawn::spawn_disclaimed(holder_exe, &args).map_err(|e| e.to_string())?;
+        crate::spawn::spawn_disclaimed(holder_exe, &args, &[]).map_err(|e| e.to_string())?;
     let report: Value = serde_json::from_str(line.trim())
         .map_err(|e| format!("bad report from the holder: {e}"))?;
     match report.get("error").and_then(Value::as_str) {

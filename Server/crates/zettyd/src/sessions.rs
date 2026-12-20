@@ -108,10 +108,6 @@ pub fn start(registry: &Registry, holder_exe: &Path, spec: SessionSpec) -> io::R
         "--rows".into(),
         rows.to_string().into(),
     ];
-    for (k, v) in &spec.env {
-        args.push("--env".into());
-        args.push(format!("{k}={v}").into());
-    }
     if let Some(replay) = spec.replay {
         args.push("--replay".into());
         args.push(replay.into());
@@ -119,7 +115,7 @@ pub fn start(registry: &Registry, holder_exe: &Path, spec: SessionSpec) -> io::R
     args.push("--".into());
     args.extend(command.into_iter().map(OsString::from));
 
-    let (_, info) = spawn_holder(holder_exe, &args)?;
+    let (_, info) = spawn_holder(holder_exe, &args, &spec.env)?;
     registry.insert(info.clone());
     Ok(info)
 }

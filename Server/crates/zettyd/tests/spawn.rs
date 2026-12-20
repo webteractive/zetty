@@ -23,6 +23,7 @@ fn holder_leads_its_own_session() {
     let (pid, info) = spawn_holder(
         &holder_exe(),
         &holder_args(&tmp.path().join("h"), "s", "sleep 30"),
+        &[],
     )
     .unwrap();
     let _reap = Reap(vec![pid, info.child_pid]);
@@ -42,6 +43,7 @@ fn holder_is_its_own_responsible_process() {
     let (pid, info) = spawn_holder(
         &holder_exe(),
         &holder_args(&tmp.path().join("h"), "s", "sleep 30"),
+        &[],
     )
     .unwrap();
     let _reap = Reap(vec![pid, info.child_pid]);
@@ -96,6 +98,7 @@ fn holder_gets_no_other_descriptor() {
     let (pid, info) = spawn_holder(
         &holder_exe(),
         &holder_args(&tmp.path().join("h"), "s", "sleep 30"),
+        &[],
     )
     .unwrap();
     let _reap = Reap(vec![pid, info.child_pid]);
@@ -117,6 +120,7 @@ fn startup_error_comes_back_as_an_error() {
     let err = spawn_holder(
         &holder_exe(),
         &holder_args(&tmp.path().join("h"), "../x", "sleep 30"),
+        &[],
     )
     .unwrap_err();
     assert!(err.to_string().contains("../x"), "{err}");
@@ -132,6 +136,7 @@ fn spawn_helper() {
     let (pid, info) = spawn_holder(
         &holder_exe(),
         &holder_args(std::path::Path::new(&dir), "s", "sleep 30"),
+        &[],
     )
     .unwrap();
     println!("PIDS {pid} {}", info.child_pid);

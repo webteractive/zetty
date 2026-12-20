@@ -499,6 +499,14 @@ here too). How each is carried out:
   `zetty-rs` and the supervisor) refuses a socket another user serves
   (`local::check_own_peer`), since anyone may have made `/tmp/zetty-<uid>`
   first and would read every keystroke (2026-12-19 security review).
+- **A pane's variables never go on a command line.** `ps` shows every
+  process's arguments to every user on the machine, and a project's own
+  variables may hold a token, so zettyd passes a session's `env` to its
+  holder in the holder's environment (`ZETTY_HOLDER_ENV`, a JSON list of
+  pairs, open only to its owner), which the holder reads and removes before
+  anything else; `--env K=V` stays only for an older zettyd starting a newer
+  holder (2026-12-20 security review,
+  `a_panes_environment_stays_off_the_holders_command_line`).
 - **Socket paths must fit `sun_path`** (103 bytes macOS, 107 Linux), checked
   for a 64-character name before anything is created. That is why the
   runtime directory is `/tmp/zetty-<uid>` on macOS, not Application Support

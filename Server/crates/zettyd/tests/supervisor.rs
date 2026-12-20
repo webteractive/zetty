@@ -562,3 +562,42 @@ fn the_list_gives_a_resized_sessions_size() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// A process's command line as any user on the machine can read it (`ps`).
+fn command_line(pid: i32) -> String {
+    let out = Command::new("ps")
+        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn a_panes_environment_stays_off_the_holders_command_line() {
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    let mut c = s.conn();
+    let reply = c
+        .request(Msg::Create(CreateSession {
+            name: Some("envs".into()),
+            cwd: "/tmp".into(),
+            command: vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "echo \"got:$PANE_TOKEN:${ZETTY_HOLDER_ENV-none}\"; sleep 60".into(),
+            ],
+            env: vec![("PANE_TOKEN".into(), "tok-8125".into())],
+            cols: 0,
+            rows: 0,
+        }))
+        .unwrap();
+    let Msg::Created(info) = reply else {
+        panic!("not created: {reply:?}")
+    };
+    // The program still gets it, and nothing of how it was passed.
+    capture_until(&mut c, "envs", "got:tok-8125:none");
+    let line = command_line(info.holder_pid);
+    assert!(line.contains("zetty-holder"), "{line}");
+    assert!(!line.contains("tok-8125"), "{line}");
+    assert!(!line.contains("--env"), "{line}");
+}

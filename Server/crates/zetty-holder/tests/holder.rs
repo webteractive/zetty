@@ -943,3 +943,43 @@ fn an_unchanged_screen_is_known_without_reading_the_last_snapshot() {
     assert!(checkpoint(&mut c, &snap));
     assert!(snap.exists());
 }
+
+/// Starts a holder with `HOLDER_ENV` set to `passed` and returns its ready
+/// line, raw.
+fn launch_passing(dir: &Path, script: &str, passed: &str) -> (Child, String) {
+    let (read_end, write_end): (OwnedFd, OwnedFd) = nix::unistd::pipe().unwrap();
+    let child = Command::new(HOLDER)
+        .env(zetty_proto::HOLDER_ENV, passed)
+        .arg("--dir")
+        .arg(dir)
+        .args([
+            "--name", "s1", "--cwd", "/tmp", "--cols", "80", "--rows", "24",
+        ])
+        .args(["--ready-fd", &write_end.as_raw_fd().to_string()])
+        .args(["--", "/bin/sh", "-c", script])
+        .spawn()
+        .unwrap();
+    drop(write_end);
+    let mut line = String::new();
+    BufReader::new(std::fs::File::from(read_end))
+        .read_line(&mut line)
+        .unwrap();
+    (child, line)
+}
+
+#[test]
+fn a_passed_variable_list_it_cannot_set_is_refused() {
+    for passed in [
+        "not json",
+        r#"[["", "x"]]"#,
+        r#"[["A=B", "x"]]"#,
+        r#"[["NUL\u0000", "x"]]"#,
+        r#"[["A", "x\u0000y"]]"#,
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut child, line) = launch_passing(&tmp.path().join("holders"), "sleep 30", passed);
+        assert!(line.contains("\"error\""), "{passed}: {line}");
+        assert!(line.contains("ZETTY_HOLDER_ENV"), "{passed}: {line}");
+        assert!(!child.wait().unwrap().success(), "{passed}");
+    }
+}

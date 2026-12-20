@@ -4,6 +4,10 @@
 //! zetty-holder --dir <holders dir> --name <name> --cwd <path> --cols <n>
 //!              --rows <n> [--env K=V]... [--ready-fd <fd>] [--replay <file>]
 //!              -- <command...>
+//!
+//! zettyd passes the session's own variables in `ZETTY_HOLDER_ENV`
+//! (`zetty_proto::HOLDER_ENV`), not as `--env`, which stays for an older
+//! zettyd: a command line is open to every user on the machine.
 
 use std::fs::File;
 use std::io::Write;
@@ -70,6 +74,27 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
         command,
         replay,
     })
+}
+
+/// Takes the session's variables zettyd passed in `HOLDER_ENV` out of this
+/// process's environment, so the session's program never sees the list
+/// itself. Called first, before any other thread exists.
+fn take_passed_env() -> Result<Vec<(String, String)>, String> {
+    let name = zetty_proto::HOLDER_ENV;
+    let Some(raw) = std::env::var_os(name) else {
+        return Ok(Vec::new());
+    };
+    // SAFETY: main calls this before the holder starts any thread.
+    unsafe { std::env::remove_var(name) };
+    let pairs: Vec<(String, String)> = serde_json::from_str(&raw.to_string_lossy())
+        .map_err(|e| format!("{name} is not a list of pairs: {e}"))?;
+    if let Some((k, _)) = pairs
+        .iter()
+        .find(|(k, v)| k.is_empty() || k.contains(['=', '\0']) || v.contains('\0'))
+    {
+        return Err(format!("{name} names a variable it cannot set: {k:?}"));
+    }
+    Ok(pairs)
 }
 
 /// Takes the ready descriptor so the session's program never inherits it.
@@ -174,6 +199,7 @@ fn grants_mode(raw: &[String], ready: Option<&File>) -> Option<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    let passed = take_passed_env();
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if flags(&raw).iter().any(|(f, _)| *f == "--version") {
         println!("zetty-holder {}", zetty_proto::VERSION);
@@ -193,9 +219,12 @@ fn main() -> ExitCode {
     if let Some(code) = grants_mode(&raw, ready.as_ref()) {
         return code;
     }
-    let config = match parse(raw.into_iter()) {
-        Ok(c) => c,
-        Err(msg) => return fail(ready, msg),
+    let config = match (parse(raw.into_iter()), passed) {
+        (Ok(mut c), Ok(passed)) => {
+            c.env.extend(passed);
+            c
+        }
+        (Err(msg), _) | (_, Err(msg)) => return fail(ready, msg),
     };
     let holder = match Holder::start(config) {
         Ok(h) => h,
