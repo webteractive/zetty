@@ -307,3 +307,35 @@ fn a_cancelled_attempt_never_interrupts_a_turn() {
     assert!(r.is_err());
     assert!(pane.sent().is_empty(), "{:?}", pane.sent());
 }
+
+/// A pane that takes text but not keys: the holder went away mid-attempt.
+struct KeysFail(FakeAgent);
+
+impl Pane for KeysFail {
+    fn screen(&self) -> std::io::Result<String> {
+        self.0.screen()
+    }
+
+    fn send(&self, bytes: &[u8]) -> std::io::Result<()> {
+        if bytes.starts_with(b"\x1b") || bytes == keys::CTRL_C {
+            return Err(std::io::Error::other("gone"));
+        }
+        self.0.send(bytes)
+    }
+}
+
+#[test]
+fn a_key_that_cannot_be_sent_fails_as_the_app_does() {
+    let home = private_dir("zco");
+    let (_, path) = conversation(home.path(), Harness::Codex, Some(CODEX_CHAT));
+    let pane = KeysFail(FakeAgent::new(Harness::Codex, Mode::Working, &path));
+    let r = submit(
+        &pane,
+        "/compact",
+        &Harness::Codex,
+        true,
+        &TIMING,
+        &not_cancelled(),
+    );
+    assert_eq!(r, Err("its screen could not be read".to_owned()));
+}

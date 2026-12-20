@@ -108,10 +108,8 @@ pub fn submit(
     t: &Timing,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
-    let read = || {
-        pane.screen()
-            .map_err(|_| "its screen could not be read".to_owned())
-    };
+    const UNREADABLE: &str = "its screen could not be read";
+    let read = || pane.screen().map_err(|_| UNREADABLE.to_owned());
     let stop = || {
         if cancelled.load(Ordering::SeqCst) {
             Err("cancelled".to_owned())
@@ -119,10 +117,11 @@ pub fn submit(
             Ok(())
         }
     };
-    // Each key only while the attempt stands: a cancel never interrupts.
+    // Each key only while the attempt stands: a cancel never interrupts. A
+    // key that cannot be sent fails the attempt, in the app's words.
     let key = |k: &[u8]| {
         stop()?;
-        let _ = pane.send(k);
+        pane.send(k).map_err(|_| UNREADABLE.to_owned())?;
         std::thread::sleep(t.settle);
         Ok::<(), String>(())
     };
@@ -161,7 +160,7 @@ pub fn submit(
     if pane.screen().is_ok_and(|s| !box_is_empty(&s, harness)) {
         // Submitted already: the Enter retry and its Ctrl+C clean-up go
         // ahead even after a cancel, as the app's do.
-        let _ = pane.send(keys::ENTER);
+        pane.send(keys::ENTER).map_err(|_| UNREADABLE.to_owned())?;
         std::thread::sleep(t.settle);
         if pane.screen().is_ok_and(|s| !box_is_empty(&s, harness)) {
             let _ = pane.send(keys::CTRL_C);
