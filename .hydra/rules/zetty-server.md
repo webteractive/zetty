@@ -185,7 +185,8 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   server (a quit, the server down) is released at a later sync; a project
   mid-switch is left alone until main marks it (`settle`). A send that
   fails is logged and retried at the next save; the app keeps working. A switched
-  project's panes are forgotten from `ExistingPanes` once it hibernates, so
+  project's panes are forgotten from `ExistingPanes` as it is put away
+  (`onProjectPutAway`, not at the next save, which a wake can beat), so
   they wake on the server. **After a reboot** the server rebuilds every
   pane of a switched project, zmx ones too: at launch the app attaches a
   pane on the server when its zmx session is gone and its server session

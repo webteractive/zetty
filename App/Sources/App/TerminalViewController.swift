@@ -441,6 +441,11 @@ final class TerminalViewController: NSViewController {
     /// id), so the new pane keeps the old one's path (`ServerPanes.ExistingPanes`).
     var onPaneReplaced: ((UUID, UUID) -> Void)?
 
+    /// Called as a project is put away (hibernated), with its panes: a
+    /// switched project's are forgotten from `ServerPanes.ExistingPanes`
+    /// then, so they wake on the server even before the next save.
+    var onProjectPutAway: ((ProjectRuntime, [UUID]) -> Void)?
+
     /// Hibernation's teardown: exits idle shells, kills the rest, and calls
     /// back on main once the plan's sessions are gone. Wired only when zmx
     /// exists; without it hibernation falls back to `onSurfacesClosed`.
@@ -9080,6 +9085,7 @@ final class TerminalViewController: NSViewController {
             }
         }
         project.isHibernated = true
+        onProjectPutAway?(project, surfaceIDs)
         // Its waiting panes stop counting now, not at the next visible tick
         // (`pruneClosedPaneState` waits for the window to show; review of
         // 70c34a5).

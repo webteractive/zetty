@@ -262,10 +262,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // Session preservation must be threaded before the view loads (the
         // launch command is consulted when each pane spawns).
         if appConfig.serverEnabled { adoptRebuiltServerPanes(tvc) }
-        existingPanes = ServerPanes.ExistingPanes(Set(tvc.workspace.projects.flatMap {
+        // A switched project hibernated at launch is already put away: its
+        // panes wake on the server (`onProjectPutAway` below).
+        existingPanes = ServerPanes.ExistingPanes(Set(tvc.workspace.projects.filter {
+            !($0.serverOwned && $0.isHibernated)
+        }.flatMap {
             $0.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
         }))
         tvc.onPaneReplaced = { [weak self] old, new in self?.existingPanes.replaced(old, by: new) }
+        // A switched project's panes wake on the server: forgotten as it is
+        // put away, not at the next save (a wake can come first).
+        tvc.onProjectPutAway = { [weak self] project, panes in
+            if project.serverOwned { self?.existingPanes.forget(panes) }
+        }
         applySessionPreservation(to: tvc)
         // Reap only against a successfully restored layout — after a fallback
         // every preserved session would look like an orphan and be killed.
@@ -3394,16 +3403,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// After each save: the server gets every switched project that changed,
-    /// and a hibernated one's panes wake on the server.
+    /// After each save: the server gets every switched project that changed.
     private func syncServerProjects(_ saved: Workspace, _ tvc: TerminalViewController) {
         guard appConfig.serverEnabled else { return }
         var switched: [Project] = []
         var marks: [UUID: [String: [String: String]]] = [:]
         for project in tvc.workspace.projects where project.serverOwned {
-            if project.isHibernated {
-                existingPanes.forget(project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) })
-            }
             guard let copy = serverCopy(of: project, in: tvc, saved: saved) else { continue }
             switched.append(copy)
             marks[copy.id] = serverMarks(for: copy)
