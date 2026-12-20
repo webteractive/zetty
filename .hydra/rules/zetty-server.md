@@ -980,7 +980,8 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   `RelayProcesses` finds it by `<peer>:<id>` to end it. The line runs
   through a shell, so `serverRelayCommand` lets in only a `zetty-` name of
   letters, digits and dashes and a hex pane id. Server machines are
-  see-and-type only: `takesCommands` stays false, so no layout edits. The
+  see-and-type only: `takesCommands` stays false, so no layout edits, and
+  the disabled edits say it is a Zetty server (not "update it"). The
   release zettyd has no loopback tailnet (debug only), so the app is
   checked against two hand-run debug servers, one in the test app's
   server directory, on a `ZETTY_TEST_TAILNET` with `zetty-one-server` and

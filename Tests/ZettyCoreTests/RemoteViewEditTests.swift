@@ -123,3 +123,18 @@ private let every: [RemoteViewAction] = [
     #expect(!plain.contains("background"))
     #expect(try ControlWire.decodeRequest(plain) == .wakeProject(name: "api"))
 }
+
+/// A Zetty server's row (7n, 7p) is see-and-type only for now: updating it
+/// would change nothing, so the hint says what it is instead.
+@Test func aServerRowSaysItsProjectsCannotBeChangedFromHere() {
+    let status: [String: Any] = ["projects": [[String: Any]]()]
+    let rows = [
+        ServerPeerMachines.machine(peer: "zetty-box-server", online: true, admitted: true, refusal: nil,
+                                   status: status, now: Date()),
+        ServerPeerMachines.machine(sshHost: "me@box", status: status, now: Date()),
+    ]
+    for server in rows {
+        let reason = RemoteViewEdit.unavailableReason(.newTab, machine: server, project: "api")
+        #expect(reason == "\(server.name) is a Zetty server: its projects can't be changed from here yet")
+    }
+}

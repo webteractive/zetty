@@ -74,6 +74,10 @@ public enum RemoteViewEdit {
     public static func unavailableReason(_ action: RemoteViewAction, machine: RemoteMachine,
                                          project: String) -> String? {
         guard machine.state == .online else { return "\(machine.name) isn't online" }
+        // A Zetty server's row is see-and-type only for now: no update helps.
+        if ServerPeerMachines.peer(of: machine) != nil {
+            return "\(machine.name) is a Zetty server: its projects can't be changed from here yet"
+        }
         guard machine.takesCommands else { return "update \(machine.name) to change its projects from here" }
         if needsProject(action), let snapshot = machine.workspace,
            isAmbiguous(projectName: project, in: snapshot) {
