@@ -14,7 +14,8 @@ final class ServerProjectSync: @unchecked Sendable {
     /// Queue only: every project handed to the server and not yet released,
     /// as on disk.
     private var known: Set<UUID>
-    /// Queue only: what each switched project last sent, as sent.
+    /// Queue only: what each switched project last sent, as sent, with its
+    /// panes' marks (a pane's mark changes once the app opens it).
     private var sent: [UUID: Data] = [:]
     /// Queue only: projects being switched on or back, until main has
     /// marked them (`settle`); a sync leaves them alone meanwhile.
@@ -33,6 +34,11 @@ final class ServerProjectSync: @unchecked Sendable {
         guard let data = try? encoder.encode(project),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return (data, json)
+    }
+
+    /// What `sent` keeps for a send: the project and its marks.
+    private static func sentKey(_ data: Data, _ marks: [String: [String: String]]) -> Data {
+        data + ((try? JSONSerialization.data(withJSONObject: marks, options: .sortedKeys)) ?? Data())
     }
 
     private func remember(_ id: UUID) {
@@ -57,7 +63,7 @@ final class ServerProjectSync: @unchecked Sendable {
                     try ServerProjects.importProject(socket: socket, project: payload.json,
                                                      elsewhere: elsewhere, timeout: Self.timeout)
                     remember(project.id)
-                    sent[project.id] = payload.data
+                    sent[project.id] = Self.sentKey(payload.data, elsewhere)
                 } catch { failure = error }
             } else {
                 failure = ServerError(message: "the project could not be encoded")
@@ -109,7 +115,9 @@ final class ServerProjectSync: @unchecked Sendable {
                     ZettyLog.lifecycle.log("server: could not release project \(gone): \(error)")
                 }
             }
-            let changed = payloads.filter { !switching.contains($0.0) && sent[$0.0] != $0.1.data }
+            let changed = payloads.filter {
+                !switching.contains($0.0) && sent[$0.0] != Self.sentKey($0.1.data, marks[$0.0] ?? [:])
+            }
             let byID = Dictionary(changed, uniquingKeysWith: { first, _ in first })
             // A pane moved between two switched projects: the one taking it
             // is refused (`exists`) until the one giving it up is sent, so
@@ -127,7 +135,7 @@ final class ServerProjectSync: @unchecked Sendable {
                                                      elsewhere: marks[id] ?? [:], timeout: Self.timeout)
                 }
                 remember(id)
-                sent[id] = payload.data
+                sent[id] = Self.sentKey(payload.data, marks[id] ?? [:])
             }
             for (id, error) in failed {
                 ZettyLog.lifecycle.log("server: could not send project \(id): \(error)")

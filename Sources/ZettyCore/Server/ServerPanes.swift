@@ -216,10 +216,17 @@ public enum ServerPanes {
     /// writes them). A server pane is the server's own and is left out; a
     /// preserving project's pane in zmx (`zmx` answers its binary) stays
     /// there; any other pane is the app's, so the server starts nothing for it.
-    public static func elsewhere(of project: Project,
-                                 zmx: (UUID) -> String?) -> [String: [String: String]] {
+    /// So is a server pane with no holder yet (`held` false: not opened
+    /// since it was made), which the app opens with its own command and
+    /// environment, not the server's shell.
+    public static func elsewhere(of project: Project, zmx: (UUID) -> String?,
+                                 held: (UUID) -> Bool = { _ in true }) -> [String: [String: String]] {
         var marks: [String: [String: String]] = [:]
-        for surface in project.sessions.flatMap(\.tabs).flatMap(\.layout.surfaces) where !surface.onServer {
+        for surface in project.sessions.flatMap(\.tabs).flatMap(\.layout.surfaces) {
+            if surface.onServer {
+                if !held(surface.id) { marks[surface.id.uuidString] = ["kind": "app"] }
+                continue
+            }
             if project.preserveSessions, let binary = zmx(surface.id) {
                 marks[surface.id.uuidString] = ["kind": "zmx", "binary": binary,
                                                 "session": SessionPersistence.sessionName(for: surface.id)]

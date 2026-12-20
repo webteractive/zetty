@@ -3364,11 +3364,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Where each pane of a switched project lives: one not on the server
     /// is in zmx when there since launch, or new with Server Panes unticked
     /// (`ServerPanes.inZmx`, `backend`'s rule).
-    private func serverMarks(for project: Project) -> [String: [String: String]] {
-        ServerPanes.elsewhere(of: project) { [existingPanes] id in
+    /// A server pane with no holder yet (`serverLive`, the holders' files)
+    /// is marked the app's, so switching over starts nothing for it.
+    private func serverMarks(for project: Project, serverLive: Set<String>) -> [String: [String: String]] {
+        ServerPanes.elsewhere(of: project, zmx: { [existingPanes] id in
             ServerPanes.inZmx(id, existing: existingPanes, newPanesOnServer: project.newPanesOnServer)
                 ? ZmxBinaries.binary(for: SessionPersistence.sessionName(for: id)) : nil
-        }
+        }, held: { serverLive.contains(ServerPanes.sessionName(for: $0)) })
     }
 
     /// Switches `project` onto the server, or back, from Project Settings.
@@ -3397,7 +3399,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if on {
             guard let copy = serverCopy(of: project, in: tvc) else { return }
-            serverProjects.switchOn(socket: socket, project: copy, elsewhere: serverMarks(for: copy), done: finish)
+            let live = Set(ServerPane.holderPIDs(socket: socket).keys)
+            serverProjects.switchOn(socket: socket, project: copy,
+                                    elsewhere: serverMarks(for: copy, serverLive: live), done: finish)
         } else {
             serverProjects.switchOff(socket: socket, project: project.id, done: finish)
         }
@@ -3408,10 +3412,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard appConfig.serverEnabled else { return }
         var switched: [Project] = []
         var marks: [UUID: [String: [String: String]]] = [:]
+        var serverLive: Set<String>?     // read once, only with a switched project
         for project in tvc.workspace.projects where project.serverOwned {
             guard let copy = serverCopy(of: project, in: tvc, saved: saved) else { continue }
             switched.append(copy)
-            marks[copy.id] = serverMarks(for: copy)
+            if serverLive == nil { serverLive = Set(ServerPane.holderPIDs(socket: serverPanes.socket).keys) }
+            marks[copy.id] = serverMarks(for: copy, serverLive: serverLive ?? [])
         }
         serverProjects.sync(socket: serverPanes.socket, switched: switched, marks: marks)
     }

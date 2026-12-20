@@ -368,3 +368,19 @@ private func launch(_ shell: String, app extra: [String: String] = [:], surface 
     #expect(!ServerPanes.inZmx(new, existing: existing, newPanesOnServer: true))
     #expect(ServerPanes.inZmx(new, existing: existing, newPanesOnServer: false))
 }
+
+/// A server pane the app has not opened yet has no holder: marked the
+/// app's, so switching over starts nothing for it (it would start the
+/// server's shell, without the app's command and environment); the app
+/// opens it on the server as always.
+@Test func aServerPaneWithNoHolderYetIsNotStartedBySwitching() {
+    let held = UUID(), unopened = UUID()
+    var a = Surface(id: held, workingDir: "/tmp"), b = Surface(id: unopened, workingDir: "/tmp")
+    a.onServer = true
+    b.onServer = true
+    let tree = SurfaceNode.split(direction: .vertical, ratio: 0.5, first: .leaf(a), second: .leaf(b))
+    let project = Project(name: "p", rootPath: "/tmp", preserveSessions: true,
+                          sessions: [Session(title: "p", tabs: [Tab(title: "", layout: Layout(root: tree))])])
+    let marks = ServerPanes.elsewhere(of: project, zmx: { _ in nil }, held: { $0 == held })
+    #expect(marks == [unopened.uuidString: ["kind": "app"]])
+}
