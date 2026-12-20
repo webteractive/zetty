@@ -864,6 +864,11 @@ fn create(state: &State, c: CreateSession) -> Msg {
             format!("bad session name {name:?}: use 1-64 of A-Z a-z 0-9 . _ -"),
         );
     }
+    // Held until the holder is registered: two creates of one name would
+    // otherwise both pass the check below, and the second holder could
+    // take the first one's socket, leaving it running and unreachable.
+    let lock = state.registry.name_lock(&name);
+    let _ordered = lock.lock().unwrap_or_else(|e| e.into_inner());
     if state.registry.get(&name).is_some() {
         return error(
             ErrorCode::Exists,
@@ -887,7 +892,8 @@ fn create(state: &State, c: CreateSession) -> Msg {
     };
     match sessions::start(&state.registry, &state.holder_exe, spec) {
         Ok(info) => Msg::Created(Box::new(info)),
-        // Two creates raced for the name; the holder's bind settled it.
+        // A holder of that name this server has not registered (yet): its
+        // bind settled it.
         Err(e) if e.kind() == ErrorKind::Other && e.to_string().contains("is already running") => {
             error(
                 ErrorCode::Exists,

@@ -380,3 +380,43 @@ fn a_supervisor_out_of_descriptors_does_not_spin_on_waiting_connections() {
     );
     drop(waiting);
 }
+
+#[test]
+fn creates_racing_for_one_name_start_one_holder() {
+    // Every racer that is told Created owns a holder; two Createds for one
+    // name would leave one of them running with nobody to reach it.
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    for round in 0..5 {
+        let name = format!("race{round}");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(6));
+        let racers: Vec<_> = (0..6)
+            .map(|_| {
+                let (mut c, barrier, name) = (s.conn(), barrier.clone(), name.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    create(&mut c, Some(&name), "sleep 60")
+                })
+            })
+            .collect();
+        let replies: Vec<Msg> = racers.into_iter().map(|t| t.join().unwrap()).collect();
+        let created: Vec<&Msg> = replies
+            .iter()
+            .filter(|m| matches!(m, Msg::Created(_)))
+            .collect();
+        assert_eq!(created.len(), 1, "round {round}: {replies:?}");
+        for m in &replies {
+            assert!(
+                matches!(
+                    m,
+                    Msg::Created(_)
+                        | Msg::Error {
+                            code: ErrorCode::Exists,
+                            ..
+                        }
+                ),
+                "round {round}: {m:?}"
+            );
+        }
+    }
+}
