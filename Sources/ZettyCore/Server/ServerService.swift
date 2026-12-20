@@ -99,9 +99,12 @@ public enum ServerService {
     /// With the LaunchAgent already running this app's helpers: a plist on
     /// disk whose job is not loaded is installed again, and a server whose
     /// build is not the bundled one (an update replaced the binary under a
-    /// running supervisor) is restarted. Anything unknown is left alone.
+    /// running supervisor) is restarted, only while the job itself runs:
+    /// another zettyd on the socket (run by hand) is not the job's to fix.
+    /// Anything unknown is left alone.
     public static func upkeep(status: String, running: RunningServerVersion, bundled: String?) -> ServerServiceAction {
         if status.hasSuffix("not loaded") { return .install }
+        guard status.hasSuffix(", running") else { return .none }
         switch running {
         case .unreachable, .failed: return .none
         case .tooOld: return .restart

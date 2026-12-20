@@ -118,3 +118,14 @@ private let build = "0.1.0 (aaaaaaa, 2026-12-19)"
     #expect(RunningServerVersion(errorCode: nil) == .failed)
     #expect(ServerService.upkeep(status: installed, running: .failed, bundled: build) == .none)
 }
+
+/// Only the service's own server is restarted: a newer or older build on
+/// the socket while the LaunchAgent's job is not the one running (a zettyd
+/// run by hand) would be kickstarted at every launch for nothing.
+@Test func onlyARunningServiceIsRestarted() {
+    let stopped = "installed at /Users/me/Library/LaunchAgents/x.plist, loaded, not running"
+    #expect(ServerService.upkeep(status: stopped, running: .build("0.1.0 (bbbbbbb, 2026-12-19)"),
+                                 bundled: build) == .none)
+    #expect(ServerService.upkeep(status: stopped, running: .tooOld, bundled: build) == .none)
+    #expect(ServerService.upkeep(status: "error: launchctl failed", running: .tooOld, bundled: build) == .none)
+}
