@@ -343,11 +343,20 @@ unsafe fn write(stream: *mut ZcStream, frame: Frame) -> bool {
         return false;
     }
     let mut w = stream.writer.lock().unwrap_or_else(|e| e.into_inner());
-    w.send(&frame).is_ok()
+    if w.send(&frame).is_ok() {
+        return true;
+    }
+    // A write that failed (its 10 s timeout, say) may have sent part of
+    // the frame, and the next one would start inside it: the holder would
+    // type headers and resizes into the program. End the stream instead, as
+    // the app link does; the reader then delivers the end.
+    let _ = stream.socket.shutdown(Shutdown::Both);
+    false
 }
 
 /// Types `len` bytes into an attached session. False once it has ended,
-/// for a subscription, or for a NULL stream.
+/// for a subscription, or for a NULL stream; a write that fails ends the
+/// stream (part of the frame may have gone) and delivers the end.
 ///
 /// # Safety
 /// `stream` is NULL or live; `bytes` points at `len` readable bytes.

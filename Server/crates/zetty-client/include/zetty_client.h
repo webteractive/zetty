@@ -127,7 +127,8 @@ bool zc_kill(const char *socket, const char *client, const char *session,
              uint32_t timeout_ms, char **error);
 
 /* For an attached session; false on a subscription, and once the stream
- * has ended or been closed. */
+ * has ended or been closed. A write that fails (its 10 s timeout) ends the
+ * stream too, as part of the frame may have gone: the end is delivered. */
 bool zc_stream_input(ZcStream *stream, const uint8_t *bytes, size_t len);
 bool zc_stream_resize(ZcStream *stream, uint16_t cols, uint16_t rows);
 

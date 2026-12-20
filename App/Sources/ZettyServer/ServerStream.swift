@@ -92,7 +92,7 @@ public final class ServerStream: @unchecked Sendable {
     }
 
     /// Types `data` into the session. False on a subscription, and once the
-    /// stream has ended or been closed.
+    /// stream has ended or been closed; a write that fails ends the stream.
     @discardableResult
     public func input(_ data: Data) -> Bool {
         guard let stream = enter() else { return false }

@@ -474,3 +474,24 @@ fn send_to_a_missing_session_is_an_error() {
     let why = send(&s, "t-nobody", "x", 0).unwrap_err();
     assert!(why.contains("t-nobody"), "{why}");
 }
+
+#[test]
+fn an_input_cut_short_ends_the_stream() {
+    // The program never reads (a raw terminal holds what it is sent
+    // rather than drop it): past the holder's queue and the socket's
+    // buffers a write times out partway through a frame, and anything
+    // sent after it would start inside that frame.
+    let s = Server::start();
+    session(&s, "t-cut", &["/bin/sh", "-c", "stty raw -echo; sleep 120"]);
+    let seen = Arc::new(Seen::default());
+    let st = attach(&s, "t-cut", &seen).unwrap();
+    seen.until("attached", |e| control(e, "attached"));
+    let chunk = vec![b'x'; 1 << 20];
+    let refused = (0..64).any(|_| !unsafe { zc_stream_input(st, chunk.as_ptr(), chunk.len()) });
+    assert!(refused, "64 MiB went in without a write failing");
+    // The stream ends, so the pane reattaches, and takes nothing more.
+    seen.until("the end", |e| ends(e) == 1);
+    assert!(!unsafe { zc_stream_resize(st, 100, 30) });
+    assert!(!unsafe { zc_stream_input(st, b"a".as_ptr(), 1) });
+    unsafe { zc_stream_close(st) };
+}
