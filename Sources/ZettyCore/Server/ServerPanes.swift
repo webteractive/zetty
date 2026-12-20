@@ -40,22 +40,60 @@ public enum ServerPanes {
         return "/tmp/zetty-\(uid)/zettyd.sock"
     }
 
+    /// Ghostty's shell-integration features and their defaults
+    /// (`Config.ShellIntegrationFeatures`), sorted as it writes them.
+    private static let shellFeatureDefaults: [(name: String, on: Bool)] = [
+        ("cursor", true), ("path", true), ("ssh-env", false),
+        ("ssh-terminfo", false), ("sudo", false), ("title", true),
+    ]
+
+    /// `GHOSTTY_SHELL_FEATURES` as libghostty sets it for a pane it spawns
+    /// (`shell_integration.setupFeatures`): the enabled features, sorted,
+    /// `cursor` with `:blink` or `:steady`. `config` is the effective
+    /// `shell-integration-features` (`no-` turns one off; `true`/`false` all;
+    /// a value Ghostty refuses keeps the defaults), `cursorBlink` the
+    /// `cursor-style-blink` setting (unset blinks).
+    public static func shellFeatures(config: String?, cursorBlink: Bool?) -> String {
+        var on = Dictionary(uniqueKeysWithValues: shellFeatureDefaults.map { ($0.name, $0.on) })
+        if let config {
+            let value = config.trimmingCharacters(in: .whitespaces)
+            if ["1", "t", "T", "true"].contains(value) {
+                on.keys.forEach { on[$0] = true }
+            } else if ["0", "f", "F", "false"].contains(value) {
+                on.keys.forEach { on[$0] = false }
+            } else {
+                var parsed = on
+                for part in value.split(separator: ",", omittingEmptySubsequences: false) {
+                    let token = part.trimmingCharacters(in: .whitespaces)
+                    let (name, enabled) = token.hasPrefix("no-") ? (String(token.dropFirst(3)), false) : (token, true)
+                    guard parsed[name] != nil else { parsed = on; break }
+                    parsed[name] = enabled
+                }
+                on = parsed
+            }
+        }
+        return shellFeatureDefaults.compactMap { feature in
+            guard on[feature.name] == true else { return nil }
+            return feature.name == "cursor" ? "cursor:" + (cursorBlink ?? true ? "blink" : "steady") : feature.name
+        }.joined(separator: ",")
+    }
+
     /// A server pane's program and environment: the app's login shell, with
     /// the surface's own variables plus what libghostty gives a pane it
     /// spawns itself, since the server's holder spawns this one: the app's
     /// terminfo (`TERM=xterm-ghostty`) and Ghostty's shell integration (OSC 7
     /// cwd, titles, the `ssh` wrapper) for zsh, bash and fish, set up as
     /// Ghostty's `shell_integration.zig` does. `integration` false is the
-    /// config's `shell-integration = none`.
+    /// config's `shell-integration = none`; `features` is `shellFeatures`'s.
     public static func launch(
         surface: [String: String], app: [String: String], shell: String,
-        integration: Bool, features: [String], isDarwin: Bool = true
+        integration: Bool, features: String, isDarwin: Bool = true
     ) -> (command: [String], env: [String: String]) {
         var env = surface
         for key in ["TERMINFO_DIRS", "GHOSTTY_RESOURCES_DIR"] {
             if let value = app[key], !value.isEmpty { env[key] = value }
         }
-        env["GHOSTTY_SHELL_FEATURES"] = (["cursor", "title"] + features).joined(separator: ",")
+        env["GHOSTTY_SHELL_FEATURES"] = features
         let plain = [shell, "-l"]
         guard integration, let resources = app["GHOSTTY_RESOURCES_DIR"], !resources.isEmpty else {
             return (plain, env)

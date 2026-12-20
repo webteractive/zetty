@@ -194,7 +194,8 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   Ghostty's shell integration set up as Ghostty does it,
   `ServerPanes.launch`: zsh by ZDOTDIR, bash by `--posix`, ENV and HISTFILE (not
   Apple's `/bin/bash`, which ignores ENV), fish by XDG_DATA_DIRS; none
-  with `shell-integration = none`) on
+  with `shell-integration = none`; `GHOSTTY_SHELL_FEATURES` computed as
+  libghostty does, `ServerPanes.shellFeatures`, so `no-cursor` holds) on
   the first resize, at that size, and feeds it. The stream goes to the
   holder directly, so the pane keeps working with the server stopped; a
   relaunch then cannot open it until the server is back (the pane says so

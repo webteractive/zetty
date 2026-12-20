@@ -61,22 +61,40 @@ import Testing
 
 private let res = "/A/ghostty"
 private func launch(_ shell: String, app extra: [String: String] = [:], integration: Bool = true,
-                    features: [String] = [], isDarwin: Bool = true) -> (command: [String], env: [String: String]) {
+                    features: String = "cursor:blink,path,title",
+                    isDarwin: Bool = true) -> (command: [String], env: [String: String]) {
     var app = ["GHOSTTY_RESOURCES_DIR": res, "TERMINFO_DIRS": "/A/ghostty/terminfo:"]
     app.merge(extra) { _, new in new }
     return ServerPanes.launch(surface: ["ZETTY_SURFACE": "x"], app: app, shell: shell,
                               integration: integration, features: features, isDarwin: isDarwin)
 }
 
+/// GHOSTTY_SHELL_FEATURES as libghostty writes it for a local pane: the
+/// enabled features, sorted, from Ghostty's defaults and the config's
+/// `shell-integration-features` (`no-` turns one off), cursor with its blink.
+@Test func shellFeaturesAreGhosttys() {
+    #expect(ServerPanes.shellFeatures(config: nil, cursorBlink: nil) == "cursor:blink,path,title")
+    #expect(ServerPanes.shellFeatures(config: "ssh-env,ssh-terminfo", cursorBlink: nil)
+        == "cursor:blink,path,ssh-env,ssh-terminfo,title")
+    #expect(ServerPanes.shellFeatures(config: "no-cursor, ssh-env", cursorBlink: nil) == "path,ssh-env,title")
+    #expect(ServerPanes.shellFeatures(config: "no-title,no-path,sudo", cursorBlink: false) == "cursor:steady,sudo")
+    #expect(ServerPanes.shellFeatures(config: "false", cursorBlink: nil) == "")
+    #expect(ServerPanes.shellFeatures(config: "true", cursorBlink: nil)
+        == "cursor:blink,path,ssh-env,ssh-terminfo,sudo,title")
+    // A value Ghostty refuses leaves its defaults.
+    #expect(ServerPanes.shellFeatures(config: "ssh-env,bogus", cursorBlink: nil) == "cursor:blink,path,title")
+}
+
 @Test func zshGetsItsZdotdir() {
-    let (command, env) = launch("/bin/zsh", app: ["ZDOTDIR": "/Users/me/.zsh"], features: ["ssh-env", "ssh-terminfo"])
+    let (command, env) = launch("/bin/zsh", app: ["ZDOTDIR": "/Users/me/.zsh"],
+                                features: "cursor:blink,path,ssh-env,ssh-terminfo,title")
     #expect(command == ["/bin/zsh", "-l"])
     #expect(env["ZETTY_SURFACE"] == "x")
     #expect(env["TERMINFO_DIRS"] == "/A/ghostty/terminfo:")
     #expect(env["GHOSTTY_RESOURCES_DIR"] == res)
     #expect(env["ZDOTDIR"] == res + "/shell-integration/zsh")
     #expect(env["GHOSTTY_ZSH_ZDOTDIR"] == "/Users/me/.zsh")
-    #expect(env["GHOSTTY_SHELL_FEATURES"] == "cursor,title,ssh-env,ssh-terminfo")
+    #expect(env["GHOSTTY_SHELL_FEATURES"] == "cursor:blink,path,ssh-env,ssh-terminfo,title")
 }
 
 /// Ghostty's bash integration: POSIX mode reads `ENV`, which sources the

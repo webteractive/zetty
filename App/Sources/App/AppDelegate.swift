@@ -1606,8 +1606,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let directives = Self.defaultGhosttyDirectives.map { ($0.key, $0.value) }
             + appConfig.ghostty.map { ($0.key, $0.value) }
         func last(_ key: String) -> String? { directives.last { $0.0 == key }?.1 }
-        let features = last("shell-integration-features")
-            .map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? []
+        let blink = last("cursor-style-blink").map { $0.trimmingCharacters(in: .whitespaces) }
+        let features = ServerPanes.shellFeatures(
+            config: last("shell-integration-features"),
+            cursorBlink: blink.flatMap { ["true", "t", "T", "1"].contains($0) ? true
+                : ["false", "f", "F", "0"].contains($0) ? false : nil })
         let shell = app["SHELL"].flatMap { $0.isEmpty ? nil : $0 } ?? "/bin/zsh"
         return ServerPanes.launch(
             surface: env, app: app, shell: shell,
