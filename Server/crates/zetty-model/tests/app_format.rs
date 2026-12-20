@@ -204,3 +204,23 @@ fn a_ratio_keeps_every_digit_through_the_server() {
         0.123456789012345
     );
 }
+
+const EXPORTED: &str = "../../../Tests/ZettyCoreTests/Fixtures/app-format/exported.json";
+
+/// The fixture the app's own types decode (`serverExportDecodesAsAProject`
+/// in `ServerAppFormatTests.swift`) is what export writes now.
+/// `ZETTY_WRITE_FIXTURES=1` writes it again after a change to export.
+#[test]
+fn the_exported_fixture_is_what_export_writes() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(EXPORTED);
+    let now = serde_json::to_value(export(&imported())).unwrap();
+    if std::env::var_os("ZETTY_WRITE_FIXTURES").is_some() {
+        let text = serde_json::to_string_pretty(&now).unwrap() + "\n";
+        std::fs::write(&path, text).unwrap();
+    }
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved, now,
+        "export changed: write the fixture again with ZETTY_WRITE_FIXTURES=1"
+    );
+}

@@ -553,7 +553,11 @@ here too). How each is carried out:
   `--zmx BINARY` marks every pane as the app's zmx session
   `zetty-<first 8 hex>`. The fixture both sides read is
   `Tests/ZettyCoreTests/Fixtures/app-format/project.json`
-  (`ServerAppFormatTests.swift` decodes it with the app's types).
+  (`ServerAppFormatTests.swift` decodes it with the app's types), and
+  `exported.json` beside it is what export writes for it
+  (`the_exported_fixture_is_what_export_writes` fails when export changes;
+  `ZETTY_WRITE_FIXTURES=1` writes it again), which the app's types decode
+  too (`serverExportDecodesAsAProject`).
 - **Replays keep text and colours only** (`replay::text_and_colours`), so a
   saved screen cannot leave the alternate screen, mouse reporting or a title
   set in the new session. A dim `── restored ──` line follows it.

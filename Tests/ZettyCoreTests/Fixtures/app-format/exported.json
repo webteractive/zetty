@@ -1,0 +1,81 @@
+{
+  "id": "6F1C2A90-3B4D-4E5F-8A7B-9C0D1E2F3A4B",
+  "isHibernated": false,
+  "name": "thing",
+  "preserveSessions": true,
+  "rootPath": "/Users/me/code/thing",
+  "sessions": [
+    {
+      "activeTabIndex": 0,
+      "id": "6F1C2A90-3B4D-4E5F-8A7B-9C0D1E2F3A4B",
+      "tabs": [
+        {
+          "id": "11111111-2222-4333-8444-555555555555",
+          "layout": {
+            "root": {
+              "split": {
+                "direction": "vertical",
+                "first": {
+                  "leaf": {
+                    "_0": {
+                      "accountID": "@default",
+                      "currentDirectory": "/Users/me/code/thing/src",
+                      "fileTreeVisible": false,
+                      "id": "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE",
+                      "workingDir": "/Users/me/code/thing"
+                    }
+                  }
+                },
+                "ratio": 0.62,
+                "second": {
+                  "split": {
+                    "direction": "horizontal",
+                    "first": {
+                      "leaf": {
+                        "_0": {
+                          "accountID": "claude-work",
+                          "fileTreeVisible": false,
+                          "id": "BBBBBBBB-CCCC-4DDD-8EEE-FFFFFFFFFFFF",
+                          "workingDir": "/Users/me/code/thing"
+                        }
+                      }
+                    },
+                    "ratio": 0.5,
+                    "second": {
+                      "leaf": {
+                        "_0": {
+                          "accountID": "@default",
+                          "fileTreeVisible": false,
+                          "id": "CCCCCCCC-DDDD-4EEE-8FFF-000000000000",
+                          "workingDir": "/Users/me/code/thing"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "title": "editor"
+        },
+        {
+          "id": "22222222-3333-4444-8555-666666666666",
+          "layout": {
+            "root": {
+              "leaf": {
+                "_0": {
+                  "accountID": "@default",
+                  "fileTreeVisible": false,
+                  "id": "DDDDDDDD-EEEE-4FFF-8000-111111111111",
+                  "workingDir": "/Users/me/code/thing"
+                }
+              }
+            }
+          },
+          "title": ""
+        }
+      ],
+      "title": "thing"
+    }
+  ]
+}
