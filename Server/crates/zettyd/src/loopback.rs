@@ -6,7 +6,8 @@
 //! sends its address as a first line, which the listener takes as the
 //! peer's address. `ZETTY_TEST_TAILNET_SIGNED_OUT=1` starts the node only
 //! to sign in, `ZETTY_TEST_TAILNET_START_SECS` makes a start take that
-//! long, and each start adds a line to `<dir>/starts`.
+//! long, `ZETTY_TEST_TAILNET_START_ERROR` makes it fail with that text,
+//! and each start adds a line to `<dir>/starts`.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -46,6 +47,9 @@ pub fn from_env(signing_in: bool) -> io::Result<Option<Loopback>> {
         .write_all(b"start\n")?;
     if let Some(secs) = set("ZETTY_TEST_TAILNET_START_SECS").and_then(|v| v.parse().ok()) {
         std::thread::sleep(Duration::from_secs(secs));
+    }
+    if let Some(why) = set("ZETTY_TEST_TAILNET_START_ERROR") {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
     }
     Ok(Some(Loopback { dir, me }))
 }

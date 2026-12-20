@@ -270,3 +270,28 @@ fn a_slow_node_start_does_not_hold_up_local_clients() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("starting"), "{out}");
 }
+
+#[test]
+fn a_node_that_failed_to_start_says_why_in_its_status() {
+    let dir = server_dir();
+    let net = common::private_dirs(dir.path(), "net");
+    tailnet(&net);
+    let net_str = net.display().to_string();
+    let _s = Server::start_env(
+        &dir.path().join("srv"),
+        &[
+            ("ZETTY_TEST_TAILNET", net_str.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+            (
+                "ZETTY_TEST_TAILNET_START_ERROR",
+                "the saved sign-in is unreadable",
+            ),
+        ],
+    );
+    let (code, out, err) = zettyd(&dir.path().join("srv"), &["tailnet", "status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("signed out") && out.contains("the saved sign-in is unreadable"),
+        "{out}"
+    );
+}

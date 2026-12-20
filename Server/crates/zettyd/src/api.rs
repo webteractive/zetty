@@ -40,8 +40,9 @@ pub struct State {
     pub app: crate::app_link::AppLink,
     /// This server's tailnet node, once it runs one (it is never stopped).
     pub transport: OnceLock<Arc<dyn Transport>>,
-    /// Held while the node starts: one start at a time.
-    pub node_start: tokio::sync::Mutex<()>,
+    /// Held while the node starts, one start at a time; holds why the last
+    /// start failed (an unreadable saved sign-in), for `tailnet status`.
+    pub node_start: tokio::sync::Mutex<Option<String>>,
     /// The state directory, where the node keeps its working files.
     pub state_root: PathBuf,
 }
@@ -167,35 +168,40 @@ pub async fn start_node(
     state: &Arc<State>,
     signing_in: bool,
 ) -> Result<Option<Arc<dyn Transport>>, Msg> {
-    let _one = state.node_start.lock().await;
+    let mut failed = state.node_start.lock().await;
     if let Some(t) = state.transport.get() {
         return Ok(Some(t.clone()));
     }
     let root = state.state_root.clone();
-    match blocking(move || transport::start(&root, signing_in)).await? {
+    let started = blocking(move || transport::start(&root, signing_in)).await?;
+    *failed = started.as_ref().err().map(|e| e.to_string());
+    match started {
         Ok(Some(t)) => Ok(Some(adopt(state, t))),
         Ok(None) => Ok(None),
         Err(e) => Err(io_error(e)),
     }
 }
 
-/// How the node stands. A start under way (at launch, or a sign-in's)
+/// How the node stands, with why it failed to start if it did. A start under way (at launch, or a sign-in's)
 /// mostly ends at once and is waited for; one that takes longer (a Keychain
 /// prompt) is answered as starting.
 async fn tailnet_info(state: &Arc<State>) -> Msg {
     let settled = tokio::time::timeout(START_WAIT, state.node_start.lock())
         .await
-        .is_ok();
+        .map(|failed| failed.clone());
     let tailnet = match (settled, state.transport.get().cloned()) {
         (_, Some(t)) => match blocking(move || t.info()).await {
             Ok(tailnet) => tailnet,
             Err(e) => return e,
         },
-        (false, None) => TailnetInfo {
+        (Err(_), None) => TailnetInfo {
             state: "Starting".into(),
             ..TailnetInfo::default()
         },
-        (true, None) => TailnetInfo::off(),
+        (Ok(failed), None) => TailnetInfo {
+            error: failed,
+            ..TailnetInfo::off()
+        },
     };
     Msg::Tailnet { tailnet }
 }
