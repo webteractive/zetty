@@ -149,3 +149,20 @@ private func codeLines(_ text: String) -> [String] {
         }
     }
 }
+
+@Test func noTaskLocalHoldsAFunctionType() {
+    // Binding a @TaskLocal whose type is a function (`(@Sendable (A) -> B)?`)
+    // with withValue crashed every optimized build (SIGSEGV in
+    // swift_task_localValuePushImpl, Swift 6.3): `zetty remote run` died in
+    // the release app while Debug and every test passed (2026-12-21). Wrap
+    // the function in a struct, as ControlTransport and HelpSink do.
+    let declaration = try! NSRegularExpression(pattern: #"@TaskLocal\b[^=]*?:\s*\(*\s*(@\w+\s+)*\([^)]*\)\s*(async\s+)?(throws\s+)?->"#)
+    for (path, text) in sources(under: ["App/Sources", "Sources"], extensions: ["swift"]) {
+        for line in codeLines(text) where line.contains("@TaskLocal") {
+            let range = NSRange(line.startIndex..., in: line)
+            if declaration.firstMatch(in: line, range: range) != nil {
+                Issue.record("\(path): \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+    }
+}

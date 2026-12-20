@@ -258,9 +258,19 @@ it that way:
   (`zetty send 'ls -h' --enter`) to send it.
 - **The seams are task-local** (`ControlCLI.$transport`, `$helpOutput`), so a
   test binds them for its own task only and parallel tests cannot steal each
-  other's traffic; nil — always, in the shipped CLI — means the real socket and
-  stdout. `theTransportSeamDoesCatchARealCommand` guards against the help tests
+  other's traffic; nil means the real socket and stdout. `remote run` binds
+  `transport` in the shipped CLI too, to send each request to the other Mac.
+  `theTransportSeamDoesCatchARealCommand` guards against the help tests
   passing vacuously.
+- **A task-local never holds a bare function**: they hold `ControlTransport`
+  and `HelpSink`, structs around the function. Binding a task-local of a
+  function type crashed every optimized build (SIGSEGV in
+  `swift_task_localValuePushImpl`, Swift 6.3), so `zetty remote run` died in
+  the release app while Debug and every test passed; the Release-build
+  remote-e2e run caught it (2026-12-21). `noTaskLocalHoldsAFunctionType`
+  (`ReleaseGuardTests`) fails on a new one. `swift test` runs Debug: a
+  crash only the optimizer makes shows up only in a Release build
+  (`swift build -c release --product zetty` reproduces it in seconds).
 
 Errors go to stderr with exit 0/1/2; pane targets resolve by unique id
 prefix, unique cwd, or default to the focused pane. Server handlers run on

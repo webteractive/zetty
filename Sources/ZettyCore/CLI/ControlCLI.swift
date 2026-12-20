@@ -273,13 +273,14 @@ public enum ControlCLI {
     }
 
     /// Replaces the app's socket for the current task — the test seam that
-    /// proves a command did or did not reach the app. Task-local, so a test
-    /// that binds it cannot capture another test's traffic. nil (always, in
-    /// the shipped CLI) means the real socket.
-    @TaskLocal public static var transport: (@Sendable (ControlRequest) -> ControlResponse)?
+    /// proves a command did or did not reach the app, and how `remote run`
+    /// routes a verb's requests to another Mac. Task-local, so a test that
+    /// binds it cannot capture another test's traffic. nil means the real
+    /// socket.
+    @TaskLocal public static var transport: ControlTransport?
 
     /// Where help text goes for the current task; nil means stdout.
-    @TaskLocal public static var helpOutput: (@Sendable (String) -> Void)?
+    @TaskLocal public static var helpOutput: HelpSink?
 
     /// The other Mac a `remote run` verb is parsed for; nil for this Mac.
     /// Its paths are that Mac's, so `requestPath` doesn't resolve them here.
@@ -312,10 +313,10 @@ public enum ControlCLI {
             if let reason = RemoteRunPolicy.refusal(request, machine: machine) { return .error(reason) }
             let wrapped = ControlRequest.remoteRun(
                 machine: machine, request: RemoteRunPolicy.portable(request, localHome: home))
-            return outer?(wrapped) ?? socketRoundTrip(wrapped, timeout: remoteRunTimeout)
+            return outer?.send(wrapped) ?? socketRoundTrip(wrapped, timeout: remoteRunTimeout)
         }
         return $remoteMachine.withValue(machine) {
-            $transport.withValue(route) { run(verbArguments) }
+            $transport.withValue(ControlTransport(route)) { run(verbArguments) }
         }
     }
 
@@ -487,7 +488,7 @@ public enum ControlCLI {
     }
 
     private static func printHelp(_ text: String) {
-        if let helpOutput { helpOutput(text) } else { print(text) }
+        if let helpOutput { helpOutput.write(text) } else { print(text) }
     }
 
     private static let readOnly = "Read-only: changes nothing."
@@ -2235,7 +2236,7 @@ public enum ControlCLI {
     /// report is advisory. A 250ms connect/send budget keeps a hung app from
     /// delaying a launch.
     private static func notify(_ request: ControlRequest) {
-        if let transport { _ = transport(request); return }
+        if let transport { _ = transport.send(request); return }
         guard let out = try? ControlWire.encodeLine(request) else { return }
         let path = (NSHomeDirectory() as NSString).appendingPathComponent(".zetty/zetty.sock")
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -2274,7 +2275,7 @@ public enum ControlCLI {
     /// that spent those few ms in `JSONEncoder` after connecting.
     /// Internal, not private: the `zetty attach` relay asks the app to sign.
     static func roundTrip(_ request: ControlRequest) -> ControlResponse {
-        if let transport { return transport(request) }
+        if let transport { return transport.send(request) }
         return socketRoundTrip(request, timeout: 30)
     }
 
@@ -2421,4 +2422,21 @@ public enum ControlCLI {
         }
         return lines
     }
+}
+
+/// Where the CLI's requests go instead of the app's socket (`ControlCLI.transport`).
+/// A struct, not a bare function: binding a task-local of a function type
+/// crashed every optimized build (Swift 6.3, SIGSEGV in
+/// swift_task_localValuePushImpl), so `zetty remote run` died in the release
+/// app (2026-12-21; `noTaskLocalHoldsAFunctionType`).
+public struct ControlTransport: Sendable {
+    public let send: @Sendable (ControlRequest) -> ControlResponse
+    public init(_ send: @escaping @Sendable (ControlRequest) -> ControlResponse) { self.send = send }
+}
+
+/// Where help text goes instead of stdout (`ControlCLI.helpOutput`); a struct
+/// for the same reason as `ControlTransport`.
+public struct HelpSink: Sendable {
+    public let write: @Sendable (String) -> Void
+    public init(_ write: @escaping @Sendable (String) -> Void) { self.write = write }
 }

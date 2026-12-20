@@ -21,8 +21,8 @@ final class Recorder: @unchecked Sendable {
 
 func runIsolated(_ arguments: [String]) -> (exit: Int32, recorder: Recorder) {
     let recorder = Recorder()
-    let exit = ControlCLI.$transport.withValue({ recorder.record($0) }) {
-        ControlCLI.$helpOutput.withValue({ recorder.write($0) }) {
+    let exit = ControlCLI.$transport.withValue(ControlTransport { recorder.record($0) }) {
+        ControlCLI.$helpOutput.withValue(HelpSink { recorder.write($0) }) {
             ControlCLI.run(arguments)
         }
     }
