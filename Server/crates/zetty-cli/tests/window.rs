@@ -221,3 +221,16 @@ fn an_app_refusal_exits_1() {
     );
     app.join().unwrap();
 }
+
+/// `--focus` asks the app as `focus --pane ID` would, so the app's own
+/// `zetty focus` shows that pane, not the one already focused.
+#[test]
+fn focus_after_new_tab_names_the_pane_as_argv() {
+    let s = plain();
+    project(&s, "a");
+    let app = stand_in_app(&s, ("", None), Duration::ZERO);
+    let pane = ok(s.run(&["new-tab", "--focus"])).trim().to_owned();
+    let (verb, args) = app.join().unwrap();
+    assert_eq!(verb, "focus");
+    assert_eq!(args, serde_json::json!({"argv": ["--pane", pane]}));
+}

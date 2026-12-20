@@ -62,11 +62,13 @@ fn account(sup: &mut Conn, name: Option<&str>) -> Result<Option<String>, CliErro
     }
 }
 
-/// Asks the attached app to show `pane`; without one that is a warning.
+/// Asks the attached app to show `pane` (its short id, which the app's
+/// own ids start with), as `focus --pane ID` does, so the app runs the
+/// same verb; without an app that is a warning.
 pub fn focus(sup: &mut Conn, pane: &str) {
     let req = Msg::AppRequest {
         verb: "focus".into(),
-        args: json!({ "pane": pane }),
+        args: json!({ "argv": ["--pane", pane] }),
     };
     if let Err(e) = crate::window::wait_for_the_app(sup).and_then(|()| request(sup, req)) {
         eprintln!(

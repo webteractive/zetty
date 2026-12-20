@@ -326,7 +326,9 @@ here too). How each is carried out:
   refused), so a call never queues behind a request of the app's. The CLI
   waits `APP_CALL_TIMEOUT` + 5 s (zetty-proto's), so a slow app is the
   server's answer, not the CLI's socket timeout; a local caller adds `cwd`
-  and `pane` (`$ZETTY_PANE`) to `args` (`--focus` sends `{"pane": …}`).
+  and `pane` (`$ZETTY_PANE`) to `args`; `--focus` sends `focus` with
+  `{"argv": ["--pane", SHORT]}`, so the app runs `zetty focus --pane SHORT`
+  (its own ids start with the server's 8 hex digits).
   **The Swift side (7k)**: with `zetty-server` on, `ServerAppLinkRunner`
   holds the link (`zc_app_link_*`, `ServerAppLink`; CLOEXEC, its own
   thread, reattaching 1 s after it drops and every 5 s while refused) and
