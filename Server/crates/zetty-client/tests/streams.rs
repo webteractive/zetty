@@ -4,7 +4,7 @@ mod common;
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,8 @@ struct Seen {
     delay: Mutex<Duration>,
     /// When set, the first output closes this stream from the callback.
     close_on_output: AtomicPtr<ZcStream>,
+    /// Set once that close returned inside the callback.
+    closed_inside: AtomicBool,
 }
 
 unsafe extern "C" fn on_event(ctx: *mut c_void, kind: u8, bytes: *const u8, len: usize) {
@@ -36,6 +38,7 @@ unsafe extern "C" fn on_event(ctx: *mut c_void, kind: u8, bytes: *const u8, len:
         let s = seen.close_on_output.swap(null_mut(), Ordering::SeqCst);
         if !s.is_null() {
             unsafe { zc_stream_close(s) };
+            seen.closed_inside.store(true, Ordering::SeqCst);
         }
     }
 }
@@ -261,10 +264,41 @@ fn close_inside_the_callback_returns() {
     let st = attach(&s, "t-self", &seen).unwrap();
     seen.close_on_output.store(st, Ordering::SeqCst);
     seen.until("output", |e| e.iter().any(|(k, _)| *k == 1));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !seen.closed_inside.load(Ordering::SeqCst) {
+        assert!(
+            Instant::now() < deadline,
+            "close inside the callback never returned"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     std::thread::sleep(Duration::from_millis(300));
     let n = seen.count();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(seen.count(), n, "callbacks went on after closing from one");
+}
+
+#[test]
+fn streams_from_two_servers_stay_apart() {
+    let (a, b) = (Server::start(), Server::start());
+    session(&a, "t-two", &["/bin/sh"]);
+    session(&b, "t-two", &["/bin/sh"]);
+    let (seen_a, seen_b) = (Arc::new(Seen::default()), Arc::new(Seen::default()));
+    let st_a = attach(&a, "t-two", &seen_a).unwrap();
+    let st_b = attach(&b, "t-two", &seen_b).unwrap();
+    seen_a.until("attached", |e| control(e, "attached"));
+    seen_b.until("attached", |e| control(e, "attached"));
+    type_in(st_a, "echo from-''a\r");
+    type_in(st_b, "echo from-''b\r");
+    seen_a.until("a's echo", |e| Seen::output(e).contains("from-a"));
+    seen_b.until("b's echo", |e| Seen::output(e).contains("from-b"));
+    // Closing one leaves the other going.
+    unsafe { zc_stream_close(st_a) };
+    type_in(st_b, "echo still-''b\r");
+    seen_b.until("b after a closed", |e| Seen::output(e).contains("still-b"));
+    assert!(!Seen::output(&seen_a.events.lock().unwrap()).contains("from-b"));
+    assert!(!Seen::output(&seen_b.events.lock().unwrap()).contains("from-a"));
+    unsafe { zc_stream_close(st_b) };
 }
 
 #[test]
