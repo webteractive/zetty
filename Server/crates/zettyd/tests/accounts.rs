@@ -234,3 +234,26 @@ fn bad_accounts_are_refused() {
         Err(ErrorCode::Exists)
     );
 }
+
+#[test]
+fn a_pane_without_an_account_does_not_inherit_the_servers_login() {
+    // A zettyd started from an account's pane carries that login's folder;
+    // a pane with no account must run under the default login, not that one.
+    let dir = server_dir();
+    let s = Server::start_env(
+        dir.path(),
+        &[
+            ("CLAUDE_CONFIG_DIR", "/tmp/servers-claude"),
+            ("CODEX_HOME", "/tmp/servers-codex"),
+        ],
+    );
+    let mut c = s.conn();
+    let p = project(&mut c);
+    let (_, session) = tab(&mut c, &p, None);
+    screen_shows(
+        &s,
+        &session,
+        "echo \"cfg=${CLAUDE_CONFIG_DIR-unset}/${CODEX_HOME-unset}.\"\r",
+        "cfg=unset/unset.",
+    );
+}

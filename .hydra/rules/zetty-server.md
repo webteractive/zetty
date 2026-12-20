@@ -712,7 +712,10 @@ here too). How each is carried out:
   start with `CLAUDE_CONFIG_DIR`/`CODEX_HOME` set to its account's folder;
   `NewTab` can name one, a split keeps its pane's, `SetAccount` applies
   from the pane's next start, `Split` can name one (none keeps the split
-  pane's). An account a pane uses cannot be removed.
+  pane's). An account a pane uses cannot be removed. A pane with no
+  account runs under the harness's default login: holders are never handed
+  zettyd's own `CLAUDE_CONFIG_DIR`/`CODEX_HOME` (`spawn.rs`), which a
+  zettyd started from an account's pane would otherwise pass to every pane.
 - **Tests never run a real harness**: they set `SHELL` to a script that
   puts fake `claude` and `codex` (perl scripts, so they read as the
   harness) first on `PATH` and runs `sh -i` without login profiles

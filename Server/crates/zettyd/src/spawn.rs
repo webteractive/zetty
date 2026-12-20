@@ -20,6 +20,11 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(5);
 /// The descriptor the holder's ready pipe lands on.
 const READY_FD: i32 = 3;
 
+/// Harness logins zettyd's own environment may carry (it was started from
+/// an account's pane, say) that a holder must not pass on: a pane runs under
+/// its own account, set through `--env`, or the harness's default login.
+const NOT_PASSED_ON: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
+
 #[cfg(target_os = "macos")]
 const POSIX_SPAWN_SETSID: libc::c_short = 0x0400; // <sys/spawn.h>
 #[cfg(not(target_os = "macos"))]
@@ -98,6 +103,7 @@ pub fn spawn_disclaimed(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32
         argv_owned.iter().map(|c| c.as_ptr().cast_mut()).collect();
     argv.push(ptr::null_mut());
     let env_owned: Vec<CString> = std::env::vars_os()
+        .filter(|(k, _)| !NOT_PASSED_ON.iter().any(|n| k.as_bytes() == n.as_bytes()))
         .filter_map(|(k, v)| {
             let mut kv = k.as_bytes().to_vec();
             kv.push(b'=');
