@@ -983,3 +983,76 @@ fn a_passed_variable_list_it_cannot_set_is_refused() {
         assert!(!child.wait().unwrap().success(), "{passed}");
     }
 }
+
+/// zettyd takes a gone holder's lock for a moment to see that it is free:
+/// a holder starting under that name then waits it out, while a live
+/// holder's lock still refuses a second one.
+#[test]
+fn a_lock_held_for_a_moment_does_not_refuse_a_new_holder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("h");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // First, which also has the holder binary started once (a first start
+    // after a build can take longer than the moment below).
+    let (mut first, _) = launch(&dir, "live", "sleep 30");
+    let (mut second, line) = launch(&dir, "live", "sleep 30");
+    let _ = second.wait();
+    let _ = first.kill();
+    let _ = first.wait();
+    assert!(line.contains("already running"), "{line}");
+
+    let lock = std::fs::File::create(dir.join("brief.lock")).unwrap();
+    // SAFETY: flock on our own file.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(lock);
+    });
+    let (mut child, line) = launch(&dir, "brief", "sleep 30");
+    release.join().unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(line.contains("\"holder_pid\""), "{line}");
+}
+
+/// A holder ending unlinks its lock file, then lets go of it: one starting
+/// meanwhile under that name, waiting on that same file, locks the file at
+/// the path instead, so the next one to look still finds it held.
+#[test]
+fn a_new_holder_locks_the_file_at_the_path_not_one_unlinked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("h");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Has the holder binary started once, so the next start is quick.
+    let (mut warm, _) = launch(&dir, "warm", "exit 0");
+    let _ = warm.wait();
+
+    let path = dir.join("next.lock");
+    let lock = std::fs::File::create(&path).unwrap();
+    // SAFETY: flock on our own file.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let ending = std::thread::spawn({
+        let path = path.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::remove_file(&path).unwrap();
+            drop(lock);
+        }
+    });
+    let (mut child, line) = launch(&dir, "next", "sleep 30");
+    ending.join().unwrap();
+    assert!(line.contains("\"holder_pid\""), "{line}");
+    let at_path = std::fs::File::open(&path);
+    // SAFETY: flock on our own file.
+    let held = at_path
+        .as_ref()
+        .is_ok_and(|f| unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) != 0 });
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        held,
+        "the lock at the path is not the holder's: {at_path:?}"
+    );
+}

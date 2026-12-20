@@ -462,7 +462,16 @@ here too). How each is carried out:
   its caller's timeout through `SO_SNDTIMEO` set before connecting
   (`a_stopped_holder_with_a_full_queue_is_kept`,
   `a_connect_to_a_full_queue_gives_up_in_time`, 2026-12-20 bug sweep). A
-  holder of an older build keeps no lock and is judged as before.
+  holder of an older build keeps no lock and is judged as before. Asking
+  takes the lock for a moment, so a holder starting under that name waits
+  up to 200 ms for it before it refuses as already running
+  (`a_lock_held_for_a_moment_does_not_refuse_a_new_holder`); a holder
+  ending unlinks its lock before letting go of it, so one that gets a lock
+  checks that the file it locked is still the one at the path, and opens
+  it anew if not (`a_new_holder_locks_the_file_at_the_path_not_one_unlinked`).
+  The connect's
+  socket is made close-on-exec at once on Linux (`SOCK_CLOEXEC`), so a
+  holder spawned meanwhile on another thread cannot inherit it.
   Ending a pane's session (`sessions::end`, a close, hibernate or wake's
   replace) forgets it only on `Exited` or nobody listening: a stopped or
   wedged holder whose kill times out stays listed while its pid lives

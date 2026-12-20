@@ -172,7 +172,14 @@ fn connect_within(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
     }
     // SAFETY: plain socket calls on a descriptor this function owns.
     unsafe {
-        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
+        // Close-on-exec from the start where the system allows it, as std's
+        // own connect: a holder spawned meanwhile on another thread must not
+        // inherit it (macOS spawns with POSIX_SPAWN_CLOEXEC_DEFAULT).
+        #[cfg(target_os = "linux")]
+        let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+        #[cfg(not(target_os = "linux"))]
+        let kind = libc::SOCK_STREAM;
+        let fd = libc::socket(libc::AF_UNIX, kind, 0);
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }

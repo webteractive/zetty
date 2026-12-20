@@ -305,26 +305,41 @@ fn peer_uid(s: &UnixStream) -> io::Result<u32> {
 /// stopped or not accepting from one that is gone. Held already is a live
 /// holder of that name.
 fn lock(dir: &Path, name: &str) -> io::Result<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(meta::lock_path(dir, name))?;
-    // SAFETY: flock on a descriptor of ours.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    use std::os::unix::fs::MetadataExt;
+    let path = meta::lock_path(dir, name);
+    // zettyd takes a gone holder's lock for a moment to see that it is free:
+    // a held lock gets a short while before it counts as a live holder's.
+    let deadline = Instant::now() + Duration::from_millis(200);
+    loop {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&path)?;
+        // SAFETY: flock on a descriptor of ours.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            // A holder ending unlinks its lock, then lets go of it: the file
+            // locked must still be the one at the path, or open that anew.
+            let (held, now) = (file.metadata()?, std::fs::metadata(&path));
+            if now.is_ok_and(|now| (now.dev(), now.ino()) == (held.dev(), held.ino())) {
+                return Ok(file);
+            }
+            continue;
+        }
         let e = io::Error::last_os_error();
-        return Err(if e.kind() == ErrorKind::WouldBlock {
-            io::Error::new(
+        if e.kind() != ErrorKind::WouldBlock {
+            return Err(e);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
                 ErrorKind::AlreadyExists,
                 format!("a session named {name} is already running"),
-            )
-        } else {
-            e
-        });
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    Ok(file)
 }
 
 /// Binds `<name>.sock`, replacing a stale one but never a live holder's.
