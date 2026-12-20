@@ -367,8 +367,29 @@ fn a_supervisor_out_of_descriptors_does_not_spin_on_waiting_connections() {
     // connection it could not accept in the queue; macOS drops it.)
     let tmp = server_dir();
     let s = Server::start_limited(tmp.path(), &[], Some(128));
+    // More than it can take. A full listen queue refuses a connection
+    // until zettyd has taken more off it (slow under a loaded parallel
+    // run), so a refused one is tried again for a while.
+    let deadline = Instant::now() + Duration::from_secs(20);
     let waiting: Vec<std::os::unix::net::UnixStream> = (0..200)
-        .map(|_| std::os::unix::net::UnixStream::connect(s.socket()).unwrap())
+        .map(|i| {
+            loop {
+                match std::os::unix::net::UnixStream::connect(s.socket()) {
+                    Ok(c) => break c,
+                    Err(e)
+                        if Instant::now() < deadline
+                            && matches!(
+                                e.kind(),
+                                std::io::ErrorKind::ConnectionRefused
+                                    | std::io::ErrorKind::WouldBlock
+                            ) =>
+                    {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(e) => panic!("connection {i} still refused: {e}"),
+                }
+            }
+        })
         .collect();
     std::thread::sleep(Duration::from_millis(500));
     let before = cpu_seconds(s.pid());
