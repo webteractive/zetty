@@ -117,7 +117,8 @@ build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
   that runs but reports an error (it shows `.failed` too). It acts only while
   the state is still `.failed`, so a double-click queued behind the first
   click's Keychain prompt doesn't ask again after a Deny. An unreadable saved
-  state says to click Sign Out, the only way out of it. Turning it off and on means turning off BOTH switches (Serve
+  state says to sign out (the bridge's words, shared with the server, whose
+  `tailnet logout` forgets it too), the only way out of it. Turning it off and on means turning off BOTH switches (Serve
   and Remote Machines), since the node runs while either is on, which the
   old message ("turn Other Macs off and on") did not say. tsnet's non-secret files go
   in `~/Library/Caches/co.webteractive.zetty/tailscale`.
