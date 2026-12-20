@@ -147,19 +147,19 @@ impl Workspaces {
 
     /// After a reboot, before the server serves: every pane of an awake
     /// project that lived in zmx or the app is the server's (recovery has
-    /// started it). Saved at once. On a save error the marks are cleared in
-    /// memory only: readers still see them until the next edit, which saves
-    /// them cleared.
+    /// started it). Saved at once. Readers see the marks cleared either
+    /// way, as the panes run here; on a save error only the file keeps
+    /// them, until the next edit saves them cleared.
     pub fn bring_home(&mut self) -> io::Result<usize> {
         let ws = self.current.get_mut();
         let moved = ws.bring_home();
         if moved.is_empty() {
             return Ok(0);
         }
-        let bytes = serde_json::to_vec_pretty(&*ws).map_err(io::Error::other)?;
-        durable::write(&self.file, &bytes)?;
         *self.latest.get_mut().unwrap_or_else(|e| e.into_inner()) =
             (change(ws), Arc::new(ws.clone()));
+        let bytes = serde_json::to_vec_pretty(&*ws).map_err(io::Error::other)?;
+        durable::write(&self.file, &bytes)?;
         Ok(moved.len())
     }
 

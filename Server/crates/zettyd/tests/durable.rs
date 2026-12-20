@@ -137,3 +137,54 @@ fn a_stand_in_boot_id_still_changes_with_a_real_reboot() {
     assert!(a.contains(&system), "{a:?} leaves out {system:?}");
     assert_ne!(a, boot_id_with(Some("boot-b".into())).unwrap());
 }
+
+/// After a reboot the marks of panes that lived in zmx or the app go, as
+/// recovery runs those panes here; a save that fails keeps them on disk
+/// only, never in what readers see.
+#[test]
+fn brought_home_marks_are_gone_for_readers_when_the_save_fails() {
+    use std::sync::Arc;
+    use zetty_model::{Edit, Elsewhere, Owner, Workspace};
+    use zettyd::accounts::AccountStore;
+    use zettyd::workspace::Workspaces;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = StateDirs::at(tmp.path().join("state")).unwrap();
+    let mut ws = Workspace::default();
+    let project = ws
+        .apply(Edit::NewProject {
+            name: "a".into(),
+            root: "/tmp".into(),
+            preserve: true,
+            clone_source: None,
+        })
+        .unwrap()
+        .project
+        .unwrap();
+    ws.apply(Edit::NewTab {
+        project,
+        cwd: "/tmp".into(),
+        owner: Owner::Server,
+        account: None,
+    })
+    .unwrap();
+    for pane in ws.projects[0].tabs[0].root.panes_mut() {
+        pane.elsewhere = Some(Elsewhere::App);
+    }
+    durable::write(&dirs.workspace, &serde_json::to_vec(&ws).unwrap()).unwrap();
+    let accounts = Arc::new(AccountStore::load(dirs.accounts.clone()).unwrap());
+    let mut loaded = Workspaces::load(&dirs, accounts).unwrap();
+    let mode = |m| std::fs::set_permissions(&dirs.root, std::fs::Permissions::from_mode(m));
+    // The state folder takes no new file: the save fails.
+    mode(0o500).unwrap();
+    let brought = loaded.bring_home();
+    mode(0o700).unwrap();
+    assert!(brought.is_err(), "{brought:?}");
+    assert!(
+        loaded
+            .workspace()
+            .panes()
+            .all(|(_, _, p)| p.elsewhere.is_none()),
+        "readers still see a pane in the app"
+    );
+}
