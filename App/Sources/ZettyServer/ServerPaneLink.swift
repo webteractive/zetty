@@ -7,8 +7,8 @@ public protocol ServerPaneTerminal: AnyObject, Sendable {
     func finish(exitCode: UInt32, runtimeMilliseconds: UInt64)
 }
 
-/// One server pane's connection: opens its session (created if missing) at
-/// the terminal's first size, feeds the terminal its output, and passes on
+/// One server pane's connection: opens its session (created if missing, the
+/// first time only) at the terminal's first size, feeds the terminal its output, and passes on
 /// what is typed. The stream and `ended` are guarded by `lock`; the rest
 /// lives on `queue`, where the terminal's callbacks and the stream's events
 /// hop, so a stream is never closed from its own reader thread.
@@ -32,12 +32,17 @@ public final class ServerPaneLink: @unchecked Sendable {
     private var attachedOnce = false
     private var lastError: String?
     private var retries = 0
+    /// Bumped by each open a resize starts, so the retry an earlier failure
+    /// scheduled stops rather than run beside the new one.
+    private var retryGeneration = 0
     private let started = Date()
 
     #if DEBUG
     /// Test seam: called on `queue` with each stream as it opens. Debug
     /// builds only (the tests).
     var onStreamOpened: ((ServerStream) -> Void)?
+    /// Test seam: called on `queue` as each open is tried.
+    var onOpenAttempt: (() -> Void)?
     #endif
 
     /// How often, and how many times, a failed open is tried again on its own
@@ -83,6 +88,7 @@ public final class ServerPaneLink: @unchecked Sendable {
                 open.resize(cols: cols, rows: rows)
             } else {
                 retries = 0
+                retryGeneration += 1
                 open()
             }
         }
@@ -121,9 +127,16 @@ public final class ServerPaneLink: @unchecked Sendable {
 
     private func open() {
         guard current() == nil, !isEnded, !exited, let size else { return }
+        #if DEBUG
+        onOpenAttempt?()
+        #endif
         do {
+            // Once attached, the pane only ever comes back to its session:
+            // one that has ended (its "exited" lost with the connection, or
+            // its holder killed) ends the pane, never starts a new shell.
             let opened = try ServerPane.open(
-                socket: socket, name: name, cwd: cwd, command: command, env: env, cols: size.cols, rows: size.rows
+                socket: socket, name: name, cwd: cwd, command: command, env: env,
+                cols: size.cols, rows: size.rows, create: !attachedOnce
             ) { [weak self] event in self?.handle(event) }
             lock.lock()
             if ended {
@@ -140,6 +153,11 @@ public final class ServerPaneLink: @unchecked Sendable {
             lastError = nil
             for data in pending { opened.input(data) }
             pending.removeAll()
+        } catch is ServerPaneGone {
+            pending.removeAll()
+            exited = true
+            let runtime = UInt64(max(0, Date().timeIntervalSince(started)) * 1000)
+            terminal?.finish(exitCode: 0, runtimeMilliseconds: runtime)
         } catch {
             pending.removeAll()
             let message = Self.unreachable(socket: socket, error: "\(error)", serverEnabled: serverEnabled())
@@ -154,7 +172,11 @@ public final class ServerPaneLink: @unchecked Sendable {
                 return
             }
             retries += 1
-            queue.asyncAfter(deadline: .now() + retryDelay) { [weak self] in self?.open() }
+            let generation = retryGeneration
+            queue.asyncAfter(deadline: .now() + retryDelay) { [weak self] in
+                guard let self, self.retryGeneration == generation else { return }
+                self.open()
+            }
         }
     }
 

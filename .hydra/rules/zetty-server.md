@@ -229,8 +229,15 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   holder directly, so the pane keeps working with the server stopped; a
   relaunch then cannot open it until the server is back (the pane says so,
   that `zetty-server` is off when it is, and retries every 2 s for a
-  minute, then says a resize tries again; what is typed meanwhile is
-  dropped, never run later).
+  minute, then says a resize tries again, each resize restarting that one
+  retry rather than adding another; what is typed meanwhile is dropped,
+  never run later). Only a pane's first open creates its session: once
+  attached, a connection that drops comes back to the same session, and
+  one that has ended meanwhile (its `exited` lost with the connection, a
+  killed holder) ends the pane rather than start a new shell in it. An
+  input or resize whose write fails (its 10 s timeout) ends the stream,
+  which reattaches: part of the frame may have gone, and the next one would
+  be typed into the program (2026-12-20 bug sweep).
   Close, hibernate, `quit --kill-sessions` and `--simulate-power-loss` end
   the session, also for a pane not shown since launch (`ServerPaneHost`
   knows every `onServer` pane, not only built ones; the kill never waits

@@ -9,16 +9,18 @@ public enum ServerPane {
 
     /// Attaches to session `name`, creating it first (running `command`, or
     /// the server's login shell when it is empty, in `cwd` with `env`) when
-    /// the server has none by that name.
+    /// the server has none by that name, unless `create` is false: then
+    /// `ServerPaneGone` (a pane coming back to a session that has ended).
     public static func open(
         socket: String, name: String, cwd: String, command: [String] = [], env: [String: String],
-        cols: UInt16, rows: UInt16,
+        cols: UInt16, rows: UInt16, create: Bool = true,
         onEvent: @escaping @Sendable (ServerEvent) -> Void
     ) throws -> ServerStream {
         let conn = try ServerConnection(socket: socket, client: client)
         let found = try conn.request(["type": "resolve", "name": name])
         if found["type"] as? String != "resolved" {
             guard found["code"] as? String == "not_found" else { throw replyError(found) }
+            guard create else { throw ServerPaneGone(name: name) }
             let created = try conn.request([
                 "type": "create", "name": name, "cwd": cwd, "command": command,
                 "env": env.sorted { $0.key < $1.key }.map { [$0.key, $0.value] },
@@ -141,4 +143,11 @@ public enum ServerPane {
     private static func replyError(_ reply: [String: Any]) -> ServerError {
         ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
     }
+}
+
+/// The session a pane came back to has ended (`ServerPane.open` with
+/// `create: false`).
+public struct ServerPaneGone: Error, CustomStringConvertible {
+    public let name: String
+    public var description: String { "the session \(name) has ended" }
 }

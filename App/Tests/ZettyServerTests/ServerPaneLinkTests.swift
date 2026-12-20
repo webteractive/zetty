@@ -110,4 +110,50 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
         #expect(!term.text.contains("not reachable"), "\(term.text)")
         #expect(term.wait { term.text.contains("not reachable") }, "\(term.text)")
     }
+
+    /// A session that goes away under an attached pane without its "exited"
+    /// reaching it (a holder killed, or a client dropped before its last
+    /// frames) ends the pane; the reattach never starts a new shell in it.
+    @Test func aSessionGoneUnderAnAttachedPaneEndsIt() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let name = "p-565656565656"
+        let (link, term) = link(s.serverSocket, name)
+        defer { link.end(kill: true) }
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { (try? ServerPane.sessions(socket: s.serverSocket))?.contains(name) == true })
+        #expect(term.wait { !term.text.isEmpty })
+        let pgrep = Process()
+        pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        pgrep.arguments = ["-KILL", "-f", "zetty-holder .*--name \(name)"]
+        try pgrep.run(); pgrep.waitUntilExit()
+        #expect(term.wait { term.exitCode != nil }, "\(term.text)")
+        usleep(1_500_000)
+        #expect((try? ServerPane.sessions(socket: s.serverSocket))?.contains(name) == false)
+    }
+
+    #if DEBUG
+    /// Each resize while the server cannot be reached opens at once, but
+    /// leaves one retry going, not one more each time.
+    @Test func resizesWhileUnreachableKeepOneRetryGoing() throws {
+        let (link, term) = link("/tmp/zst-none/zettyd.sock", "p-575757575757")
+        defer { link.end(kill: false) }
+        let attempts = Counter()
+        link.onOpenAttempt = { attempts.add() }
+        link.retryDelay = 0.2
+        for size in 0..<5 { link.resized(cols: 80 + UInt16(size), rows: 24) }
+        usleep(300_000)
+        let before = attempts.value
+        usleep(1_000_000)
+        // One retry going: about five tries a second, not five times that.
+        #expect(attempts.value - before <= 7, "\(attempts.value - before) tries in a second")
+        _ = term
+    }
+    #endif
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func add() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
