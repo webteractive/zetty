@@ -26,4 +26,22 @@ public struct ServerProjectRecord: Sendable {
     public static func releases(known: Set<UUID>, switched: Set<UUID>, switching: Set<UUID>) -> Set<UUID> {
         known.subtracting(switched).subtracting(switching)
     }
+
+    /// Sends each project in turn. One refused with a `retryable` error (the
+    /// server's `exists`: a pane moved in from another switched project that
+    /// the server still holds there) is sent once more after the rest, by
+    /// when the project that gave the pane up has been sent. Returns what
+    /// still failed.
+    public static func sendAll<ID>(_ ids: [ID], retryable: (Error) -> Bool,
+                                   send: (ID) throws -> Void) -> [(ID, Error)] {
+        var again: [ID] = []
+        var failed: [(ID, Error)] = []
+        for id in ids {
+            do { try send(id) } catch where retryable(error) { again.append(id) } catch { failed.append((id, error)) }
+        }
+        for id in again {
+            do { try send(id) } catch { failed.append((id, error)) }
+        }
+        return failed
+    }
 }

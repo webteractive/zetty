@@ -179,7 +179,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   broadcast when it leaves the server's copy as it was (the app's JSON
   carries view state the server drops), and keeps each pane's agent: only the server records
   it, and losing it loses the resume after a reboot), imports one the
-  server lost (`not_found`), and releases one removed. Every project handed
+  server lost (`not_found`), and releases one removed. One refused as
+  `exists` (a pane moved in from another switched project the server
+  still holds there) is sent again after the rest (`sendAll`). Every project handed
   over is kept in `server-projects.json` beside `workspace.json`
   (`ServerProjectRecord`), so one removed before its release reached the
   server (a quit, the server down) is released at a later sync; a project

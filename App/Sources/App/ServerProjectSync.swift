@@ -109,21 +109,28 @@ final class ServerProjectSync: @unchecked Sendable {
                     ZettyLog.lifecycle.log("server: could not release project \(gone): \(error)")
                 }
             }
-            for (id, payload) in payloads where !switching.contains(id) && sent[id] != payload.data {
+            let changed = payloads.filter { !switching.contains($0.0) && sent[$0.0] != $0.1.data }
+            let byID = Dictionary(changed, uniquingKeysWith: { first, _ in first })
+            // A pane moved between two switched projects: the one taking it
+            // is refused (`exists`) until the one giving it up is sent, so
+            // it goes again after the rest.
+            let failed = ServerProjectRecord.sendAll(changed.map(\.0), retryable: {
+                ($0 as? ServerError)?.code == "exists"
+            }) { id in
+                guard let payload = byID[id] else { return }
                 do {
-                    do {
-                        try ServerProjects.replace(socket: socket, project: payload.json,
-                                                   elsewhere: marks[id] ?? [:], timeout: Self.timeout)
-                    } catch let error as ServerError where Self.isUnknownProject(error) {
-                        // The server lost it (its workspace set aside): import it again.
-                        try ServerProjects.importProject(socket: socket, project: payload.json,
-                                                         elsewhere: marks[id] ?? [:], timeout: Self.timeout)
-                    }
-                    remember(id)
-                    sent[id] = payload.data
-                } catch {
-                    ZettyLog.lifecycle.log("server: could not send project \(id): \(error)")
+                    try ServerProjects.replace(socket: socket, project: payload.json,
+                                               elsewhere: marks[id] ?? [:], timeout: Self.timeout)
+                } catch let error as ServerError where Self.isUnknownProject(error) {
+                    // The server lost it (its workspace set aside): import it again.
+                    try ServerProjects.importProject(socket: socket, project: payload.json,
+                                                     elsewhere: marks[id] ?? [:], timeout: Self.timeout)
                 }
+                remember(id)
+                sent[id] = payload.data
+            }
+            for (id, error) in failed {
+                ZettyLog.lifecycle.log("server: could not send project \(id): \(error)")
             }
         }
     }
