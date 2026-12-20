@@ -721,7 +721,8 @@ here too). How each is carried out:
   and id; any other is removed at wake and never shows `ready`), and a
   put-away removes the records of the panes it did not compact, so one left
   by a crash before an earlier put-away is never woken from.
-  `ZETTY_HANDOFF_TIMING=test` shortens the timings for tests. Not here yet
+  `ZETTY_HANDOFF_TIMING=test` shortens the timings for tests (debug builds
+  only; a release zettyd ignores it). Not here yet
   (the app's): the one-pane wake with a chooser, cancelling on typing,
   `hibernate-after`, stopping Codex's background terminals.
 - **`zetty-rs run ACCOUNT`** execs the account's harness on this machine

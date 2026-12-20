@@ -23,7 +23,9 @@ use crate::api::State;
 use crate::compact::{self, Handoff, HolderPane, Timing};
 use crate::{durable, sessions, transcripts};
 
-/// Shortened timings for tests (`ZETTY_HANDOFF_TIMING=test`).
+/// Shortened timings for tests (`ZETTY_HANDOFF_TIMING=test`, debug builds
+/// only: a release server always gives an agent the app's time).
+#[cfg(debug_assertions)]
 const TEST_TIMING: Timing = Timing {
     deadline: Duration::from_secs(20),
     poll: Duration::from_millis(100),
@@ -57,12 +59,22 @@ impl Default for Hibernations {
             running: Mutex::new(HashMap::new()),
             live: Arc::default(),
             failures: Mutex::new(HashMap::new()),
-            timing: match std::env::var("ZETTY_HANDOFF_TIMING").as_deref() {
-                Ok("test") => TEST_TIMING,
-                _ => Timing::APP,
-            },
+            timing: timing(),
         }
     }
+}
+
+#[cfg(debug_assertions)]
+fn timing() -> Timing {
+    match std::env::var("ZETTY_HANDOFF_TIMING").as_deref() {
+        Ok("test") => TEST_TIMING,
+        _ => Timing::APP,
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn timing() -> Timing {
+    Timing::APP
 }
 
 impl Hibernations {
