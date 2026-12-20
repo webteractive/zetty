@@ -451,6 +451,10 @@ here too). How each is carried out:
   Internal. A socket that is missing or refuses connections means the holder
   is gone even if its pid now belongs to another process (pids are reused,
   above all after a reboot): the scan sweeps its files and `To` forgets it.
+  Ending a pane's session (`sessions::end`, a close, hibernate or wake's
+  replace) forgets it only on `Exited` or nobody listening: a stopped or
+  wedged holder whose kill times out stays listed while its pid lives
+  (`a_kill_that_times_out_keeps_the_holder_listed`).
   `To` forgets only the holder it called (`remove_if` with the pid it saw
   first), never one started under the same name while the call ran
   (`a_kill_forgets_only_the_session_it_killed`, through

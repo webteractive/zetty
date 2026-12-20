@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use zetty_proto::{Msg, SessionInfo};
 
-use crate::registry::{Registry, holder_call};
+use crate::registry::{Registry, holder_call, nobody_listening};
 use crate::spawn::spawn_holder;
 
 /// Kill waits for the program to go: SIGHUP, then SIGKILL after 3 s.
@@ -131,10 +131,17 @@ pub fn end(registry: &Registry, session: &SessionInfo) {
 
 fn end_unordered(registry: &Registry, session: &SessionInfo) {
     let current = registry.get(&session.name);
-    if current.is_some_and(|c| c.holder_pid == session.holder_pid) {
-        let _ = holder_call(registry.holders(), &session.name, Msg::Kill, KILL_TIMEOUT);
+    if !current.is_some_and(|c| c.holder_pid == session.holder_pid) {
+        return;
     }
-    registry.remove_if(&session.name, session.holder_pid);
+    // Forgotten only once it is gone: one that did not answer (stopped,
+    // wedged) stays listed while its pid lives, as the scan keeps it.
+    match holder_call(registry.holders(), &session.name, Msg::Kill, KILL_TIMEOUT) {
+        Ok(Msg::Exited { .. }) => registry.remove_if(&session.name, session.holder_pid),
+        Err(e) if nobody_listening(&e) => registry.remove_if(&session.name, session.holder_pid),
+        Ok(other) => eprintln!("zettyd: {} did not end: {other:?}", session.name),
+        Err(e) => eprintln!("zettyd: {} did not end: {e}", session.name),
+    }
 }
 
 /// Starts a session, first ending any holder still running under its name.

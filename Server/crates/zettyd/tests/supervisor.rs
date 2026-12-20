@@ -637,3 +637,50 @@ fn a_kill_forgets_only_the_session_it_killed() {
         "{listed:?}"
     );
 }
+
+/// No answer is not proof a holder is gone: a pane closed while its holder
+/// is stopped stays listed while it lives, so a wake of that pane does not
+/// start a second holder over its socket.
+#[test]
+fn a_kill_that_times_out_keeps_the_holder_listed() {
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    let mut c = s.conn();
+    let mut edit =
+        |c: &mut Conn, e: serde_json::Value| match c.request(Msg::Edit { edit: e }).unwrap() {
+            Msg::Edited { applied, .. } => applied,
+            other => panic!("{other:?}"),
+        };
+    let project = edit(
+        &mut c,
+        serde_json::json!({"type": "new_project", "name": "p", "root": "/tmp", "preserve": true}),
+    );
+    let tab = edit(
+        &mut c,
+        serde_json::json!({"type": "new_tab", "project": project["project"], "cwd": "/tmp", "owner": "server"}),
+    );
+    let pane = tab["created"][0]["id"].as_str().unwrap().to_owned();
+    let session = tab["created"][0]["session"].as_str().unwrap().to_owned();
+    let pid = list(&mut c)
+        .into_iter()
+        .find(|i| i.name == session)
+        .unwrap()
+        .holder_pid;
+    let signal = |sig: &str| {
+        Command::new("kill")
+            .args([sig, &pid.to_string()])
+            .status()
+            .unwrap()
+    };
+    signal("-STOP");
+    edit(
+        &mut c,
+        serde_json::json!({"type": "close_pane", "pane": pane}),
+    );
+    // Past the kill's 8 s.
+    std::thread::sleep(Duration::from_secs(10));
+    let listed = list(&mut c).iter().any(|i| i.name == session);
+    signal("-CONT");
+    signal("-KILL");
+    assert!(listed, "a stopped holder was forgotten while it ran");
+}
