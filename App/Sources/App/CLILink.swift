@@ -15,15 +15,16 @@ enum CLIStatus {
 /// `zetty-rs` (`CLILinkTarget`), which hands the app's verbs to it. "Up to
 /// date" means the symlink points at the running build's target; an
 /// old/moved build or a missing link is what leaves users on a stale CLI.
-/// Shared by Settings and the status bar.
+/// Shared by Settings and the status bar. Main-actor bound (the setting is
+/// applied there); only `url` may be read from anywhere.
+@MainActor
 enum CLILink {
-    static var url: URL {
+    nonisolated static var url: URL {
         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".local/bin/zetty")
     }
 
-    /// The config's `zetty-server`, set where the config is applied; set
-    /// and read on the main thread only.
-    nonisolated(unsafe) static var serverOn = false
+    /// The config's `zetty-server`, set where the config is applied.
+    static var serverOn = false
 
     private static var target: String? {
         Bundle.main.executablePath.map { CLILinkTarget.path(appExecutable: $0, serverOn: serverOn) }

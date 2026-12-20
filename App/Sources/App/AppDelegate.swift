@@ -530,7 +530,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Reflects the CLI symlink's staleness in the status bar (pill when it
     /// points at an old build or is missing).
     private func refreshCLIStatus() {
-        terminalViewController?.showCLIStatus(CLILink.status())
+        // Always called on main (launch, config reload, the CLI pill's
+        // reinstall); the delegate itself is nonisolated.
+        let status = MainActor.assumeIsolated { CLILink.status() }
+        terminalViewController?.showCLIStatus(status)
     }
 
     func applicationDidBecomeActive(_: Notification) {
@@ -957,8 +960,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
         syncServerPeers()
         serverPanes.serverEnabled = appConfig.serverEnabled
-        CLILink.serverOn = appConfig.serverEnabled
-        CLILink.follow()
+        let serverOn = appConfig.serverEnabled
+        MainActor.assumeIsolated {
+            CLILink.serverOn = serverOn
+            CLILink.follow()
+        }
         refreshCLIStatus()                 // zetty-server
     }
 
