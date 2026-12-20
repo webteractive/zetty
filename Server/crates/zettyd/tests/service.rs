@@ -369,3 +369,17 @@ fn real_restart_keeps_the_holders() {
     common::kill(holder);
     assert_eq!(zettyd(&["service", "status"]).trim(), "not installed");
 }
+
+#[test]
+fn a_percent_in_the_log_path_is_not_read_as_a_systemd_specifier() {
+    let unit = zettyd::service::systemd_unit(
+        Path::new("/opt/z/bin"),
+        &[],
+        Path::new("/home/a%h/state/zettyd.log"),
+    );
+    assert!(
+        unit.contains("StandardOutput=append:/home/a%%h/state/zettyd.log\n")
+            && unit.contains("StandardError=append:/home/a%%h/state/zettyd.log\n"),
+        "{unit}"
+    );
+}

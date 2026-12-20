@@ -187,7 +187,8 @@ pub fn systemd_unit(bin: &Path, env: &[(String, String)], log: &Path) -> String 
     for (k, v) in env {
         let _ = writeln!(out, "Environment={}", sd_quote(&format!("{k}={v}")));
     }
-    let log = log.to_string_lossy();
+    // A path, not a quoted word, but `%` is still a specifier there.
+    let log = log.to_string_lossy().replace('%', "%%");
     let _ = writeln!(
         out,
         "StandardOutput=append:{log}\nStandardError=append:{log}"
