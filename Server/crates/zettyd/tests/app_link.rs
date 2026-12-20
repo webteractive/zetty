@@ -267,3 +267,53 @@ fn the_app_going_while_it_quits_is_the_quit_done() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A subscribed connection waiting on a window verb still gets the
+/// workspace's changes, not only once the app has answered.
+#[test]
+fn a_caller_waiting_on_the_app_still_gets_workspace_changes() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut a = app(&s);
+    let mut sub = s.conn();
+    match sub.request(Msg::Subscribe).unwrap() {
+        Msg::WorkspaceChanged { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    sub.send(&Frame::Control(Msg::AppRequest {
+        verb: "view".into(),
+        args: json!({"argv": []}),
+    }))
+    .unwrap();
+    let (id, ..) = next_call(&mut a);
+    match s
+        .conn()
+        .request(Msg::Edit {
+            edit: json!({"type": "new_project", "name": "x", "root": "/tmp", "preserve": true}),
+        })
+        .unwrap()
+    {
+        Msg::Edited { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    sub.set_timeout(Some(Duration::from_secs(5))).unwrap();
+    loop {
+        match sub.recv() {
+            Ok(Some(Frame::Control(Msg::WorkspaceChanged { .. }))) => break,
+            Ok(Some(Frame::Control(Msg::AppDone { .. }))) => panic!("answered first"),
+            Ok(Some(_)) => {}
+            other => panic!("no change while waiting on the app: {other:?}"),
+        }
+    }
+    reply(&mut a, id, "ok", None);
+    loop {
+        match sub.recv() {
+            Ok(Some(Frame::Control(Msg::AppDone { output }))) => {
+                assert_eq!(output, "ok");
+                break;
+            }
+            Ok(Some(_)) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+}

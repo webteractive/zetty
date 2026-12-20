@@ -433,9 +433,7 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
     };
     let mut app_calls: Option<mpsc::UnboundedReceiver<Msg>> = None;
     let writer = async {
-        let mut changes: Option<broadcast::Receiver<Change>> = None;
-        let mut statuses: Option<broadcast::Receiver<StatusChange>> = None;
-        let mut last_seq = 0u64;
+        let mut pushes = Pushes::default();
         loop {
             tokio::select! {
                 incoming = requests.recv() => {
@@ -486,8 +484,11 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             }
                             Err(refusal) => refusal,
                         },
+                        // Up to a minute: a subscribed caller is still
+                        // pushed what changes meanwhile.
                         Frame::Control(Msg::AppRequest { verb, args }) => {
-                            state.app.call(verb, args, origin_word(origin)).await
+                            let call = state.app.call(verb, args, origin_word(origin));
+                            pushes.while_waiting(call, &mut wr, state).await?
                         }
                         Frame::Control(Msg::Claim { token }) => {
                             if let Some(old) = claim.token.replace(token.clone()) {
@@ -496,13 +497,7 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             state.owners.claim(&token).await;
                             Msg::Claimed
                         }
-                        Frame::Control(Msg::Subscribe) => {
-                            changes = Some(state.workspace.subscribe());
-                            statuses = Some(state.agents.subscribe());
-                            let now = state.workspace.current();
-                            last_seq = now.seq;
-                            now.msg()
-                        }
+                        Frame::Control(Msg::Subscribe) => pushes.subscribe(state),
                         Frame::Control(m) => handle(m, state).await,
                         _ => error(
                             ErrorCode::Unsupported,
@@ -515,31 +510,7 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                     Some(call) => send(&mut wr, call).await?,
                     None => app_calls = None,
                 },
-                status = next(&mut statuses) => match status {
-                    Ok(c) => send(&mut wr, agents::status_msg(&c)).await?,
-                    // Fell behind: every status again.
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        for m in state.agents.all_msgs() {
-                            send(&mut wr, m).await?;
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Closed) => statuses = None,
-                },
-                change = next(&mut changes) => {
-                    let change = match change {
-                        Ok(c) => c,
-                        // Fell behind: the latest state says it all.
-                        Err(broadcast::error::RecvError::Lagged(_)) => state.workspace.current(),
-                        Err(broadcast::error::RecvError::Closed) => {
-                            changes = None;
-                            continue;
-                        }
-                    };
-                    if change.seq > last_seq {
-                        last_seq = change.seq;
-                        send(&mut wr, change.msg()).await?;
-                    }
-                }
+                push = pushes.recv() => pushes.deliver(push, &mut wr, state).await?,
             }
         }
         Ok::<(), io::Error>(())
@@ -699,6 +670,96 @@ async fn next_call(calls: &mut Option<mpsc::UnboundedReceiver<Msg>>) -> Option<M
     match calls {
         Some(rx) => rx.recv().await,
         None => std::future::pending().await,
+    }
+}
+
+/// What a subscribed connection is pushed: the workspace's changes and
+/// the agents' statuses.
+#[derive(Default)]
+struct Pushes {
+    changes: Option<broadcast::Receiver<Change>>,
+    statuses: Option<broadcast::Receiver<StatusChange>>,
+    last_seq: u64,
+}
+
+enum Push {
+    Status(Result<StatusChange, broadcast::error::RecvError>),
+    Change(Result<Change, broadcast::error::RecvError>),
+}
+
+impl Pushes {
+    /// `Subscribe`: pushes from now on, and the workspace as it is.
+    fn subscribe(&mut self, state: &State) -> Msg {
+        self.changes = Some(state.workspace.subscribe());
+        self.statuses = Some(state.agents.subscribe());
+        let now = state.workspace.current();
+        self.last_seq = now.seq;
+        now.msg()
+    }
+
+    /// The next push; never ends for a connection that has not subscribed.
+    /// Cancel-safe (a broadcast receive is).
+    async fn recv(&mut self) -> Push {
+        tokio::select! {
+            s = next(&mut self.statuses) => Push::Status(s),
+            c = next(&mut self.changes) => Push::Change(c),
+        }
+    }
+
+    async fn deliver(
+        &mut self,
+        push: Push,
+        wr: &mut (impl AsyncWrite + Unpin),
+        state: &State,
+    ) -> io::Result<()> {
+        match push {
+            Push::Status(Ok(c)) => send(wr, agents::status_msg(&c)).await?,
+            // Fell behind: every status again.
+            Push::Status(Err(broadcast::error::RecvError::Lagged(_))) => {
+                for m in state.agents.all_msgs() {
+                    send(wr, m).await?;
+                }
+            }
+            Push::Status(Err(broadcast::error::RecvError::Closed)) => self.statuses = None,
+            Push::Change(change) => {
+                let change = match change {
+                    Ok(c) => c,
+                    // Fell behind: the latest state says it all.
+                    Err(broadcast::error::RecvError::Lagged(_)) => state.workspace.current(),
+                    Err(broadcast::error::RecvError::Closed) => {
+                        self.changes = None;
+                        return Ok(());
+                    }
+                };
+                if change.seq > self.last_seq {
+                    self.last_seq = change.seq;
+                    send(wr, change.msg()).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `reply`'s answer, pushing what comes meanwhile. A push that cannot
+    /// be written still lets `reply` finish before the error is returned.
+    async fn while_waiting(
+        &mut self,
+        reply: impl std::future::Future<Output = Msg>,
+        wr: &mut (impl AsyncWrite + Unpin),
+        state: &State,
+    ) -> io::Result<Msg> {
+        tokio::pin!(reply);
+        loop {
+            tokio::select! {
+                m = &mut reply => return Ok(m),
+                push = self.recv() => {
+                    if let Err(e) = self.deliver(push, wr, state).await {
+                        reply.await;
+                        return Err(e);
+                    }
+                }
+            }
+        }
     }
 }
 
