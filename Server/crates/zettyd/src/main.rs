@@ -345,6 +345,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         agents: Agents::default(),
         hibernations: Default::default(),
         wakes: Default::default(),
+        start_locked: Default::default(),
         app: Default::default(),
         transport: OnceLock::new(),
         node_start: Default::default(),

@@ -71,3 +71,12 @@ import Testing
     #expect(ServerTailnetLine.signInWithoutPage(state: "Running") == nil, "already on")
     #expect(ServerTailnetLine.signInWithoutPage(state: "NeedsMachineAuth") == nil, "the line says why")
 }
+
+/// A server waiting on a locked login Keychain starts by itself once it is
+/// unlocked: the line says so, and offers no Sign Out, which would delete a
+/// sign-in that is fine and make the next one a new device.
+@Test func aLockedKeychainIsWaitedForWithNoSignOut() {
+    #expect(ServerTailnetLine.text(state: "KeychainLocked", name: nil, address: nil, authURL: nil)
+        == "Waiting for the login Keychain to be unlocked")
+    #expect(ServerTailnetLine.button(state: "KeychainLocked") == nil)
+}

@@ -332,3 +332,76 @@ fn signing_out_after_a_failed_start_forgets_it() {
     let (_, out, _) = zettyd(&srv, &["tailnet", "status"]);
     assert_eq!(out.trim(), "signed out of Tailscale");
 }
+
+/// Signing out while the node is still starting (a Keychain prompt holds
+/// it) waits for the start and signs that node out: it never says signed
+/// out while the node comes up signed in. (The test node cannot sign out,
+/// so here the sign-out says so.)
+#[test]
+fn a_sign_out_during_a_slow_start_signs_that_node_out() {
+    let dir = server_dir();
+    let net = common::private_dirs(dir.path(), "net");
+    tailnet(&net);
+    let net_str = net.display().to_string();
+    let srv = dir.path().join("srv");
+    let _s = Server::start_env(
+        &srv,
+        &[
+            ("ZETTY_TEST_TAILNET", net_str.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+            ("ZETTY_TEST_TAILNET_START_SECS", "7"),
+        ],
+    );
+    let (code, out, err) = zettyd(&srv, &["tailnet", "logout"]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        let (_, status, _) = zettyd(&srv, &["tailnet", "status"]);
+        if !status.contains("starting") || std::time::Instant::now() > deadline {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let running = !status.contains("signed out");
+    assert!(
+        !(code == 0 && running),
+        "the sign-out said {out:?} {err:?}, then the status {status:?}"
+    );
+}
+
+/// A locked login Keychain (a server started over SSH, or before the
+/// first unlock) is not an unreadable sign-in: the node waits for it, says
+/// so, and starts once it is unlocked, with nothing deleted and no restart.
+#[test]
+fn a_locked_keychain_starts_the_node_once_unlocked() {
+    let dir = server_dir();
+    let net = common::private_dirs(dir.path(), "net");
+    tailnet(&net);
+    let net_str = net.display().to_string();
+    let locked = dir.path().join("locked");
+    std::fs::write(&locked, b"").unwrap();
+    let locked_str = locked.display().to_string();
+    let srv = dir.path().join("srv");
+    let _s = Server::start_env(
+        &srv,
+        &[
+            ("ZETTY_TEST_TAILNET", net_str.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+            ("ZETTY_TEST_TAILNET_LOCKED", locked_str.as_str()),
+        ],
+    );
+    let (_, out, _) = zettyd(&srv, &["tailnet", "status"]);
+    assert!(out.contains("Keychain"), "{out}");
+    std::fs::remove_file(&locked).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let (_, out, _) = zettyd(&srv, &["tailnet", "status"]);
+        if out.contains("on Tailscale as zetty-one") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still not started once unlocked: {out}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}

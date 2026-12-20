@@ -414,6 +414,9 @@ impl TailnetInfo {
     pub const NEEDS_LOGIN: &'static str = "NeedsLogin";
     /// Signed in, waiting for the tailnet's admin to approve the device.
     pub const NEEDS_MACHINE_AUTH: &'static str = "NeedsMachineAuth";
+    /// No node: its saved sign-in waits on a locked login Keychain, and it
+    /// starts once that is unlocked.
+    pub const KEYCHAIN_LOCKED: &'static str = "KeychainLocked";
 
     pub fn off() -> TailnetInfo {
         TailnetInfo {
@@ -432,6 +435,9 @@ impl TailnetInfo {
             },
             TailnetInfo::NEEDS_MACHINE_AUTH => {
                 "waiting for your tailnet's admin to approve this device".to_owned()
+            }
+            TailnetInfo::KEYCHAIN_LOCKED => {
+                "waiting for the login Keychain to be unlocked, then it starts".to_owned()
             }
             TailnetInfo::RUNNING => {
                 let name = self.name.as_deref().unwrap_or("this node");

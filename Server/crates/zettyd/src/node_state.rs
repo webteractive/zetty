@@ -13,10 +13,28 @@ pub const SERVICE: &str = "co.webteractive.zetty.server.tailscale-state";
 pub enum Saved {
     Nothing,
     Blob(Vec<u8>),
-    /// There is one but it cannot be read (a locked Keychain, a denied
-    /// prompt). The node must not start: an empty store would enroll a
+    /// There is one but it cannot be read (a denied prompt, a damaged
+    /// item). The node must not start: an empty store would enroll a
     /// second device in place of this one.
     Unreadable(String),
+    /// The login Keychain is locked: the item is readable once it is
+    /// unlocked, so the start waits for that and is tried again.
+    Locked,
+}
+
+/// What a Keychain read that failed with `code` means for the saved
+/// sign-in.
+pub fn keychain_error(code: i32, message: &str) -> Saved {
+    // errSecItemNotFound
+    const NOT_FOUND: i32 = -25300;
+    // errSecInteractionNotAllowed: locked, and no way to ask for it (no
+    // window session, as over SSH). Asks nothing, so trying again is free.
+    const INTERACTION_NOT_ALLOWED: i32 = -25308;
+    match code {
+        NOT_FOUND => Saved::Nothing,
+        INTERACTION_NOT_ALLOWED => Saved::Locked,
+        _ => Saved::Unreadable(format!("the Keychain refused ({message})")),
+    }
 }
 
 pub struct NodeState {
@@ -69,13 +87,10 @@ impl NodeState {
     #[cfg(target_os = "macos")]
     pub fn load(&self) -> Saved {
         use security_framework::passwords::get_generic_password;
-        // errSecItemNotFound
-        const NOT_FOUND: i32 = -25300;
         match get_generic_password(SERVICE, &self.account) {
             Ok(blob) if blob.is_empty() => Saved::Nothing,
             Ok(blob) => Saved::Blob(blob),
-            Err(e) if e.code() == NOT_FOUND => Saved::Nothing,
-            Err(e) => Saved::Unreadable(format!("the Keychain refused ({e})")),
+            Err(e) => keychain_error(e.code(), &e.to_string()),
         }
     }
 
@@ -122,5 +137,21 @@ impl NodeState {
     pub fn save(&self, blob: &[u8]) -> io::Result<()> {
         // 0600, and its backup with it.
         crate::durable::write(&self.file, blob)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Saved, keychain_error};
+
+    #[test]
+    fn a_locked_keychain_is_waited_for_not_unreadable() {
+        assert!(matches!(keychain_error(-25308, "locked"), Saved::Locked));
+        assert!(matches!(keychain_error(-25300, "none"), Saved::Nothing));
+        // A denied or cancelled prompt asks again if tried: never retried.
+        assert!(matches!(
+            keychain_error(-128, "cancelled"),
+            Saved::Unreadable(_)
+        ));
     }
 }

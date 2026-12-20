@@ -968,7 +968,18 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   (`peers_and_dial_wait_for_a_node_still_starting`), and after a start that failed (an
   unreadable saved sign-in) says why until one succeeds; `logout` then
   forgets that sign-in (as the app's Sign Out does), so the next `login`
-  starts over as a new device. `zettyd tailnet
+  starts over as a new device. A `logout` that outwaits those 5 s waits out
+  the start and signs out the node it brought up, never answering signed
+  out while it comes up signed in
+  (`a_sign_out_during_a_slow_start_signs_that_node_out`). A locked login
+  Keychain (`errSecInteractionNotAllowed`: started over SSH, or before the
+  first unlock; `node_state::keychain_error`) is not unreadable: the state
+  is `KeychainLocked`, the next `GetTailnet`, `Peers` or `Dial` tries the
+  start again in the background (it asks no prompt), and Settings says it
+  is waiting and offers no Sign Out, which would delete a sign-in that is
+  fine (`a_locked_keychain_starts_the_node_once_unlocked`, 2026-12-20 bug
+  sweep). A denied or cancelled prompt stays unreadable: trying again would
+  ask again. `zettyd tailnet
   login` asks the running server to start it (one start at a time,
   `api::start_node`: two would save to one Keychain item) and returns the
   page to open;

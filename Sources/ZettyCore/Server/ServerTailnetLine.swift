@@ -24,6 +24,7 @@ public enum ServerTailnetLine {
         case "NeedsLogin": return authURL == nil ? "Not signed in" : "Waiting for you to sign in, in your browser"
         case "NeedsMachineAuth": return "Waiting for your tailnet's admin to approve this device"
         case "Starting": return "Starting…"
+        case "KeychainLocked": return "Waiting for the login Keychain to be unlocked"
         case "Running":
             guard let name else { return "On Tailscale" }
             return address.map { "On Tailscale as \(name) (\($0))" } ?? "On Tailscale as \(name)"
@@ -34,10 +35,12 @@ public enum ServerTailnetLine {
     /// A node that failed to start offers Sign Out: signing in again would
     /// trip on the same saved sign-in, and signing out forgets it. So does
     /// one waiting for the tailnet's admin: signed in already, it can only
-    /// give up.
+    /// give up. One waiting on a locked login Keychain offers nothing: it
+    /// starts by itself once unlocked, and Sign Out would delete a sign-in
+    /// that is fine.
     public static func button(state: String?, problem: String? = nil) -> Button? {
         switch state {
-        case nil, "Starting": return nil
+        case nil, "Starting", "KeychainLocked": return nil
         case "Running", "NeedsMachineAuth": return .signOut
         case "Off" where failed(problem): return .signOut
         default: return .signIn

@@ -251,6 +251,7 @@ pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Node>> {
             Saved::Unreadable(why) => {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
             }
+            Saved::Locked => return Err(crate::transport::keychain_locked()),
         },
     };
     let dir = state_root.join("tailscale");

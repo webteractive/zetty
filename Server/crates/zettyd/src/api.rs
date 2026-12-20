@@ -45,6 +45,9 @@ pub struct State {
     /// Held while the node starts, one start at a time; holds why the last
     /// start failed (an unreadable saved sign-in), for `tailnet status`.
     pub node_start: tokio::sync::Mutex<Option<String>>,
+    /// The last start found the login Keychain locked: tried again at the
+    /// next `GetTailnet`, `Peers` or `Dial`, until it is unlocked.
+    pub start_locked: std::sync::atomic::AtomicBool,
     /// The state directory, where the node keeps its working files.
     pub state_root: PathBuf,
 }
@@ -177,6 +180,10 @@ pub async fn start_node(
     let root = state.state_root.clone();
     let started = blocking(move || transport::start(&root, signing_in)).await?;
     *failed = started.as_ref().err().map(|e| e.to_string());
+    state.start_locked.store(
+        started.as_ref().is_err_and(transport::is_keychain_locked),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     match started {
         Ok(Some(t)) => Ok(Some(adopt(state, t))),
         Ok(None) => Ok(None),
@@ -184,10 +191,29 @@ pub async fn start_node(
     }
 }
 
+/// Tries the start again in the background when the last one found the
+/// login Keychain locked (no prompt is asked, so this is cheap); one at a
+/// time, and none while a start is under way.
+fn retry_locked_start(state: &Arc<State>) {
+    if state.transport.get().is_some()
+        || !state
+            .start_locked
+            .load(std::sync::atomic::Ordering::Relaxed)
+        || state.node_start.try_lock().is_err()
+    {
+        return;
+    }
+    let st = state.clone();
+    tokio::spawn(async move {
+        let _ = start_node(&st, false).await;
+    });
+}
+
 /// How the node stands, with why it failed to start if it did. A start under way (at launch, or a sign-in's)
 /// mostly ends at once and is waited for; one that takes longer (a Keychain
 /// prompt) is answered as starting.
 async fn tailnet_info(state: &Arc<State>) -> Msg {
+    retry_locked_start(state);
     let settled = tokio::time::timeout(START_WAIT, state.node_start.lock())
         .await
         .map(|failed| failed.clone());
@@ -200,6 +226,16 @@ async fn tailnet_info(state: &Arc<State>) -> Msg {
             state: "Starting".into(),
             ..TailnetInfo::default()
         },
+        (Ok(_), None)
+            if state
+                .start_locked
+                .load(std::sync::atomic::Ordering::Relaxed) =>
+        {
+            TailnetInfo {
+                state: TailnetInfo::KEYCHAIN_LOCKED.into(),
+                ..TailnetInfo::default()
+            }
+        }
         (Ok(failed), None) => TailnetInfo {
             error: failed,
             ..TailnetInfo::off()
@@ -216,6 +252,7 @@ async fn settled_node(state: &Arc<State>) -> Option<Arc<dyn Transport>> {
     if let Some(t) = state.transport.get() {
         return Some(t.clone());
     }
+    retry_locked_start(state);
     let _ = tokio::time::timeout(NODE_WAIT, state.node_start.lock()).await;
     state.transport.get().cloned()
 }
@@ -226,22 +263,25 @@ const NODE_WAIT: Duration = Duration::from_secs(5);
 /// How long `GetTailnet` waits on a start under way.
 const START_WAIT: Duration = Duration::from_secs(1);
 
-/// Signing out with no node: after a start that could not use the saved
-/// sign-in (unreadable or corrupt), forgets it, as the app's Sign Out does,
-/// so the next sign-in starts over as a new device.
-async fn forget_failed_start(state: &Arc<State>) -> Msg {
+/// Signing out with no node yet: waits out a start still under way (longer
+/// than `NODE_WAIT`: a Keychain prompt), and a node it brought up is the one
+/// to sign out. After a start that could not use the saved sign-in
+/// (unreadable or corrupt), forgets it, as the app's Sign Out does, so the
+/// next sign-in starts over as a new device; `None` then.
+async fn forget_failed_start(state: &Arc<State>) -> Result<Option<Arc<dyn Transport>>, Msg> {
     let mut failed = state.node_start.lock().await;
-    if failed.is_some() && state.transport.get().is_none() {
+    if let Some(node) = state.transport.get() {
+        return Ok(Some(node.clone()));
+    }
+    if failed.is_some() {
         let root = state.state_root.clone();
         match blocking(move || transport::forget(&root)).await {
             Ok(Ok(())) => *failed = None,
-            Ok(Err(e)) => return io_error(e),
-            Err(e) => return e,
+            Ok(Err(e)) => return Err(io_error(e)),
+            Err(e) => return Err(e),
         }
     }
-    Msg::Tailnet {
-        tailnet: TailnetInfo::off(),
-    }
+    Ok(None)
 }
 
 /// Signs the node in, starting it first if this server runs none yet.
@@ -813,14 +853,25 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 Err(e) => e,
             },
         },
-        Msg::TailnetLogout => match settled_node(state).await {
-            None => forget_failed_start(state).await,
-            Some(t) => match blocking(move || t.logout().map(|()| t.info())).await {
-                Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },
-                Ok(Err(e)) => io_error(e),
-                Err(e) => e,
-            },
-        },
+        Msg::TailnetLogout => {
+            let node = match settled_node(state).await {
+                Some(t) => Some(t),
+                None => match forget_failed_start(state).await {
+                    Ok(node) => node,
+                    Err(e) => return e,
+                },
+            };
+            match node {
+                None => Msg::Tailnet {
+                    tailnet: TailnetInfo::off(),
+                },
+                Some(t) => match blocking(move || t.logout().map(|()| t.info())).await {
+                    Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },
+                    Ok(Err(e)) => io_error(e),
+                    Err(e) => e,
+                },
+            }
+        }
         Msg::GetStatus => Msg::Status {
             status: crate::status::snapshot(state).await,
         },

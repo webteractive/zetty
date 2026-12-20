@@ -112,6 +112,28 @@ pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Arc<dyn T
     }
 }
 
+/// The saved sign-in is behind a locked login Keychain (a server started
+/// over SSH, or before the first unlock): readable once it is unlocked, so
+/// the start is tried again then, never forgotten.
+#[derive(Debug)]
+pub struct KeychainLocked;
+
+impl std::fmt::Display for KeychainLocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the login Keychain is locked: unlock it and the node starts")
+    }
+}
+
+impl std::error::Error for KeychainLocked {}
+
+pub fn keychain_locked() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, KeychainLocked)
+}
+
+pub fn is_keychain_locked(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|r| r.is::<KeychainLocked>())
+}
+
 /// Forgets the node's saved sign-in (after a start that could not use it).
 pub fn forget(state_root: &Path) -> io::Result<()> {
     #[cfg(feature = "tailnet")]

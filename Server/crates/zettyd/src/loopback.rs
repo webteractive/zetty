@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -47,6 +47,9 @@ pub fn from_env(signing_in: bool) -> io::Result<Option<Loopback>> {
         .write_all(b"start\n")?;
     if let Some(secs) = set("ZETTY_TEST_TAILNET_START_SECS").and_then(|v| v.parse().ok()) {
         std::thread::sleep(Duration::from_secs(secs));
+    }
+    if set("ZETTY_TEST_TAILNET_LOCKED").is_some_and(|p| Path::new(&p).exists()) {
+        return Err(crate::transport::keychain_locked());
     }
     if let Some(why) = set("ZETTY_TEST_TAILNET_START_ERROR") {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
