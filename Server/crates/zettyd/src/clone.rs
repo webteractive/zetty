@@ -351,12 +351,19 @@ pub async fn sync(state: &Arc<State>, project: &str, how: &'static str) -> Msg {
 }
 
 /// Whether removing the clone would lose work: uncommitted changes, or a
-/// tip the source does not have. A clone that is not a repository has no
-/// git work to lose.
-fn unsaved(clone_root: &str, source_root: &str) -> bool {
-    let Ok(status) = git_ok(clone_root, &["status", "--porcelain"]) else {
-        return false;
-    };
+/// tip the source does not have. A clone that is not a repository (no
+/// `.git`, as `make` decides) has no git work to lose; one git cannot read
+/// (git missing, a safe.directory refusal, a broken index) is `Err` with
+/// git's words: it cannot tell, which is not nothing to lose.
+fn unsaved(clone_root: &str, source_root: &str) -> Result<bool, String> {
+    if Path::new(clone_root)
+        .join(".git")
+        .symlink_metadata()
+        .is_err()
+    {
+        return Ok(false);
+    }
+    let status = git_ok(clone_root, &["status", "--porcelain"])?;
     let unfetched = git_ok(clone_root, &["rev-parse", "HEAD"])
         .ok()
         .filter(|sha| !sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit()))
@@ -367,7 +374,7 @@ fn unsaved(clone_root: &str, source_root: &str) -> bool {
             )
             .0
         });
-    !status.is_empty() || unfetched
+    Ok(!status.is_empty() || unfetched)
 }
 
 /// `RemoveClone`: refused with unsaved work unless `fetch` (land its branch
@@ -393,8 +400,15 @@ pub async fn remove(state: &Arc<State>, project: &str, fetch: bool, discard: boo
         {
             return Ok(());
         }
-        if !fetch && !discard && unsaved(&clone_root, &source) {
-            return Err("clone has unsaved work — pass --fetch to land its branch in the original first (commit any changes before), or --discard to delete anyway".into());
+        if !fetch && !discard {
+            match unsaved(&clone_root, &source) {
+                Ok(false) => {}
+                Ok(true) => return Err("clone has unsaved work — pass --fetch to land its branch in the original first (commit any changes before), or --discard to delete anyway".into()),
+                Err(why) => return Err(format!(
+                    "cannot tell whether the clone has unsaved work: git says {} — pass --discard to delete it anyway",
+                    first_line(&why, "nothing")
+                )),
+            }
         }
         // Fetching lands commits only: deleting the folder afterwards would
         // lose the rest without a word.

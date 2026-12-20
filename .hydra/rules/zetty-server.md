@@ -776,7 +776,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   with the app's words.
 - **Removing a clone** (`RemoveClone`, which `remove-project` sends after
   the busy check) needs `fetch` or `discard` when the clone has
-  uncommitted work or a tip the source lacks; `fetch` runs
+  uncommitted work or a tip the source lacks, and `discard` when git
+  cannot read a clone that has a `.git` (git missing, a safe.directory
+  refusal: it cannot tell, which is not nothing to lose); `fetch` runs
   `git fetch <clone> <branch>:<branch>` in the source, and a failure deletes
   nothing. `fetch` refuses a clone with uncommitted changes (it lands
   commits only; the app's `--fetch` deletes them, a divergence kept on

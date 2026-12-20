@@ -484,3 +484,38 @@ fn a_clone_whose_folder_is_gone_is_removed_without_an_error() {
     );
     assert!(m.contains("already gone"), "{m}");
 }
+
+/// git that fails on a clone (a corrupt index here; git missing or a
+/// safe.directory refusal alike) cannot say there is nothing to lose.
+#[test]
+fn a_clone_git_cannot_read_needs_discard() {
+    let mut x = setup();
+    let (id, dir) = fix(&mut x);
+    fs::write(dir.join(".git/index"), "x").unwrap();
+    let remove = |discard| Msg::RemoveClone {
+        project: id.clone(),
+        fetch: false,
+        discard,
+    };
+    let why = refused(x.c.request(remove(false)).unwrap());
+    assert!(
+        why.contains("cannot tell") && why.contains("--discard"),
+        "{why}"
+    );
+    assert!(dir.exists());
+    done(x.c.request(remove(true)).unwrap());
+    assert!(!dir.exists());
+
+    // A clone that is no repository at all has no git work to lose.
+    let (id, dir) = fix(&mut x);
+    fs::remove_dir_all(dir.join(".git")).unwrap();
+    done(
+        x.c.request(Msg::RemoveClone {
+            project: id,
+            fetch: false,
+            discard: false,
+        })
+        .unwrap(),
+    );
+    assert!(!dir.exists());
+}
