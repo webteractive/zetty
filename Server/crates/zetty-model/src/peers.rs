@@ -135,10 +135,25 @@ pub fn candidates(status: &Status) -> Vec<Node> {
         .collect()
 }
 
-/// The peer `wanted` names: its host name, MagicDNS name or an address.
-/// Host names are not unique (another user's device may share one), so an
-/// admitted peer comes first, then one `wanted` names by DNS name or
-/// address, then the first in the list.
+/// What the peer list calls a device: the first label of its MagicDNS name,
+/// which the tailnet keeps unique (a second `zetty-mac` is `zetty-mac-1`),
+/// or its host name while it has none.
+pub fn listed_name(node: &Node) -> String {
+    match dns_label(node) {
+        "" => node.host_name.clone(),
+        label => label.to_owned(),
+    }
+}
+
+fn dns_label(node: &Node) -> &str {
+    node.dns_name.split('.').next().unwrap_or("")
+}
+
+/// The peer `wanted` names: its host name, MagicDNS name (or that name's
+/// first label, as the peer list gives it) or an address. Host names are not
+/// unique (another user's device, or two of ours, may share one), so an
+/// admitted peer comes first, then one `wanted` names exactly, then one
+/// online, then the first in the list.
 pub fn find<'a>(status: &'a Status, wanted: &str) -> Option<&'a Node> {
     let wanted = wanted.trim_end_matches('.');
     status
@@ -149,6 +164,7 @@ pub fn find<'a>(status: &'a Status, wanted: &str) -> Option<&'a Node> {
                 .dns_name
                 .trim_end_matches('.')
                 .eq_ignore_ascii_case(wanted)
+                || (!dns_label(p).is_empty() && dns_label(p).eq_ignore_ascii_case(wanted))
                 || p.addresses.iter().any(|a| a == wanted);
             if !exact && !p.host_name.eq_ignore_ascii_case(wanted) {
                 return None;
@@ -158,7 +174,7 @@ pub fn find<'a>(status: &'a Status, wanted: &str) -> Option<&'a Node> {
                 .as_ref()
                 .is_some_and(|me| admit(me, Some(p)).is_ok());
             // min_by_key keeps the first of equals.
-            Some(((!admitted, !exact), p))
+            Some(((!admitted, !exact, !p.online), p))
         })
         .min_by_key(|(rank, _)| *rank)
         .map(|(_, p)| p)

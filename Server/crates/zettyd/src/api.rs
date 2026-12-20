@@ -641,7 +641,9 @@ fn peer_list(status: &Status) -> Vec<serde_json::Value> {
                 None => Some(peers::Refusal::Unknown),
             };
             serde_json::json!({
-                "name": p.host_name,
+                // Unique on the tailnet, unlike the host name: the app keys
+                // its rows and dials by it.
+                "name": peers::listed_name(p),
                 "address": p.addresses.first(),
                 "os": p.os,
                 "online": p.online,

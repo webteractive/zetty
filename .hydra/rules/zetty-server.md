@@ -982,13 +982,18 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   a request. An unknown name is `NotFound` and the connection carries on.
 - **`Dial { peer }`** (a name, DNS name or address from `Peers`) turns a
   connection into one to another server on the tailnet (`peers::find`: a
-  host name two devices share goes to the admitted one, then to a DNS name
-  or address match); a peer `admit`
+  host name two devices share goes to the admitted one, then to a DNS name,
+  its first label or an address match, then to one online); a peer `admit`
   refuses, or an offline one, is refused before dialling. Only this machine's own clients may
   dial: a tailnet connection is refused, and so is a relayed one, which
   `zettyd relay` marks with a `Relayed` frame before its client's bytes (a
   policy, not a boundary: an SSH user is the owner). `Peers` lists the
-  `zetty-` peers with `admitted` and the refusal's words.
+  `zetty-` peers with `admitted` and the refusal's words, each named by its
+  MagicDNS label (`peers::listed_name`), which the tailnet keeps unique (a
+  second `zetty-mac` is `zetty-mac-1`), not its host name: the app keys its
+  `server:<name>` rows and dials by it, and two of our devices sharing a
+  host name were one row that dialled either (2026-12-20 bug sweep).
+  `TailnetStatus` names this node the same way.
 - **The CLI**: `zetty-rs --server <target>` (or `ZETTY_SERVER`): `ssh:<host>`
   runs `ssh -T <host> "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export
   PATH; exec zettyd relay'"` (`client::SSH_RELAY`, one argument) on one

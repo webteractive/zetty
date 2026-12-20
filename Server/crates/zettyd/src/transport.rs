@@ -69,7 +69,8 @@ pub trait Transport: Send + Sync {
 pub fn info_from(status: &Status) -> TailnetInfo {
     TailnetInfo {
         state: status.backend.clone(),
-        name: status.me.as_ref().map(|m| m.host_name.clone()),
+        // What other machines list and dial it by.
+        name: status.me.as_ref().map(zetty_model::peers::listed_name),
         address: status
             .me
             .as_ref()

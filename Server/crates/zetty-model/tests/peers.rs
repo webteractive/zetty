@@ -171,6 +171,47 @@ fn among_admitted_devices_a_dns_name_beats_another_host_name() {
     status.peers[0].user_id = 7;
     status.peers[0].host_name = "zetty-other".into();
     status.peers[0].dns_name = "zetty-two".into();
+    // The tailnet keeps MagicDNS names unique: the host name's is taken.
+    status.peers[1].dns_name = "zetty-two-1.tailnet.example".into();
     status.peers.swap(0, 1);
+    assert_eq!(find(&status, "zetty-two").unwrap().stable_id, "n-8");
+}
+
+/// Two of ours with one host name: MagicDNS gives the second `-1`, and the
+/// list names each by that, so the app's rows and dials tell them apart.
+fn our_twins() -> Status {
+    let mut status = twins();
+    status.peers[0].user_id = 7;
+    status
+}
+
+#[test]
+fn a_device_is_listed_by_its_magicdns_label() {
+    use zetty_model::peers::listed_name;
+    let status = our_twins();
+    assert_eq!(listed_name(&status.peers[0]), "zetty-two-1");
+    assert_eq!(listed_name(&status.peers[1]), "zetty-two");
+    let mut bare = node("n-3", "zetty-three", 7, "linux", &[]);
+    bare.dns_name = String::new();
+    assert_eq!(listed_name(&bare), "zetty-three");
+}
+
+#[test]
+fn a_magicdns_label_finds_that_device() {
+    let status = our_twins();
+    assert_eq!(find(&status, "zetty-two-1").unwrap().stable_id, "n-8");
+    assert_eq!(find(&status, "zetty-two").unwrap().stable_id, "n-2");
+}
+
+#[test]
+fn an_online_device_beats_an_offline_one_of_the_same_name() {
+    let mut status = our_twins();
+    // Neither named by its MagicDNS label: only the host name matches.
+    status.peers[0].dns_name = "a.tailnet.example".into();
+    status.peers[1].dns_name = "b.tailnet.example".into();
+    status.peers[0].online = false;
+    assert_eq!(find(&status, "zetty-two").unwrap().stable_id, "n-2");
+    status.peers[0].online = true;
+    status.peers[1].online = false;
     assert_eq!(find(&status, "zetty-two").unwrap().stable_id, "n-8");
 }
