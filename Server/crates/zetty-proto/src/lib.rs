@@ -2,8 +2,11 @@
 //!
 //! Every connection carries frames (`frame`): control messages as JSON
 //! (`msg`), and terminal bytes in either direction as raw frames. The first
-//! exchange negotiates a protocol version (`version`).
+//! exchange negotiates a protocol version (`version`). `client` is the
+//! blocking connection every client uses: zettyd to its holders, the
+//! command line, and the app's library (which links nothing of the server).
 
+pub mod client;
 mod frame;
 pub mod local;
 mod msg;

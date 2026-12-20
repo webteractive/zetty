@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use zetty_proto::Msg;
-use zettyd::client::Conn;
+use zetty_proto::client::Conn;
 
 mod app_link;
 mod stream;
@@ -176,7 +176,7 @@ fn hello(
     Conn::over(stream, client, timeout).map_err(|e| {
         match e
             .get_ref()
-            .and_then(|inner| inner.downcast_ref::<zettyd::client::VersionMismatch>())
+            .and_then(|inner| inner.downcast_ref::<zetty_proto::client::VersionMismatch>())
         {
             Some(m) => (
                 m.advice("zettyd", "Zetty", &format!("on {whom}")),
@@ -220,7 +220,7 @@ pub fn connect_ssh_with(
     let mut ssh = Command::new(program)
         .args(["-T", "-o", "BatchMode=yes", "-o"])
         .arg(format!("ConnectTimeout={SSH_CONNECT_SECS}"))
-        .args(["--", host, zettyd::client::SSH_RELAY])
+        .args(["--", host, zetty_proto::client::SSH_RELAY])
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::from(OwnedFd::from(theirs_out)))
         .stderr(Stdio::null())
@@ -239,7 +239,10 @@ pub fn connect_ssh_with(
         Err((why, None)) => {
             // `hello` already named the host.
             return Err(
-                match zettyd::client::ssh_exit_code(&mut ssh, zettyd::client::SSH_EXIT_WAIT) {
+                match zetty_proto::client::ssh_exit_code(
+                    &mut ssh,
+                    zetty_proto::client::SSH_EXIT_WAIT,
+                ) {
                     Some(3) => unreachable("zettyd is not running there".to_owned()),
                     Some(255) => unreachable("ssh could not connect".to_owned()),
                     _ => (why, None),

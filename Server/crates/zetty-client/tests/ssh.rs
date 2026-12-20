@@ -108,7 +108,7 @@ fn polls_never_prompt() {
     assert_eq!(args[dashes + 1], "box", "{args:?}");
     assert_eq!(
         args.last().map(String::as_str),
-        Some(zettyd::client::SSH_RELAY),
+        Some(zetty_proto::client::SSH_RELAY),
         "{args:?}"
     );
 }

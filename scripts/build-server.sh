@@ -78,10 +78,10 @@ for arch in $ARCHS_LIST; do
     "$SRC/scripts/fetch-ghostty.sh" "$arch"
     ghostty="$SRC/.ghostty-$arch"
   fi
-  # Two builds: cargo unifies features across one, and zetty-cli and
-  # zetty-client link zettyd's library, so a shared build would put the
-  # server's Tailscale bridge in zetty-rs and in ZettyServer.framework,
-  # where it would take over the app's own node. Only zettyd gets it.
+  # Two builds: cargo unifies features across one, and zetty-cli links
+  # zettyd's library, so a shared build would put the server's Tailscale
+  # bridge in zetty-rs, where it would take over the app's own node. Only
+  # zettyd gets it. (zetty-client depends on zetty-proto alone.)
   (cd "$SRC" && GHOSTTY_DIR="$ghostty" cargo build -q --release --locked \
     -p zetty-holder -p zetty-cli -p zetty-client --target "$t")
   (cd "$SRC" && GHOSTTY_DIR="$ghostty" cargo build -q --release --locked \

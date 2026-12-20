@@ -8,8 +8,8 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 
+use zetty_proto::client::{Conn, Quiet};
 use zetty_proto::{Frame, Msg, write_frame};
-use zettyd::client::{Conn, Quiet};
 
 use crate::{arg, c_string, fail, open};
 

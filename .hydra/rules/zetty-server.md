@@ -246,7 +246,12 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   shut the socket down from outside the handle's lock (safe from any
   thread, never blocking); a close frees the handle and comes after every
   other call on it has returned. The header's "Threads" note is the
-  contract the Swift side is written against. Local servers
+  contract the Swift side is written against. It depends on `zetty-proto`
+  alone (the blocking `client::Conn` lives there; `zettyd::client`
+  re-exports it), so no tokio and no `tailnet` bridge reaches the app,
+  whatever one cargo build unifies (`deps.rs` pins it). Its writes never
+  raise SIGPIPE (`SO_NOSIGPIPE` at each hello on Apple, `MSG_NOSIGNAL` per
+  send on Linux), since the app does not ignore the signal. Local servers
   only for now: attaching another machine's pane comes with the
   switch-over.
 - `zetty-cli` (binary `zetty-rs`, to become `zetty` at the switch-over):

@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::Duration;
 
+use zetty_proto::client::Conn;
 use zetty_proto::{Frame, Msg, read_frame};
-use zettyd::client::Conn;
 
 use crate::{arg, fail, open};
 

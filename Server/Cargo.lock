@@ -556,7 +556,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zetty-proto",
- "zettyd",
 ]
 
 [[package]]

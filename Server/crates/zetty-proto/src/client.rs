@@ -1,13 +1,14 @@
 //! A blocking connection to the supervisor or to a holder: the hello
-//! exchange, then frames. Used by the supervisor to reach its holders, and by
-//! the command line.
+//! exchange, then frames. Used by the supervisor to reach its holders, by
+//! the command line, and by the app's client library (`zetty-client`),
+//! which is why it lives here rather than in zettyd.
 
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use zetty_proto::{
+use crate::{
     ErrorCode, Frame, HOLDERS, Msg, PROTOCOL, ProtoError, SUPPORTED, read_frame, write_frame,
 };
 
@@ -145,7 +146,7 @@ impl std::error::Error for VersionMismatch {}
 fn own_socket(path: &Path) -> io::Result<UnixStream> {
     let stream = UnixStream::connect(path)?;
     // SAFETY: getuid cannot fail.
-    zetty_proto::local::check_own_peer(&stream, unsafe { libc::getuid() })?;
+    crate::local::check_own_peer(&stream, unsafe { libc::getuid() })?;
     Ok(stream)
 }
 

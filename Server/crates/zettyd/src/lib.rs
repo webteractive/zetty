@@ -9,7 +9,8 @@ pub mod app_link;
 pub mod busy;
 pub mod checkpoint;
 pub mod claude_hooks;
-pub mod client;
+/// The blocking client, which the app's library shares from zetty-proto.
+pub use zetty_proto::client;
 pub mod clone;
 pub mod compact;
 pub mod dirs;
