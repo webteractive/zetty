@@ -98,7 +98,7 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   group and a libghostty-vt terminal (10,000 lines of scrollback, and a
   10 MB memory cap, Ghostty's own default: libghostty's default byte cap is
   one page, about 1,000 short lines), served on
-  `<holders>/<name>.sock` beside `<name>.json`. One thread, `poll`, nothing
+  `<holders>/<name>.sock` beside `<name>.json` and `<name>.lock`. One thread, `poll`, nothing
   blocks. Clients get the screen so far on attach, then the stream.
 - `zettyd`: the supervisor. Spawns holders, finds them again on start (asks
   each for Info, 1 s including the hello), answers
@@ -448,9 +448,21 @@ here too). How each is carried out:
 - **No answer is not proof a holder is gone; nobody listening is.** A
   holder may be stopped, busy or newer: one that times out stays listed
   from its meta file while its pid lives, and a `To` call to it returns
-  Internal. A socket that is missing or refuses connections means the holder
-  is gone even if its pid now belongs to another process (pids are reused,
-  above all after a reboot): the scan sweeps its files and `To` forgets it.
+  Internal. A socket that is missing, or refuses connections while the
+  holder's `<name>.lock` is not held, means the holder is gone even if its
+  pid now belongs to another process (pids are reused, above all after a
+  reboot): the scan sweeps its files and `To` forgets it. Each holder keeps
+  `flock` on `<name>.lock` while it runs (closed on exec, so the program
+  never holds it; `local::holder_running`), because a full listen queue
+  refuses as a missing listener does: a holder stopped or not accepting
+  collects every connection its callers gave up on (the probe's every 2 s),
+  and on macOS the 129th is refused. Its own `bind` asks the lock too
+  before replacing a socket. On Linux a full queue instead blocks a plain
+  connect for ever, so every connect (`client::own_socket`) is bounded by
+  its caller's timeout through `SO_SNDTIMEO` set before connecting
+  (`a_stopped_holder_with_a_full_queue_is_kept`,
+  `a_connect_to_a_full_queue_gives_up_in_time`, 2026-12-20 bug sweep). A
+  holder of an older build keeps no lock and is judged as before.
   Ending a pane's session (`sessions::end`, a close, hibernate or wake's
   replace) forgets it only on `Exited` or nobody listening: a stopped or
   wedged holder whose kill times out stays listed while its pid lives

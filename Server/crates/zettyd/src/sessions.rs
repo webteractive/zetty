@@ -138,7 +138,9 @@ fn end_unordered(registry: &Registry, session: &SessionInfo) {
     // wedged) stays listed while its pid lives, as the scan keeps it.
     match holder_call(registry.holders(), &session.name, Msg::Kill, KILL_TIMEOUT) {
         Ok(Msg::Exited { .. }) => registry.remove_if(&session.name, session.holder_pid),
-        Err(e) if nobody_listening(&e) => registry.remove_if(&session.name, session.holder_pid),
+        Err(e) if nobody_listening(registry.holders(), &session.name, &e) => {
+            registry.remove_if(&session.name, session.holder_pid)
+        }
         Ok(other) => eprintln!("zettyd: {} did not end: {other:?}", session.name),
         Err(e) => eprintln!("zettyd: {} did not end: {e}", session.name),
     }

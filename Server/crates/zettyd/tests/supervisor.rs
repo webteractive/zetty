@@ -646,11 +646,11 @@ fn a_kill_that_times_out_keeps_the_holder_listed() {
     let tmp = server_dir();
     let s = Server::start(tmp.path());
     let mut c = s.conn();
-    let mut edit =
-        |c: &mut Conn, e: serde_json::Value| match c.request(Msg::Edit { edit: e }).unwrap() {
-            Msg::Edited { applied, .. } => applied,
-            other => panic!("{other:?}"),
-        };
+    let edit = |c: &mut Conn, e: serde_json::Value| match c.request(Msg::Edit { edit: e }).unwrap()
+    {
+        Msg::Edited { applied, .. } => applied,
+        other => panic!("{other:?}"),
+    };
     let project = edit(
         &mut c,
         serde_json::json!({"type": "new_project", "name": "p", "root": "/tmp", "preserve": true}),
@@ -683,4 +683,61 @@ fn a_kill_that_times_out_keeps_the_holder_listed() {
     signal("-CONT");
     signal("-KILL");
     assert!(listed, "a stopped holder was forgotten while it ran");
+}
+
+/// Fills the listen queue of the socket at `path` with connections closed
+/// before they are accepted, each made without blocking.
+fn fill_queue(path: &Path) {
+    for _ in 0..65536 {
+        // SAFETY: a fresh socket of ours, closed before the next.
+        let connected = unsafe {
+            let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
+            libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
+            let mut addr: libc::sockaddr_un = std::mem::zeroed();
+            addr.sun_family = libc::AF_UNIX as _;
+            for (i, b) in path.as_os_str().as_encoded_bytes().iter().enumerate() {
+                addr.sun_path[i] = *b as _;
+            }
+            let r = libc::connect(
+                fd,
+                (&raw const addr).cast(),
+                std::mem::size_of::<libc::sockaddr_un>() as _,
+            );
+            libc::close(fd);
+            r == 0
+        };
+        if !connected {
+            return;
+        }
+    }
+    panic!("the queue never filled");
+}
+
+/// A holder that stops accepting (stopped, wedged) fills its queue with the
+/// connections its callers gave up on, and a full queue refuses the next
+/// one as a missing listener does: that is not proof it is gone, so a
+/// restarted server keeps it, files and all, and it answers once resumed.
+#[test]
+fn a_stopped_holder_with_a_full_queue_is_kept() {
+    let tmp = server_dir();
+    let mut s = Server::start(tmp.path());
+    let info = created(&mut s.conn(), Some("full"), "sleep 60");
+    let sock = tmp.path().join("holders/full.sock");
+    assert!(sock.exists(), "{}", sock.display());
+    let signal = |sig: &str| {
+        Command::new("kill")
+            .args([sig, &info.holder_pid.to_string()])
+            .status()
+            .unwrap()
+    };
+    signal("-STOP");
+    fill_queue(&sock);
+    s.kill();
+    let s2 = Server::start(tmp.path());
+    signal("-CONT");
+    let mut c = s2.conn();
+    let listed = list(&mut c).iter().any(|i| i.name == "full");
+    let kept = sock.exists();
+    let _ = signal("-KILL");
+    assert!(listed && kept, "listed {listed}, socket kept {kept}");
 }

@@ -49,6 +49,8 @@ pub struct Config {
 
 pub struct Holder {
     dir: PathBuf,
+    /// `<name>.lock`, held while this holder runs.
+    _lock: std::fs::File,
     listener: UnixListener,
     session: Session,
     info: SessionInfo,
@@ -298,7 +300,36 @@ fn peer_uid(s: &UnixStream) -> io::Result<u32> {
     Ok(cred.uid)
 }
 
+/// Takes `<name>.lock` for as long as this holder runs (it closes on exec,
+/// so the program never holds it): how zettyd tells a holder that is
+/// stopped or not accepting from one that is gone. Held already is a live
+/// holder of that name.
+fn lock(dir: &Path, name: &str) -> io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(meta::lock_path(dir, name))?;
+    // SAFETY: flock on a descriptor of ours.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        let e = io::Error::last_os_error();
+        return Err(if e.kind() == ErrorKind::WouldBlock {
+            io::Error::new(
+                ErrorKind::AlreadyExists,
+                format!("a session named {name} is already running"),
+            )
+        } else {
+            e
+        });
+    }
+    Ok(file)
+}
+
 /// Binds `<name>.sock`, replacing a stale one but never a live holder's.
+/// Called holding the name's lock: a holder of an older build keeps none,
+/// so a socket that still answers is one of those.
 fn bind(dir: &Path, name: &str) -> io::Result<UnixListener> {
     let path = meta::socket_path(dir, name);
     meta::check_socket_path(&path)?;
@@ -328,6 +359,7 @@ impl Holder {
             ));
         }
         meta::ensure_dir(&cfg.dir)?;
+        let lock = lock(&cfg.dir, &cfg.name)?;
         let listener = bind(&cfg.dir, &cfg.name)?;
         let prelude = cfg.replay.as_deref().map(read_replay).unwrap_or_default();
         let started = Session::spawn_after(
@@ -358,6 +390,7 @@ impl Holder {
         match started {
             Ok((session, info)) => Ok(Holder {
                 dir: cfg.dir,
+                _lock: lock,
                 listener,
                 session,
                 info,

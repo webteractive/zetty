@@ -40,18 +40,23 @@ fn read_meta(holders: &Path, name: &str) -> Option<SessionInfo> {
     (info.name == name).then_some(info)
 }
 
-/// Proof a holder is gone: its socket is missing or refuses connections,
-/// whatever process now has its pid.
-pub fn nobody_listening(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
-        io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
-    )
+/// Proof the holder of `name` is gone, from the error a call to it met: its
+/// socket is missing, or refuses connections while its lock is not held,
+/// whatever process now has its pid. A full queue refuses too (a holder
+/// stopped or not accepting, its callers' connections piled up): its lock
+/// tells it apart.
+pub fn nobody_listening(holders: &Path, name: &str, e: &io::Error) -> bool {
+    match e.kind() {
+        io::ErrorKind::NotFound => true,
+        io::ErrorKind::ConnectionRefused => !zetty_proto::local::holder_running(holders, name),
+        _ => false,
+    }
 }
 
 fn remove_files(holders: &Path, name: &str) {
     let _ = std::fs::remove_file(socket_path(holders, name));
     let _ = std::fs::remove_file(meta_path(holders, name));
+    let _ = std::fs::remove_file(zetty_proto::local::lock_path(holders, name));
 }
 
 impl Registry {
@@ -78,7 +83,7 @@ impl Registry {
             else {
                 continue;
             };
-            if (ext == "json" || ext == "sock") && valid_name(stem) {
+            if (ext == "json" || ext == "sock" || ext == "lock") && valid_name(stem) {
                 names.insert(stem.to_owned());
             }
         }
@@ -93,7 +98,10 @@ impl Registry {
             // Nobody listening is proof the holder is gone, even when its pid
             // now belongs to another process. Any other failure (stopped,
             // busy, a newer protocol) is not: then only a dead pid is.
-            if answer.as_ref().is_err_and(nobody_listening) {
+            if answer
+                .as_ref()
+                .is_err_and(|e| nobody_listening(&self.holders, &name, e))
+            {
                 remove_files(&self.holders, &name);
                 continue;
             }

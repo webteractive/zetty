@@ -979,7 +979,10 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 // A holder that did not answer may only be busy or stopped:
                 // forget it only once it is really gone. Nobody listening on
                 // its socket is proof, whoever has its pid now.
-                Ok(Err(e)) if !nobody_listening(&e) && state.registry.get(&name).is_some() => {
+                Ok(Err(e))
+                    if !nobody_listening(state.registry.holders(), &name, &e)
+                        && state.registry.get(&name).is_some() =>
+                {
                     error(
                         ErrorCode::Internal,
                         format!("session {name} did not answer ({e})"),

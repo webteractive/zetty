@@ -1,5 +1,6 @@
-//! A holder's files: `<name>.sock` it listens on and `<name>.json`
-//! describing the session, both in the holders directory.
+//! A holder's files, all in the holders directory: `<name>.sock` it listens
+//! on, `<name>.json` describing the session, and `<name>.lock` it keeps
+//! locked while it runs.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -8,7 +9,8 @@ use std::path::Path;
 
 use zetty_proto::SessionInfo;
 pub use zetty_proto::local::{
-    SOCKET_PATH_MAX, check_socket_path, ensure_private_dir as ensure_dir, meta_path, socket_path,
+    SOCKET_PATH_MAX, check_socket_path, ensure_private_dir as ensure_dir, lock_path, meta_path,
+    socket_path,
 };
 
 /// Writes the meta file 0600, whole or not at all (a temp file renamed over it).
@@ -36,4 +38,5 @@ pub fn read(dir: &Path, name: &str) -> io::Result<SessionInfo> {
 pub fn remove(dir: &Path, name: &str) {
     let _ = fs::remove_file(socket_path(dir, name));
     let _ = fs::remove_file(meta_path(dir, name));
+    let _ = fs::remove_file(lock_path(dir, name));
 }

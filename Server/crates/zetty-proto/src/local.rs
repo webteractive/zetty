@@ -24,6 +24,25 @@ pub fn meta_path(holders: &Path, name: &str) -> PathBuf {
     holders.join(format!("{name}.json"))
 }
 
+/// The file a holder keeps locked (`flock`) for as long as it runs.
+pub fn lock_path(holders: &Path, name: &str) -> PathBuf {
+    holders.join(format!("{name}.lock"))
+}
+
+/// Whether the holder of `name` still runs: its lock is held. Unlike a
+/// connect, this holds for a holder that is stopped or not accepting, whose
+/// full queue refuses connections as a missing listener does, and unlike a
+/// pid it cannot be mistaken for another process. False for a holder of a
+/// build that keeps no lock.
+pub fn holder_running(holders: &Path, name: &str) -> bool {
+    let Ok(file) = fs::File::open(lock_path(holders, name)) else {
+        return false;
+    };
+    // SAFETY: flock on a descriptor of ours, released as it closes.
+    let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0;
+    held && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
+}
+
 /// An error unless `path` fits in a socket address.
 pub fn check_socket_path(path: &Path) -> io::Result<()> {
     let len = path.as_os_str().len();

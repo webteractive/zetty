@@ -143,11 +143,76 @@ impl std::error::Error for VersionMismatch {}
 
 /// Connects to `path`, refusing a socket another user serves: the server's
 /// default folder is under `/tmp`, where anyone may have made it first.
-fn own_socket(path: &Path) -> io::Result<UnixStream> {
-    let stream = UnixStream::connect(path)?;
+fn own_socket(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    let stream = connect_within(path, timeout)?;
     // SAFETY: getuid cannot fail.
     crate::local::check_own_peer(&stream, unsafe { libc::getuid() })?;
     Ok(stream)
+}
+
+/// A connect that waits at most `timeout` for a place in the server's queue.
+/// One that has stopped accepting (a holder stopped with SIGSTOP) fills it
+/// with the connections its callers gave up on, and on Linux a plain
+/// connect then waits for room for ever; Linux bounds that wait by the
+/// socket's send timeout, set before connecting. macOS refuses at once.
+fn connect_within(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    // SAFETY: a zeroed sockaddr_un is valid; the path is copied in bounds.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} cannot be a socket path", path.display()),
+        ));
+    }
+    addr.sun_family = libc::AF_UNIX as _;
+    for (to, b) in addr.sun_path.iter_mut().zip(bytes) {
+        *to = *b as _;
+    }
+    // SAFETY: plain socket calls on a descriptor this function owns.
+    unsafe {
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let fd = OwnedFd::from_raw_fd(fd);
+        let raw = std::os::fd::AsRawFd::as_raw_fd(&fd);
+        if libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if !timeout.is_zero() {
+            let tv = libc::timeval {
+                tv_sec: timeout.as_secs().min(i32::MAX as u64) as _,
+                tv_usec: timeout
+                    .subsec_micros()
+                    .max(u32::from(timeout.as_secs() == 0)) as _,
+            };
+            if libc::setsockopt(
+                raw,
+                libc::SOL_SOCKET,
+                libc::SO_SNDTIMEO,
+                (&raw const tv).cast(),
+                std::mem::size_of::<libc::timeval>() as _,
+            ) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        let len = std::mem::size_of::<libc::sa_family_t>() + bytes.len() + 1;
+        if libc::connect(raw, (&raw const addr).cast(), len as _) != 0 {
+            let e = io::Error::last_os_error();
+            return Err(if e.kind() == io::ErrorKind::WouldBlock {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "no place in its queue in time: it is not accepting",
+                )
+            } else {
+                e
+            });
+        }
+        Ok(UnixStream::from(fd))
+    }
 }
 
 impl Conn {
@@ -158,13 +223,13 @@ impl Conn {
 
     /// Like `connect`, with `timeout` for the hello as well as later replies.
     pub fn connect_within(path: &Path, client: &str, timeout: Duration) -> io::Result<Conn> {
-        Conn::over(own_socket(path)?, client, timeout)
+        Conn::over(own_socket(path, timeout)?, client, timeout)
     }
 
     /// Connects to a holder: offers every version a holder may still
     /// speak (`HOLDERS`), not only this build's window.
     pub fn to_holder(path: &Path, client: &str, timeout: Duration) -> io::Result<Conn> {
-        Conn::greet(own_socket(path)?, client, timeout, &HOLDERS)
+        Conn::greet(own_socket(path, timeout)?, client, timeout, &HOLDERS)
     }
 
     /// Says hello to a holder over a stream already open (a joined one).
