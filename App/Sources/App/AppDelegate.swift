@@ -1593,6 +1593,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Whether this build runs on macOS, where `/bin/bash` is Apple's.
+    #if os(macOS)
+    private static let isDarwin = true
+    #else
+    private static let isDarwin = false
+    #endif
+
     /// A server pane's program and environment: the app's own shell, as a
     /// local pane runs it, with what a local pane gets (its per-pane
     /// variables, `ZETTY`, the app's PATH and locale) plus what libghostty
@@ -1619,7 +1626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return ServerPanes.launch(
             surface: env, app: app, shell: shell,
             integration: last("shell-integration")?.trimmingCharacters(in: .whitespaces) != "none",
-            features: features)
+            features: features, isDarwin: Self.isDarwin)
     }
 
     /// Ends server sessions named like a pane's that no pane owns any more

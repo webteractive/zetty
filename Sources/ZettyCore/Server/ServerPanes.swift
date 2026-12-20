@@ -91,7 +91,7 @@ public enum ServerPanes {
     /// is Apple's, which cannot be injected.
     public static func launch(
         surface: [String: String], app: [String: String], shell: String,
-        integration: Bool, features: String, isDarwin: Bool = true,
+        integration: Bool, features: String, isDarwin: Bool,
         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> (command: [String], env: [String: String]) {
         var env = surface
