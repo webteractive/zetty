@@ -386,6 +386,13 @@ pub async fn remove(state: &Arc<State>, project: &str, fetch: bool, discard: boo
     }
     let clone_root = p.root.clone();
     let checked = blocking(move || -> Result<(), String> {
+        // A folder already deleted holds nothing to land or to lose.
+        if Path::new(&clone_root)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
         if !fetch && !discard && unsaved(&clone_root, &source) {
             return Err("clone has unsaved work — pass --fetch to land its branch in the original first (commit any changes before), or --discard to delete anyway".into());
         }
@@ -424,6 +431,10 @@ pub async fn remove(state: &Arc<State>, project: &str, fetch: bool, discard: boo
     match blocking(move || std::fs::remove_dir_all(&dir)).await {
         Ok(Ok(())) => Msg::CloneDone {
             message: format!("Removed {} and deleted {}.", p.name, p.root),
+        },
+        // Deleted by hand before: what was asked for is done.
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Msg::CloneDone {
+            message: format!("Removed {}; {} was already gone.", p.name, p.root),
         },
         Ok(Err(e)) => error(
             ErrorCode::Internal,

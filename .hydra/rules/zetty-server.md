@@ -780,7 +780,8 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   `git fetch <clone> <branch>:<branch>` in the source, and a failure deletes
   nothing. `fetch` refuses a clone with uncommitted changes (it lands
   commits only; the app's `--fetch` deletes them, a divergence kept on
-  purpose). The project goes first, then the folder.
+  purpose). The project goes first, then the folder; a folder already
+  deleted by hand is no error (nothing to land or lose, `--fetch` too).
 - **Roots are kept without `.` or `..`** (`zetty_model::paths::normalize`,
   lexical, in `OpenProject` and both sides of `is_cloneable_source`):
   `add-project .` in `~` would otherwise slip past the home guard and clone

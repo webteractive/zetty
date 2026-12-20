@@ -447,3 +447,40 @@ fn dropping_a_setup_ends_its_holders() {
         "holders outlived the test"
     );
 }
+
+#[test]
+fn a_clone_whose_folder_is_gone_is_removed_without_an_error() {
+    let mut x = setup();
+    let (id, dir) = fix(&mut x);
+    fs::remove_dir_all(&dir).unwrap();
+    let m = done(
+        x.c.request(Msg::RemoveClone {
+            project: id.clone(),
+            fetch: false,
+            discard: false,
+        })
+        .unwrap(),
+    );
+    assert!(m.starts_with("Removed Web App/fix"), "{m}");
+    assert!(m.contains("already gone"), "{m}");
+    let ws = workspace(&mut x.c);
+    assert!(
+        ws["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["id"] != id.as_str())
+    );
+    // Nor is there anything for --fetch to land.
+    let (id, dir) = fix(&mut x);
+    fs::remove_dir_all(&dir).unwrap();
+    let m = done(
+        x.c.request(Msg::RemoveClone {
+            project: id,
+            fetch: true,
+            discard: false,
+        })
+        .unwrap(),
+    );
+    assert!(m.contains("already gone"), "{m}");
+}
