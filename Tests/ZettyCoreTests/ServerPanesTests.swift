@@ -369,6 +369,18 @@ private func launch(_ shell: String, app extra: [String: String] = [:], surface 
     #expect(ServerPanes.inZmx(new, existing: existing, newPanesOnServer: false))
 }
 
+/// A pane the app started in zmx since launch stays marked zmx once Server
+/// Panes is on: switching a project over turns it on, and the save after the
+/// switch must not re-mark that pane the app's.
+@Test func aPaneStartedInZmxStaysMarkedZmxOnceServerPanesIsOn() {
+    let started = UUID(), unopened = UUID()
+    let existing = ServerPanes.ExistingPanes([])
+    #expect(ServerPanes.inZmx(started, existing: existing, startedOffServer: [started],
+                              newPanesOnServer: true))
+    #expect(!ServerPanes.inZmx(unopened, existing: existing, startedOffServer: [started],
+                               newPanesOnServer: true))
+}
+
 /// A server pane the app has not opened yet has no holder: marked the
 /// app's, so switching over starts nothing for it (it would start the
 /// server's shell, without the app's command and environment); the app

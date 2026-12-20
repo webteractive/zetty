@@ -204,11 +204,14 @@ public enum ServerPanes {
     }
 
     /// Whether a switched project's pane that is not on the server is in
-    /// zmx (`backend`'s rule): there since launch, or started since while
-    /// the project's Server Panes is unticked. (Its binary still decides,
-    /// and an unpreserved project has none.)
-    public static func inZmx(_ id: UUID, existing: ExistingPanes, newPanesOnServer: Bool) -> Bool {
-        existing.contains(id) || !newPanesOnServer
+    /// zmx (`backend`'s rule): there since launch, opened off the server in
+    /// this run (`startedOffServer`: it keeps that path when Server Panes is
+    /// turned on later, as switching over does), or to start while the
+    /// project's Server Panes is unticked. (Its binary still decides, and an
+    /// unpreserved project has none.)
+    public static func inZmx(_ id: UUID, existing: ExistingPanes,
+                             startedOffServer: Set<UUID> = [], newPanesOnServer: Bool) -> Bool {
+        existing.contains(id) || startedOffServer.contains(id) || !newPanesOnServer
     }
 
     /// Where each pane of a switched project lives, for `ImportProject` and

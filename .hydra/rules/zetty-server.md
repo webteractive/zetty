@@ -168,7 +168,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   (`Project.serverOwned`, saved in the workspace like Server Panes; not for
   Home or scratch) sends `ImportProject` with each pane's place
   (`ServerPanes.elsewhere`: a pane not on the server is in zmx when there
-  since launch, or new while Server Panes is unticked (`inZmx`); the rest
+  since launch, opened off the server since (`startedOffServer`, so the save
+  after the switch, which turns Server Panes on, keeps it zmx), or new while
+  Server Panes is unticked (`inZmx`); the rest
   the app's, a server pane with no holder yet too (not opened since it was
   made: the server would start its own shell for it, not the app's command
   and environment); the marks count in the sync's "changed" test, so one

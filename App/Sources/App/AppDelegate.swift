@@ -76,6 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// plain shell); only panes made since may start on the server
     /// (`ServerPanes.backend`).
     private var existingPanes = ServerPanes.ExistingPanes([])
+    /// Panes opened off the server in this run: a switched project's marks
+    /// keep them zmx once Server Panes is on (`ServerPanes.inZmx`).
+    private var startedOffServer = Set<UUID>()
     /// This app attached to its server, for `zetty-rs`'s window verbs.
     private let serverAppLink = ServerAppLinkRunner()
     /// Sends switched projects' layouts to the server (`Project.serverOwned`).
@@ -273,7 +276,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // A switched project's panes wake on the server: forgotten as it is
         // put away, not at the next save (a wake can come first).
         tvc.onProjectPutAway = { [weak self] project, panes in
-            if project.serverOwned { self?.existingPanes.forget(panes) }
+            guard project.serverOwned else { return }
+            self?.existingPanes.forget(panes)
+            self?.startedOffServer.subtract(panes)
         }
         applySessionPreservation(to: tvc)
         // Reap only against a successfully restored layout — after a fallback
@@ -1594,7 +1599,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 serverEnabled: self.appConfig.serverEnabled,
                 zmxSessionLive: self.existingPanes.contains(surface.id),
                 preserve: false)
-            guard choice == .server else { return nil }
+            guard choice == .server else {
+                self.startedOffServer.insert(surface.id)
+                return nil
+            }
             if !surface.onServer {
                 tvc.updateSurfaceAnywhere(surface.id) { $0.onServer = true }
                 self.scheduleSave()
@@ -3362,13 +3370,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Where each pane of a switched project lives: one not on the server
-    /// is in zmx when there since launch, or new with Server Panes unticked
-    /// (`ServerPanes.inZmx`, `backend`'s rule).
+    /// is in zmx when there since launch, opened off the server since, or
+    /// new with Server Panes unticked (`ServerPanes.inZmx`, `backend`'s rule).
     /// A server pane with no holder yet (`serverLive`, the holders' files)
     /// is marked the app's, so switching over starts nothing for it.
     private func serverMarks(for project: Project, serverLive: Set<String>) -> [String: [String: String]] {
-        ServerPanes.elsewhere(of: project, zmx: { [existingPanes] id in
-            ServerPanes.inZmx(id, existing: existingPanes, newPanesOnServer: project.newPanesOnServer)
+        ServerPanes.elsewhere(of: project, zmx: { [existingPanes, startedOffServer] id in
+            ServerPanes.inZmx(id, existing: existingPanes, startedOffServer: startedOffServer,
+                              newPanesOnServer: project.newPanesOnServer)
                 ? ZmxBinaries.binary(for: SessionPersistence.sessionName(for: id)) : nil
         }, held: { serverLive.contains(ServerPanes.sessionName(for: $0)) })
     }
