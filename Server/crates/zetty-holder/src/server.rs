@@ -30,6 +30,11 @@ const CLIENT_READ_MAX: usize = 1024 * 1024;
 
 const TICK: Duration = Duration::from_millis(100);
 
+/// How long to leave waiting connections alone after one could not be
+/// accepted (out of descriptors): Linux keeps it queued, and the listener
+/// stays readable, so retrying at once would spin.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(250);
+
 pub struct Config {
     pub dir: PathBuf,
     pub name: String,
@@ -53,6 +58,8 @@ pub struct Holder {
     killing: bool,
     /// The program side of the pty has closed; stop polling it for output.
     master_hup: bool,
+    /// No accepting until then: the last accept failed.
+    accept_after: Option<Instant>,
 }
 
 struct Client {
@@ -317,6 +324,7 @@ impl Holder {
                 kill_at: None,
                 killing: false,
                 master_hup: false,
+                accept_after: None,
             }),
             Err(e) => {
                 meta::remove(&cfg.dir, &cfg.name);
@@ -343,7 +351,15 @@ impl Holder {
         let read_clients = self.session.input_backlog() <= INPUT_BACKLOG_MAX;
         let (listen_ev, master_ev, client_ev) = {
             let mut fds = Vec::with_capacity(2 + self.clients.len());
-            fds.push(PollFd::new(self.listener.as_fd(), PollFlags::POLLIN));
+            if self.accept_after.is_some_and(|t| Instant::now() >= t) {
+                self.accept_after = None;
+            }
+            let listen_flags = if self.accept_after.is_none() {
+                PollFlags::POLLIN
+            } else {
+                PollFlags::empty()
+            };
+            fds.push(PollFd::new(self.listener.as_fd(), listen_flags));
             let mut master_flags = PollFlags::empty();
             if !self.master_hup {
                 master_flags |= PollFlags::POLLIN;
@@ -449,7 +465,11 @@ impl Holder {
                     self.clients.push(Client::new(stream));
                 }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(_) => break,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => {
+                    self.accept_after = Some(Instant::now() + ACCEPT_PAUSE);
+                    break;
+                }
             }
         }
     }

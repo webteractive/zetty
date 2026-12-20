@@ -692,3 +692,58 @@ fn the_foreground_tool_is_named_from_its_command_line() {
     assert_eq!(tool_name(&v(&["-zsh"])).as_deref(), Some("zsh"));
     assert_eq!(tool_name(&[]), None);
 }
+
+#[test]
+fn a_holder_out_of_descriptors_does_not_spin_on_waiting_connections() {
+    // A holder at its descriptor limit cannot accept the connections
+    // waiting on its socket; retrying at once would spin. (Linux leaves a
+    // connection it could not accept in the queue; macOS drops it.)
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("holders");
+    let (read_end, write_end): (OwnedFd, OwnedFd) = nix::unistd::pipe().unwrap();
+    let mut cmd = Command::new(HOLDER);
+    cmd.arg("--dir")
+        .arg(&dir)
+        .args([
+            "--name", "s1", "--cwd", "/tmp", "--cols", "80", "--rows", "24",
+        ])
+        .args(["--ready-fd", &write_end.as_raw_fd().to_string()])
+        .args(["--", "/bin/sh", "-c", "sleep 30"]);
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cmd.pre_exec(|| {
+            let lim = libc::rlimit {
+                rlim_cur: 64,
+                rlim_max: 64,
+            };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &lim) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().unwrap();
+    drop(write_end);
+    let mut line = String::new();
+    BufReader::new(std::fs::File::from(read_end))
+        .read_line(&mut line)
+        .unwrap();
+    let info: SessionInfo = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"));
+    let h = Holder { child, info, dir };
+    // More connections than the holder has descriptors left: the rest wait
+    // in the listen queue.
+    let waiting: Vec<UnixStream> = (0..100)
+        .map(|_| UnixStream::connect(h.socket()).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let pid = h.info.holder_pid;
+
+    let before = cpu_seconds(pid);
+    std::thread::sleep(Duration::from_secs(3));
+    let used = cpu_seconds(pid) - before;
+    assert!(
+        used < 1.0,
+        "holder used {used:.2}s of CPU in 3s with connections it cannot accept"
+    );
+    drop(waiting);
+}

@@ -345,3 +345,38 @@ fn an_ended_holder_is_not_left_a_zombie() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// CPU seconds a process has used, from ps (mm:ss.cc on macOS, hh:mm:ss on Linux).
+fn cpu_seconds(pid: u32) -> f64 {
+    let out = Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .replace('-', ":");
+    s.split(':').fold(0.0, |acc, part| {
+        acc * 60.0 + part.parse::<f64>().unwrap_or(0.0)
+    })
+}
+
+#[test]
+fn a_supervisor_out_of_descriptors_does_not_spin_on_waiting_connections() {
+    // At its descriptor limit zettyd cannot accept the connections waiting
+    // on its socket; retrying at once would spin. (Linux leaves a
+    // connection it could not accept in the queue; macOS drops it.)
+    let tmp = server_dir();
+    let s = Server::start_limited(tmp.path(), &[], Some(128));
+    let waiting: Vec<std::os::unix::net::UnixStream> = (0..200)
+        .map(|_| std::os::unix::net::UnixStream::connect(s.socket()).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let before = cpu_seconds(s.pid());
+    std::thread::sleep(Duration::from_secs(3));
+    let used = cpu_seconds(s.pid()) - before;
+    assert!(
+        used < 1.0,
+        "zettyd used {used:.2}s of CPU in 3s with connections it cannot accept"
+    );
+    drop(waiting);
+}

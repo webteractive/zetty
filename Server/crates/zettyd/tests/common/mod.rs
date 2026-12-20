@@ -118,11 +118,33 @@ impl Server {
     }
 
     pub fn start_env(dir: &Path, env: &[(&str, &str)]) -> Server {
+        Server::start_limited(dir, env, None)
+    }
+
+    /// `start_env`, with at most `nofile` descriptors open in zettyd.
+    pub fn start_limited(dir: &Path, env: &[(&str, &str)], nofile: Option<u64>) -> Server {
         // Never the real home: hibernate reads agents' transcripts there.
         // Its own dir: creating one inside `dir` would make `dir` too,
         // group-writable under Ubuntu's umask, which zettyd refuses.
         let home = private_dir("zhome");
-        let child = Command::new(ZETTYD)
+        let mut cmd = Command::new(ZETTYD);
+        if let Some(n) = nofile {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setrlimit is async-signal-safe.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let lim = libc::rlimit {
+                        rlim_cur: n as libc::rlim_t,
+                        rlim_max: n as libc::rlim_t,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_NOFILE, &lim) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let child = cmd
             .args(["serve", "--holder"])
             .arg(holder_exe())
             .env("ZETTY_SERVER_DIR", dir)

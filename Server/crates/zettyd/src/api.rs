@@ -95,12 +95,22 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
     }
 }
 
+/// How long to wait before accepting again after an accept failed.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(250);
+
 pub async fn serve(listener: UnixListener, state: Arc<State>) {
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            // Out of descriptors, most likely: Linux keeps the connection
+            // queued and the socket stays readable, so retrying at once
+            // would spin until something closes.
+            Err(_) => {
+                tokio::time::sleep(ACCEPT_PAUSE).await;
+                continue;
+            }
         };
         // The directory is 0700 already; this is the second lock.
         if stream.peer_cred().map(|c| c.uid()).ok() != Some(uid) {

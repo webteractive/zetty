@@ -394,6 +394,9 @@ here too). How each is carried out:
   tty but runs on) leaves the poll set and its queued input is dropped:
   Linux reports POLLHUP whatever was asked for, and the holder spun at 100%
   CPU, also when input was still waiting to be written.
+  An accept that fails (out of descriptors) pauses accepting for 250 ms,
+  in the holder and in zettyd: Linux keeps that connection queued and the
+  socket readable, so retrying at once spins (macOS drops it).
 - **Frames that arrived before a client went away still count**, whether the
   close shows as end of file or, on Linux, as ECONNRESET (a socket closed
   with a reply still unread in it). zettyd too: its connection reads on one
