@@ -199,3 +199,44 @@ fn peers_waiting_for_whois_are_capped() {
     ));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+/// A server on the stand-in tailnet that was never signed in: its node
+/// starts only for `tailnet login`, after `extra` (more stand-in settings).
+fn signed_out_server(extra: &[(&str, &str)]) -> (tempfile::TempDir, Server, std::path::PathBuf) {
+    let dir = server_dir();
+    let net = common::private_dirs(dir.path(), "net");
+    tailnet(&net);
+    let net_str = net.display().to_string();
+    let mut env = vec![
+        ("ZETTY_TEST_TAILNET", net_str.as_str()),
+        ("ZETTY_TEST_TAILNET_ME", ME),
+        ("ZETTY_TEST_TAILNET_SIGNED_OUT", "1"),
+    ];
+    env.extend_from_slice(extra);
+    let s = Server::start_env(&dir.path().join("srv"), &env);
+    (dir, s, net)
+}
+
+/// How many times the stand-in's node was started.
+fn starts(net: &Path) -> usize {
+    std::fs::read_to_string(net.join("starts"))
+        .map(|s| s.lines().count())
+        .unwrap_or(0)
+}
+
+#[test]
+fn two_logins_at_once_start_one_node() {
+    let (d, _s, net) = signed_out_server(&[("ZETTY_TEST_TAILNET_START_SECS", "2")]);
+    assert_eq!(starts(&net), 0, "a node started before any sign-in");
+    let srv = d.path().join("srv");
+    let logins: Vec<_> = (0..2)
+        .map(|_| {
+            let srv = srv.clone();
+            std::thread::spawn(move || zettyd(&srv, &["tailnet", "login"]))
+        })
+        .collect();
+    for login in logins {
+        login.join().unwrap();
+    }
+    assert_eq!(starts(&net), 1, "two sign-ins started two nodes");
+}

@@ -338,6 +338,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         hibernations: Default::default(),
         app: Default::default(),
         transport: OnceLock::new(),
+        node_start: Default::default(),
         state_root: state_dirs.root.clone(),
     });
     let node = zettyd::transport::start(&state_dirs.root, false);

@@ -40,6 +40,8 @@ pub struct State {
     pub app: crate::app_link::AppLink,
     /// This server's tailnet node, once it runs one (it is never stopped).
     pub transport: OnceLock<Arc<dyn Transport>>,
+    /// Held while the node starts: one start at a time.
+    pub node_start: tokio::sync::Mutex<()>,
     /// The state directory, where the node keeps its working files.
     pub state_root: PathBuf,
 }
@@ -158,21 +160,31 @@ fn io_error(e: io::Error) -> Msg {
     error(code, e.to_string())
 }
 
+/// This server's node, started first if it runs none yet (`signing_in`:
+/// even with no saved sign-in). One start at a time: two at once (two quick
+/// `tailnet login`s) would run two tsnet servers saving to one Keychain item.
+pub async fn start_node(
+    state: &Arc<State>,
+    signing_in: bool,
+) -> Result<Option<Arc<dyn Transport>>, Msg> {
+    let _one = state.node_start.lock().await;
+    if let Some(t) = state.transport.get() {
+        return Ok(Some(t.clone()));
+    }
+    let root = state.state_root.clone();
+    match blocking(move || transport::start(&root, signing_in)).await? {
+        Ok(Some(t)) => Ok(Some(adopt(state, t))),
+        Ok(None) => Ok(None),
+        Err(e) => Err(io_error(e)),
+    }
+}
+
 /// Signs the node in, starting it first if this server runs none yet.
 async fn tailnet_login(state: &Arc<State>) -> Msg {
-    let node = match state.transport.get().cloned() {
-        Some(t) => t,
-        None => {
-            let root = state.state_root.clone();
-            match blocking(move || transport::start(&root, true)).await {
-                Ok(Ok(Some(t))) => adopt(state, t),
-                Ok(Ok(None)) => {
-                    return error(ErrorCode::Unsupported, "no Tailscale node to sign in");
-                }
-                Ok(Err(e)) => return io_error(e),
-                Err(e) => return e,
-            }
-        }
+    let node = match start_node(state, true).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return error(ErrorCode::Unsupported, "no Tailscale node to sign in"),
+        Err(e) => return e,
     };
     match blocking(move || node.login()).await {
         Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },

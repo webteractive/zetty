@@ -43,6 +43,9 @@ import (
 )
 
 var (
+	// startMu makes zt_start one at a time, so two calls never both find
+	// no server and start two nodes on one store.
+	startMu   sync.Mutex
 	mu        sync.Mutex
 	server    *tsnet.Server
 	nodeName  string // the node's name: from zt_start, then each rename
@@ -99,6 +102,8 @@ func zt_prepare_env() {
 //export zt_start
 func zt_start(dir, hostname, authkey *C.char, ephemeral C.int, blob *C.uint8_t, blobLen C.size_t,
 	stateCB C.zt_state_cb, persistCB C.zt_persist_cb, logCB C.zt_log_cb, errOut **C.char) C.int {
+	startMu.Lock()
+	defer startMu.Unlock()
 	mu.Lock()
 	if server != nil {
 		mu.Unlock()

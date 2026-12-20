@@ -90,7 +90,7 @@ pub trait Listener: Send {
 /// was never signed in opens no network connection.
 pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Arc<dyn Transport>>> {
     #[cfg(debug_assertions)]
-    if let Some(t) = crate::loopback::from_env()? {
+    if let Some(t) = crate::loopback::from_env(signing_in)? {
         return Ok(Some(Arc::new(t)));
     }
     #[cfg(feature = "tailnet")]

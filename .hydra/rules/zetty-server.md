@@ -807,13 +807,17 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   47391 (`ZETTY_REMOTE_PORT`). Debug builds carry a loopback stand-in
   (`ZETTY_TEST_TAILNET=<dir>`, `ZETTY_TEST_TAILNET_ME=<addr>`: sockets
   `<addr>-<port>.sock`, `whois.json` says who each address is, a dialler's
-  first line is its address); a release build has none of it.
+  first line is its address; `ZETTY_TEST_TAILNET_SIGNED_OUT=1` starts it
+  only to sign in, `ZETTY_TEST_TAILNET_START_SECS` slows a start, and each
+  start adds a line to `<dir>/starts`); a release build has none of it.
 - **The Tailscale node** (`tailnet.rs`, the `tailnet` feature: `build.rs`
   builds `Bridge/tailnet` with Go into a C archive). It starts only with a
   saved sign-in or `ZETTY_TAILSCALE_AUTH_KEY_FILE` (a 0600 file of the
   user's: ephemeral, state in memory); a server never signed in opens no
   socket (`a_server_with_no_tailnet_state_starts_no_node`). `zettyd tailnet
-  login` asks the running server to start it and returns the page to open;
+  login` asks the running server to start it (one start at a time,
+  `api::start_node`: two would save to one Keychain item) and returns the
+  page to open;
   `status` and `logout` ask it too (exit 3 with no server). Once started it
   runs until the server exits; logout leaves it signed out. The sign-in is a
   login-Keychain item on macOS (service

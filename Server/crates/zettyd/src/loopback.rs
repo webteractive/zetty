@@ -4,7 +4,9 @@
 //! addresses to nodes (the string "error" makes WhoIs fail, "slow" makes it
 //! take 30 s first); a dialler
 //! sends its address as a first line, which the listener takes as the
-//! peer's address.
+//! peer's address. `ZETTY_TEST_TAILNET_SIGNED_OUT=1` starts the node only
+//! to sign in, `ZETTY_TEST_TAILNET_START_SECS` makes a start take that
+//! long, and each start adds a line to `<dir>/starts`.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -22,20 +24,30 @@ pub struct Loopback {
     me: String,
 }
 
-pub fn from_env() -> io::Result<Option<Loopback>> {
+pub fn from_env(signing_in: bool) -> io::Result<Option<Loopback>> {
     let Some(dir) = std::env::var_os("ZETTY_TEST_TAILNET").filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
+    let set = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+    if set("ZETTY_TEST_TAILNET_SIGNED_OUT").is_some() && !signing_in {
+        return Ok(None);
+    }
     let me = std::env::var("ZETTY_TEST_TAILNET_ME").map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "ZETTY_TEST_TAILNET needs ZETTY_TEST_TAILNET_ME",
         )
     })?;
-    Ok(Some(Loopback {
-        dir: PathBuf::from(dir),
-        me,
-    }))
+    let dir = PathBuf::from(dir);
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("starts"))?
+        .write_all(b"start\n")?;
+    if let Some(secs) = set("ZETTY_TEST_TAILNET_START_SECS").and_then(|v| v.parse().ok()) {
+        std::thread::sleep(Duration::from_secs(secs));
+    }
+    Ok(Some(Loopback { dir, me }))
 }
 
 impl Loopback {
