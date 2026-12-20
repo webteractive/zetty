@@ -614,7 +614,9 @@ here too). How each is carried out:
   by zettyd exactly as a session's holder (`spawn::spawn_disclaimed`) for
   `GetPermissions` / `RequestPermission` (`permissions.rs`). Only the
   holder's own flags pick a mode: not the command after `--`, nor a
-  flag's value (a session named `--permissions`).
+  flag's value (a session named `--permissions`). `RequestPermission`
+  is refused unless the caller is local (the relay and tailnet peers get
+  Refused, as `AttachApp` does): a prompt shows on this Mac's screen.
 - **Reading never prompts**: `AXIsProcessTrusted`,
   `CGPreflightScreenCaptureAccess`, and Full Disk Access by opening the
   user's `TCC.db` read-only (opened granted, EPERM/EACCES missing, anything

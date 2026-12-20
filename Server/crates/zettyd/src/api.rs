@@ -477,6 +477,14 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             ErrorCode::Refused,
                             "only this machine's Zetty app can attach",
                         ),
+                        // A prompt shows on this Mac's screen: only its
+                        // own user may make one appear.
+                        Frame::Control(Msg::RequestPermission { .. }) if origin != Origin::Local => {
+                            error(
+                                ErrorCode::Refused,
+                                "only this machine can ask for a permission",
+                            )
+                        }
                         Frame::Control(Msg::AttachApp) => match state.app.attach(conn) {
                             Ok(calls) => {
                                 app_calls = Some(calls);

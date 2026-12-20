@@ -40,3 +40,31 @@ fn a_request_for_an_unknown_kind_is_refused() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Only this machine may make a prompt appear on its screen: a request
+/// through the SSH relay (or a tailnet peer) is refused before any holder
+/// starts. The kind is bogus so nothing could prompt even before the fix.
+#[test]
+fn a_request_from_elsewhere_is_refused() {
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+    use zetty_proto::{Frame, write_frame};
+    use zettyd::client::Conn;
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut raw = UnixStream::connect(s.socket()).unwrap();
+    write_frame(&mut raw, &Frame::Control(Msg::Relayed)).unwrap();
+    let mut c = Conn::over(raw, "test", Duration::from_secs(5)).unwrap();
+    match c
+        .request(Msg::RequestPermission {
+            kind: "bogus".into(),
+        })
+        .unwrap()
+    {
+        Msg::Error { code, message } => {
+            assert_eq!(code, ErrorCode::Refused, "{message}");
+            assert!(message.contains("this machine"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
