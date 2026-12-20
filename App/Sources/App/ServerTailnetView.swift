@@ -30,6 +30,7 @@ final class ServerTailnetView: NSStackView {
     private var last: (name: String?, address: String?, authURL: String?) = (nil, nil, nil)
     private var reading = false
     private var pollUntil = Date.distantPast
+    private var observers: [NSObjectProtocol] = []
 
     init() {
         super.init(frame: .zero)
@@ -66,6 +67,8 @@ final class ServerTailnetView: NSStackView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         restyle()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = refreshesWhenShown { [weak self] in self?.refresh() }
     }
 
     /// Reads the device's state again, off main, and keeps reading every
@@ -73,7 +76,9 @@ final class ServerTailnetView: NSStackView {
     /// browser, a server still starting).
     func refresh(pollFor seconds: TimeInterval = 0) {
         pollUntil = max(pollUntil, Date().addingTimeInterval(seconds))
-        guard !isHidden, window != nil, !reading else { return }
+        // Settings closed (its window stays) or on another page: the poll
+        // after a sign-in ends here, and picks up when Sessions shows again.
+        guard isOnScreen, !reading else { return }
         guard let socket = socketProvider?() else {
             show(nil, name: nil, address: nil, authURL: nil, problem: nil)
             return

@@ -924,7 +924,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   Xcode build finds no SDK headers). Settings → the server's section shows
   the device (`ServerTailnetView`, wording in `ServerTailnetLine`, client
   `ServerTailnet`): Sign In… opens the page `TailnetLogin` answers (https
-  only) and polls every 2 s for 2 min; Sign Out sends `TailnetLogout`.
+  only) and polls every 2 s for 2 min, only while Settings shows
+  Sessions (`isOnScreen`, as the grants rows); Sign Out sends
+  `TailnetLogout`.
   A node that failed to start (state `Off` with an `error`, such as an
   unreadable saved sign-in) reads "Could not start (<why>)" and offers
   Sign Out, not Sign In…: signing in would trip on the same saved
