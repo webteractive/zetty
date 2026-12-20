@@ -529,7 +529,12 @@ here too). How each is carried out:
   `{"split":{…}}`, upper-case UUIDs) with its ids, a surface's UUID
   becoming its pane's id; every session's tabs become the project's tabs;
   cwd is `currentDirectory` else `workingDir`; `accountID` `@default` is
-  no account and `runningAccountID` is ignored; the app's `vertical`
+  no account and `runningAccountID` is ignored. An `accountID` this server
+  does not have is kept unchecked (unlike `NewTab`'s): it is the app's
+  record of the pane, and the app starts its switched panes under that
+  account itself; a pane this server starts on its own (after a reboot,
+  at a wake) runs under the harness's default login while status still
+  names the account, until the app's accounts reach the server. The app's `vertical`
   divider is `Dir::Horizontal`. `elsewhere` maps a surface id to
   `{"kind":"zmx","session","binary"}` or `{"kind":"app"}` (a pane named
   that is not in the project is `NotFound`); `client` owns the panes of a
