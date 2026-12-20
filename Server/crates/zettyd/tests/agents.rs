@@ -274,3 +274,25 @@ fn a_reported_end_is_forgotten_once_the_shell_is_back() {
     };
     wait_for("the conversation forgotten", 6, || saved().is_null());
 }
+
+#[test]
+fn a_client_cannot_set_a_panes_agent() {
+    // Only hook reports (and wake) record what a pane resumes: a client that
+    // set it could have a reboot type another conversation, or another
+    // folder's, into the pane.
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let (pane, _) = pane(&mut c);
+    let set = json!({"type": "set_agent", "pane": pane,
+                     "agent": {"harness": "claude", "session": "other", "cwd": "/"}});
+    match c.request(Msg::Edit { edit: set }).unwrap() {
+        Msg::Error { code, .. } => assert_eq!(code, ErrorCode::Refused),
+        other => panic!("a client set the agent: {other:?}"),
+    }
+    let ws = match c.request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => serde_json::to_value(workspace).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert!(!ws.to_string().contains("\"other\""), "{ws}");
+}

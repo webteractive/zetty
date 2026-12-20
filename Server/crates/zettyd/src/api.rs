@@ -693,6 +693,12 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             workspace: (*state.workspace.current().workspace).clone(),
         },
         Msg::Edit { edit } => match serde_json::from_value::<zetty_model::Edit>(edit) {
+            // The server's own record of what a pane resumes, kept from hook
+            // reports: a client (a tailnet peer included) never sets it.
+            Ok(zetty_model::Edit::SetAgent { .. }) => error(
+                ErrorCode::Refused,
+                "a pane's agent is recorded from its hooks, not set by a client",
+            ),
             Ok(edit) if unknown_account(state, &edit) => {
                 error(ErrorCode::NotFound, "no such account on this server")
             }

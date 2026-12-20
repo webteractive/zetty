@@ -600,7 +600,8 @@ here too). How each is carried out:
   the agent and outrank every earlier report.
 - **What resume needs is saved, once**: when a pane's agent first names its
   conversation (or it changes) the workspace keeps `Pane.agent` (harness,
-  id, folder, login) through `Edit::SetAgent`. No save per hook. An end
+  id, folder, login) through `Edit::SetAgent`, which is the server's
+  alone: `Msg::Edit` refuses it from any client (`Refused`). No save per hook. An end
   clears it only once the probe sees the shell back in front twice: a
   shutdown's SIGTERM runs Claude's SessionEnd hook too, and that
   conversation must still resume (final review, 2026-12-19).
