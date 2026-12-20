@@ -203,6 +203,14 @@ public enum ServerPanes {
         public mutating func forget(_ gone: [UUID]) { ids.subtract(gone) }
     }
 
+    /// Whether a switched project's pane that is not on the server is in
+    /// zmx (`backend`'s rule): there since launch, or started since while
+    /// the project's Server Panes is unticked. (Its binary still decides,
+    /// and an unpreserved project has none.)
+    public static func inZmx(_ id: UUID, existing: ExistingPanes, newPanesOnServer: Bool) -> Bool {
+        existing.contains(id) || !newPanesOnServer
+    }
+
     /// Where each pane of a switched project lives, for `ImportProject` and
     /// `ReplaceProject`'s `elsewhere` (keys are the surface UUIDs as the app
     /// writes them). A server pane is the server's own and is left out; a

@@ -3352,11 +3352,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return copy
     }
 
-    /// Where each pane of a switched project lives: a pane there since launch
-    /// and not on the server is in zmx (`ServerPanes.backend`'s rule).
+    /// Where each pane of a switched project lives: one not on the server
+    /// is in zmx when there since launch, or new with Server Panes unticked
+    /// (`ServerPanes.inZmx`, `backend`'s rule).
     private func serverMarks(for project: Project) -> [String: [String: String]] {
         ServerPanes.elsewhere(of: project) { [existingPanes] id in
-            existingPanes.contains(id) ? ZmxBinaries.binary(for: SessionPersistence.sessionName(for: id)) : nil
+            ServerPanes.inZmx(id, existing: existingPanes, newPanesOnServer: project.newPanesOnServer)
+                ? ZmxBinaries.binary(for: SessionPersistence.sessionName(for: id)) : nil
         }
     }
 

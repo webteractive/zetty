@@ -357,3 +357,14 @@ private func launch(_ shell: String, app extra: [String: String] = [:], surface 
     #expect(ServerPanes.adoptedAfterRestart(surfaces, zmxLive: nil, serverLive: serverLive).isEmpty)
 }
 
+
+/// A switched project's pane not on the server is in zmx when it was there
+/// at launch, and also, with Server Panes off, when it is new or woken
+/// since (it then starts in zmx): its mark says zmx, not the app.
+@Test func aNewPaneWithServerPanesOffIsMarkedZmx() {
+    let old = UUID(), new = UUID()
+    let existing = ServerPanes.ExistingPanes([old])
+    #expect(ServerPanes.inZmx(old, existing: existing, newPanesOnServer: true))
+    #expect(!ServerPanes.inZmx(new, existing: existing, newPanesOnServer: true))
+    #expect(ServerPanes.inZmx(new, existing: existing, newPanesOnServer: false))
+}
