@@ -113,11 +113,43 @@ fn report(ready: Option<File>, line: &str) {
     }
 }
 
+/// The flags that take a value: their value is never read as a flag.
+const VALUE_FLAGS: [&str; 8] = [
+    "--dir",
+    "--name",
+    "--cwd",
+    "--cols",
+    "--rows",
+    "--env",
+    "--replay",
+    "--ready-fd",
+];
+
+/// The holder's own arguments (before `--`) in flag position, each with the
+/// argument after it: a flag's value (a session named `--permissions`) and
+/// the session's command never pick a mode.
+fn flags(raw: &[String]) -> Vec<(&str, Option<&str>)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(arg) = raw.get(i) {
+        if arg == "--" {
+            break;
+        }
+        out.push((arg.as_str(), raw.get(i + 1).map(String::as_str)));
+        i += if VALUE_FLAGS.contains(&arg.as_str()) || arg == "--request" {
+            2
+        } else {
+            1
+        };
+    }
+    out
+}
+
 /// `--permissions` / `--request KIND`: one report line (to the ready fd
 /// when given, else stdout), then exit. None for a session's arguments.
 fn grants_mode(raw: &[String], ready: Option<&File>) -> Option<ExitCode> {
     use zetty_holder::grants;
-    let raw = raw.split(|a| a == "--").next().unwrap_or_default();
+    let flags = flags(raw);
     let line = |value: serde_json::Value| {
         let text = value.to_string();
         match ready.and_then(|f| f.try_clone().ok()) {
@@ -125,12 +157,12 @@ fn grants_mode(raw: &[String], ready: Option<&File>) -> Option<ExitCode> {
             None => println!("{text}"),
         }
     };
-    if raw.iter().any(|a| a == "--permissions") {
+    if flags.iter().any(|(f, _)| *f == "--permissions") {
         line(grants::report());
         return Some(ExitCode::SUCCESS);
     }
-    let i = raw.iter().position(|a| a == "--request")?;
-    let Some(grant) = raw.get(i + 1).and_then(|k| grants::Grant::parse(k)) else {
+    let (_, kind) = flags.iter().find(|(f, _)| *f == "--request")?;
+    let Some(grant) = kind.and_then(grants::Grant::parse) else {
         line(
             serde_json::json!({ "error": "--request needs full_disk, accessibility or screen_recording" }),
         );
@@ -143,14 +175,14 @@ fn grants_mode(raw: &[String], ready: Option<&File>) -> Option<ExitCode> {
 
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
-    if raw.iter().any(|a| a == "--version") && !raw.iter().any(|a| a == "--") {
+    if flags(&raw).iter().any(|(f, _)| *f == "--version") {
         println!("zetty-holder {}", zetty_proto::VERSION);
         return ExitCode::SUCCESS;
     }
-    let fd = raw
-        .windows(2)
-        .find(|w| w[0] == "--ready-fd")
-        .and_then(|w| w[1].parse().ok());
+    let fd = flags(&raw)
+        .into_iter()
+        .find(|(f, _)| *f == "--ready-fd")
+        .and_then(|(_, v)| v?.parse().ok());
     close_inherited(fd);
     let ready = ready_file(fd);
     let fail = |ready: Option<File>, msg: String| {

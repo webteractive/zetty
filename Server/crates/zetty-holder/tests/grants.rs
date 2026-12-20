@@ -75,3 +75,24 @@ fn a_commands_own_flag_is_not_a_mode() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("is required"));
 }
+
+/// A flag's value is not a mode either: a session named `--permissions`
+/// is a session's name, not a request for the report.
+#[test]
+fn a_flags_value_is_not_a_mode() {
+    for args in [
+        ["--name", "--permissions", "--", "/bin/echo"],
+        ["--name", "--request", "--", "/bin/echo"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_zetty-holder"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("is required"),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

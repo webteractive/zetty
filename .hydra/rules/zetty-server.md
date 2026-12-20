@@ -613,7 +613,8 @@ here too). How each is carried out:
   `zetty-holder --permissions` / `--request KIND` (`grants.rs`) do it, started
   by zettyd exactly as a session's holder (`spawn::spawn_disclaimed`) for
   `GetPermissions` / `RequestPermission` (`permissions.rs`). Only the
-  holder's own arguments (before `--`) pick a mode.
+  holder's own flags pick a mode: not the command after `--`, nor a
+  flag's value (a session named `--permissions`).
 - **Reading never prompts**: `AXIsProcessTrusted`,
   `CGPreflightScreenCaptureAccess`, and Full Disk Access by opening the
   user's `TCC.db` read-only (opened granted, EPERM/EACCES missing, anything
