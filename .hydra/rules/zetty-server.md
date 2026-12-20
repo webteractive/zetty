@@ -451,7 +451,10 @@ here too). How each is carried out:
   Internal. A socket that is missing or refuses connections means the holder
   is gone even if its pid now belongs to another process (pids are reused,
   above all after a reboot): the scan sweeps its files and `To` forgets it.
-  Tested by `a_stopped_holder_survives_a_supervisor_restart`,
+  `To` forgets only the holder it called (`remove_if` with the pid it saw
+  first), never one started under the same name while the call ran
+  (`a_kill_forgets_only_the_session_it_killed`, through
+  `ZETTY_TEST_KILL_PAUSE_MS`). Tested by `a_stopped_holder_survives_a_supervisor_restart`,
   `a_holder_that_is_slow_to_answer_is_not_forgotten` and
   `a_dead_holder_whose_pid_was_reused_is_swept`.
 - **Ending a holder names its pid** (`sessions::end(&SessionInfo)`), and

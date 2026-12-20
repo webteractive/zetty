@@ -601,3 +601,39 @@ fn a_panes_environment_stays_off_the_holders_command_line() {
     assert!(!line.contains("tok-8125"), "{line}");
     assert!(!line.contains("--env"), "{line}");
 }
+
+/// A kill's answer forgets the session it killed, not one started under
+/// the same name meanwhile (a pane's session made again at once).
+#[test]
+fn a_kill_forgets_only_the_session_it_killed() {
+    let tmp = server_dir();
+    let s = Server::start_env(tmp.path(), &[("ZETTY_TEST_KILL_PAUSE_MS", "1500")]);
+    let mut c = s.conn();
+    created(&mut c, Some("again"), "sleep 60");
+    let mut killer = s.conn();
+    let kill = std::thread::spawn(move || {
+        killer
+            .request(Msg::To {
+                name: "again".into(),
+                msg: Box::new(Msg::Kill),
+            })
+            .unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while list(&mut c).iter().any(|i| i.name == "again") {
+        assert!(
+            Instant::now() < deadline,
+            "the killed session is still listed"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let new = created(&mut c, Some("again"), "sleep 60");
+    assert!(matches!(kill.join().unwrap(), Msg::Exited { .. }));
+    let listed = list(&mut c);
+    assert!(
+        listed
+            .iter()
+            .any(|i| i.name == "again" && i.holder_pid == new.holder_pid),
+        "{listed:?}"
+    );
+}

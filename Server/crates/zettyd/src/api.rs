@@ -954,17 +954,25 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                     );
                 }
             };
-            if state.registry.get(&name).is_none() {
+            // What the answer forgets: this holder, never one started under
+            // the same name while the call ran.
+            let Some(pid) = state.registry.get(&name).map(|s| s.holder_pid) else {
                 return error(ErrorCode::NotFound, format!("no session named {name}"));
-            }
+            };
             let st = state.clone();
             let n = name.clone();
             let result =
                 blocking(move || holder_call(st.registry.holders(), &n, *msg, timeout)).await;
+            if let Some(ms) = std::env::var("ZETTY_TEST_KILL_PAUSE_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+            }
             match result {
                 Ok(Ok(reply)) => {
                     if matches!(reply, Msg::Exited { .. }) {
-                        state.registry.remove(&name);
+                        state.registry.remove_if(&name, pid);
                     }
                     reply
                 }
@@ -978,7 +986,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                     )
                 }
                 Ok(Err(e)) => {
-                    state.registry.remove(&name);
+                    state.registry.remove_if(&name, pid);
                     error(
                         ErrorCode::NotFound,
                         format!("session {name} has ended ({e})"),
