@@ -249,7 +249,19 @@ pub fn local() -> Result<Conn, CliError> {
 
 /// Sends a request and turns an error reply into a `CliError`.
 pub fn request(conn: &mut Conn, msg: Msg) -> Result<Msg, CliError> {
-    match conn.request(msg)? {
+    let reply = conn.request(msg).map_err(|e| {
+        if e.kind() == io::ErrorKind::UnexpectedEof {
+            // Every zettyd since the first release answers a request it
+            // does not know (`Unsupported`); one built before that hangs
+            // up instead, and so does one that stopped.
+            return CliError::new(
+                EXIT_ERROR,
+                "the server closed the connection without answering: it stopped, or it is older than this zetty-rs (update zettyd)",
+            );
+        }
+        CliError::from(e)
+    })?;
+    match reply {
         Msg::Error {
             code: ErrorCode::NotFound,
             message,

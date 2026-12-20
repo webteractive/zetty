@@ -440,3 +440,41 @@ fn a_test_server_takes_nothing_of_a_real_one_from_the_environment() {
         );
     }
 }
+
+/// A server built before a request existed (before phase 5 an unknown
+/// request ended its reader) closes the connection without answering.
+#[test]
+fn a_server_that_closes_without_answering_is_said_to_be_old() {
+    use zetty_proto::{Frame, Msg, read_frame, write_frame};
+    let dir = private_dir("zo");
+    let listener = std::os::unix::net::UnixListener::bind(dir.path().join("zettyd.sock")).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let Ok(Some(Frame::Control(Msg::Hello { max, .. }))) = read_frame(&mut s) else {
+            panic!("no hello");
+        };
+        write_frame(
+            &mut s,
+            &Frame::Control(Msg::Welcome {
+                version: max,
+                server: "zettyd 0.0.1".to_owned(),
+            }),
+        )
+        .unwrap();
+        // The request it cannot read: it stops reading and hangs up.
+        let _ = read_frame(&mut s);
+    });
+    let o = Command::new(CLI)
+        .arg("status")
+        .env("ZETTY_SERVER_DIR", dir.path())
+        .env_remove("ZETTY_SERVER")
+        .env_remove("ZETTY_PANE")
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("update zettyd"),
+        "{o:?}"
+    );
+}
