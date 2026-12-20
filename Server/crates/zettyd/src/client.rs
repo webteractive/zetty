@@ -57,9 +57,20 @@ impl VersionMismatch {
     }
 }
 
+/// On its own, with no names for either side (`advice` has them).
 impl std::fmt::Display for VersionMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.advice("the other side", "side", "there"))
+        let (a, b) = (self.theirs.start(), self.theirs.end());
+        let (c, d) = (SUPPORTED.start(), SUPPORTED.end());
+        let (than, update) = if self.they_are_older() {
+            ("older", "the other end")
+        } else {
+            ("newer", "this one")
+        };
+        write!(
+            f,
+            "the other end speaks protocol {a}..={b}, {than} than this one ({c}..={d}): update {update}"
+        )
     }
 }
 
@@ -221,3 +232,30 @@ pub const SSH_EXIT_WAIT: Duration = Duration::from_secs(2);
 /// pass it on untouched.
 pub const SSH_RELAY: &str =
     "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export PATH; exec zettyd relay'";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mismatch_on_its_own_reads_as_a_sentence() {
+        let older = VersionMismatch { theirs: 0..=0 }.to_string();
+        let newer = VersionMismatch {
+            theirs: SUPPORTED.end() + 1..=SUPPORTED.end() + 2,
+        }
+        .to_string();
+        for text in [&older, &newer] {
+            assert!(text.starts_with("the other end speaks protocol "), "{text}");
+            assert!(!text.contains("there") && !text.contains("  "), "{text}");
+        }
+        let ours = format!("({}..={})", SUPPORTED.start(), SUPPORTED.end());
+        assert!(
+            older.ends_with(&format!("older than this one {ours}: update the other end")),
+            "{older}"
+        );
+        assert!(
+            newer.ends_with(&format!("newer than this one {ours}: update this one")),
+            "{newer}"
+        );
+    }
+}
