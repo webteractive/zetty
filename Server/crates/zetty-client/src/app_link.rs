@@ -9,7 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 
 use zetty_proto::{Frame, Msg, write_frame};
-use zettyd::client::Conn;
+use zettyd::client::{Conn, Quiet};
 
 use crate::{arg, c_string, fail, open};
 
@@ -131,8 +131,8 @@ pub unsafe extern "C" fn zc_app_link_reply(
         error,
         status: (status != 0).then_some(status),
     });
-    let mut writer = link.writer.lock().unwrap_or_else(|e| e.into_inner());
-    write_frame(&mut *writer, &frame).is_ok()
+    let writer = link.writer.lock().unwrap_or_else(|e| e.into_inner());
+    write_frame(&mut Quiet(&writer), &frame).is_ok()
 }
 
 /// Ends the link without freeing it: a `zc_app_link_next` blocked in

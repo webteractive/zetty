@@ -2,7 +2,7 @@
 //! exchange, then frames. Used by the supervisor to reach its holders, and by
 //! the command line.
 
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -18,6 +18,70 @@ pub struct Conn {
     stream: UnixStream,
     /// The protocol version both sides agreed on.
     pub version: u16,
+}
+
+/// Writes to a socket whose peer may have gone as an error (EPIPE), never
+/// SIGPIPE: the client library runs in an app that may not ignore the
+/// signal, as a Rust program does. Apple sockets carry it as an option
+/// (`no_sigpipe`, set at every hello); Linux says it on each send.
+pub struct Quiet<'a>(pub &'a UnixStream);
+
+impl Write for Quiet<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: a live socket and `buf.len()` readable bytes.
+            let n = unsafe {
+                libc::send(
+                    self.0.as_raw_fd(),
+                    buf.as_ptr().cast(),
+                    buf.len(),
+                    libc::MSG_NOSIGNAL,
+                )
+            };
+            if n < 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(n as usize)
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            (&mut &*self.0).write(buf)
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Marks `stream` so a write after its peer went fails without SIGPIPE
+/// (Apple; elsewhere `Quiet` does it per send). Std sets it on sockets it
+/// connects, not on a pair (the ssh relay's).
+pub fn no_sigpipe(stream: &UnixStream) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::fd::AsRawFd;
+        let on: libc::c_int = 1;
+        // SAFETY: a live socket and an int option of its own size.
+        let r = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_NOSIGPIPE,
+                (&on as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if r != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = stream;
+    Ok(())
 }
 
 fn io_err(e: ProtoError) -> io::Error {
@@ -119,6 +183,7 @@ impl Conn {
         timeout: Duration,
         offer: &std::ops::RangeInclusive<u16>,
     ) -> io::Result<Conn> {
+        no_sigpipe(&stream)?;
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
         let mut conn = Conn {
@@ -166,7 +231,7 @@ impl Conn {
     }
 
     pub fn send(&mut self, frame: &Frame) -> io::Result<()> {
-        write_frame(&mut self.stream, frame)
+        write_frame(&mut Quiet(&self.stream), frame)
     }
 
     /// The next frame; `None` once the other side has closed.

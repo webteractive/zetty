@@ -6,7 +6,8 @@
  * main thread. Strings the library returns are freed with zc_string_free.
  * A NULL handle or string argument is an error, never a crash. Where a call
  * takes `char **error`, a failure stores a message there (free it) when the
- * slot is not NULL.
+ * slot is not NULL. A write to a server that has gone is an error, never
+ * SIGPIPE: the host need not ignore the signal.
  *
  * Threads:
  *  - zc_request calls on one connection are serialized; zc_conn_interrupt
