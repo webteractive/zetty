@@ -790,7 +790,12 @@ here too). How each is carried out:
   reported (`Agents::forget`), as a reboot does: until the started harness
   reports, the probe leaves the pane alone, or a shell slow to start (a
   heavy zsh rc) reads as the agent's end and the conversation is forgotten
-  (`wake_keeps_the_conversation_through_a_slow_shell`).
+  (`wake_keeps_the_conversation_through_a_slow_shell`). One wake of a
+  project at a time (`wake::Wakes`): a second that arrives meanwhile
+  (`zetty-rs send` to two of its panes at once) waits, finds it awake and
+  answers `Woke { agents: 0 }`, since both would type each resume line and
+  the second lands in the agent the first started
+  (`two_wakes_at_once_type_the_resume_line_once`, 2026-12-20 bug sweep).
 - **Hibernate handoffs** (`hibernate.rs`, `compact.rs`, the rules in
   zetty-model's `handoff` and `prompt_box`, the app's behavior in
   `hibernation-handoffs.md`). `Hibernate { project, handoff, own }` answers

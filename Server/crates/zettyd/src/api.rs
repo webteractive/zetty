@@ -36,6 +36,8 @@ pub struct State {
     pub owners: Owners,
     pub agents: Agents,
     pub hibernations: crate::hibernate::Hibernations,
+    /// One wake of a project at a time.
+    pub wakes: crate::wake::Wakes,
     /// The Zetty app attached to this server, if any.
     pub app: crate::app_link::AppLink,
     /// This server's tailnet node, once it runs one (it is never stopped).

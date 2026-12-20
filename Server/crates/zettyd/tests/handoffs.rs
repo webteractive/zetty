@@ -667,3 +667,58 @@ fn a_record_that_cannot_be_saved_fails_its_own_pane() {
     assert_eq!(w.handoff_states(), [None, Some("failed".to_owned())]);
     assert!(!w.hibernated());
 }
+
+#[test]
+fn two_wakes_at_once_type_the_resume_line_once() {
+    // `zetty-rs send` to two panes of a hibernated project wakes it twice
+    // at once: the second must not type the line again, into the agent
+    // the first one started.
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    // A login shell slow to draw its prompt, as a real one is: both wakes
+    // are then waiting for it when it comes.
+    let shell = w.home.parent().unwrap().join("fakebin/shell");
+    let script = std::fs::read_to_string(&shell).unwrap();
+    std::fs::write(
+        &shell,
+        script.replace("exec /bin/sh -i", "sleep 1; exec /bin/sh -i"),
+    )
+    .unwrap();
+    let project = w.project.clone();
+    let wakes: Vec<_> = (0..2)
+        .map(|_| {
+            let mut c = w.s.conn();
+            let project = project.clone();
+            std::thread::spawn(move || {
+                c.request(Msg::Wake {
+                    project,
+                    mode: "resume".into(),
+                })
+                .unwrap()
+            })
+        })
+        .collect();
+    for wake in wakes {
+        let reply = wake.join().unwrap();
+        assert!(matches!(reply, Msg::Woke { .. }), "{reply:?}");
+    }
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(w.starts().len(), 2, "{:?}", w.starts());
+    let typed: String = std::fs::read_dir(&w.home)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("fake-claude-keys-")
+        })
+        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+        .collect();
+    assert!(
+        !typed.contains("--resume"),
+        "typed into the agent: {typed:?}"
+    );
+}
