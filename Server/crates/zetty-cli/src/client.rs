@@ -42,11 +42,38 @@ impl fmt::Display for CliError {
 
 impl From<io::Error> for CliError {
     fn from(e: io::Error) -> CliError {
-        CliError::new(EXIT_ERROR, e.to_string())
+        CliError::new(EXIT_ERROR, plain(&e))
+    }
+}
+
+/// An error in words: a system error without its "(os error N)", and a
+/// read that timed out as that, not "Resource temporarily unavailable".
+pub fn plain(e: &io::Error) -> String {
+    if e.raw_os_error().is_none() {
+        return e.to_string();
+    }
+    if matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    ) {
+        return "timed out waiting for an answer".to_owned();
+    }
+    let text = e.to_string();
+    let text = text.rfind(" (os error ").map_or(&text[..], |i| &text[..i]);
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 
 const CLIENT: &str = concat!("zetty-rs ", env!("CARGO_PKG_VERSION"));
+
+/// How long a server's answer may take: its own waits run to 60 s (an
+/// app call), and an edit starts its holders one after another (5 s
+/// each), so the hello's 10 s is too short for a request. The app's client
+/// library waits as long.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(65);
 
 /// How long a `Dial` may take: more than the server's own worst case
 /// (its Tailscale status read, then its dial timeout).
@@ -168,7 +195,7 @@ fn over_ssh(host: &str) -> Result<Conn, CliError> {
     match Conn::over(mine, CLIENT, SSH_TIMEOUT) {
         Err(e) if let Some(m) = mismatch(&e, &target) => Err(m),
         Ok(conn) => {
-            conn.set_timeout(Some(DEFAULT_TIMEOUT))?;
+            conn.set_timeout(Some(REQUEST_TIMEOUT))?;
             // ssh ends when this process closes its end.
             Ok(conn)
         }
@@ -177,8 +204,8 @@ fn over_ssh(host: &str) -> Result<Conn, CliError> {
             let why = match ssh.wait().ok().and_then(|s| s.code()) {
                 Some(3) => "zettyd is not running there".to_owned(),
                 Some(255) => "ssh could not connect".to_owned(),
-                Some(code) => format!("the relay ended with status {code} ({e})"),
-                None => e.to_string(),
+                Some(code) => format!("the relay ended with status {code} ({})", plain(&e)),
+                None => plain(&e),
             };
             Err(unreachable(&target, why))
         }
@@ -195,9 +222,14 @@ fn dial(peer: &str) -> Result<Conn, CliError> {
     let answer = conn.request(Msg::Dial {
         peer: peer.to_owned(),
     });
-    match answer.map_err(|e| unreachable(&target, e))? {
-        Msg::Dialed => Conn::over(conn.into_stream(), CLIENT, DEFAULT_TIMEOUT)
-            .map_err(|e| mismatch(&e, &target).unwrap_or_else(|| unreachable(&target, e))),
+    match answer.map_err(|e| unreachable(&target, plain(&e)))? {
+        Msg::Dialed => {
+            let conn = Conn::over(conn.into_stream(), CLIENT, DEFAULT_TIMEOUT).map_err(|e| {
+                mismatch(&e, &target).unwrap_or_else(|| unreachable(&target, plain(&e)))
+            })?;
+            conn.set_timeout(Some(REQUEST_TIMEOUT))?;
+            Ok(conn)
+        }
         Msg::Error { message, .. } => Err(unreachable(&target, message)),
         other => Err(unexpected(&other)),
     }
@@ -206,7 +238,7 @@ fn dial(peer: &str) -> Result<Conn, CliError> {
 /// Connects to the supervisor of this machine's server directory.
 pub fn local() -> Result<Conn, CliError> {
     let dirs = ServerDirs::resolve()?;
-    Conn::connect(&dirs.socket, CLIENT).map_err(|e| match e.kind() {
+    let conn = Conn::connect(&dirs.socket, CLIENT).map_err(|e| match e.kind() {
         _ if let Some(m) = mismatch(&e, &Target::Local) => m,
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => CliError::new(
             EXIT_NO_SERVER,
@@ -214,9 +246,15 @@ pub fn local() -> Result<Conn, CliError> {
         ),
         _ => CliError::new(
             EXIT_NO_SERVER,
-            format!("cannot reach zettyd at {}: {e}", dirs.socket.display()),
+            format!(
+                "cannot reach zettyd at {}: {}",
+                dirs.socket.display(),
+                plain(&e)
+            ),
         ),
-    })
+    })?;
+    conn.set_timeout(Some(REQUEST_TIMEOUT))?;
+    Ok(conn)
 }
 
 /// Sends a request and turns an error reply into a `CliError`.
@@ -238,7 +276,7 @@ pub fn holder(name: &str) -> Result<Conn, CliError> {
     let not_answering = |e: io::Error| {
         CliError::new(
             EXIT_NO_SESSION,
-            format!("session {name} is not answering: {e}"),
+            format!("session {name} is not answering: {}", plain(&e)),
         )
     };
     let mut sup = supervisor()?;
@@ -271,4 +309,26 @@ pub fn unexpected(m: &Msg) -> CliError {
         EXIT_ERROR,
         format!("unexpected reply from the server: {m:?}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn a_timed_out_read_is_said_in_words() {
+        let (mut a, _b) = UnixStream::pair().unwrap();
+        a.set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+        let e = a.read(&mut [0u8; 1]).unwrap_err();
+        assert_eq!(plain(&e), "timed out waiting for an answer");
+    }
+
+    #[test]
+    fn a_system_error_loses_its_number() {
+        let e = UnixStream::connect("/nonexistent/zettyd.sock").unwrap_err();
+        assert_eq!(plain(&e), "no such file or directory");
+        let mine = io::Error::other("closed before replying");
+        assert_eq!(plain(&mine), "closed before replying");
+    }
 }

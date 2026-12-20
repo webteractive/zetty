@@ -352,6 +352,12 @@ here too). How each is carried out:
   with `--server` they come from another machine. Only `capture` and
   `attach` print pane content as it is, as the app does.
 - Raw sessions by name stay under `zetty-rs session …`.
+- **The CLI waits 65 s for a server's answer** (`REQUEST_TIMEOUT`, as
+  the client library does; the hello still gets 10 s): an edit starts its
+  holders one after another, 5 s each, and at 10 s the CLI reported a
+  failure for a request that went on to succeed. Socket errors are said in
+  words (`client::plain`), never "Resource temporarily unavailable (os
+  error 35)".
 
 ## Rules that matter
 
@@ -620,7 +626,7 @@ here too). How each is carried out:
   is left alone). SIGTERM to Claude's own process, or Ctrl-U, `/quit` and
   Enter typed into Codex as three writes 0.3 s apart (sent together Codex
   reads them as a paste and keeps them); up to 8 s from the request for the
-  shell to be back in front (inside a client's 10 s reply timeout), then
+  shell to be back in front (inside the 10 s a raw `Conn` waits), then
   the resume line. One restart per pane at a time (a second is `Exists`).
   An agent that does not quit is left as it was and nothing is typed.
   Refused (`Refused`, the app's `agentMidTurn` words) while the board says

@@ -177,3 +177,54 @@ fn version_flag_and_subcommand_agree() {
     );
     assert!(outs.iter().all(|o| o == &outs[0]), "{outs:?}");
 }
+
+/// A stand-in supervisor in `dir` that welcomes each client and answers
+/// `List` (with no sessions) only after `delay`.
+fn slow_supervisor(dir: &std::path::Path, delay: Duration) {
+    use zetty_proto::{Frame, Msg, read_frame, write_frame};
+    let listener = std::os::unix::net::UnixListener::bind(dir.join("zettyd.sock")).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            std::thread::spawn(move || {
+                while let Ok(Some(Frame::Control(m))) = read_frame(&mut s) {
+                    let reply = match m {
+                        Msg::Hello { .. } => Msg::Welcome {
+                            version: zetty_proto::PROTOCOL,
+                            server: "slow".into(),
+                        },
+                        Msg::List => {
+                            std::thread::sleep(delay);
+                            Msg::Sessions { sessions: vec![] }
+                        }
+                        _ => continue,
+                    };
+                    if write_frame(&mut s, &Frame::Control(reply)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_server_slower_than_ten_seconds_is_waited_for() {
+    // Its edits start holders one after another, each given 5 s, and an
+    // agent restart waits 8 s for the agent to quit: an answer may well
+    // take longer than 10 s, and giving up early reports a failure for a
+    // request that goes on to succeed.
+    let dir = private_dir("zs");
+    slow_supervisor(dir.path(), Duration::from_secs(12));
+    let out = Command::new(CLI)
+        .env("ZETTY_SERVER_DIR", dir.path())
+        .args(["session", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{:?}: {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
