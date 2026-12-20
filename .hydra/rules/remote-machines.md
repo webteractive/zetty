@@ -490,7 +490,11 @@ requests to that Mac. Design: `docs/superpowers/specs/2026-11-28-remote-view-edi
   `RemoteEditSender` (ZettyCore, tested): one serial queue per Mac, so a
   close then a new tab arrive in order. The queue runs
   `AppDelegate.runRemoteCommand` (the control socket's own path) off main,
-  and the answer hops back with `async`. An edit whose link dropped holds
+  and the answer hops back with `async`. `runRemoteCommand` is
+  `nonisolated` and reads only the lock-guarded `relayClient`; the runner
+  is a `RemoteEditSender.Runner` struct, not a bare function type, because
+  the app's Swift 5 mode drops `@Sendable` from a stored function type (a
+  warning only the Release build showed). An edit whose link dropped holds
   every later one to that Mac until its answer times out (about two
   minutes), so `send` returns a `RemoteEditTicket`: how many were ahead,
   and whether they still hold it back. An edit still held back after 3 s

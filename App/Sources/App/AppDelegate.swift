@@ -2849,7 +2849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         // The window's edits of another Mac's project go the same way
         // (phase 4), one at a time per Mac on `RemoteEditSender`'s queues.
-        terminalViewController?.remoteCommandRunner = { @Sendable [weak self] machine, request in
+        terminalViewController?.remoteCommandRunner = RemoteEditSender.Runner { [weak self] machine, request in
             self?.runRemoteCommand(machine: machine, request: request, hello: hello)
                 ?? .error("Zetty is shutting down")
         }

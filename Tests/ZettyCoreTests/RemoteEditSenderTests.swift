@@ -10,7 +10,7 @@ import Testing
 
 @Test func anEditToAMacWithNothingPendingHasNothingAhead() {
     let sender = RemoteEditSender()
-    let ticket = sender.send(.status, to: "mac-a", runner: { _, _ in .ok }, done: { _ in })
+    let ticket = sender.send(.status, to: "mac-a", runner: .init { _, _ in .ok }, done: { _ in })
     #expect(ticket.ahead == 0)
 }
 
@@ -19,16 +19,16 @@ import Testing
     let release = DispatchSemaphore(value: 0)
     let started = DispatchSemaphore(value: 0)
     let finished = DispatchSemaphore(value: 0)
-    let slow: RemoteEditSender.Runner = { _, _ in
+    let slow = RemoteEditSender.Runner { _, _ in
         started.signal()
         release.wait()
         return .ok
     }
     let first = sender.send(.status, to: "mac-a", runner: slow, done: { _ in })
     started.wait()
-    let second = sender.send(.status, to: "mac-a", runner: { _, _ in finished.signal(); return .ok }, done: { _ in })
+    let second = sender.send(.status, to: "mac-a", runner: .init { _, _ in finished.signal(); return .ok }, done: { _ in })
     // Another Mac has its own queue, so nothing waits ahead of it.
-    let elsewhere = sender.send(.status, to: "mac-b", runner: { _, _ in .ok }, done: { _ in })
+    let elsewhere = sender.send(.status, to: "mac-b", runner: .init { _, _ in .ok }, done: { _ in })
     #expect(first.ahead == 0)
     #expect(second.ahead == 1)
     #expect(second.isWaiting)
@@ -55,11 +55,11 @@ import Testing
     let firstStarted = DispatchSemaphore(value: 0)
     let secondStarted = DispatchSemaphore(value: 0)
     let releaseSecond = DispatchSemaphore(value: 0)
-    _ = sender.send(.status, to: "mac-a", runner: { _, _ in
+    _ = sender.send(.status, to: "mac-a", runner: .init { _, _ in
         firstStarted.signal(); releaseFirst.wait(); return .ok
     }, done: { _ in })
     firstStarted.wait()
-    let second = sender.send(.status, to: "mac-a", runner: { _, _ in
+    let second = sender.send(.status, to: "mac-a", runner: .init { _, _ in
         secondStarted.signal(); releaseSecond.wait(); return .ok
     }, done: { _ in })
     #expect(second.isWaiting)

@@ -7,7 +7,16 @@ import Foundation
 /// runs on a serial queue of that Mac's own, never main; `done` hops back to
 /// main with `async`.
 public final class RemoteEditSender: @unchecked Sendable {
-    public typealias Runner = @Sendable (_ machineID: String, _ request: ControlRequest) -> ControlResponse
+    /// Runs one request on the Mac with that stable id, blocking. A struct, not
+    /// a bare function type: the app, built in Swift 5 mode, drops `@Sendable`
+    /// from a stored function type, and a struct keeps the Sendable promise
+    /// made here.
+    public struct Runner: Sendable {
+        public let run: @Sendable (_ machineID: String, _ request: ControlRequest) -> ControlResponse
+        public init(_ run: @escaping @Sendable (_ machineID: String, _ request: ControlRequest) -> ControlResponse) {
+            self.run = run
+        }
+    }
 
     private let lock = NSLock()
     private var queues: [String: DispatchQueue] = [:]
@@ -21,7 +30,7 @@ public final class RemoteEditSender: @unchecked Sendable {
     /// one whose link dropped holds the rest back until its answer times
     /// out, and the window says so rather than only dimming.
     @discardableResult
-    public func send(_ request: ControlRequest, to machineID: String, runner: @escaping Runner,
+    public func send(_ request: ControlRequest, to machineID: String, runner: Runner,
                      done: @escaping @MainActor (ControlResponse) -> Void) -> RemoteEditTicket {
         let (queue, ticket) = lock.withLock { () -> (DispatchQueue, RemoteEditTicket) in
             let ahead = inFlight[machineID, default: 0]
@@ -31,7 +40,7 @@ public final class RemoteEditSender: @unchecked Sendable {
         queue.async { [self] in
             // Its turn: from here a slow answer is its own, not an earlier one's.
             ticket.endWait()
-            let response = runner(machineID, request)
+            let response = runner.run(machineID, request)
             lock.withLock { inFlight[machineID] = max(0, inFlight[machineID, default: 1] - 1) }
             DispatchQueue.main.async { MainActor.assumeIsolated { done(response) } }
         }
