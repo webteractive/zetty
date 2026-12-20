@@ -31,6 +31,40 @@ pub fn sibling(name: &str) -> PathBuf {
     exe
 }
 
+/// What a real server or the pane these tests run in may have set, kept
+/// from a test's zettyd: the state folder would load the real workspace
+/// and start its panes, and the test hooks change how it behaves. A test
+/// that wants one sets it again.
+pub const NOT_INHERITED: [&str; 5] = [
+    "ZETTY_STATE_DIR",
+    "ZETTY_BOOT_ID",
+    "ZETTY_CHECKPOINT_SECS",
+    "ZETTY_OWNER_GRACE_SECS",
+    "ZETTY_PROBE_SECS",
+];
+
+/// How a test's zettyd is started: in `dir`, with `home` for HOME, and
+/// `env` on top.
+pub fn zettyd_command(
+    dir: &std::path::Path,
+    home: &std::path::Path,
+    env: &[(&str, &str)],
+) -> Command {
+    let mut c = Command::new(sibling("zettyd"));
+    c.args(["serve", "--holder"])
+        .arg(sibling("zetty-holder"))
+        .env("ZETTY_SERVER_DIR", dir)
+        .env("HOME", home)
+        // The host's own Zetty (these tests may run in one of its panes).
+        .env_remove("ZETTY_BIN")
+        .env_remove("CLAUDE_CODE_PLUGIN_DIRS");
+    for key in NOT_INHERITED {
+        c.env_remove(key);
+    }
+    c.envs(env.iter().copied());
+    c
+}
+
 pub struct Server {
     pub child: Child,
     pub dir: tempfile::TempDir,
@@ -46,15 +80,7 @@ impl Server {
         // Never the real home: hibernate reads agents' transcripts there.
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();
-        let child = Command::new(sibling("zettyd"))
-            .args(["serve", "--holder"])
-            .arg(sibling("zetty-holder"))
-            .env("ZETTY_SERVER_DIR", dir.path())
-            .env("HOME", &home)
-            // The host's own Zetty (these tests may run in one of its panes).
-            .env_remove("ZETTY_BIN")
-            .env_remove("CLAUDE_CODE_PLUGIN_DIRS")
-            .envs(env.iter().copied())
+        let child = zettyd_command(dir.path(), &home, env)
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
@@ -76,7 +102,10 @@ impl Server {
 
     pub fn cli(&self) -> Command {
         let mut c = Command::new(CLI);
-        c.env("ZETTY_SERVER_DIR", self.dir.path());
+        // This test's server, and no pane of the one these tests run in.
+        c.env("ZETTY_SERVER_DIR", self.dir.path())
+            .env_remove("ZETTY_SERVER")
+            .env_remove("ZETTY_PANE");
         c
     }
 

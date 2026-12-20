@@ -106,6 +106,18 @@ pub fn server_dir() -> tempfile::TempDir {
     private_dir("zt")
 }
 
+/// What a real server or the pane these tests run in may have set, kept
+/// from a test's zettyd: the state folder would load the real workspace
+/// and start its panes, and the test hooks change how it behaves. A test
+/// that wants one sets it again.
+pub const NOT_INHERITED: [&str; 5] = [
+    "ZETTY_STATE_DIR",
+    "ZETTY_BOOT_ID",
+    "ZETTY_CHECKPOINT_SECS",
+    "ZETTY_OWNER_GRACE_SECS",
+    "ZETTY_PROBE_SECS",
+];
+
 pub struct Server {
     pub child: Child,
     pub dir: PathBuf,
@@ -144,6 +156,9 @@ impl Server {
                 });
             }
         }
+        for key in NOT_INHERITED {
+            cmd.env_remove(key);
+        }
         let child = cmd
             .args(["serve", "--holder"])
             .arg(holder_exe())
@@ -151,7 +166,6 @@ impl Server {
             .env("HOME", home.path())
             // Pane sessions run $SHELL -l: keep the user's shell setup out.
             .env("SHELL", "/bin/sh")
-            .env_remove("ZETTY_STATE_DIR")
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .spawn()

@@ -411,3 +411,32 @@ fn a_reader_that_goes_away_ends_the_output_quietly() {
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert_eq!(out.status.code(), Some(0), "{stderr}");
 }
+
+#[test]
+fn a_test_server_takes_nothing_of_a_real_one_from_the_environment() {
+    // These tests may run in a pane of a real server: its state folder
+    // would load the real workspace and start its panes, and the test
+    // hooks would change how the test server behaves.
+    let cmd = zettyd_command(
+        std::path::Path::new("/tmp/x"),
+        std::path::Path::new("/tmp/h"),
+        &[],
+    );
+    let removed: Vec<String> = cmd
+        .get_envs()
+        .filter(|(_, v)| v.is_none())
+        .map(|(k, _)| k.to_string_lossy().into_owned())
+        .collect();
+    for key in [
+        "ZETTY_STATE_DIR",
+        "ZETTY_BOOT_ID",
+        "ZETTY_CHECKPOINT_SECS",
+        "ZETTY_OWNER_GRACE_SECS",
+        "ZETTY_PROBE_SECS",
+    ] {
+        assert!(
+            removed.iter().any(|k| k == key),
+            "{key} reaches the test server"
+        );
+    }
+}

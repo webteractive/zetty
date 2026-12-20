@@ -29,6 +29,18 @@ pub fn sibling(name: &str) -> PathBuf {
     exe
 }
 
+/// What a real server or the pane these tests run in may have set, kept
+/// from a test's zettyd: the state folder would load the real workspace
+/// and start its panes, and the test hooks change how it behaves. A test
+/// that wants one sets it again.
+pub const NOT_INHERITED: [&str; 5] = [
+    "ZETTY_STATE_DIR",
+    "ZETTY_BOOT_ID",
+    "ZETTY_CHECKPOINT_SECS",
+    "ZETTY_OWNER_GRACE_SECS",
+    "ZETTY_PROBE_SECS",
+];
+
 pub struct Server {
     pub child: Child,
     pub dir: tempfile::TempDir,
@@ -44,14 +56,18 @@ impl Server {
         // Never the real home: hibernate reads agents' transcripts there.
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();
-        let child = Command::new(sibling("zettyd"))
-            .args(["serve", "--holder"])
+        let mut cmd = Command::new(sibling("zettyd"));
+        cmd.args(["serve", "--holder"])
             .arg(sibling("zetty-holder"))
             .env("ZETTY_SERVER_DIR", dir.path())
             .env("HOME", &home)
             // The host's own Zetty (these tests may run in one of its panes).
             .env_remove("ZETTY_BIN")
-            .env_remove("CLAUDE_CODE_PLUGIN_DIRS")
+            .env_remove("CLAUDE_CODE_PLUGIN_DIRS");
+        for key in NOT_INHERITED {
+            cmd.env_remove(key);
+        }
+        let child = cmd
             .envs(env.iter().copied())
             .stdout(Stdio::null())
             .spawn()
