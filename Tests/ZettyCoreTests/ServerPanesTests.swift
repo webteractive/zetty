@@ -60,13 +60,62 @@ import Testing
 }
 
 private let res = "/A/ghostty"
-private func launch(_ shell: String, app extra: [String: String] = [:], integration: Bool = true,
-                    features: String = "cursor:blink,path,title",
-                    isDarwin: Bool = true) -> (command: [String], env: [String: String]) {
+private func launch(_ shell: String, app extra: [String: String] = [:], surface more: [String: String] = [:],
+                    integration: Bool = true, features: String = "cursor:blink,path,title",
+                    isDarwin: Bool = true, exists: @escaping (String) -> Bool = { _ in true })
+    -> (command: [String], env: [String: String]) {
     var app = ["GHOSTTY_RESOURCES_DIR": res, "TERMINFO_DIRS": "/A/ghostty/terminfo:"]
     app.merge(extra) { _, new in new }
-    return ServerPanes.launch(surface: ["ZETTY_SURFACE": "x"], app: app, shell: shell,
-                              integration: integration, features: features, isDarwin: isDarwin)
+    var surface = ["ZETTY_SURFACE": "x"]
+    surface.merge(more) { _, new in new }
+    return ServerPanes.launch(surface: surface, app: app, shell: shell,
+                              integration: integration, features: features, isDarwin: isDarwin,
+                              exists: exists)
+}
+
+/// The pane's own variables (a project's env) are what its shell starts
+/// with, so the user's ZDOTDIR, ENV, XDG_DATA_DIRS and HOME are read there
+/// first, the app's only when the pane sets none.
+@Test func thePanesOwnStartupVariablesWin() {
+    let zsh = launch("/bin/zsh", app: ["ZDOTDIR": "/Users/me/.zsh"], surface: ["ZDOTDIR": "/Users/me/proj/.zsh"]).env
+    #expect(zsh["GHOSTTY_ZSH_ZDOTDIR"] == "/Users/me/proj/.zsh")
+    let bash = launch("/opt/homebrew/bin/bash", app: ["ENV": "/a", "HOME": "/Users/me"],
+                      surface: ["ENV": "/b", "HOME": "/Users/other"]).env
+    #expect(bash["GHOSTTY_BASH_ENV"] == "/b")
+    #expect(bash["HISTFILE"] == "/Users/other/.bash_history")
+    let fish = launch("/opt/homebrew/bin/fish", app: ["XDG_DATA_DIRS": "/a"], surface: ["XDG_DATA_DIRS": "/p"]).env
+    #expect(fish["XDG_DATA_DIRS"] == res + "/shell-integration:/p")
+}
+
+/// Elvish reads its integration from the data dirs, as fish does; nushell
+/// too, and is told to use the module, as Ghostty starts it.
+@Test func elvishAndNushellGetTheirIntegration() {
+    let (elvish, eenv) = launch("/opt/homebrew/bin/elvish")
+    #expect(elvish == ["/opt/homebrew/bin/elvish", "-l"])
+    #expect(eenv["XDG_DATA_DIRS"] == res + "/shell-integration:/usr/local/share:/usr/share")
+    #expect(eenv["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] == res + "/shell-integration")
+    let (nu, nenv) = launch("/opt/homebrew/bin/nu")
+    #expect(nu == ["/opt/homebrew/bin/nu", "--execute", "use ghostty *", "-l"])
+    #expect(nenv["XDG_DATA_DIRS"] == res + "/shell-integration:/usr/local/share:/usr/share")
+}
+
+/// As in Ghostty, an integration whose files are missing is skipped: the
+/// shell starts as is rather than pointed at nothing (a zsh with a ZDOTDIR
+/// that does not exist reads none of the user's startup files).
+@Test func aMissingIntegrationIsSkipped() {
+    for shell in ["/bin/zsh", "/opt/homebrew/bin/bash", "/opt/homebrew/bin/fish", "/opt/homebrew/bin/nu"] {
+        let (command, env) = launch(shell, exists: { _ in false })
+        #expect(command == [shell, "-l"], "\(shell)")
+        for key in ["ZDOTDIR", "ENV", "GHOSTTY_BASH_INJECT", "XDG_DATA_DIRS"] {
+            #expect(env[key] == nil, "\(shell) \(key)")
+        }
+    }
+    var asked: [String] = []
+    _ = launch("/bin/zsh", exists: { asked.append($0); return true })
+    _ = launch("/opt/homebrew/bin/bash", exists: { asked.append($0); return true })
+    _ = launch("/opt/homebrew/bin/fish", exists: { asked.append($0); return true })
+    #expect(asked == [res + "/shell-integration/zsh", res + "/shell-integration/bash/ghostty.bash",
+                      res + "/shell-integration"])
 }
 
 /// GHOSTTY_SHELL_FEATURES as libghostty writes it for a local pane: the

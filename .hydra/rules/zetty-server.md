@@ -193,7 +193,10 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   `$SHELL -l`, never the server's, with the pane's env plus terminfo and
   Ghostty's shell integration set up as Ghostty does it,
   `ServerPanes.launch`: zsh by ZDOTDIR, bash by `--posix`, ENV and HISTFILE (not
-  Apple's `/bin/bash`, which ignores ENV), fish by XDG_DATA_DIRS; none
+  Apple's `/bin/bash`, which ignores ENV), fish and elvish by
+  XDG_DATA_DIRS, nushell by XDG_DATA_DIRS and `--execute 'use ghostty *'`;
+  each skipped when its files are missing, and the user's own ZDOTDIR, ENV,
+  XDG_DATA_DIRS and HOME read from the pane's env before the app's; none
   with `shell-integration = none`; `GHOSTTY_SHELL_FEATURES` computed as
   libghostty does, `ServerPanes.shellFeatures`, so `no-cursor` holds) on
   the first resize, at that size, and feeds it. The stream goes to the

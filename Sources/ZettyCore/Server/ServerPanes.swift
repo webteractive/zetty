@@ -82,12 +82,17 @@ public enum ServerPanes {
     /// the surface's own variables plus what libghostty gives a pane it
     /// spawns itself, since the server's holder spawns this one: the app's
     /// terminfo (`TERM=xterm-ghostty`) and Ghostty's shell integration (OSC 7
-    /// cwd, titles, the `ssh` wrapper) for zsh, bash and fish, set up as
-    /// Ghostty's `shell_integration.zig` does. `integration` false is the
-    /// config's `shell-integration = none`; `features` is `shellFeatures`'s.
+    /// cwd, titles, the `ssh` wrapper) for zsh, bash, fish, elvish and
+    /// nushell, set up as Ghostty's `shell_integration.zig` does: skipped
+    /// when its files are missing (`exists`), and the user's own startup
+    /// variables read from the pane's variables first, then the app's.
+    /// `integration` false is the config's `shell-integration = none`;
+    /// `features` is `shellFeatures`'s; `isDarwin` says whether `/bin/bash`
+    /// is Apple's, which cannot be injected.
     public static func launch(
         surface: [String: String], app: [String: String], shell: String,
-        integration: Bool, features: String, isDarwin: Bool = true
+        integration: Bool, features: String, isDarwin: Bool = true,
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> (command: [String], env: [String: String]) {
         var env = surface
         for key in ["TERMINFO_DIRS", "GHOSTTY_RESOURCES_DIR"] {
@@ -98,30 +103,44 @@ public enum ServerPanes {
         guard integration, let resources = app["GHOSTTY_RESOURCES_DIR"], !resources.isEmpty else {
             return (plain, env)
         }
+        // What the shell would start with: the pane's own value, else the app's.
+        func user(_ key: String) -> String? {
+            (surface[key] ?? app[key]).flatMap { $0.isEmpty ? nil : $0 }
+        }
         let integrationDir = resources + "/shell-integration"
+        // fish, elvish and nushell load it from the data dirs.
+        func dataDirs() -> Bool {
+            guard exists(integrationDir) else { return false }
+            env["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] = integrationDir
+            env["XDG_DATA_DIRS"] = integrationDir + ":" + (user("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share")
+            return true
+        }
         switch (shell as NSString).lastPathComponent {
         case "zsh":
+            guard exists(integrationDir + "/zsh") else { return (plain, env) }
             env["ZDOTDIR"] = integrationDir + "/zsh"
-            if let user = app["ZDOTDIR"], !user.isEmpty { env["GHOSTTY_ZSH_ZDOTDIR"] = user }
+            if let own = user("ZDOTDIR") { env["GHOSTTY_ZSH_ZDOTDIR"] = own }
             return (plain, env)
         case "bash":
             // Apple's bash 3.2 has the ENV startup path patched out.
             if isDarwin, shell == "/bin/bash" { return (plain, env) }
-            if let user = app["ENV"], !user.isEmpty { env["GHOSTTY_BASH_ENV"] = user }
-            env["ENV"] = integrationDir + "/bash/ghostty.bash"
+            let script = integrationDir + "/bash/ghostty.bash"
+            guard exists(script) else { return (plain, env) }
+            if let own = user("ENV") { env["GHOSTTY_BASH_ENV"] = own }
+            env["ENV"] = script
             env["GHOSTTY_BASH_INJECT"] = "1"
             // POSIX mode keeps history in ~/.sh_history; point it back.
-            if env["HISTFILE"] == nil, app["HISTFILE"] == nil,
-               let home = env["HOME"] ?? app["HOME"], !home.isEmpty {
+            if user("HISTFILE") == nil, let home = user("HOME") {
                 env["HISTFILE"] = home + "/.bash_history"
                 env["GHOSTTY_BASH_UNEXPORT_HISTFILE"] = "1"
             }
             return ([shell, "--posix", "-l"], env)
-        case "fish":
-            env["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] = integrationDir
-            let dirs = app["XDG_DATA_DIRS"].flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/local/share:/usr/share"
-            env["XDG_DATA_DIRS"] = integrationDir + ":" + dirs
+        case "fish", "elvish":
+            _ = dataDirs()
             return (plain, env)
+        case "nu":
+            guard dataDirs() else { return (plain, env) }
+            return ([shell, "--execute", "use ghostty *", "-l"], env)
         default:
             return (plain, env)
         }
