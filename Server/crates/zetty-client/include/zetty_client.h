@@ -155,7 +155,8 @@ char *zc_app_link_next(ZcAppLink *link, char **error);
 /* Answers call `id` with what the verb printed, or with `error_text` (NULL
  * for none) why it failed and `status` the app's exit status (0 for none;
  * 2, a usage error, reaches the caller as one). May run alongside
- * zc_app_link_next. False once the link has ended. */
+ * zc_app_link_next. False once the link has ended, or when the reply could
+ * not go out within 5 s (a server that stopped reading), which ends it. */
 bool zc_app_link_reply(ZcAppLink *link, uint64_t id, const char *output,
                        const char *error_text, int32_t status);
 

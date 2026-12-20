@@ -13,6 +13,10 @@ use zetty_proto::{Frame, Msg, write_frame};
 
 use crate::{ErrorSlot, arg, c_string, open};
 
+/// How long a reply may take to go out: a server that stopped reading
+/// must not hold the app's call thread for good.
+const REPLY_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// An attached app link. `next` and `reply` may run on different threads.
 pub struct ZcAppLink {
     reader: Mutex<Conn>,
@@ -48,6 +52,7 @@ pub unsafe extern "C" fn zc_app_link_open(
                 Err(e) => return Err(format!("no reply: {e}")),
             }
             // Calls come whenever someone asks: wait for them for good.
+            // Replies do not (`Bounded`).
             conn.set_timeout(None).map_err(|e| e.to_string())?;
             let writer = conn.stream().try_clone().map_err(|e| e.to_string())?;
             let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
@@ -101,7 +106,9 @@ pub unsafe extern "C" fn zc_app_link_next(
 /// Answers call `id`: what the verb printed, or with `error_text` (NULL for
 /// none) why it failed and `status` the app's exit status (0 for none; 2,
 /// a usage error, reaches the caller as one). False once the link has
-/// ended.
+/// ended, or when the reply could not go out within 5 s (the server
+/// stopped reading): the link is ended then, as a frame cut short would
+/// garble every later one.
 ///
 /// # Safety
 /// `link` is NULL or from `zc_app_link_open` and not closed; `output` and
@@ -138,7 +145,38 @@ pub unsafe extern "C" fn zc_app_link_reply(
         status: (status != 0).then_some(status),
     });
     let writer = link.writer.lock().unwrap_or_else(|e| e.into_inner());
-    write_frame(&mut Quiet(&writer), &frame).is_ok()
+    let mut bounded = Bounded {
+        stream: &writer,
+        until: std::time::Instant::now() + REPLY_WRITE_TIMEOUT,
+    };
+    let sent = write_frame(&mut bounded, &frame).is_ok();
+    if !sent {
+        let _ = link.socket.shutdown(Shutdown::Both);
+    }
+    sent
+}
+
+/// Writes within one deadline for the whole frame: the socket's own write
+/// timeout starts again after every partial write.
+struct Bounded<'a> {
+    stream: &'a UnixStream,
+    until: std::time::Instant,
+}
+
+impl std::io::Write for Bounded<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let left = self
+            .until
+            .checked_duration_since(std::time::Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or(std::io::ErrorKind::TimedOut)?;
+        self.stream.set_write_timeout(Some(left))?;
+        Quiet(self.stream).write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Ends the link without freeing it: a `zc_app_link_next` blocked in

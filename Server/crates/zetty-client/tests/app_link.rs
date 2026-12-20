@@ -151,3 +151,48 @@ fn next_ends_when_the_server_goes() {
     assert!(waiter.join().unwrap().is_err());
     unsafe { zc_app_link_close(link as *mut ZcAppLink) };
 }
+
+/// A server that attached the app and then stopped reading (wedged): a
+/// reply gives up within the link's write timeout instead of holding the
+/// app's call thread for good.
+#[test]
+fn a_reply_to_a_server_that_stopped_reading_gives_up() {
+    use std::os::unix::net::UnixListener;
+    use zetty_proto::{Frame, Msg, PROTOCOL, read_frame, write_frame};
+    let dir = private_dir("zal");
+    let path = dir.path().join("zettyd.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let held = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let _ = read_frame(&mut conn);
+        let welcome = Msg::Welcome {
+            version: PROTOCOL,
+            server: "fake".into(),
+        };
+        write_frame(&mut conn, &Frame::Control(welcome)).unwrap();
+        let _ = read_frame(&mut conn);
+        write_frame(&mut conn, &Frame::Control(Msg::AppAttached)).unwrap();
+        std::thread::sleep(Duration::from_secs(20));
+        drop(conn);
+    });
+    let mut error = null_mut();
+    let link = unsafe {
+        zc_app_link_open(
+            cstr(&path.display().to_string()).as_ptr(),
+            cstr("test-app").as_ptr(),
+            &mut error,
+        )
+    };
+    assert!(!link.is_null(), "{}", take(error));
+    let big = cstr(&"x".repeat(4 << 20));
+    let start = Instant::now();
+    let sent = unsafe { zc_app_link_reply(link, 1, big.as_ptr(), std::ptr::null(), 0) };
+    assert!(!sent);
+    assert!(
+        start.elapsed() < Duration::from_secs(9),
+        "{:?}",
+        start.elapsed()
+    );
+    unsafe { zc_app_link_close(link) };
+    drop(held);
+}
