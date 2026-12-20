@@ -29,7 +29,7 @@ fn new_tab_creates_one_pane_with_a_session_name() {
     let (ws, _, _, pane) = ws_with_tab();
     let (_, _, p) = ws.find_pane(pane).unwrap();
     assert_eq!(p.session, format!("p-{}", &pane.to_string()[..12]));
-    assert!(zetty_model::valid_session_name(&p.session));
+    assert!(zetty_proto::valid_name(&p.session));
     assert_eq!(p.cwd, "/tmp/p");
     assert_eq!(ws.panes().count(), 1);
 }
