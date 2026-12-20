@@ -475,3 +475,53 @@ fn marking_a_running_server_pane_elsewhere_ends_its_holder() {
     assert!(!running(&mut c, &session_of(B)), "B's unseen holder ended");
     assert_eq!(pane(&mut c, B)["elsewhere"]["kind"], "app");
 }
+
+/// The app sends a switched project after each save that changed it, also
+/// when only what the server drops changed (titles, view state): a replace
+/// that leaves the server's copy as it was costs no write and no broadcast,
+/// so its seq stays.
+#[test]
+fn a_replace_that_changes_nothing_keeps_the_seq() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let app = import_app(&mut c, dir.path());
+    let seq = |c: &mut Conn| match c.request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => workspace["seq"].as_u64().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let marks = || {
+        let zmx = dir.path().join("fake-zmx");
+        json!({
+            "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE": {"kind": "zmx", "session": "zetty-aaaaaaaa", "binary": zmx.display().to_string()},
+            "DDDDDDDD-EEEE-4FFF-8000-111111111111": {"kind": "app"},
+        })
+    };
+    let before = seq(&mut c);
+    for _ in 0..2 {
+        match c
+            .request(Msg::ReplaceProject {
+                project: app.clone(),
+                elsewhere: marks(),
+                client: None,
+            })
+            .unwrap()
+        {
+            Msg::Edited { seq, .. } => assert_eq!(seq, before),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(seq(&mut c), before);
+    // A real change still counts.
+    match c
+        .request(Msg::ReplaceProject {
+            project: app,
+            elsewhere: json!({}),
+            client: None,
+        })
+        .unwrap()
+    {
+        Msg::Edited { seq, .. } => assert_eq!(seq, before + 1),
+        other => panic!("{other:?}"),
+    }
+}

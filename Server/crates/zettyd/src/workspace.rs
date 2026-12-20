@@ -203,11 +203,18 @@ impl Workspaces {
         // A project switched back to the app and then over again: its
         // panes that stayed on the server are adopted, not restarted.
         let adopt = matches!(edit, Edit::ImportProject { .. });
+        let replace = matches!(edit, Edit::ReplaceProject { .. });
         let applied = next.apply(edit).map_err(|e| match e {
             EditError::NotFound(_) => error(ErrorCode::NotFound, e.to_string()),
             EditError::Exists(_) => error(ErrorCode::Exists, e.to_string()),
             _ => error(ErrorCode::Unsupported, e.to_string()),
         })?;
+        // The app sends a switched project after every save that changed
+        // it, also when only what the server drops changed: one that leaves
+        // the copy as it was costs no write and no broadcast.
+        if replace && next.projects == current.projects {
+            return Ok((current.seq, applied));
+        }
 
         // The holders an edit removes, as they are now: ending them later
         // must not reach a newer holder that takes the same name. A pane in

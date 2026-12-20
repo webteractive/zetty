@@ -92,10 +92,11 @@ final class ServerProjectSync: @unchecked Sendable {
     /// releases each known one no longer switched (removed, or switched back
     /// in a run whose release never reached the server). A failure is logged
     /// and tried again at the next save; the app keeps working on its own
-    /// copy meanwhile.
+    /// copy meanwhile. The projects are encoded on the queue, never on main;
+    /// the server skips a replace that leaves its copy as it was.
     func sync(socket: String, switched: [Project], marks: [UUID: [String: [String: String]]]) {
-        let payloads = switched.compactMap { p in Self.encoded(p).map { (p.id, $0) } }
         queue.async { [self] in
+            let payloads = switched.compactMap { p in Self.encoded(p).map { (p.id, $0) } }
             let releases = ServerProjectRecord.releases(known: known, switched: Set(payloads.map(\.0)),
                                                         switching: switching)
             for gone in releases {
