@@ -66,8 +66,9 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
         .iter()
         .flat_map(|t| t.root.panes())
         .filter(|pane| {
-            let kept = hibernate::load(&records, pane.id).is_some();
-            if kept && (choice == WakeChoice::Shell || pane.agent.is_none()) {
+            let kept = hibernate::load_for(&records, pane).is_some();
+            if !kept || choice == WakeChoice::Shell {
+                // Used now, or no handoff of this pane's conversation.
                 hibernate::remove(&records, pane.id);
             }
             kept

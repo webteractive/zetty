@@ -586,3 +586,60 @@ fn dropping_a_world_ends_its_holders() {
         "holders outlived the test"
     );
 }
+
+impl World {
+    /// A handoff record left by a crash between saving the records and
+    /// putting the project away, for pane `n`'s agent under `session`.
+    fn leave_stale_record(&self, n: usize, session: &str) {
+        let dir = self.s.dir.join("state/handoffs");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let record = json!({"pane": self.panes[n].0, "project": self.project,
+                            "agent": {"harness": "claude", "session": session, "cwd": "/tmp", "config": ""},
+                            "requested_at": 1.0});
+        std::fs::write(
+            dir.join(format!("{}.json", self.panes[n].0)),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_put_away_drops_records_of_panes_it_did_not_compact() {
+    let mut w = world(&["compacts"]);
+    let conv = format!("conv-0-{}", &w.panes[0].0[..8]);
+    w.leave_stale_record(0, &conv);
+    assert!(matches!(
+        w.hibernate(false, None),
+        Msg::Hibernating { compacting: 0, .. }
+    ));
+    wait_for("the project to be put away", 5, || w.hibernated());
+    assert!(w.records().is_empty(), "{:?}", w.records());
+    assert_eq!(w.handoff_states(), [None]);
+}
+
+#[test]
+fn a_record_of_another_conversation_is_not_woken_from() {
+    let mut w = world(&["compacts"]);
+    assert!(matches!(
+        w.hibernate(false, None),
+        Msg::Hibernating { compacting: 0, .. }
+    ));
+    wait_for("the project to be put away", 5, || w.hibernated());
+    // Left over from an earlier conversation of the pane.
+    w.leave_stale_record(0, "an-older-conversation");
+    assert_eq!(w.handoff_states(), [None], "a stale record shows as ready");
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    let conv = format!("conv-0-{}", &w.panes[0].0[..8]);
+    assert_eq!(
+        w.starts()[1],
+        format!("--resume {conv}"),
+        "woken as a handoff"
+    );
+    wait_for("the stale record to go", 5, || w.records().is_empty());
+}

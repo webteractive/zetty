@@ -92,7 +92,7 @@ pub async fn snapshot(state: &Arc<State>) -> Value {
                                 v["agentStatus"] = json!(word);
                             }
                             if let Some(handoff) =
-                                crate::hibernate::pane_state(state, pane.id, p.hibernated)
+                                crate::hibernate::pane_state(state, pane, p.hibernated)
                             {
                                 v["handoff"] = json!(handoff);
                             }

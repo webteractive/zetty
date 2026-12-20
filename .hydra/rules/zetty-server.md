@@ -715,7 +715,11 @@ here too). How each is carried out:
   line plus the wake line (`WAKE_LINE`), or starts afresh if the
   conversation is gone (`conversation_exists`; an unreadable store counts
   as there); `fresh` and `shell` as without one. A record is used once:
-  removed after its line is typed (or tried), and by `shell` at once.
+  removed after its line is typed (or tried), and by `shell` at once. It
+  counts only for the conversation the pane keeps (`load_for`: same harness
+  and id; any other is removed at wake and never shows `ready`), and a
+  put-away removes the records of the panes it did not compact, so one left
+  by a crash before an earlier put-away is never woken from.
   `ZETTY_HANDOFF_TIMING=test` shortens the timings for tests. Not here yet
   (the app's): the one-pane wake with a chooser, cancelling on typing,
   `hibernate-after`, stopping Codex's background terminals.

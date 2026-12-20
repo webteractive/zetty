@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use zetty_model::agents::{AgentInfo, AgentState};
 use zetty_model::handoff::{HandoffRecord, Outcome, Preparation, compaction_line, title};
-use zetty_model::{Edit, Id, Workspace};
+use zetty_model::{Edit, Id, Pane, Workspace};
 use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
@@ -125,6 +125,17 @@ pub fn save(dir: &Path, record: &HandoffRecord) -> std::io::Result<()> {
 pub fn load(dir: &Path, pane: Id) -> Option<HandoffRecord> {
     let bytes = std::fs::read(record_path(dir, pane)).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// The pane's record, only when it is of the conversation the pane keeps:
+/// one left by a crash, or of a conversation since replaced, is no handoff.
+pub fn load_for(dir: &Path, pane: &Pane) -> Option<HandoffRecord> {
+    let record = load(dir, pane.id)?;
+    let agent = pane.agent.as_ref()?;
+    (record.pane == pane.id
+        && record.agent.harness == agent.harness
+        && record.agent.session == agent.session)
+        .then_some(record)
 }
 
 pub fn remove(dir: &Path, pane: Id) {
@@ -490,6 +501,9 @@ async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
     let mut saved = Vec::new();
     for pane in p.tabs.iter().flat_map(|t| t.root.panes()) {
         if !compacted.contains(&pane.id) {
+            // A record this attempt did not write (left by a crash between
+            // an earlier save and its put-away) must not be woken from.
+            remove(&dir, pane.id);
             continue;
         }
         let Some(agent) = pane.agent.clone() else {
@@ -544,12 +558,12 @@ async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
 
 /// The handoff state a pane shows: `writing`, `failed`, or `ready` for a
 /// hibernated pane with a record.
-pub fn pane_state(state: &State, pane: Id, hibernated: bool) -> Option<&'static str> {
-    if state.hibernations.writing(pane) {
+pub fn pane_state(state: &State, pane: &Pane, hibernated: bool) -> Option<&'static str> {
+    if state.hibernations.writing(pane.id) {
         Some("writing")
-    } else if state.hibernations.failure(pane).is_some() {
+    } else if state.hibernations.failure(pane.id).is_some() {
         Some("failed")
-    } else if hibernated && record_path(&records_dir(&state.state_root), pane).is_file() {
+    } else if hibernated && load_for(&records_dir(&state.state_root), pane).is_some() {
         Some("ready")
     } else {
         None
