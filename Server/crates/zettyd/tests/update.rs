@@ -451,3 +451,31 @@ fn downloads_never_follow_a_redirect_off_https() {
         "{calls}"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_second_update_at_once_is_refused() {
+    use std::os::fd::AsRawFd;
+    let i = Install::new();
+    i.release("1.1.0", true, false);
+    // Another update holds the lock.
+    let lock = std::fs::File::create(i.data().join("update.lock")).unwrap();
+    // SAFETY: flock on an open descriptor.
+    assert_eq!(
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    let partial = i.data().join("update-1.partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    let o = i.update(&[]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("another zettyd update"),
+        "{o:?}"
+    );
+    assert!(partial.exists(), "the other update's work was removed");
+    assert_eq!(i.current(), "versions/1.0.0");
+    drop(lock);
+    ok(i.update(&[]));
+    assert_eq!(i.current(), "versions/1.1.0");
+}

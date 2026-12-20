@@ -273,6 +273,14 @@ pub fn update(from: Option<&Path>, check: bool) -> Result<String, String> {
     if check {
         return Ok(format!("would update {current} to {v}"));
     }
+    // One update at a time: another's work folder, or a version it just
+    // made current, is never taken away from under it.
+    let _one = lock(&root)?;
+    // Read again under the lock: another update may have moved it on.
+    let current = current_version(&root).unwrap_or(current);
+    if *v == current {
+        return Ok(format!("already at {v}"));
+    }
     let work = root.join(format!("update-{}.partial", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
@@ -380,6 +388,24 @@ fn install_version(root: &Path, source: &Source, work: &Path) -> Result<(), Stri
     // A copy left by an earlier attempt, never the one in use.
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&unpacked, &dest).map_err(|e| format!("cannot place {}: {e}", dest.display()))
+}
+
+/// `<root>/update.lock`, held (flock) until dropped; refused when another
+/// update holds it.
+fn lock(root: &Path) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
+    let path = root.join("update.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    // SAFETY: flock on an open descriptor; released when it closes.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err("another zettyd update is running; nothing changed".into());
+    }
+    Ok(file)
 }
 
 /// Points `current` at `versions/<v>` in one rename.

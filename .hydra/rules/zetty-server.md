@@ -1009,8 +1009,10 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   only the new and previous versions are kept. A restart that fails is
   reported as such, after the flip; a supervisor not running 2 s later
   (`ZETTY_UPDATE_SETTLE_MS` in debug builds) sends `current` back to the
-  previous version and restarts again. macOS refuses: the server updates
-  with the app.
+  previous version and restarts again. One update runs at a time
+  (`<data>/zetty/update.lock`, flock): a second is refused, so it never
+  prunes the first's work folder or replaces a version it just made
+  current. macOS refuses: the server updates with the app.
 - **A session the server starts itself gets `xterm-256color` where the box
   has no Ghostty terminfo** (`pty::default_term_in`): the holder looks where
   ncurses does (`$TERMINFO`, `~/.terminfo`, `$TERMINFO_DIRS`, the system
