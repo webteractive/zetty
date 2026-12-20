@@ -95,11 +95,50 @@ func zt_prepare_env() {
 	// launch, racing the first pane; the laptop crashed in
 	// ghostty_surface_new when the pane won.
 	//
-	// zettyd keeps these out of its panes: keep its list (NODE_TUNING in
-	// tailnet.rs) in step.
+	// They are the node's alone: Tailscale reads them through envknob and
+	// os.Getenv, from Go's own copy of the environment, which libc's never
+	// changes. So the process's environment is put back as it was, and
+	// nothing started from it (the app's panes, a server's holders)
+	// inherits them. zettyd's NODE_TUNING (tailnet.rs) lists the same
+	// values: keep it in step.
+	keys := []string{"TS_NO_LOGS_NO_SUPPORT", "TS_NETSTACK_KEEPALIVE_IDLE", "TS_NETSTACK_KEEPALIVE_INTERVAL"}
+	was := make(map[string]*string, len(keys))
+	for _, k := range keys {
+		was[k] = libcGetenv(k)
+	}
 	envknob.SetNoLogsNoSupport()
 	envknob.Setenv("TS_NETSTACK_KEEPALIVE_IDLE", "10s")
 	envknob.Setenv("TS_NETSTACK_KEEPALIVE_INTERVAL", "3s")
+	for _, k := range keys {
+		libcRestore(k, was[k])
+	}
+}
+
+// libcGetenv is the process's own value of k (libc's environment, which
+// panes inherit), or nil when unset.
+func libcGetenv(k string) *string {
+	ck := C.CString(k)
+	defer C.free(unsafe.Pointer(ck))
+	v := C.getenv(ck)
+	if v == nil {
+		return nil
+	}
+	s := C.GoString(v)
+	return &s
+}
+
+// libcRestore puts k back to v in libc's environment only (nil: unset),
+// leaving Go's copy, and so Tailscale's knobs, as they are.
+func libcRestore(k string, v *string) {
+	ck := C.CString(k)
+	defer C.free(unsafe.Pointer(ck))
+	if v == nil {
+		C.unsetenv(ck)
+		return
+	}
+	cv := C.CString(*v)
+	defer C.free(unsafe.Pointer(cv))
+	C.setenv(ck, cv, 1)
 }
 
 //export zt_start

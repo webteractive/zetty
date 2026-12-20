@@ -57,49 +57,35 @@ pub const NAME: &str = "ZETTY_TAILNET_NAME";
 /// How long `login` waits for Tailscale's sign-in page.
 const LOGIN_WAIT: Duration = Duration::from_secs(15);
 
-/// Sets the environment the node needs (no logs leave the machine, quick
-/// keepalives). First thing in `main`, before any thread: it calls setenv.
-/// Holders get the environment without them (`spawn::keep_from_holders`).
+/// Gives the node its tuning (no logs leave the machine, quick keepalives)
+/// inside Go alone: `zt_prepare_env` puts the process's environment back as
+/// it was, so holders inherit the user's own values. First thing in `main`,
+/// before any thread: it calls setenv. A server started from an older Zetty
+/// pane inherited the app's node tuning; holders never get those values
+/// (`spawn::keep_from_holders`).
 pub fn prepare_env() {
-    let before: HashMap<OsString, OsString> = std::env::vars_os().collect();
     // SAFETY: no other thread runs yet.
     unsafe { zt_prepare_env() }
-    let after: HashMap<OsString, OsString> = std::env::vars_os().collect();
-    crate::spawn::keep_from_holders(set_aside(&before, &after));
+    let env: HashMap<OsString, OsString> = std::env::vars_os().collect();
+    crate::spawn::keep_from_holders(inherited_tuning(&env));
 }
 
-/// What `zt_prepare_env` sets (`Bridge/tailnet/bridge.go`; keep in step).
-const NODE_TUNING: [&str; 3] = [
-    "TS_NO_LOGS_NO_SUPPORT",
-    "TS_NETSTACK_KEEPALIVE_IDLE",
-    "TS_NETSTACK_KEEPALIVE_INTERVAL",
+/// What `zt_prepare_env` gives the node (`Bridge/tailnet/bridge.go`; keep
+/// in step).
+const NODE_TUNING: [(&str, &str); 3] = [
+    ("TS_NO_LOGS_NO_SUPPORT", "true"),
+    ("TS_NETSTACK_KEEPALIVE_IDLE", "10s"),
+    ("TS_NETSTACK_KEEPALIVE_INTERVAL", "3s"),
 ];
 
-/// Each variable the node's setup set or changed, with the value a holder
-/// gets instead: the one before, when it differed, else none. A knob with
-/// the same value before came from the app's own setup (a server started
-/// from a Zetty pane) and is left out too.
-fn set_aside(
-    before: &HashMap<OsString, OsString>,
-    after: &HashMap<OsString, OsString>,
-) -> Vec<(OsString, Option<OsString>)> {
-    let changed = after
+/// Each node tuning value this process holds as the node sets it, which
+/// only an older Zetty's pane passed on: holders get none of those. Any
+/// other value is the user's own and passes on.
+fn inherited_tuning(env: &HashMap<OsString, OsString>) -> Vec<(OsString, Option<OsString>)> {
+    NODE_TUNING
         .iter()
-        .filter(|(k, v)| before.get(*k) != Some(*v))
-        .map(|(k, _)| k.clone());
-    let mut names: Vec<OsString> = NODE_TUNING.iter().map(OsString::from).collect();
-    names.extend(changed);
-    names.sort();
-    names.dedup();
-    names
-        .into_iter()
-        .map(|k| {
-            let was = before
-                .get(&k)
-                .filter(|b| after.get(&k) != Some(*b))
-                .cloned();
-            (k, was)
-        })
+        .filter(|(k, v)| env.get(&OsString::from(k)) == Some(&OsString::from(v)))
+        .map(|(k, _)| (OsString::from(k), None))
         .collect()
 }
 
@@ -465,23 +451,25 @@ mod tests {
     }
 
     #[test]
-    fn holders_get_the_users_own_value_back_and_never_the_nodes() {
-        let before = env(&[
+    fn holders_keep_the_users_own_tuning_but_never_the_nodes_values() {
+        // A server started from an older Zetty pane: the app's node values
+        // came with it, beside one the user set.
+        let inherited = env(&[
             ("TS_NETSTACK_KEEPALIVE_IDLE", "1m"),
-            ("TS_NO_LOGS_NO_SUPPORT", "true"),
-            ("HOME", "/Users/me"),
-        ]);
-        let after = env(&[
-            ("TS_NETSTACK_KEEPALIVE_IDLE", "10s"),
             ("TS_NETSTACK_KEEPALIVE_INTERVAL", "3s"),
             ("TS_NO_LOGS_NO_SUPPORT", "true"),
             ("HOME", "/Users/me"),
         ]);
-        let aside: HashMap<_, _> = set_aside(&before, &after).into_iter().collect();
+        let aside: HashMap<_, _> = inherited_tuning(&inherited).into_iter().collect();
         let get = |k: &str| aside.get(&OsString::from(k)).cloned();
-        assert_eq!(get("TS_NETSTACK_KEEPALIVE_IDLE"), Some(Some("1m".into())));
+        assert_eq!(
+            get("TS_NETSTACK_KEEPALIVE_IDLE"),
+            None,
+            "the user's own passes on"
+        );
         assert_eq!(get("TS_NETSTACK_KEEPALIVE_INTERVAL"), Some(None));
         assert_eq!(get("TS_NO_LOGS_NO_SUPPORT"), Some(None));
         assert_eq!(get("HOME"), None);
+        assert!(inherited_tuning(&env(&[("HOME", "/Users/me")])).is_empty());
     }
 }

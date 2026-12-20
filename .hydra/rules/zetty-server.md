@@ -872,8 +872,11 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   name); Glen ruled (2026-12-19) it stays the server's own device: the
   app's device and Keychain item are never moved. The node's `TS_*`
   tuning (`prepare_env`, set first thing in `main`) never reaches a pane:
-  holders get a value the user had set before, or none
-  (`panes_do_not_inherit_the_nodes_tuning`). The app ships zettyd
+  `zt_prepare_env` sets it in Go's copy of the environment and puts libc's
+  back as it was (`the_node_setup_leaves_the_process_environment_as_it_was`),
+  and a server started from an older Zetty's pane, which passed the app's
+  values on, keeps exactly those from its holders while a user's own
+  value passes through (`panes_do_not_inherit_the_nodes_tuning`). The app ships zettyd
   with the feature (7m: `build-server.sh` passes `--features
   zettyd/tailnet`, its stamp covers `Bridge/tailnet`; `build.rs` gives
   cgo `CC="xcrun --sdk macosx clang -arch …"` on macOS, without which the

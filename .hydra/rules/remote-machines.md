@@ -99,6 +99,9 @@ build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
   variables are set by `zt_prepare_env`, called from `main.swift` before any
   pane exists, never by `zt_start`: setting them while panes exist crashed
   the laptop in `ghostty_surface_new` (`surfaces-and-memory.md`, 2026-11-13).
+  They are the node's alone: Tailscale reads them from Go's copy of the
+  environment, so `zt_prepare_env` puts libc's back as it was (a user's own
+  value, or unset) and panes never inherit them.
 - **State lives in the login Keychain** (`TailnetStateStore`: service
   `co.webteractive.zetty.tailscale-state`, account `<home> @ <hardware UUID>`
   from `RemoteMachineID.stateAccount`, so the isolated test app has its own

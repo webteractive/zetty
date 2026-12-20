@@ -36,7 +36,8 @@ make libc move or shrink the array, and the next pane reads freed memory.
   after that, on reload or when a feature turns on, goes to panes through
   `surfaceEnvironmentProvider`.
 - **Go code counts:** with cgo, `os.Setenv` and `envknob.Setenv` call libc
-  `setenv`. Tailscale's are in `zt_prepare_env`, called from `main.swift`.
+  `setenv`. Tailscale's are in `zt_prepare_env`, called from `main.swift`;
+  it puts libc's values back right after, so Go keeps them and panes don't.
 - **`ghostty_init` runs before the Tailscale node starts**
   (`TerminalRuntime.start()`, just before `applyRemoteConfig()`), not when
   the first pane is built. `ghostty_init` calls `setlocale`, which holds a

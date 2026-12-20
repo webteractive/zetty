@@ -59,10 +59,11 @@ if isatty(STDIN_FILENO) != 0 {
 // env) must not put every Default-login pane on that pane's account.
 LaunchEnvironment.clearInherited()
 
-// The embedded Tailscale node's environment, set now whether or not Other
+// The embedded Tailscale node's tuning, set now whether or not Other
 // Macs is on: every process-environment change has to happen before the first
 // pane, because libghostty copies environ once in ghostty_init and keeps
-// reading that copy (zt_prepare_env in Bridge/tailnet/bridge.go).
+// reading that copy (zt_prepare_env in Bridge/tailnet/bridge.go). It leaves
+// the process's environment as it was, so panes never inherit the tuning.
 zt_prepare_env()
 
 // GHOSTTY_RESOURCES_DIR is NOT set here: libghostty-spm overwrites it with
