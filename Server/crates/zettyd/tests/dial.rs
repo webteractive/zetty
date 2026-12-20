@@ -264,3 +264,29 @@ fn a_dial_whose_far_end_closes_leaves_nothing_open() {
         Msg::WorkspaceState { .. }
     ));
 }
+
+#[test]
+fn peers_and_dial_wait_for_a_node_still_starting() {
+    let net = Net::new();
+    let (_two, _) = net.server(TWO);
+    let srv = net.dir.path().join(ONE);
+    let n = net.net.display().to_string();
+    let _one = Server::start_env(
+        &srv,
+        &[
+            ("ZETTY_TEST_TAILNET", n.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ONE),
+            ("ZETTY_TEST_TAILNET_START_SECS", "2"),
+        ],
+    );
+    let peers = match conn(&srv).request(Msg::Peers).unwrap() {
+        Msg::PeerList { peers } => peers,
+        other => panic!("{other:?}"),
+    };
+    assert!(peers.iter().any(|p| p["name"] == "zetty-two"), "{peers:?}");
+    let mut two = dial(&srv, "zetty-two");
+    assert!(matches!(
+        two.request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+}

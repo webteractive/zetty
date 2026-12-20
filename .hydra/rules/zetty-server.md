@@ -819,7 +819,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   socket (`a_server_with_no_tailnet_state_starts_no_node`). It starts once
   the server is serving, since reading the sign-in can wait on a Keychain
   prompt (`a_slow_node_start_does_not_hold_up_local_clients`); `tailnet
-  status` says it is starting meanwhile, and after a start that failed (an
+  status` says it is starting meanwhile (after waiting 1 s), `Peers`,
+  `Dial` and `logout` wait up to 5 s for it
+  (`peers_and_dial_wait_for_a_node_still_starting`), and after a start that failed (an
   unreadable saved sign-in) says why until one succeeds; `logout` then
   forgets that sign-in (as the app's Sign Out does), so the next `login`
   starts over as a new device. `zettyd tailnet

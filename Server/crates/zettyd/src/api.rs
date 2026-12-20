@@ -206,6 +206,21 @@ async fn tailnet_info(state: &Arc<State>) -> Msg {
     Msg::Tailnet { tailnet }
 }
 
+/// This server's node, after any start under way (the server's own at
+/// launch, or a sign-in's) has ended, waiting at most `NODE_WAIT` for it:
+/// `Peers`, a `Dial` or a sign-out right after the server starts must not
+/// find it missing.
+async fn settled_node(state: &Arc<State>) -> Option<Arc<dyn Transport>> {
+    if let Some(t) = state.transport.get() {
+        return Some(t.clone());
+    }
+    let _ = tokio::time::timeout(NODE_WAIT, state.node_start.lock()).await;
+    state.transport.get().cloned()
+}
+
+/// How long `Peers`, `Dial` and `TailnetLogout` wait on a start under way.
+const NODE_WAIT: Duration = Duration::from_secs(5);
+
 /// How long `GetTailnet` waits on a start under way.
 const START_WAIT: Duration = Duration::from_secs(1);
 
@@ -587,7 +602,7 @@ async fn dial(state: &Arc<State>, peer: &str, origin: Origin) -> Result<UnixStre
             "Dial works only from this machine's own clients, not over Tailscale or SSH",
         ));
     }
-    let Some(transport) = state.transport.get().cloned() else {
+    let Some(transport) = settled_node(state).await else {
         return Err(error(
             ErrorCode::NotFound,
             "this server is not on a tailnet",
@@ -706,7 +721,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
     match m {
         Msg::GetTailnet => tailnet_info(state).await,
         Msg::TailnetLogin => tailnet_login(state).await,
-        Msg::Peers => match state.transport.get().cloned() {
+        Msg::Peers => match settled_node(state).await {
             None => Msg::PeerList { peers: Vec::new() },
             Some(t) => match blocking(move || t.status()).await {
                 Ok(Ok(status)) => Msg::PeerList {
@@ -716,7 +731,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 Err(e) => e,
             },
         },
-        Msg::TailnetLogout => match state.transport.get().cloned() {
+        Msg::TailnetLogout => match settled_node(state).await {
             None => forget_failed_start(state).await,
             Some(t) => match blocking(move || t.logout().map(|()| t.info())).await {
                 Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },
