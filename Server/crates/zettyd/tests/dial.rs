@@ -330,3 +330,28 @@ fn a_peer_cannot_be_the_app_and_its_calls_say_peer() {
     .unwrap();
     assert!(matches!(asked.join().unwrap(), Msg::Error { .. }));
 }
+
+/// What a pane resumes is the server's record, from its own hooks: a peer
+/// that reports for a pane is refused, as its `SetAgent` is.
+#[test]
+fn a_peer_cannot_report_a_panes_agent() {
+    let net = Net::new();
+    let (_one, one) = net.server(ONE);
+    let (_two, two) = net.server(TWO);
+    let mut here = conn(&two);
+    let mut edit = |e| match here.request(Msg::Edit { edit: e }).unwrap() {
+        Msg::Edited { applied, .. } => applied,
+        other => panic!("{other:?}"),
+    };
+    let project =
+        edit(json!({"type": "new_project", "name": "p", "root": "/tmp", "preserve": true}));
+    let tab = edit(
+        json!({"type": "new_tab", "project": project["project"], "cwd": "/tmp", "owner": "server"}),
+    );
+    let pane = tab["created"][0]["id"].as_str().unwrap().to_owned();
+    let report = json!({"pane": pane, "harness": "claude", "state": "idle", "at": 1.0,
+                        "session": "theirs", "cwd": "/tmp", "config": ""});
+    let mut far = dial(&one, "zetty-two");
+    let why = refused(far.request(Msg::AgentReport { report }).unwrap());
+    assert!(why.contains("only this machine"), "{why}");
+}

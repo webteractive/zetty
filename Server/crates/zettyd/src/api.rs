@@ -487,6 +487,15 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                                 "only this machine can ask for a permission",
                             )
                         }
+                        // A pane's hooks report on its own machine: what it
+                        // resumes is never set from elsewhere (`SetAgent`
+                        // is refused to every client).
+                        Frame::Control(Msg::AgentReport { .. }) if origin != Origin::Local => {
+                            error(
+                                ErrorCode::Refused,
+                                "only this machine's panes report their agents",
+                            )
+                        }
                         Frame::Control(Msg::AttachApp) => match state.app.attach(conn) {
                             Ok(calls) => {
                                 app_calls = Some(calls);
