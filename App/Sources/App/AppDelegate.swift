@@ -2053,14 +2053,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         // Sessions ended on purpose must not come back after a reboot.
         if killingSessions { checkpointWriter?.discard() }
-        let serverSessions = killingSessions ? (terminalViewController?.serverSessionNames ?? []) : []
-        guard killingSessions, ZmxRunner.locate() != nil || !serverSessions.isEmpty else {
+        guard killingSessions else {
             NSApp.terminate(nil)
             return
         }
-        let zmx = ZmxRunner.locate()
-        let socket = serverPanes.socket
+        endSessionsAndTerminate()
+    }
 
+    /// Ends the server panes' sessions and every zmx session off main, then
+    /// quits. Either may be missing: zmx absent still ends the server's.
+    private func endSessionsAndTerminate() {
+        let serverSessions = terminalViewController?.serverSessionNames ?? []
+        let zmx = ZmxRunner.locate()
+        guard zmx != nil || !serverSessions.isEmpty else {
+            NSApp.terminate(nil)
+            return
+        }
+        let socket = serverPanes.socket
         DispatchQueue.global(qos: .userInitiated).async {
             ServerPane.kill(socket: socket, names: serverSessions)
             if let zmx {
@@ -2078,19 +2087,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func simulatePowerLoss() {
         precondition(Thread.isMainThread)
         checkpointWriter?.writeFinalRecords()
-        let serverSessions = terminalViewController?.serverSessionNames ?? []
-        let socket = serverPanes.socket
-        guard let zmx = ZmxRunner.locate() else {
-            NSApp.terminate(nil)
-            return
-        }
-        DispatchQueue.global(qos: .userInitiated).async {
-            // A power cut ends the server's sessions with everything else.
-            ServerPane.kill(socket: socket, names: serverSessions)
-            let sessions = ZmxRunner.listZettySessions(zmxPath: zmx)
-            ZmxRunner.killAndWait(sessions: sessions, zmxPath: zmx)
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-        }
+        // A power cut ends the server's sessions with everything else, zmx
+        // or not.
+        endSessionsAndTerminate()
     }
 
     /// The main window's close button (red x) hides the retained window while
