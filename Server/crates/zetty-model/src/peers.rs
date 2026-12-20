@@ -135,6 +135,35 @@ pub fn candidates(status: &Status) -> Vec<Node> {
         .collect()
 }
 
+/// The peer `wanted` names: its host name, MagicDNS name or an address.
+/// Host names are not unique (another user's device may share one), so an
+/// admitted peer comes first, then one `wanted` names by DNS name or
+/// address, then the first in the list.
+pub fn find<'a>(status: &'a Status, wanted: &str) -> Option<&'a Node> {
+    let wanted = wanted.trim_end_matches('.');
+    status
+        .peers
+        .iter()
+        .filter_map(|p| {
+            let exact = p
+                .dns_name
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case(wanted)
+                || p.addresses.iter().any(|a| a == wanted);
+            if !exact && !p.host_name.eq_ignore_ascii_case(wanted) {
+                return None;
+            }
+            let admitted = status
+                .me
+                .as_ref()
+                .is_some_and(|me| admit(me, Some(p)).is_ok());
+            // min_by_key keeps the first of equals.
+            Some(((!admitted, !exact), p))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, p)| p)
+}
+
 fn trim_dot(s: &str) -> String {
     s.strip_suffix('.').unwrap_or(s).to_owned()
 }

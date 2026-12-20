@@ -24,7 +24,7 @@ use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
 use crate::transport::{self, Transport};
 use crate::workspace::{Change, Workspaces};
 use zetty_model::agents::StatusChange;
-use zetty_model::peers::{self, Node as PeerNode, Status};
+use zetty_model::peers::{self, Status};
 
 /// A holder's Info or Capture reply deadline.
 const HOLDER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -530,18 +530,6 @@ async fn take_over(
     }
 }
 
-/// The peer named `wanted` by its name, its DNS name or an address.
-fn find_peer<'a>(status: &'a Status, wanted: &str) -> Option<&'a PeerNode> {
-    let wanted = wanted.trim_end_matches('.');
-    status.peers.iter().find(|p| {
-        p.host_name.eq_ignore_ascii_case(wanted)
-            || p.dns_name
-                .trim_end_matches('.')
-                .eq_ignore_ascii_case(wanted)
-            || p.addresses.iter().any(|a| a == wanted)
-    })
-}
-
 /// Opens a connection to another server on the tailnet, for `Dial`: only
 /// for this machine's own clients, and only to a peer it would admit.
 async fn dial(state: &Arc<State>, peer: &str, origin: Origin) -> Result<UnixStream, Msg> {
@@ -566,7 +554,7 @@ async fn dial(state: &Arc<State>, peer: &str, origin: Origin) -> Result<UnixStre
                 "this server is not signed in to Tailscale",
             )
         })?;
-        let node = find_peer(&status, &wanted).ok_or_else(|| {
+        let node = peers::find(&status, &wanted).ok_or_else(|| {
             error(
                 ErrorCode::NotFound,
                 format!("no machine {wanted:?} on the tailnet"),

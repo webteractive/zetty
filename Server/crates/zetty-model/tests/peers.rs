@@ -1,4 +1,6 @@
-use zetty_model::peers::{Node, Refusal, admit, candidates, parse_status, parse_whois};
+use zetty_model::peers::{
+    Node, Refusal, Status, admit, candidates, find, parse_status, parse_whois,
+};
 
 fn node(id: &str, host: &str, user: i64, os: &str, tags: &[&str]) -> Node {
     Node {
@@ -121,4 +123,52 @@ fn a_device_name_is_zetty_and_dns_safe() {
         device_name(&format!("{}-x", "a".repeat(56))),
         format!("zetty-{}", "a".repeat(56))
     );
+}
+
+/// Another user's device may carry the same host name as ours.
+fn twins() -> Status {
+    let mut theirs = node("n-8", "zetty-two", 8, "linux", &[]);
+    theirs.dns_name = "zetty-two-1.tailnet.example".into();
+    theirs.addresses = vec!["192.0.2.12".into()];
+    let mut ours = node("n-2", "zetty-two", 7, "linux", &[]);
+    ours.addresses = vec!["192.0.2.11".into()];
+    Status {
+        backend: "Running".into(),
+        me: Some(me()),
+        peers: vec![theirs, ours],
+        login_name: None,
+    }
+}
+
+#[test]
+fn a_host_name_two_devices_share_finds_the_admitted_one() {
+    assert_eq!(find(&twins(), "zetty-two").unwrap().stable_id, "n-2");
+}
+
+#[test]
+fn a_dns_name_or_address_finds_that_device_whatever_its_host_name() {
+    let status = twins();
+    assert_eq!(
+        find(&status, "zetty-two-1.tailnet.example.")
+            .unwrap()
+            .stable_id,
+        "n-8"
+    );
+    assert_eq!(find(&status, "192.0.2.12").unwrap().stable_id, "n-8");
+    assert_eq!(
+        find(&status, "ZETTY-TWO.tailnet.example").unwrap().stable_id,
+        "n-2"
+    );
+    assert!(find(&status, "zetty-three").is_none());
+}
+
+#[test]
+fn among_admitted_devices_a_dns_name_beats_another_host_name() {
+    let mut status = twins();
+    // Both ours: one named zetty-two, the other whose MagicDNS name is it.
+    status.peers[0].user_id = 7;
+    status.peers[0].host_name = "zetty-other".into();
+    status.peers[0].dns_name = "zetty-two".into();
+    status.peers.swap(0, 1);
+    assert_eq!(find(&status, "zetty-two").unwrap().stable_id, "n-8");
 }

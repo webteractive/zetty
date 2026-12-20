@@ -840,7 +840,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   The reader stops at the `Join`, so nothing meant for the holder is read as
   a request. An unknown name is `NotFound` and the connection carries on.
 - **`Dial { peer }`** (a name, DNS name or address from `Peers`) turns a
-  connection into one to another server on the tailnet; a peer `admit`
+  connection into one to another server on the tailnet (`peers::find`: a
+  host name two devices share goes to the admitted one, then to a DNS name
+  or address match); a peer `admit`
   refuses, or an offline one, is refused before dialling. Only this machine's own clients may
   dial: a tailnet connection is refused, and so is a relayed one, which
   `zettyd relay` marks with a `Relayed` frame before its client's bytes (a
