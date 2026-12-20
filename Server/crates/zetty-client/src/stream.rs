@@ -14,7 +14,7 @@ use std::time::Duration;
 use zetty_proto::client::Conn;
 use zetty_proto::{Frame, Msg, read_frame};
 
-use crate::{arg, fail, open};
+use crate::{ErrorSlot, arg, open};
 
 /// Called on the stream's own thread: `kind` 0 is a control message as
 /// JSON, 1 output bytes, 2 the end (why, possibly empty; always the last).
@@ -75,35 +75,37 @@ fn start(conn: Conn, first: Msg, sink: Sink, takes_input: bool) -> Result<*mut Z
         .name("zetty-client stream".into())
         .spawn(move || {
             let live = || !c.load(Ordering::SeqCst);
-            let control = |m: &Msg| serde_json::to_vec(m).unwrap_or_default();
-            let why: String;
-            if live() {
-                sink.emit(CONTROL, &control(&first));
-            }
-            loop {
-                match read_frame(&mut reader) {
-                    Ok(Some(Frame::Output(bytes))) if live() => sink.emit(OUTPUT, &bytes),
-                    Ok(Some(Frame::Control(m))) if live() => {
-                        let exited = matches!(m, Msg::Exited { .. });
-                        sink.emit(CONTROL, &control(&m));
-                        if exited {
-                            why = "the session ended".into();
-                            break;
-                        }
-                    }
-                    Ok(Some(_)) if live() => {}
-                    Ok(None) => {
-                        why = "the server closed the connection".into();
-                        break;
-                    }
-                    Err(err) => {
-                        why = format!("the connection failed: {err}");
-                        break;
-                    }
-                    // Closed by the caller: stop without a word.
-                    Ok(Some(_)) => return,
+            // A message that cannot be encoded ends the stream, rather
+            // than reach the caller as an empty one.
+            let encoded = |m: &Msg| {
+                serde_json::to_vec(m).map_err(|e| format!("a message could not be encoded: {e}"))
+            };
+            let why: String = 'read: {
+                match encoded(&first) {
+                    Ok(json) if live() => sink.emit(CONTROL, &json),
+                    Ok(_) => {}
+                    Err(e) => break 'read e,
                 }
-            }
+                loop {
+                    match read_frame(&mut reader) {
+                        Ok(Some(Frame::Output(bytes))) if live() => sink.emit(OUTPUT, &bytes),
+                        Ok(Some(Frame::Control(m))) if live() => {
+                            match encoded(&m) {
+                                Ok(json) => sink.emit(CONTROL, &json),
+                                Err(e) => break 'read e,
+                            }
+                            if matches!(m, Msg::Exited { .. }) {
+                                break 'read "the session ended".into();
+                            }
+                        }
+                        Ok(Some(_)) if live() => {}
+                        Ok(None) => break 'read "the server closed the connection".into(),
+                        Err(err) => break 'read format!("the connection failed: {err}"),
+                        // Closed by the caller: stop without a word.
+                        Ok(Some(_)) => return,
+                    }
+                }
+            };
             e.store(true, Ordering::SeqCst);
             if live() {
                 sink.emit(END, why.as_bytes());
@@ -141,8 +143,11 @@ pub unsafe extern "C" fn zc_subscribe(
     ctx: *mut c_void,
     error: *mut *mut c_char,
 ) -> *mut ZcStream {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
     let opened = (|| {
-        let (socket, client) = (arg(socket, "socket path")?, arg(client, "client name")?);
+        let socket = unsafe { arg(socket, "socket path") }?;
+        let client = unsafe { arg(client, "client name") }?;
         let sink = sink(on, ctx)?;
         let mut conn = open(socket, client)?;
         match conn.request(Msg::Subscribe).map_err(|e| e.to_string())? {
@@ -151,7 +156,7 @@ pub unsafe extern "C" fn zc_subscribe(
             other => Err(format!("unexpected reply: {other:?}")),
         }
     })();
-    opened.unwrap_or_else(|why| fail(error, &why))
+    opened.unwrap_or_else(|why| error.fail(&why))
 }
 
 /// Attaches to the pane session `session` of the server at `socket`, at
@@ -173,9 +178,12 @@ pub unsafe extern "C" fn zc_attach(
     ctx: *mut c_void,
     error: *mut *mut c_char,
 ) -> *mut ZcStream {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
     let opened = (|| {
-        let (socket, client) = (arg(socket, "socket path")?, arg(client, "client name")?);
-        let session = arg(session, "session name")?;
+        let socket = unsafe { arg(socket, "socket path") }?;
+        let client = unsafe { arg(client, "client name") }?;
+        let session = unsafe { arg(session, "session name") }?;
         let sink = sink(on, ctx)?;
         let holder = match open(socket, client)?
             .request(Msg::Resolve {
@@ -198,7 +206,7 @@ pub unsafe extern "C" fn zc_attach(
             other => Err(format!("unexpected reply: {other:?}")),
         }
     })();
-    opened.unwrap_or_else(|why| fail(error, &why))
+    opened.unwrap_or_else(|why| error.fail(&why))
 }
 
 /// Types `len` bytes into the pane session `session` of the server at
@@ -219,9 +227,12 @@ pub unsafe extern "C" fn zc_send(
     timeout_ms: u32,
     error: *mut *mut c_char,
 ) -> bool {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
     let sent = (|| {
-        let (socket, client) = (arg(socket, "socket path")?, arg(client, "client name")?);
-        let session = arg(session, "session name")?;
+        let socket = unsafe { arg(socket, "socket path") }?;
+        let client = unsafe { arg(client, "client name") }?;
+        let session = unsafe { arg(session, "session name") }?;
         if bytes.is_null() && len > 0 {
             return Err("no bytes given".to_owned());
         }
@@ -257,17 +268,19 @@ pub unsafe extern "C" fn zc_send(
     match sent {
         Ok(()) => true,
         Err(why) => {
-            let _: *mut u8 = fail(error, &why);
+            let _: *mut u8 = error.fail(&why);
             false
         }
     }
 }
 
-fn write(stream: *mut ZcStream, frame: Frame) -> bool {
+/// # Safety
+/// `stream` is NULL or live.
+unsafe fn write(stream: *mut ZcStream, frame: Frame) -> bool {
     if stream.is_null() {
         return false;
     }
-    // SAFETY: a live handle from zc_subscribe or zc_attach.
+    // SAFETY: this function's contract.
     let stream = unsafe { &*stream };
     if !stream.takes_input
         || stream.ended.load(Ordering::SeqCst)
@@ -299,7 +312,8 @@ pub unsafe extern "C" fn zc_stream_input(
         // SAFETY: the caller passes `len` readable bytes.
         unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()
     };
-    write(stream, Frame::Input(data))
+    // SAFETY: this function's contract.
+    unsafe { write(stream, Frame::Input(data)) }
 }
 
 /// Resizes an attached session. False as `zc_stream_input`.
@@ -308,7 +322,8 @@ pub unsafe extern "C" fn zc_stream_input(
 /// `stream` is NULL or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zc_stream_resize(stream: *mut ZcStream, cols: u16, rows: u16) -> bool {
-    write(stream, Frame::Control(Msg::Resize { cols, rows }))
+    // SAFETY: this function's contract.
+    unsafe { write(stream, Frame::Control(Msg::Resize { cols, rows })) }
 }
 
 /// Ends a stream. Once it returns, its callback never runs again; called

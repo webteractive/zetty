@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use zetty_proto::client::{Conn, Quiet};
 use zetty_proto::{Frame, Msg, write_frame};
 
-use crate::{arg, c_string, fail, open};
+use crate::{ErrorSlot, arg, c_string, open};
 
 /// An attached app link. `next` and `reply` may run on different threads.
 pub struct ZcAppLink {
@@ -33,8 +33,10 @@ pub unsafe extern "C" fn zc_app_link_open(
     client: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut ZcAppLink {
-    let made = arg(socket, "socket path")
-        .and_then(|s| Ok((s, arg(client, "client name")?)))
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
+    let made = unsafe { arg(socket, "socket path") }
+        .and_then(|s| Ok((s, unsafe { arg(client, "client name") }?)))
         .and_then(|(s, c)| open(s, c))
         .and_then(|mut conn| {
             conn.set_timeout(Some(std::time::Duration::from_secs(10)))
@@ -57,7 +59,7 @@ pub unsafe extern "C" fn zc_app_link_open(
         });
     match made {
         Ok(link) => Box::into_raw(Box::new(link)),
-        Err(why) => fail(error, &why),
+        Err(why) => error.fail(&why),
     }
 }
 
@@ -73,8 +75,10 @@ pub unsafe extern "C" fn zc_app_link_next(
     link: *mut ZcAppLink,
     error: *mut *mut c_char,
 ) -> *mut c_char {
+    // SAFETY: this function's contract.
+    let error = unsafe { ErrorSlot::new(error) };
     if link.is_null() {
-        return fail(error, "no link given");
+        return error.fail("no link given");
     }
     // SAFETY: a live handle from zc_app_link_open.
     let link = unsafe { &*link };
@@ -84,12 +88,12 @@ pub unsafe extern "C" fn zc_app_link_next(
             Ok(Some(Frame::Control(call @ Msg::AppCall { .. }))) => {
                 return match serde_json::to_string(&call) {
                     Ok(json) => c_string(&json),
-                    Err(e) => fail(error, &e.to_string()),
+                    Err(e) => error.fail(&e.to_string()),
                 };
             }
             Ok(Some(_)) => {}
-            Ok(None) => return fail(error, "the server closed the link"),
-            Err(e) => return fail(error, &format!("the link ended: {e}")),
+            Ok(None) => return error.fail("the server closed the link"),
+            Err(e) => return error.fail(&format!("the link ended: {e}")),
         }
     }
 }
@@ -118,12 +122,14 @@ pub unsafe extern "C" fn zc_app_link_reply(
     let output = if output.is_null() {
         ""
     } else {
-        arg(output, "output").unwrap_or("")
+        // SAFETY: this function's contract.
+        unsafe { arg(output, "output") }.unwrap_or("")
     };
     let error = if error_text.is_null() {
         None
     } else {
-        arg(error_text, "error").ok().map(str::to_owned)
+        // SAFETY: this function's contract.
+        unsafe { arg(error_text, "error") }.ok().map(str::to_owned)
     };
     let frame = Frame::Control(Msg::AppReply {
         id,

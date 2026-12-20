@@ -76,21 +76,36 @@ pub(crate) fn c_string(s: &str) -> *mut c_char {
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// Sets `*error` (when the caller gave a slot) and returns NULL.
-pub(crate) fn fail<T>(error: *mut *mut c_char, why: &str) -> *mut T {
-    if !error.is_null() {
-        // SAFETY: the caller passes a writable slot or NULL.
-        unsafe { *error = c_string(why) };
+/// The caller's `char **error` slot, where a failure's words go.
+#[derive(Clone, Copy)]
+pub(crate) struct ErrorSlot(*mut *mut c_char);
+
+impl ErrorSlot {
+    /// # Safety
+    /// `slot` is NULL or writable for as long as this is used.
+    pub(crate) unsafe fn new(slot: *mut *mut c_char) -> ErrorSlot {
+        ErrorSlot(slot)
     }
-    std::ptr::null_mut()
+
+    /// Stores `why` (when the caller gave a slot) and returns NULL.
+    pub(crate) fn fail<T>(self, why: &str) -> *mut T {
+        if !self.0.is_null() {
+            // SAFETY: `new`'s contract: NULL or writable.
+            unsafe { *self.0 = c_string(why) };
+        }
+        std::ptr::null_mut()
+    }
 }
 
 /// A C string argument as UTF-8; `what` names it in the error.
-pub(crate) fn arg<'a>(p: *const c_char, what: &str) -> Result<&'a str, String> {
+///
+/// # Safety
+/// `p` is NULL or NUL-terminated, and outlives `'a`.
+pub(crate) unsafe fn arg<'a>(p: *const c_char, what: &str) -> Result<&'a str, String> {
     if p.is_null() {
         return Err(format!("no {what} given"));
     }
-    // SAFETY: the caller passes a NUL-terminated string that outlives the call.
+    // SAFETY: this function's contract.
     unsafe { CStr::from_ptr(p) }
         .to_str()
         .map_err(|_| format!("the {what} is not UTF-8"))
@@ -114,7 +129,8 @@ pub unsafe extern "C" fn zc_connect(
     client: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
-    connect_with(socket, client, None, error)
+    // SAFETY: this function's contract is connect_with's.
+    unsafe { connect_with(socket, client, None, error) }
 }
 
 /// `zc_connect` bounded by `timeout_ms`: the hello and, until
@@ -130,18 +146,23 @@ pub unsafe extern "C" fn zc_connect_within(
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
     let within = (timeout_ms > 0).then(|| Duration::from_millis(u64::from(timeout_ms)));
-    connect_with(socket, client, within, error)
+    // SAFETY: this function's contract is connect_with's.
+    unsafe { connect_with(socket, client, within, error) }
 }
 
-fn connect_with(
+/// # Safety
+/// As `zc_connect`.
+unsafe fn connect_with(
     socket: *const c_char,
     client: *const c_char,
     within: Option<Duration>,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
     let timeout = within.unwrap_or(REQUEST_TIMEOUT);
-    let opened = arg(socket, "socket path")
-        .and_then(|s| Ok((s, arg(client, "client name")?)))
+    let opened = unsafe { arg(socket, "socket path") }
+        .and_then(|s| Ok((s, unsafe { arg(client, "client name") }?)))
         .and_then(|(s, c)| match within {
             None => open(s, c),
             Some(t) => Conn::connect_within(Path::new(s), c, t)
@@ -149,7 +170,7 @@ fn connect_with(
         });
     match opened.and_then(|conn| handle(conn, timeout)) {
         Ok(conn) => Box::into_raw(Box::new(conn)),
-        Err(why) => fail(error, &why),
+        Err(why) => error.fail(&why),
     }
 }
 
@@ -276,15 +297,17 @@ pub unsafe extern "C" fn zc_connect_peer(
     theirs: *mut u16,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
     let timeout = if timeout_ms > 0 {
         Duration::from_millis(u64::from(timeout_ms))
     } else {
         REQUEST_TIMEOUT
     };
     let made = (|| {
-        let socket = arg(socket, "socket path")?;
-        let client = arg(client, "client name")?;
-        let peer = arg(peer, "peer")?;
+        let socket = unsafe { arg(socket, "socket path") }?;
+        let client = unsafe { arg(client, "client name") }?;
+        let peer = unsafe { arg(peer, "peer") }?;
         let mut conn = Conn::connect_within(Path::new(socket), client, timeout)
             .map_err(|e| format!("cannot reach {socket}: {e}"))?;
         // The server's own dial may take its DIAL_TIMEOUT (10 s): a shorter
@@ -312,7 +335,7 @@ pub unsafe extern "C" fn zc_connect_peer(
     })();
     match made {
         Ok(conn) => Box::into_raw(Box::new(conn)),
-        Err(why) => fail(error, &why),
+        Err(why) => error.fail(&why),
     }
 }
 
@@ -337,13 +360,15 @@ pub unsafe extern "C" fn zc_connect_ssh(
     theirs: *mut u16,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
     let timeout = if timeout_ms > 0 {
         Duration::from_millis(u64::from(timeout_ms))
     } else {
         REQUEST_TIMEOUT
     };
-    let made = arg(host, "ssh host")
-        .and_then(|host| Ok((host, arg(client, "client name")?)))
+    let made = unsafe { arg(host, "ssh host") }
+        .and_then(|host| Ok((host, unsafe { arg(client, "client name") }?)))
         .map_err(|why| (why, None))
         .and_then(|(host, client)| connect_ssh_with(Path::new("ssh"), host, client, timeout));
     match made {
@@ -353,7 +378,7 @@ pub unsafe extern "C" fn zc_connect_ssh(
                 // SAFETY: the caller passes a writable slot or NULL.
                 unsafe { *theirs = newest };
             }
-            fail(error, &why)
+            error.fail(&why)
         }
     }
 }
@@ -372,12 +397,15 @@ pub unsafe extern "C" fn zc_request(
     msg_json: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut c_char {
+    // SAFETY: this function's contract.
+    let error = unsafe { ErrorSlot::new(error) };
     if conn.is_null() {
-        return fail(error, "no connection given");
+        return error.fail("no connection given");
     }
     // SAFETY: a live handle from zc_connect.
     let conn = unsafe { &*conn };
-    let msg = match arg(msg_json, "message") {
+    // SAFETY: this function's contract.
+    let msg = match unsafe { arg(msg_json, "message") } {
         Ok(text) => match serde_json::from_str::<Msg>(text) {
             // Any type serde does not know reads as `Unknown`, which the
             // server answers as from a newer client; here it is the
@@ -387,21 +415,21 @@ pub unsafe extern "C" fn zc_request(
                     .ok()
                     .and_then(|v| v.get("type").map(|t| t.to_string()))
                     .unwrap_or_else(|| "none".to_owned());
-                return fail(error, &format!("not a message: unknown type {named}"));
+                return error.fail(&format!("not a message: unknown type {named}"));
             }
             Ok(msg) => msg,
-            Err(e) => return fail(error, &format!("not a message: {e}")),
+            Err(e) => return error.fail(&format!("not a message: {e}")),
         },
-        Err(why) => return fail(error, &why),
+        Err(why) => return error.fail(&why),
     };
     let mut c = conn.conn.lock().unwrap_or_else(|e| e.into_inner());
     if conn.dead.load(Ordering::SeqCst) {
-        return fail(error, LOST);
+        return error.fail(LOST);
     }
     match c.request(msg) {
         Ok(reply) => match serde_json::to_string(&reply) {
             Ok(json) => c_string(&json),
-            Err(e) => fail(error, &e.to_string()),
+            Err(e) => error.fail(&e.to_string()),
         },
         Err(e) => {
             let interrupted = conn.dead.load(Ordering::SeqCst);
@@ -414,7 +442,7 @@ pub unsafe extern "C" fn zc_request(
                 }
                 _ => format!("no reply: {e}"),
             };
-            fail(error, &format!("{why}; {LOST}"))
+            error.fail(&format!("{why}; {LOST}"))
         }
     }
 }
