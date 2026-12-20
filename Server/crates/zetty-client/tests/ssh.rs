@@ -106,7 +106,11 @@ fn polls_never_prompt() {
     );
     let dashes = at("--").expect("-- before the host");
     assert_eq!(args[dashes + 1], "box", "{args:?}");
-    assert_eq!(&args[args.len() - 2..], ["zettyd", "relay"], "{args:?}");
+    assert_eq!(
+        args.last().map(String::as_str),
+        Some(zettyd::client::SSH_RELAY),
+        "{args:?}"
+    );
 }
 
 #[test]

@@ -211,3 +211,13 @@ pub fn ssh_exit_code(ssh: &mut std::process::Child, within: Duration) -> Option<
 
 /// How long a failed ssh is given to say how it ended.
 pub const SSH_EXIT_WAIT: Duration = Duration::from_secs(2);
+
+/// What `ssh <host>` runs there to reach that machine's server, as one
+/// argument: the login shell reads it with `-c`, whatever shell it is. It
+/// adds `~/.local/bin`, where `install.sh` links zettyd, to the PATH (a
+/// command over SSH gets a non-login shell, and Ubuntu's adds that folder
+/// only at login). Only `sh` sees the PATH change: csh reads `$PATH:` as a
+/// variable modifier, and in single quotes sh, bash, zsh, fish and csh all
+/// pass it on untouched.
+pub const SSH_RELAY: &str =
+    "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export PATH; exec zettyd relay'";

@@ -858,10 +858,13 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   policy, not a boundary: an SSH user is the owner). `Peers` lists the
   `zetty-` peers with `admitted` and the refusal's words.
 - **The CLI**: `zetty-rs --server <target>` (or `ZETTY_SERVER`): `ssh:<host>`
-  runs `ssh -T <host> env PATH="$PATH:$HOME/.local/bin" zettyd relay` on
-  one end of a socket pair (a command over SSH gets a non-login shell, and
+  runs `ssh -T <host> "sh -c 'PATH=\"$PATH:$HOME/.local/bin\"; export
+  PATH; exec zettyd relay'"` (`client::SSH_RELAY`, one argument) on one
+  end of a socket pair (a command over SSH gets a non-login shell, and
   Ubuntu's adds `~/.local/bin`, where `install.sh` links zettyd, only at
-  login; the quoting reads the same in sh, bash, zsh and fish); anything else is a peer
+  login; only `sh` sees the PATH change, since csh reads `$PATH:` as a
+  modifier, and the single quotes pass through sh, bash, zsh, fish and csh
+  alike, `ssh_reaches_a_box_whose_login_shell_is_csh`); anything else is a peer
   this machine's server dials. `zetty-rs servers` lists this server and its
   peers. An unreachable server is named, exit 3 (the CLI waits 30 s for a
   `Dial`, past the server's own worst case). Everything a server sends is
@@ -899,8 +902,8 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   Sessions, "SSH servers") names servers reached over SSH, listed while
   `zetty-server` is on, Other Macs or not; tailnet peers are asked only
   with Other Macs on (`apply(socket:tailnet:sshHosts:)`). `zc_connect_ssh`
-  runs `ssh -T -o BatchMode=yes -o ConnectTimeout=… -- <host> env
-  PATH="$PATH:$HOME/.local/bin" zettyd relay` on a socket pair and owns
+  runs `ssh -T -o BatchMode=yes -o ConnectTimeout=… -- <host>
+  <SSH_RELAY>` on a socket pair and owns
   that ssh (killed and reaped on `zc_close`): BatchMode, so a poll never
   waits on a password or host-key question, and such a host shows offline.
   ssh gets `ConnectTimeout=10` and the hello waits the request timeout

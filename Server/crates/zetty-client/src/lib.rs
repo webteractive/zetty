@@ -220,14 +220,7 @@ pub fn connect_ssh_with(
     let mut ssh = Command::new(program)
         .args(["-T", "-o", "BatchMode=yes", "-o"])
         .arg(format!("ConnectTimeout={SSH_CONNECT_SECS}"))
-        .args([
-            "--",
-            host,
-            "env",
-            "PATH=\"$PATH:$HOME/.local/bin\"",
-            "zettyd",
-            "relay",
-        ])
+        .args(["--", host, zettyd::client::SSH_RELAY])
         .stdin(Stdio::from(OwnedFd::from(theirs)))
         .stdout(Stdio::from(OwnedFd::from(theirs_out)))
         .stderr(Stdio::null())

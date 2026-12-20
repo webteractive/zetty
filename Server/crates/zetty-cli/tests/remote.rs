@@ -21,9 +21,7 @@ fn fake_ssh() -> tempfile::TempDir {
     let script = format!(
         "#!/bin/sh\n\
          host=$2\n\
-         eval a=\\${{$(($# - 1))}}\n\
-         eval b=\\${{$#}}\n\
-         [ \"$a $b\" = \"zettyd relay\" ] || {{ echo \"fake ssh: unexpected $*\" >&2; exit 64; }}\n\
+         case \"$*\" in *\"exec zettyd relay'\") ;; *) echo \"fake ssh: unexpected $*\" >&2; exit 64 ;; esac\n\
          [ \"$host\" = nowhere ] && {{ echo 'ssh: Could not resolve hostname nowhere' >&2; exit 255; }}\n\
          [ \"$host\" = gone ] && {{ exec 0<&- 1>&-; sleep 0.5; exit 3; }}\n\
          exec '{}' relay\n",
@@ -300,6 +298,12 @@ fn send_over_ssh() {
 /// in `sh -c` with a bare PATH, as a non-interactive SSH command does, and
 /// zettyd is only in `~/.local/bin`.
 fn fake_ssh_to_a_fresh_install() -> (tempfile::TempDir, tempfile::TempDir) {
+    fake_ssh_with_login_shell("/bin/sh")
+}
+
+/// The same, for a login whose shell is `shell` (ssh runs the command with
+/// `<shell> -c`).
+fn fake_ssh_with_login_shell(shell: &str) -> (tempfile::TempDir, tempfile::TempDir) {
     let dir = private_dir("zs");
     let home = private_dir("zh");
     std::fs::create_dir_all(home.path().join(".local/bin")).unwrap();
@@ -308,7 +312,7 @@ fn fake_ssh_to_a_fresh_install() -> (tempfile::TempDir, tempfile::TempDir) {
         "#!/bin/sh\n\
          [ \"$1\" = -T ] && shift\n\
          shift\n\
-         HOME='{}' PATH=/usr/bin:/bin exec /bin/sh -c \"$*\"\n",
+         HOME='{}' PATH=/usr/bin:/bin exec {shell} -c \"$*\"\n",
         home.path().display()
     );
     let path = dir.path().join("ssh");
@@ -322,6 +326,24 @@ fn ssh_finds_zettyd_where_install_sh_puts_it() {
     let s = Server::start();
     new_session(&s, "far");
     let (ssh, _home) = fake_ssh_to_a_fresh_install();
+    let out = ok(with_ssh(&s, ssh.path(), "ssh:box")
+        .args(["session", "list", "--json"])
+        .output()
+        .unwrap());
+    assert!(out.contains("\"far\""), "{out}");
+}
+
+#[test]
+fn ssh_reaches_a_box_whose_login_shell_is_csh() {
+    // csh reads `$PATH:` as a variable modifier, so the remote command
+    // must keep its PATH change away from the login shell.
+    if !Path::new("/bin/csh").exists() {
+        eprintln!("no /bin/csh here; skipped");
+        return;
+    }
+    let s = Server::start();
+    new_session(&s, "far");
+    let (ssh, _home) = fake_ssh_with_login_shell("/bin/csh");
     let out = ok(with_ssh(&s, ssh.path(), "ssh:box")
         .args(["session", "list", "--json"])
         .output()
