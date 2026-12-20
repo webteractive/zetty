@@ -26,7 +26,8 @@ const OWN_VERBS: [&str; 7] = [
 /// before a `--`, and `ZETTY_SERVER` unset or `local`) and not one of
 /// zetty-rs's own verbs. No verb (`zetty`, `--help`, `-V`) is the app's.
 pub fn app_route(args: &[OsString], zetty_server: Option<&str>) -> bool {
-    if zetty_server.is_some_and(|s| !s.is_empty() && s != "local") {
+    // Read as `Target::parse` reads it, or the two disagree on " local".
+    if zetty_server.is_some_and(|s| !s.trim().is_empty() && s.trim() != "local") {
         return false;
     }
     let args: Vec<&str> = args
@@ -106,6 +107,10 @@ mod tests {
             assert!(route(args, None), "{args:?}");
         }
         assert!(route(&["status"], Some("local")));
+        // As `Target::parse` reads it: blanks around it, or only blanks.
+        assert!(route(&["status"], Some(" local\n")));
+        assert!(route(&["status"], Some("  ")));
+        assert!(!route(&["status"], Some(" beam ")));
     }
 
     #[test]
