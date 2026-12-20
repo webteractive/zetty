@@ -179,6 +179,30 @@ pub async fn start_node(
     }
 }
 
+/// How the node stands. A start under way (at launch, or a sign-in's)
+/// mostly ends at once and is waited for; one that takes longer (a Keychain
+/// prompt) is answered as starting.
+async fn tailnet_info(state: &Arc<State>) -> Msg {
+    let settled = tokio::time::timeout(START_WAIT, state.node_start.lock())
+        .await
+        .is_ok();
+    let tailnet = match (settled, state.transport.get().cloned()) {
+        (_, Some(t)) => match blocking(move || t.info()).await {
+            Ok(tailnet) => tailnet,
+            Err(e) => return e,
+        },
+        (false, None) => TailnetInfo {
+            state: "Starting".into(),
+            ..TailnetInfo::default()
+        },
+        (true, None) => TailnetInfo::off(),
+    };
+    Msg::Tailnet { tailnet }
+}
+
+/// How long `GetTailnet` waits on a start under way.
+const START_WAIT: Duration = Duration::from_secs(1);
+
 /// Signs the node in, starting it first if this server runs none yet.
 async fn tailnet_login(state: &Arc<State>) -> Msg {
     let node = match start_node(state, true).await {
@@ -656,15 +680,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 async fn handle(m: Msg, state: &Arc<State>) -> Msg {
     match m {
-        Msg::GetTailnet => match state.transport.get().cloned() {
-            None => Msg::Tailnet {
-                tailnet: TailnetInfo::off(),
-            },
-            Some(t) => match blocking(move || t.info()).await {
-                Ok(tailnet) => Msg::Tailnet { tailnet },
-                Err(e) => e,
-            },
-        },
+        Msg::GetTailnet => tailnet_info(state).await,
         Msg::TailnetLogin => tailnet_login(state).await,
         Msg::Peers => match state.transport.get().cloned() {
             None => Msg::PeerList { peers: Vec::new() },

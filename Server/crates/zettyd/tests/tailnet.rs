@@ -240,3 +240,33 @@ fn two_logins_at_once_start_one_node() {
     }
     assert_eq!(starts(&net), 1, "two sign-ins started two nodes");
 }
+
+#[test]
+fn a_slow_node_start_does_not_hold_up_local_clients() {
+    // A Keychain prompt on an ad-hoc rebuild holds the start this long.
+    let dir = server_dir();
+    let net = common::private_dirs(dir.path(), "net");
+    tailnet(&net);
+    let net_str = net.display().to_string();
+    let started = std::time::Instant::now();
+    let s = Server::start_env(
+        &dir.path().join("srv"),
+        &[
+            ("ZETTY_TEST_TAILNET", net_str.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+            ("ZETTY_TEST_TAILNET_START_SECS", "20"),
+        ],
+    );
+    assert!(matches!(
+        s.conn().request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    let (code, out, err) = zettyd(&dir.path().join("srv"), &["tailnet", "status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("starting"), "{out}");
+}

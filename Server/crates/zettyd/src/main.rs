@@ -341,7 +341,6 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         node_start: Default::default(),
         state_root: state_dirs.root.clone(),
     });
-    let node = zettyd::transport::start(&state_dirs.root, false);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -360,13 +359,16 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
                 }
             });
         }
-        match node {
-            Ok(Some(t)) => {
-                zettyd::api::adopt(&state, t);
+        // Started once serving: reading the saved sign-in can wait on a
+        // Keychain prompt (an ad-hoc rebuild), which must not hold up this
+        // machine's own clients.
+        let starting = state.clone();
+        tokio::spawn(async move {
+            if let Err(Msg::Error { message, .. }) = zettyd::api::start_node(&starting, false).await
+            {
+                eprintln!("zettyd: Tailscale not started: {message}");
             }
-            Ok(None) => {}
-            Err(e) => eprintln!("zettyd: Tailscale not started: {e}"),
-        }
+        });
         let unclaimed = owners::owning_tokens(&state.workspace.workspace());
         state.owners.expire_unclaimed(&state, unclaimed);
         tokio::spawn(owners::watch(state.clone()));

@@ -814,7 +814,10 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   builds `Bridge/tailnet` with Go into a C archive). It starts only with a
   saved sign-in or `ZETTY_TAILSCALE_AUTH_KEY_FILE` (a 0600 file of the
   user's: ephemeral, state in memory); a server never signed in opens no
-  socket (`a_server_with_no_tailnet_state_starts_no_node`). `zettyd tailnet
+  socket (`a_server_with_no_tailnet_state_starts_no_node`). It starts once
+  the server is serving, since reading the sign-in can wait on a Keychain
+  prompt (`a_slow_node_start_does_not_hold_up_local_clients`); `tailnet
+  status` says it is starting meanwhile. `zettyd tailnet
   login` asks the running server to start it (one start at a time,
   `api::start_node`: two would save to one Keychain item) and returns the
   page to open;
