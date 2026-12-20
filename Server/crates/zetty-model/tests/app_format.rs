@@ -176,3 +176,16 @@ fn export_keeps_where_a_pane_started_and_where_it_is() {
     assert_eq!(b["workingDir"], "/Users/me/code/thing");
     assert!(b.get("currentDirectory").is_none(), "{b}");
 }
+
+/// A pane with no account runs under the default login, which the app
+/// stamps as `@default` (nil is only an old pane's, read the same way).
+#[test]
+fn export_writes_no_account_as_the_apps_default() {
+    let v: Value = serde_json::to_value(export(&imported())).unwrap();
+    let split = &v["sessions"][0]["tabs"][0]["layout"]["root"]["split"];
+    assert_eq!(split["first"]["leaf"]["_0"]["accountID"], "@default");
+    assert_eq!(
+        split["second"]["split"]["first"]["leaf"]["_0"]["accountID"],
+        "claude-work"
+    );
+}

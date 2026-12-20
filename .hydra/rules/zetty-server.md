@@ -531,7 +531,8 @@ here too). How each is carried out:
   cwd is `currentDirectory` else `workingDir` (beside one, `workingDir`
   is kept as `Pane::app_working_dir`, so export writes both back);
   `accountID` `@default` is
-  no account and `runningAccountID` is ignored. An `accountID` this server
+  no account (and export writes no account as `@default`, as the app
+  stamps it) and `runningAccountID` is ignored. An `accountID` this server
   does not have is kept unchecked (unlike `NewTab`'s): it is the app's
   record of the pane, and the app starts its switched panes under that
   account itself; a pane this server starts on its own (after a reboot,

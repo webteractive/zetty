@@ -259,7 +259,13 @@ fn app_node(n: &Node) -> AppNode {
                 // app said both; else the one folder the server has.
                 working_dir: p.app_working_dir.clone().unwrap_or_else(|| p.cwd.clone()),
                 current_directory: p.app_working_dir.as_ref().map(|_| p.cwd.clone()),
-                account_id: p.account.clone(),
+                // The app stamps every pane it makes with a concrete
+                // value: the default login is `@default`.
+                account_id: Some(
+                    p.account
+                        .clone()
+                        .unwrap_or_else(|| DEFAULT_ACCOUNT.to_owned()),
+                ),
                 file_tree_visible: false,
             },
         },
