@@ -220,3 +220,47 @@ fn peers_lists_zettys_with_their_refusals() {
             .contains("isn't signed in to Tailscale as you")
     );
 }
+
+/// Descriptors the server has open (its socket connections among them).
+fn open_fds(pid: u32) -> usize {
+    let out = Command::new("lsof")
+        .args(["-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().count()
+}
+
+#[test]
+fn a_dial_whose_far_end_closes_leaves_nothing_open() {
+    let net = Net::new();
+    let (one_server, one) = net.server(ONE);
+    let (mut two_server, _) = net.server(TWO);
+    // One dial first, so whatever a first dial sets up is in the count.
+    drop(dial(&one, "zetty-two"));
+    std::thread::sleep(Duration::from_millis(300));
+    let before = open_fds(one_server.pid());
+    let mut two = dial(&one, "zetty-two");
+    assert!(matches!(
+        two.request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+    two_server.kill();
+    assert!(
+        matches!(two.recv(), Ok(None) | Err(_)),
+        "the dialled connection outlived its far end"
+    );
+    // The client, told the far end is gone, closes its side.
+    drop(two);
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while open_fds(one_server.pid()) > before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server kept the dial's pipe open"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(matches!(
+        conn(&one).request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+}
