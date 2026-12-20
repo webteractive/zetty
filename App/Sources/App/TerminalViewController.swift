@@ -628,14 +628,22 @@ final class TerminalViewController: NSViewController {
     /// waking reopens each pane at that directory. That is why the orphan pass
     /// below still diffs against `sessionOwnerSurfaceIDs`.
     private func endLeftoverSessionsOfHibernatedProjects() {
-        guard let teardown = onSurfacesHibernating, let zmx = ZmxRunner.locate() else { return }
+        // Server sessions are looked for only while the server is on: with it
+        // off nothing could end them (a launch with it on reaps them).
+        let server = serverPanes.flatMap { $0.serverEnabled ? $0 : nil }
+        let zmx = ZmxRunner.locate()
+        guard let teardown = onSurfacesHibernating, zmx != nil || server != nil else { return }
         let dormant = workspace.projects.filter(\.isHibernated).map { project in
             (project, project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
                 .filter { !surfacesAwaitingTeardown.contains($0) })
         }.filter { !$0.1.isEmpty }
         guard !dormant.isEmpty else { return }
+        let socket = server?.socket
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let listed = Set(ZmxRunner.listZettySessions(zmxPath: zmx))
+            let listed = Set(zmx.map { ZmxRunner.listZettySessions(zmxPath: $0) } ?? [])
+            // A server kill that failed during hibernate leaves its holder:
+            // read from the holders' files, no server call.
+            let serverLive: Set<String> = socket.map { Set(ServerPane.holderPIDs(socket: $0).keys) } ?? []
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -643,11 +651,14 @@ final class TerminalViewController: NSViewController {
                         // Re-checked on main: woken meanwhile, or already being
                         // torn down, and it is not ours to end.
                         guard project.isHibernated else { continue }
-                        let alive = panes.filter {
-                            listed.contains(SessionPersistence.sessionName(for: $0))
-                                && !self.surfacesAwaitingTeardown.contains($0)
-                        }
+                        let found = ServerPanes.leftovers(
+                            panes: panes.filter { !self.surfacesAwaitingTeardown.contains($0) },
+                            zmxListed: listed, serverLive: serverLive)
+                        let alive = found.alive
                         guard !alive.isEmpty else { continue }
+                        // Hibernate forgot them; routed again, the teardown
+                        // ends them through the server and waits.
+                        if !found.onServer.isEmpty { server?.register(found.onServer) }
                         ZettyLog.lifecycle.log("reconcile: ending \(alive.count) leftover "
                             + "session(s) of hibernated project")
                         // No foreground known for dormant panes, so nothing is

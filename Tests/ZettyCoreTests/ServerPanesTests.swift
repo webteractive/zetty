@@ -149,6 +149,20 @@ private func launch(_ shell: String, app extra: [String: String] = [:], integrat
     }
 }
 
+/// A hibernated project's session left running is found on either path: a
+/// server kill that failed during hibernate is retried like a zmx one.
+@Test func leftoversOfAHibernatedProjectIncludeServerSessions() {
+    let zmx = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
+    let server = UUID(uuidString: "22222222-2222-4222-8222-222222222222")!
+    let gone = UUID(uuidString: "33333333-3333-4333-8333-333333333333")!
+    let found = ServerPanes.leftovers(
+        panes: [zmx, server, gone],
+        zmxListed: [SessionPersistence.sessionName(for: zmx)],
+        serverLive: [ServerPanes.sessionName(for: server), "p-999999999999"])
+    #expect(found.alive == [zmx, server])
+    #expect(found.onServer == [server])
+}
+
 @Test func orphansSkipTheServersWorkspaceAndLivePanes() {
     let live = UUID(uuidString: "C82E9D78-C121-4F71-9C9F-35468E8E08D7")!
     let orphans = ServerPanes.orphans(

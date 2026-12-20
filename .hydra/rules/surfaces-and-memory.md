@@ -94,7 +94,9 @@ no surface in `WorkspaceModel.sessionOwnerSurfaceIDs` owns, and sweeps orphaned
 `<uuid>.cwd` files in the same pass — that diff spans hibernated projects so a
 dormant pane keeps its cwd file. It ALSO ends every session a HIBERNATED
 project still has (`endLeftoverSessionsOfHibernatedProjects`): a hibernated
-project owns no sessions. Those go through `runTeardown` like hibernation
+project owns no sessions. That includes a server pane's (`ServerPanes.leftovers`,
+from the holders' files while `zetty-server` is on): hibernate forgot its
+route, so it is registered again and the teardown ends it through the server. Those go through `runTeardown` like hibernation
 itself — marked in `surfacesAwaitingTeardown`, killed, then released — so a
 wake landing mid-kill is queued instead of reattaching to a dying session, and
 panes already in a teardown are skipped so the grace period's `exit` is not

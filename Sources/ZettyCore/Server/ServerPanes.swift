@@ -137,6 +137,19 @@ public enum ServerPanes {
         }
     }
 
+    /// A hibernated project's panes whose session still runs: in zmx's
+    /// listing (`zetty-…` names) or on the server (`p-…`, a live holder).
+    /// `onServer` are the latter, which go back on the server route before
+    /// their teardown so it ends them through the server.
+    public static func leftovers(panes: [UUID], zmxListed: Set<String>,
+                                 serverLive: Set<String>) -> (alive: [UUID], onServer: [UUID]) {
+        let onServer = panes.filter { serverLive.contains(sessionName(for: $0)) }
+        let alive = panes.filter {
+            zmxListed.contains(SessionPersistence.sessionName(for: $0)) || onServer.contains($0)
+        }
+        return (alive, onServer)
+    }
+
     /// Recovery's resumes minus those for server panes whose session is
     /// still alive: their agent never stopped, and a resume typed into it
     /// lands in its prompt.
