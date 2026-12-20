@@ -172,13 +172,17 @@ pub enum Msg {
         origin: String,
     },
     /// The app's answer to `AppCall` `id`: what the verb prints, or why it
-    /// failed. Not answered.
+    /// failed, and the app's `zetty` exit status for a failure (2 is a
+    /// usage error, which the caller gets as `ErrorCode::Usage`). Not
+    /// answered.
     AppReply {
         id: u64,
         #[serde(default)]
         output: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<i32>,
     },
     /// The workspace the server owns (projects, tabs, panes), as JSON in
     /// `zetty-model`'s shape, so this crate stays free of the model.
@@ -483,6 +487,9 @@ pub enum ErrorCode {
     Internal,
     /// A tailnet peer that may not connect, told why before it is closed.
     Refused,
+    /// The request's arguments were wrong: a window verb the app's `zetty`
+    /// refused with its usage (exit 2). The CLI exits 2, as for its own.
+    Usage,
     /// A code from a newer peer.
     #[serde(other)]
     Other,

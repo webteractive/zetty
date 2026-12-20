@@ -12,7 +12,8 @@ use zetty_proto::{ErrorCode, Msg};
 
 pub use zetty_proto::APP_CALL_TIMEOUT;
 
-type Answer = Result<String, String>;
+/// What the verb printed, or why it failed and the app's exit status.
+type Answer = Result<String, (String, Option<i32>)>;
 
 /// A call's app connection, whether it is a `quit`, and its caller.
 type Pending = (u64, bool, oneshot::Sender<Answer>);
@@ -88,7 +89,7 @@ impl AppLink {
                 let _ = caller.send(if quits {
                     Ok(String::new())
                 } else {
-                    Err("the Zetty app went away before it answered".into())
+                    Err(("the Zetty app went away before it answered".into(), None))
                 });
             }
         }
@@ -127,7 +128,9 @@ impl AppLink {
         let limit = call_timeout();
         match tokio::time::timeout(limit, answer).await {
             Ok(Ok(Ok(output))) => Msg::AppDone { output },
-            Ok(Ok(Err(message))) => error(ErrorCode::Internal, message),
+            // The app's `zetty` refused the arguments: the caller's usage.
+            Ok(Ok(Err((message, Some(2))))) => error(ErrorCode::Usage, message),
+            Ok(Ok(Err((message, _)))) => error(ErrorCode::Internal, message),
             Ok(Err(_)) => error(
                 ErrorCode::Internal,
                 "the Zetty app went away before it answered",
@@ -142,15 +145,22 @@ impl AppLink {
         }
     }
 
-    /// The app's answer to call `id`; dropped unless `conn` is the
-    /// connection the call went to.
-    pub fn reply(&self, conn: u64, id: u64, output: String, failure: Option<String>) {
+    /// The app's answer to call `id` (`status`: its exit status for a
+    /// failure); dropped unless `conn` is the connection the call went to.
+    pub fn reply(
+        &self,
+        conn: u64,
+        id: u64,
+        output: String,
+        failure: Option<String>,
+        status: Option<i32>,
+    ) {
         let mut pending = lock(&self.pending);
         if pending.get(&id).is_some_and(|(c, _, _)| *c == conn)
             && let Some((_, _, caller)) = pending.remove(&id)
         {
             let _ = caller.send(match failure {
-                Some(message) => Err(message),
+                Some(message) => Err((message, status)),
                 None => Ok(output),
             });
         }

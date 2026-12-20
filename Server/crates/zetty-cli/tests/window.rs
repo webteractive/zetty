@@ -147,10 +147,11 @@ fn help_after_a_window_verbs_arguments_stays_here() {
 }
 
 /// A stand-in for the Zetty app: attaches, then answers one call with
-/// `answer` (output, error) and hands back the call's verb and args.
+/// `answer` (output, error, the app's exit status) and hands back the
+/// call's verb and args.
 fn stand_in_app(
     s: &Server,
-    answer: (&'static str, Option<&'static str>),
+    answer: (&'static str, Option<&'static str>, Option<i32>),
     delay: Duration,
 ) -> std::thread::JoinHandle<(String, serde_json::Value)> {
     use zetty_proto::{Frame, Msg};
@@ -169,6 +170,7 @@ fn stand_in_app(
                     id,
                     output: answer.0.into(),
                     error: answer.1.map(str::to_owned),
+                    status: answer.2,
                 }))
                 .unwrap();
                 // Keep the connection until the caller has its answer.
@@ -182,7 +184,7 @@ fn stand_in_app(
 #[test]
 fn a_window_verb_prints_what_the_app_says() {
     let s = plain();
-    let app = stand_in_app(&s, ("shown README.md\n", None), Duration::ZERO);
+    let app = stand_in_app(&s, ("shown README.md\n", None, None), Duration::ZERO);
     let here = private_dir("zw");
     let o = s
         .cli()
@@ -206,7 +208,7 @@ fn a_window_verb_prints_what_the_app_says() {
 #[test]
 fn a_slow_app_is_waited_for() {
     let s = plain();
-    let app = stand_in_app(&s, ("done\n", None), Duration::from_secs(12));
+    let app = stand_in_app(&s, ("done\n", None, None), Duration::from_secs(12));
     assert_eq!(ok(s.run(&["reload"])), "done\n");
     app.join().unwrap();
 }
@@ -214,7 +216,7 @@ fn a_slow_app_is_waited_for() {
 #[test]
 fn an_app_refusal_exits_1() {
     let s = plain();
-    let app = stand_in_app(&s, ("", Some("no editor is set")), Duration::ZERO);
+    let app = stand_in_app(&s, ("", Some("no editor is set"), None), Duration::ZERO);
     let o = s.run(&["edit", "README.md"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(
@@ -230,9 +232,27 @@ fn an_app_refusal_exits_1() {
 fn focus_after_new_tab_names_the_pane_as_argv() {
     let s = plain();
     project(&s, "a");
-    let app = stand_in_app(&s, ("", None), Duration::ZERO);
+    let app = stand_in_app(&s, ("", None, None), Duration::ZERO);
     let pane = ok(s.run(&["new-tab", "--focus"])).trim().to_owned();
     let (verb, args) = app.join().unwrap();
     assert_eq!(verb, "focus");
     assert_eq!(args, serde_json::json!({"argv": ["--pane", pane]}));
+}
+
+/// The app's usage error (its `zetty` exits 2) is this command's too.
+#[test]
+fn an_app_usage_error_exits_2() {
+    let s = plain();
+    let app = stand_in_app(
+        &s,
+        ("", Some("unknown flag --nope"), Some(2)),
+        Duration::ZERO,
+    );
+    let o = s.run(&["tiles", "--nope"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("unknown flag --nope"),
+        "{o:?}"
+    );
+    app.join().unwrap();
 }

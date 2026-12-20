@@ -50,10 +50,12 @@ public final class ServerAppLink: @unchecked Sendable {
         }
     }
 
-    /// Answers call `id`; false once the link has ended.
+    /// Answers call `id`, with `status` the command's exit status for a
+    /// failure (0: none; 2, a usage error, is the caller's exit 2); false
+    /// once the link has ended.
     @discardableResult
-    public func reply(_ id: UInt64, output: String, error: String?) -> Bool {
-        zc_app_link_reply(link, id, output, error)
+    public func reply(_ id: UInt64, output: String, error: String?, status: Int32 = 0) -> Bool {
+        zc_app_link_reply(link, id, output, error, status)
     }
 
     /// Ends the link: a blocked `next()` throws at once.

@@ -465,9 +465,9 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                         },
                     };
                     let reply = match frame {
-                        Frame::Control(Msg::AppReply { id, output, error }) => {
+                        Frame::Control(Msg::AppReply { id, output, error, status }) => {
                             // Not answered: the caller is.
-                            state.app.reply(conn, id, output, error);
+                            state.app.reply(conn, id, output, error, status);
                             continue;
                         }
                         // The link is the app's own connection: calls must

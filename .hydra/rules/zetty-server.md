@@ -314,7 +314,9 @@ here too). How each is carried out:
   `Refused`; a second app `Exists` until the first's connection ends).
   Each `AppRequest` is pushed to it as `AppCall { id, verb, args, origin }`
   (`origin` `local`, `relayed` or `peer`, for the app to weigh), and its
-  `AppReply { id, output, error }` is the caller's `AppDone` or error. A
+  `AppReply { id, output, error, status }` is the caller's `AppDone` or
+  error (`status` is the app's `zetty` exit status: 2, a usage error, is
+  `ErrorCode::Usage`, which `zetty-rs` exits 2 for, as clap does). A
   reply counts only from the connection the call went to. The app's
   connection ending fails its unanswered calls at once ("went away");
   a call unanswered after `APP_CALL_TIMEOUT` (60 s; `ZETTY_APP_CALL_MS`

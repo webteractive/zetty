@@ -18,6 +18,9 @@ use zettyd::dirs::ServerDirs;
 pub const EXIT_ERROR: u8 = 1;
 pub const EXIT_NO_SESSION: u8 = 2;
 pub const EXIT_NO_SERVER: u8 = 3;
+/// Wrong arguments: clap's own exit, and the app's `zetty` for a window
+/// verb's (`ErrorCode::Usage`).
+pub const EXIT_USAGE: u8 = 2;
 
 #[derive(Debug)]
 pub struct CliError {
@@ -266,6 +269,10 @@ pub fn request(conn: &mut Conn, msg: Msg) -> Result<Msg, CliError> {
             code: ErrorCode::NotFound,
             message,
         } => Err(CliError::new(EXIT_NO_SESSION, message)),
+        Msg::Error {
+            code: ErrorCode::Usage,
+            message,
+        } => Err(CliError::new(EXIT_USAGE, message)),
         Msg::Error { message, .. } => Err(CliError::new(EXIT_ERROR, message)),
         reply => Ok(reply),
     }

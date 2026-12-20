@@ -93,7 +93,8 @@ final class ServerAppLinkRunner: @unchecked Sendable {
             } else {
                 link.reply(call.id, output: result.out,
                            error: ServerAppCalls.errorText(stderr: result.err)
-                               ?? "\(arguments[0]) failed (exit \(result.status))")
+                               ?? "\(arguments[0]) failed (exit \(result.status))",
+                           status: result.status)
             }
         }
     }

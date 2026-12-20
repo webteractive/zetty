@@ -42,6 +42,7 @@ fn reply(app: &mut Conn, id: u64, output: &str, error: Option<&str>) {
         id,
         output: output.into(),
         error: error.map(str::to_owned),
+        status: None,
     }))
     .unwrap();
 }
@@ -208,6 +209,7 @@ fn a_reply_from_elsewhere_is_ignored() {
             id,
             output: "forged".into(),
             error: None,
+            status: None,
         }))
         .unwrap();
     reply(&mut a, id + 1000, "stray", None);

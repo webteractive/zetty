@@ -53,7 +53,9 @@ fn a_call_reaches_the_link_and_its_reply_the_caller() {
     assert_eq!(call["args"]["argv"][1], "ab");
     assert_eq!(call["origin"], "local");
     let id = call["id"].as_u64().unwrap();
-    assert!(unsafe { zc_app_link_reply(link, id, cstr("focused\n").as_ptr(), std::ptr::null()) });
+    assert!(unsafe {
+        zc_app_link_reply(link, id, cstr("focused\n").as_ptr(), std::ptr::null(), 0)
+    });
     let answer = caller.join().unwrap();
     assert_eq!(answer["type"], "app_done", "{answer}");
     assert_eq!(answer["output"], "focused\n");
@@ -76,14 +78,44 @@ fn an_error_reply_reaches_the_caller() {
     });
     let id = next(link).unwrap()["id"].as_u64().unwrap();
     assert!(unsafe {
-        zc_app_link_reply(link, id, cstr("").as_ptr(), cstr("no such file").as_ptr())
+        zc_app_link_reply(
+            link,
+            id,
+            cstr("").as_ptr(),
+            cstr("no such file").as_ptr(),
+            1,
+        )
     });
     let answer = caller.join().unwrap();
     assert_eq!(answer["type"], "error", "{answer}");
+    assert_eq!(answer["code"], "internal", "{answer}");
     assert!(
         answer["message"].as_str().unwrap().contains("no such file"),
         "{answer}"
     );
+    // The app's usage error (exit 2) is the caller's.
+    let socket = s.socket();
+    let caller = std::thread::spawn(move || {
+        let c = connect(&socket).unwrap();
+        let reply = request(
+            c,
+            r#"{"type":"app_request","verb":"tiles","args":{"argv":["--nope"]}}"#,
+        );
+        unsafe { zc_close(c) };
+        reply.unwrap()
+    });
+    let id = next(link).unwrap()["id"].as_u64().unwrap();
+    assert!(unsafe {
+        zc_app_link_reply(
+            link,
+            id,
+            cstr("").as_ptr(),
+            cstr("unknown flag").as_ptr(),
+            2,
+        )
+    });
+    let answer = caller.join().unwrap();
+    assert_eq!(answer["code"], "usage", "{answer}");
     unsafe { zc_app_link_close(link) };
 }
 

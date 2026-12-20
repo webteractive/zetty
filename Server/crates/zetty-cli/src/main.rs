@@ -46,7 +46,7 @@ use client::{CliError, EXIT_ERROR, request, unexpected};
     name = "zetty-rs",
     version = zetty_proto::VERSION,
     about = "Start, list and attach to sessions kept by Zetty's session server (zettyd).",
-    after_help = "Exit codes: 0 ok, 1 error, 2 not found (no such session, pane, project or folder), 3 zettyd not running or not reachable.\nZETTY_SERVER_DIR picks another server directory; ZETTY_SERVER another server."
+    after_help = "Exit codes: 0 ok, 1 error, 2 not found (no such session, pane, project or folder) or wrong arguments (a window verb's too, as the app's zetty says), 3 zettyd not running or not reachable.\nZETTY_SERVER_DIR picks another server directory; ZETTY_SERVER another server."
 )]
 struct Cli {
     /// The server to talk to: ssh:<host> (through `zettyd relay` there), a

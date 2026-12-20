@@ -325,6 +325,7 @@ fn a_peer_cannot_be_the_app_and_its_calls_say_peer() {
         id,
         output: String::new(),
         error: Some("refused".into()),
+        status: None,
     }))
     .unwrap();
     assert!(matches!(asked.join().unwrap(), Msg::Error { .. }));

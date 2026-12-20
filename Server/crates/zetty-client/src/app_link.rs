@@ -95,7 +95,9 @@ pub unsafe extern "C" fn zc_app_link_next(
 }
 
 /// Answers call `id`: what the verb printed, or with `error_text` (NULL for
-/// none) why it failed. False once the link has ended.
+/// none) why it failed and `status` the app's exit status (0 for none; 2,
+/// a usage error, reaches the caller as one). False once the link has
+/// ended.
 ///
 /// # Safety
 /// `link` is NULL or from `zc_app_link_open` and not closed; `output` and
@@ -106,6 +108,7 @@ pub unsafe extern "C" fn zc_app_link_reply(
     id: u64,
     output: *const c_char,
     error_text: *const c_char,
+    status: i32,
 ) -> bool {
     if link.is_null() {
         return false;
@@ -126,6 +129,7 @@ pub unsafe extern "C" fn zc_app_link_reply(
         id,
         output: output.to_owned(),
         error,
+        status: (status != 0).then_some(status),
     });
     let mut writer = link.writer.lock().unwrap_or_else(|e| e.into_inner());
     write_frame(&mut *writer, &frame).is_ok()

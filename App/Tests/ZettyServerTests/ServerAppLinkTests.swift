@@ -27,6 +27,20 @@ import Testing
         #expect(answer["output"] as? String == "focused\n")
     }
 
+    /// The app's `zetty` exiting 2 (usage) is the caller's usage error, so
+    /// `zetty-rs` exits 2 as the app's command does.
+    @Test func aUsageErrorKeepsItsStatus() async throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let link = try ServerAppLink(socket: s.serverSocket)
+        defer { link.close() }
+        let asked = ask(s.serverSocket, "tiles", argv: ["--nope"])
+        let call = try link.next()
+        #expect(link.reply(call.id, output: "", error: "unknown flag --nope", status: 2))
+        let answer = try await asked.value
+        #expect(answer["type"] as? String == "error")
+        #expect(answer["code"] as? String == "usage")
+    }
+
     @Test func interruptEndsNext() async throws {
         let s = try ServerFixture(); defer { s.stop() }
         let link = try ServerAppLink(socket: s.serverSocket)
