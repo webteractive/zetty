@@ -389,8 +389,12 @@ here too). How each is carried out:
   did, with SA_NOCLDWAIT) makes every wait fail with ECHILD, and the server
   runs commands whose status it needs (`git init`, the clone verbs).
   `an_ended_holder_is_not_left_a_zombie` guards it.
-- **Nothing in a holder blocks.** Input waits in a queue (8 MiB; past it the
-  holder stops reading clients and drops query replies). A client more than
+- **Nothing in a holder blocks.** Input waits in a queue (8 MiB; past it
+  a client whose next frame is input waits, and is read no further once
+  that frame is in, and query replies are dropped). Every other client is
+  still read and answered, so Info, Capture and Kill reach a program that
+  has stopped reading; a client that leaves with input waiting stays
+  until it is queued. A client more than
   8 MiB behind on output is disconnected; a snapshot or capture it asked for
   does not count against that until sent (the snapshot goes out in 1 MiB
   frames, a capture too big for one frame is an error). A program that

@@ -747,3 +747,69 @@ fn a_holder_out_of_descriptors_does_not_spin_on_waiting_connections() {
     );
     drop(waiting);
 }
+
+#[test]
+fn a_full_input_queue_does_not_stop_other_clients() {
+    // The program never reads: input piles up past the queue's limit. A
+    // second client must still get answers, and its Kill must end it.
+    let (h, _t) = start("stty raw -echo; sleep 60");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut flooder = Client::connect(&h);
+    let flood = std::thread::spawn(move || {
+        let chunk = Frame::Input(vec![b'x'; 64 * 1024]);
+        for _ in 0..(12 * 16) {
+            if write_frame(&mut flooder.stream, &chunk).is_err() {
+                return;
+            }
+        }
+        // Held open until the session ends.
+        let _ = flooder.recv();
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut other = Client::connect(&h);
+    assert_eq!(other.info().name, h.info.name);
+    other.send(Msg::Kill);
+    other.exited();
+    flood.join().unwrap();
+}
+
+#[test]
+fn input_from_a_client_that_left_while_the_queue_was_full_still_arrives() {
+    // `zetty-rs send` writes and closes at once. With the queue full its
+    // input must wait, not go with the connection.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("out");
+    let (h, _t) = start(&format!(
+        "stty raw -echo; sleep 3; exec cat > '{}'",
+        out.display()
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    let mut flooder = Client::connect(&h);
+    let flood = std::thread::spawn(move || {
+        let chunk = Frame::Input(vec![b'x'; 64 * 1024]);
+        for _ in 0..(10 * 16) {
+            if write_frame(&mut flooder.stream, &chunk).is_err() {
+                break;
+            }
+        }
+        flooder
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut sender = Client::connect(&h);
+    sender.input(b"MARKER-END");
+    drop(sender);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let got = std::fs::read(&out).unwrap_or_default();
+        if got.ends_with(b"MARKER-END") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the input never arrived ({} bytes)",
+            got.len()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(flood.join().unwrap());
+}

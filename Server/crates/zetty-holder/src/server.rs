@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use zetty_proto::{
-    ErrorCode, Frame, MAX_FRAME, Msg, SessionInfo, negotiate, read_frame, write_frame,
+    ErrorCode, Frame, KIND_INPUT, MAX_FRAME, Msg, SessionInfo, negotiate, read_frame, write_frame,
 };
 
 use crate::meta;
@@ -194,6 +194,23 @@ impl Client {
         }
     }
 
+    /// Whether the next frame in `inbuf` is input (whole or not yet).
+    fn input_is_next(&self) -> bool {
+        self.inbuf.len() > 4 && self.inbuf[4] == KIND_INPUT
+    }
+
+    /// Whether `inbuf` holds a whole frame at its front.
+    fn has_whole_frame(&self) -> bool {
+        self.inbuf.len() >= 4
+            && self.inbuf.len()
+                >= 4 + u32::from_be_bytes([
+                    self.inbuf[0],
+                    self.inbuf[1],
+                    self.inbuf[2],
+                    self.inbuf[3],
+                ]) as usize
+    }
+
     /// The next whole frame in `inbuf`. A malformed one ends the client.
     fn next_frame(&mut self) -> Option<Frame> {
         if self.dead || self.inbuf.len() < 4 {
@@ -348,7 +365,7 @@ impl Holder {
     }
 
     fn turn(&mut self) {
-        let read_clients = self.session.input_backlog() <= INPUT_BACKLOG_MAX;
+        let input_full = self.session.input_backlog() > INPUT_BACKLOG_MAX;
         let (listen_ev, master_ev, client_ev) = {
             let mut fds = Vec::with_capacity(2 + self.clients.len());
             if self.accept_after.is_some_and(|t| Instant::now() >= t) {
@@ -376,7 +393,11 @@ impl Holder {
             }
             for c in &self.clients {
                 let mut f = PollFlags::empty();
-                if read_clients && !c.closing && !c.eof {
+                // A client whose next frame is input waits while the queue
+                // is full, and is read no further once that frame is in;
+                // every other client is still read and answered.
+                let waits = input_full && c.input_is_next() && c.has_whole_frame();
+                if !waits && !c.closing && !c.eof {
                     f |= PollFlags::POLLIN;
                 }
                 if c.pending() > 0 {
@@ -424,13 +445,23 @@ impl Holder {
             }
         }
         for i in 0..self.clients.len() {
-            while let Some(frame) = self.clients[i].next_frame() {
+            loop {
+                if self.clients[i].input_is_next()
+                    && self.session.input_backlog() > INPUT_BACKLOG_MAX
+                {
+                    break;
+                }
+                let Some(frame) = self.clients[i].next_frame() else {
+                    break;
+                };
                 self.handle(i, frame);
             }
         }
         for c in &mut self.clients {
             c.flush();
-            if c.eof {
+            // A client that left with input still waiting for room stays
+            // until that input is queued.
+            if c.eof && !c.has_whole_frame() {
                 c.dead = true;
             }
         }

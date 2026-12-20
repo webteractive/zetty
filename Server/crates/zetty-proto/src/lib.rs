@@ -9,7 +9,7 @@ pub mod local;
 mod msg;
 mod version;
 
-pub use frame::{Frame, MAX_FRAME, ProtoError, read_frame, write_frame};
+pub use frame::{Frame, KIND_INPUT, MAX_FRAME, ProtoError, read_frame, write_frame};
 pub use msg::{CreateSession, ErrorCode, Msg, SessionInfo, TailnetInfo};
 pub use version::{
     HOLDERS, PROTOCOL, SUPPORTED, holder_window, negotiate, negotiate_with, supported, valid_name,

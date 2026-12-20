@@ -10,7 +10,8 @@ pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 const KIND_CONTROL: u8 = 0;
 const KIND_OUTPUT: u8 = 1;
-const KIND_INPUT: u8 = 2;
+/// The kind byte of an input frame, for a reader that looks ahead.
+pub const KIND_INPUT: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
