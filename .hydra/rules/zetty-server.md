@@ -532,7 +532,9 @@ here too). How each is carried out:
 - **Client-owned panes** (`Owner::Client(token)`) end, one `ClosePane` each,
   once no connection has sent `Claim { token }` for 30 s; at start-up every
   owning token gets that grace to come back.
-- **Test hooks**: `ZETTY_BOOT_ID` (act out a reboot),
+- **Test hooks**: `ZETTY_BOOT_ID` (act out a reboot by changing it; it is
+  added to the system's boot id, never put in its place, so one left set
+  cannot hide a real reboot),
   `ZETTY_CHECKPOINT_SECS`, `ZETTY_OWNER_GRACE_SECS`, `ZETTY_PROBE_SECS`. Never set them for a
   real server.
 - **Known limits**: OSC 133 prompt marks are not in a reattach snapshot

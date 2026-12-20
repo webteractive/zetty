@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use zettyd::durable::{self, Source};
-use zettyd::state::{StateDirs, boot_id};
+use zettyd::state::{StateDirs, boot_id, boot_id_with};
 
 fn parse(b: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(b).ok()?;
@@ -126,4 +126,14 @@ fn boot_id_is_stable_within_a_boot() {
     let a = boot_id().unwrap();
     assert!(!a.is_empty());
     assert_eq!(a, boot_id().unwrap());
+}
+
+#[test]
+fn a_stand_in_boot_id_still_changes_with_a_real_reboot() {
+    // ZETTY_BOOT_ID left set where a real server runs must not hide a real
+    // reboot: the stand-in is added to the system's id, never in its place.
+    let system = boot_id_with(None).unwrap();
+    let a = boot_id_with(Some("boot-a".into())).unwrap();
+    assert!(a.contains(&system), "{a:?} leaves out {system:?}");
+    assert_ne!(a, boot_id_with(Some("boot-b".into())).unwrap());
 }

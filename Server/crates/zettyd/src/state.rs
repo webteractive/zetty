@@ -65,11 +65,27 @@ impl StateDirs {
 }
 
 /// Changes with every boot: macOS `kern.bootsessionuuid`, Linux's boot_id.
-/// `ZETTY_BOOT_ID` stands in for it, so tests can act out a reboot.
+/// `ZETTY_BOOT_ID` is added to it, so tests can act out a reboot by
+/// changing it; added, not put in its place, so one left set where a real
+/// server runs cannot hide a real reboot.
 pub fn boot_id() -> io::Result<String> {
-    if let Some(id) = std::env::var_os("ZETTY_BOOT_ID").filter(|v| !v.is_empty()) {
-        return Ok(id.to_string_lossy().into_owned());
-    }
+    boot_id_with(
+        std::env::var_os("ZETTY_BOOT_ID")
+            .filter(|v| !v.is_empty())
+            .map(|v| v.to_string_lossy().into_owned()),
+    )
+}
+
+/// `boot_id`, with `stand_in` for `ZETTY_BOOT_ID`.
+pub fn boot_id_with(stand_in: Option<String>) -> io::Result<String> {
+    let system = system_boot_id()?;
+    Ok(match stand_in {
+        Some(id) => format!("{system}+{id}"),
+        None => system,
+    })
+}
+
+fn system_boot_id() -> io::Result<String> {
     #[cfg(target_os = "macos")]
     {
         let mut buf = [0u8; 128];
