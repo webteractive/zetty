@@ -108,8 +108,10 @@ ZcStream *zc_attach(const char *socket, const char *client, const char *session,
                     char **error);
 
 /* Types `len` bytes into a pane session without attaching (its size is
- * kept): through the server to its holder, one write. `timeout_ms` bounds
- * each step, 0 for the default. False with *error set on failure. */
+ * kept): one write to its holder directly (holders/<session>.sock beside
+ * `socket`), so it works while zettyd restarts. `timeout_ms` bounds the
+ * connect and the write, 0 for the default. False with *error set on
+ * failure. */
 bool zc_send(const char *socket, const char *client, const char *session,
              const uint8_t *bytes, size_t len, uint32_t timeout_ms,
              char **error);

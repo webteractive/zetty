@@ -56,8 +56,9 @@ public enum ServerPane {
     }
 
     /// Types `data` into session `name` without attaching (its size is
-    /// kept): what ⟳ and the handoffs type into a pane. False when the
-    /// server, the session or its holder does not answer within `timeout`.
+    /// kept): what ⟳ and the handoffs type into a pane. It goes to the
+    /// session's holder directly, so it works while zettyd restarts. False
+    /// when the session or its holder does not answer within `timeout`.
     public static func send(socket: String, name: String, data: Data, timeout: TimeInterval) -> Bool {
         let ms = UInt32(clamping: Int((max(0.001, timeout) * 1000).rounded(.up)))
         var error: UnsafeMutablePointer<CChar>?

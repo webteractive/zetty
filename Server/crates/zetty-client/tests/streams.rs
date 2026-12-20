@@ -415,6 +415,31 @@ fn send_types_without_resizing() {
     panic!("no sent-42 at 24 80 in {screen:?}");
 }
 
+/// Typing goes straight to the session's holder, so it keeps working while
+/// zettyd itself is down (a restart), and a name never leaves `holders/`.
+#[test]
+fn send_reaches_a_session_while_the_server_is_down() {
+    let mut s = Server::start();
+    session(&s, "t-down", &["/bin/sh"]);
+    s.child.kill().unwrap();
+    s.child.wait().unwrap();
+    let file = s.dir.path().join("down.txt");
+    send(
+        &s,
+        "t-down",
+        &format!("echo typed > '{}'\r", file.display()),
+        0,
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("typed")) {
+        assert!(Instant::now() < deadline, "the text never arrived");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let why = send(&s, "../t-down", "x", 0).unwrap_err();
+    assert!(why.contains("not a session name"), "{why}");
+}
+
 #[test]
 fn send_to_a_missing_session_is_an_error() {
     let s = Server::start();

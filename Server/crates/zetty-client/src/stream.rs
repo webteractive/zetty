@@ -209,11 +209,40 @@ pub unsafe extern "C" fn zc_attach(
     opened.unwrap_or_else(|why| error.fail(&why))
 }
 
+/// The holder of session `session` of the server at `socket`: its socket
+/// is `holders/<session>.sock` beside the server's, so reaching it needs no
+/// call to zettyd (which may be restarting, or off). A name that is not a
+/// session's cannot leave that folder.
+pub(crate) fn holder(
+    socket: &str,
+    client: &str,
+    session: &str,
+    timeout: Duration,
+) -> Result<Conn, String> {
+    if !zetty_proto::valid_name(session) {
+        return Err(format!("not a session name: {session:?}"));
+    }
+    let holders = Path::new(socket)
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("holders");
+    let path = zetty_proto::local::socket_path(&holders, session);
+    let conn = Conn::to_holder(&path, client, timeout).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+            format!("{session}: no such session")
+        }
+        _ => format!("cannot reach {session}'s holder: {e}"),
+    })?;
+    conn.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
 /// Types `len` bytes into the pane session `session` of the server at
-/// `socket` without attaching: through the server to find its holder, then
-/// one `Input` to the holder directly. The session keeps its size and
-/// whoever is attached sees the result. `timeout_ms` bounds each step
-/// (0: the library's default). False with `*error` set on failure.
+/// `socket` without attaching: one `Input` to its holder directly
+/// (`holders/<session>.sock`), so it works while zettyd restarts. The
+/// session keeps its size and whoever is attached sees the result.
+/// `timeout_ms` bounds the connect and the write (0: the library's
+/// default). False with `*error` set on failure.
 ///
 /// # Safety
 /// As `zc_attach`; `bytes` points at `len` readable bytes.
@@ -246,22 +275,7 @@ pub unsafe extern "C" fn zc_send(
             0 => OPEN_TIMEOUT,
             ms => Duration::from_millis(u64::from(ms)),
         };
-        let mut sup = Conn::connect_within(Path::new(socket), client, timeout)
-            .map_err(|e| format!("cannot reach {socket}: {e}"))?;
-        sup.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-        let holder = match sup
-            .request(Msg::Resolve {
-                name: session.to_owned(),
-            })
-            .map_err(|e| e.to_string())?
-        {
-            Msg::Resolved { socket } => socket,
-            Msg::Error { message, .. } => return Err(format!("{session}: {message}")),
-            other => return Err(format!("unexpected reply: {other:?}")),
-        };
-        let mut conn = Conn::to_holder(Path::new(&holder), client, timeout)
-            .map_err(|e| format!("cannot reach {session}'s holder: {e}"))?;
-        conn.set_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        let mut conn = holder(socket, client, session, timeout)?;
         conn.send(&Frame::Input(data))
             .map_err(|e| format!("cannot type into {session}: {e}"))
     })();

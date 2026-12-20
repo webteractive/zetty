@@ -222,7 +222,8 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   `ZmxRunner`'s `sessionPIDs`, `send`, `history`/`historyVT`, `kill`,
   `killAndWait` and `endSessions` answer those names from the server (the
   shell pid from the holders' files, typing through `zc_send`, which never
-  attaches or resizes, screens through `capture`, ends through `kill` plus a
+  attaches or resizes and writes to `holders/<name>.sock` directly, no
+  zettyd call, so it works through a restart, screens through `capture`, ends through `kill` plus a
   wait for the holder to go). So the foreground probe (tool logos, busy
   checks), ⟳ / `restart-agent`, `handoff`, hibernate handoffs and the
   Sessions view work on server panes unchanged; a name the route does not
