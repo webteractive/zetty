@@ -199,3 +199,16 @@ fn pump_never_blocks_on_a_program_that_ignores_its_replies() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn the_program_has_no_terminal_open_but_its_own_three() {
+    // Only stdin, stdout and stderr: a stray copy of the pty in the program
+    // (or in its children, which inherit it) holds the terminal open.
+    let mut s = spawn(
+        "for f in /dev/fd/*; do n=${f##*/}; [ \"$n\" -gt 2 ] && [ -t \"$n\" ] && echo \"leaked-fd-$n\"; done; echo scan-done; sleep 5",
+        80,
+        24,
+    );
+    let screen = wait_for(&mut s, "the scan", |t| t.contains("scan-done"));
+    assert!(!screen.contains("leaked-fd"), "{screen}");
+}

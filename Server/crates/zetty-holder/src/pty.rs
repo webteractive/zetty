@@ -20,13 +20,15 @@ fn winsize(cols: u16, rows: u16) -> Winsize {
 }
 
 /// Opens a pty already at `cols` x `rows`, so the program never sees another
-/// size first. Returns (master, slave); the master is non-blocking and
-/// close-on-exec.
+/// size first. Returns (master, slave); the master is non-blocking, and
+/// both are close-on-exec, so the program gets the slave only as its
+/// stdin, stdout and stderr, never as a stray descriptor of its own.
 pub fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     let pair = openpty(Some(&winsize(cols, rows)), None).map_err(io::Error::from)?;
     let flags = OFlag::from_bits_truncate(fcntl(&pair.master, FcntlArg::F_GETFL)?);
     fcntl(&pair.master, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK))?;
     fcntl(&pair.master, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
+    fcntl(&pair.slave, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
     Ok((pair.master, pair.slave))
 }
 
