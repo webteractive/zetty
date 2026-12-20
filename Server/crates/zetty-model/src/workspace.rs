@@ -190,6 +190,33 @@ impl fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
+/// A project brought in whole (`ImportProject`, `ReplaceProject`), checked
+/// as a saved workspace is: a ratio that is not a number saves as null, and
+/// a file that does not load sets the whole workspace aside; a pane with
+/// another's session name would share its holder. And no agent: the server
+/// records that from a pane's hooks, never from a client (a raw edit could
+/// otherwise set what a reboot resumes).
+fn incoming(project: &mut Project) -> Result<(), EditError> {
+    for t in &mut project.tabs {
+        t.root.fit_ratios().map_err(EditError::Invalid)?;
+        for pane in t.root.panes() {
+            if pane.session != format!("p-{}", &pane.id.to_string()[..12]) {
+                return Err(EditError::Invalid(format!(
+                    "pane {} has the session {:?}, not its own",
+                    pane.id, pane.session
+                )));
+            }
+            if pane.agent.is_some() {
+                return Err(EditError::Invalid(format!(
+                    "pane {} brings an agent: the server records that from its hooks",
+                    pane.id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Workspace {
     pub fn project(&self, id: Id) -> Option<&Project> {
         self.projects.iter().find(|p| p.id == id)
@@ -526,11 +553,7 @@ impl Workspace {
                 if let Some(id) = self.clash(&project) {
                     return Err(EditError::Exists(id));
                 }
-                // A ratio that is not a number saves as null, and a file
-                // that does not load sets the whole workspace aside.
-                for t in &mut project.tabs {
-                    t.root.fit_ratios().map_err(EditError::Invalid)?;
-                }
+                incoming(&mut project)?;
                 if project.hibernated {
                     for t in &mut project.tabs {
                         for pane in t.root.panes_mut() {
@@ -556,9 +579,7 @@ impl Workspace {
                     .iter()
                     .position(|p| p.id == id)
                     .ok_or(EditError::NotFound(id))?;
-                for t in &mut project.tabs {
-                    t.root.fit_ratios().map_err(EditError::Invalid)?;
-                }
+                incoming(&mut project)?;
                 let old = self.projects.remove(i);
                 // Only the server records a pane's agent; the app's copy
                 // carries none, and dropping it would lose its resume. A

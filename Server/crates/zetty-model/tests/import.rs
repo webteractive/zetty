@@ -70,3 +70,37 @@ fn a_tab_id_twice_in_one_import_is_refused() {
     .unwrap_err();
     assert!(matches!(e, EditError::Exists(_)), "{e}");
 }
+
+/// A raw edit brings the model's own project, not the app's: a pane must
+/// still have its own session name (another's would share its holder), and
+/// no agent (the server records that from hooks only).
+#[test]
+fn an_import_must_name_each_panes_own_session_and_no_agent() {
+    let app: AppProject = serde_json::from_str(FIXTURE).unwrap();
+    let fresh = || import(&app, &BTreeMap::new(), None).unwrap();
+    let mut project = fresh();
+    project.tabs[0].root.panes_mut()[0].session = "p-000000000000".into();
+    let e = Workspace::default()
+        .apply(Edit::ImportProject { project })
+        .unwrap_err();
+    assert!(matches!(e, EditError::Invalid(_)), "{e}");
+
+    let mut project = fresh();
+    project.tabs[0].root.panes_mut()[0].agent = Some(zetty_model::agents::AgentInfo {
+        harness: zetty_model::agents::Harness::Claude,
+        session: "s".into(),
+        cwd: None,
+        config: None,
+    });
+    let e = Workspace::default()
+        .apply(Edit::ImportProject {
+            project: project.clone(),
+        })
+        .unwrap_err();
+    assert!(matches!(e, EditError::Invalid(_)), "{e}");
+    // Nor in place of a switched project's layout.
+    let mut ws = Workspace::default();
+    ws.apply(Edit::ImportProject { project: fresh() }).unwrap();
+    let e = ws.apply(Edit::ReplaceProject { project }).unwrap_err();
+    assert!(matches!(e, EditError::Invalid(_)), "{e}");
+}

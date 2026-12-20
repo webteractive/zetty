@@ -521,7 +521,11 @@ here too). How each is carried out:
   out for the app (`Applied::released`) and ends none of its sessions;
   importing it again adopts the sessions still running rather than
   restarting them. An id the workspace has already (project, tab, pane or
-  session name) is `Exists`. A removed pane that lived elsewhere ends no
+  session name) is `Exists`. A project brought in whole (a raw
+  `import_project` or `replace_project` edit too) is checked as a saved
+  workspace is: each pane's session is its own `p-<12 hex>`, and it
+  carries no agent (the server records that from hooks only), else
+  `Invalid`. A removed pane that lived elsewhere ends no
   holder, whatever runs under its name.
 - **Switching a project** (7c, `switch.rs`, zetty-model `app_format`):
   `ImportProject { project, elsewhere, client }` takes one of the app's
