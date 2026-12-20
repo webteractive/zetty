@@ -169,7 +169,8 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   Home or scratch) sends `ImportProject` with each pane's place
   (`ServerPanes.elsewhere`: a pane not on the server is in zmx when there
   since launch, or new while Server Panes is unticked (`inZmx`); the rest
-  the app's) and turns on Server Panes; nothing changes
+  the app's) and turns on Server Panes (switching back turns it off; a
+  Server Panes change in the same sheet save wins); nothing changes
   unless the server agrees. **The app keeps editing its own layout** (a
   ruling: the spec has the server own it; the app drawing the server's
   workspace is later work): after each save `ServerProjectSync` encodes

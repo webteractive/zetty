@@ -57,9 +57,11 @@ final class ProjectSettingsSheet: NSObject {
     private let onSaveServerPanes: ((Bool) -> Void)?
     private let serverPanesCheck = NSButton(
         checkboxWithTitle: "Start new panes on Zetty's server (preview)", target: nil, action: nil)
-    /// Switched onto the server (`Project.serverOwned`), shown with Server Panes.
+    /// Switched onto the server (`Project.serverOwned`), shown with Server
+    /// Panes. Saved with the Server Panes choice when this same save changed
+    /// it, so the switch's own default for it does not override the person.
     private let initialServerOwned: Bool?
-    private let onSaveServerOwned: ((Bool) -> Void)?
+    private let onSaveServerOwned: ((_ on: Bool, _ serverPanes: Bool?) -> Void)?
     private let serverOwnedCheck = NSButton(
         checkboxWithTitle: "Zetty's server keeps this project's layout (preview)", target: nil, action: nil)
 
@@ -88,7 +90,7 @@ final class ProjectSettingsSheet: NSObject {
         serverPanes: Bool? = nil,
         onSaveServerPanes: ((Bool) -> Void)? = nil,
         serverOwned: Bool? = nil,
-        onSaveServerOwned: ((Bool) -> Void)? = nil,
+        onSaveServerOwned: ((_ on: Bool, _ serverPanes: Bool?) -> Void)? = nil,
         onSave: @escaping (ProjectSettings) -> Void
     ) {
         let sheet = ProjectSettingsSheet(
@@ -127,7 +129,7 @@ final class ProjectSettingsSheet: NSObject {
         serverPanes: Bool?,
         onSaveServerPanes: ((Bool) -> Void)?,
         serverOwned: Bool?,
-        onSaveServerOwned: ((Bool) -> Void)?,
+        onSaveServerOwned: ((_ on: Bool, _ serverPanes: Bool?) -> Void)?,
         onSave: @escaping (ProjectSettings) -> Void
     ) {
         self.initialServerOwned = serverOwned
@@ -586,11 +588,13 @@ final class ProjectSettingsSheet: NSObject {
         if let homeDirectory, homeDirectory != initialHomeDirectory {
             onSaveHomeDirectory?(homeDirectory)
         }
+        var serverPanesChanged: Bool?
         if let initialServerPanes, (serverPanesCheck.state == .on) != initialServerPanes {
+            serverPanesChanged = serverPanesCheck.state == .on
             onSaveServerPanes?(serverPanesCheck.state == .on)
         }
         if let initialServerOwned, (serverOwnedCheck.state == .on) != initialServerOwned {
-            onSaveServerOwned?(serverOwnedCheck.state == .on)
+            onSaveServerOwned?(serverOwnedCheck.state == .on, serverPanesChanged)
         }
         onSave(edited)
     }

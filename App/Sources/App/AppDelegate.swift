@@ -1368,7 +1368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             },
             serverOwned: appConfig.serverEnabled && !project.isScratch && !project.isHome
                 ? project.serverOwned : nil,
-            onSaveServerOwned: { [weak self] on in self?.setServerOwned(on, project) }
+            onSaveServerOwned: { [weak self] on, panes in self?.setServerOwned(on, project, panesChoice: panes) }
         ) { [weak self] edited in
             self?.updateProjectSettings(edited, for: project)
         }
@@ -3363,8 +3363,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Switches `project` onto the server, or back, from Project Settings.
-    /// Nothing changes unless the server agrees.
-    private func setServerOwned(_ on: Bool, _ project: ProjectRuntime) {
+    /// Nothing changes unless the server agrees. `panesChoice`: the Server
+    /// Panes choice made in the same save, kept over the switch's default.
+    private func setServerOwned(_ on: Bool, _ project: ProjectRuntime, panesChoice: Bool? = nil) {
         guard let tvc = terminalViewController else { return }
         let socket = serverPanes.socket
         let finish: @MainActor (Error?) -> Void = { [weak self] error in
@@ -3380,8 +3381,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             project.serverOwned = on
             // Switching back: a server pane stays until it restarts, then
-            // comes back on zmx, so new panes start there too.
-            project.newPanesOnServer = on
+            // comes back on zmx, so new panes start there too, unless the
+            // person set Server Panes in the same save.
+            project.newPanesOnServer = panesChoice ?? on
             self.scheduleSave()
         }
         if on {
