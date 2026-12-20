@@ -813,3 +813,46 @@ fn input_from_a_client_that_left_while_the_queue_was_full_still_arrives() {
     }
     drop(flood.join().unwrap());
 }
+
+#[test]
+fn output_sent_before_a_reply_does_not_use_up_its_room() {
+    // A client 6 MB behind asks for a ~7 MB capture: the room the reply
+    // gets must shrink only as the reply itself goes out, not as the older
+    // output ahead of it does, or 3 MB more output drops the client.
+    let flood = "perl -e 'for $l (1..2000) { for $c (0..79) { printf \"\\e[38;2;%d;%d;%d;48;2;%d;%d;%dmX\", ($l+$c)%256, ($l*3)%256, ($c*5)%256, ($l*7+$c)%256, ($c*11)%256, ($l+$c*13)%256 } print \"\\e[0m\\n\" }'";
+    let (h, _t) = start(&format!(
+        "stty -echo; read go; {flood}; echo all-written; read go2; head -c 3000000 /dev/zero | tr '\\0' y; echo; echo after-flood; sleep 60"
+    ));
+    let mut a = Client::connect(&h);
+    a.attach();
+    let mut b = Client::connect(&h);
+    b.input(b"go\r");
+    capture_until(&mut b, false, "all-written");
+    a.send(Msg::Capture { vt: true });
+    // Everything ahead of the reply, and no further.
+    read_output_until(&mut a, "all-written");
+    b.input(b"go2\r");
+    capture_until(&mut b, false, "after-flood");
+    match a.recv() {
+        Some(Frame::Control(Msg::Captured { text })) => assert!(text.contains("all-written")),
+        other => panic!("dropped before the reply: {other:?}"),
+    }
+    read_output_until(&mut a, "after-flood");
+}
+
+/// Reads output frames until `what` has gone by, keeping only a tail.
+fn read_output_until(c: &mut Client, what: &str) {
+    let mut tail = String::new();
+    let mut total = 0usize;
+    while !tail.contains(what) {
+        match c.recv() {
+            Some(Frame::Output(bytes)) => {
+                total += bytes.len();
+                tail.push_str(&String::from_utf8_lossy(&bytes));
+                let keep = tail.len().saturating_sub(64);
+                tail = tail.split_off(tail.floor_char_boundary(keep));
+            }
+            other => panic!("after {total} bytes, waiting for {what:?}: {other:?}"),
+        }
+    }
+}

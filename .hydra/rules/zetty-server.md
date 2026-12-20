@@ -396,7 +396,8 @@ here too). How each is carried out:
   has stopped reading; a client that leaves with input waiting stays
   until it is queued. A client more than
   8 MiB behind on output is disconnected; a snapshot or capture it asked for
-  does not count against that until sent (the snapshot goes out in 1 MiB
+  does not count against that until sent (only its own bytes going out
+  shrink that room, not older output queued ahead of it) (the snapshot goes out in 1 MiB
   frames, a capture too big for one frame is an error). A program that
   floods terminal queries and never reads the answers cannot hang it. The
   meta file is renamed into place without a flush to disk: a flush per

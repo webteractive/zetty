@@ -74,9 +74,12 @@ struct Client {
     /// The client closed its side; frames already read still count.
     eof: bool,
     dead: bool,
-    /// Room above the queue limit for replies the client asked for (a
-    /// snapshot, a capture): their bytes not yet sent.
-    slack: usize,
+    /// Bytes written to the socket so far: `out_pos` counted from the start.
+    sent: u64,
+    /// Replies the client asked for (a snapshot, a capture) not yet wholly
+    /// sent, as `[start, end)` in the same count. Their unsent bytes are
+    /// room above the queue limit; output queued before them is not.
+    replies: std::collections::VecDeque<(u64, u64)>,
 }
 
 impl Client {
@@ -91,7 +94,8 @@ impl Client {
             closing: false,
             eof: false,
             dead: false,
-            slack: 0,
+            sent: 0,
+            replies: std::collections::VecDeque::new(),
         }
     }
 
@@ -99,12 +103,20 @@ impl Client {
         self.out.len() - self.out_pos
     }
 
+    /// Reply bytes still to send: room above the queue limit.
+    fn slack(&self) -> usize {
+        self.replies
+            .iter()
+            .map(|&(start, end)| (end - start.max(self.sent)) as usize)
+            .sum()
+    }
+
     fn send(&mut self, frame: &Frame) {
         if self.dead {
             return;
         }
         if write_frame(&mut self.out, frame).is_err()
-            || self.pending() > CLIENT_QUEUE_MAX + self.slack
+            || self.pending() > CLIENT_QUEUE_MAX + self.slack()
         {
             // Too far behind, or a frame that cannot be sent: let it go
             // rather than hold everyone else up.
@@ -120,14 +132,15 @@ impl Client {
         if self.dead {
             return;
         }
-        let before = self.pending();
+        let start = self.sent + self.pending() as u64;
         if write_frame(&mut self.out, frame).is_err() {
             self.dead = true;
             self.out.clear();
             self.out_pos = 0;
             return;
         }
-        self.slack += self.pending() - before;
+        let end = self.sent + self.pending() as u64;
+        self.replies.push_back((start, end));
     }
 
     fn msg(&mut self, m: Msg) {
@@ -148,7 +161,14 @@ impl Client {
                 Ok(0) => self.dead = true,
                 Ok(n) => {
                     self.out_pos += n;
-                    self.slack = self.slack.saturating_sub(n);
+                    self.sent += n as u64;
+                    while self
+                        .replies
+                        .front()
+                        .is_some_and(|&(_, end)| end <= self.sent)
+                    {
+                        self.replies.pop_front();
+                    }
                 }
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
