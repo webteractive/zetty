@@ -90,6 +90,9 @@ final class ServerServiceRunner: @unchecked Sendable {
             running = .build(try ServerInfo.version(socket: socket, timeout: 2))
         } catch is ServerUnreachable {
             running = .unreachable
+        } catch is ServerVersionMismatch {
+            // Its protocol is not the bundled one's: an update dropped it.
+            running = .tooOld
         } catch {
             running = .tooOld
         }

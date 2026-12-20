@@ -142,7 +142,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   helpers, each launch and config reload asks the server its build
   (`GetVersion`, `zetty_proto::VERSION` with the commit) and compares it
   with the bundled `zettyd --version` (`ServerService.upkeep`): another
-  build, or a server too old to know the question, is restarted (`service
+  build, a server too old to know the question, or one on a protocol the
+  update dropped (it refuses the hello: `zc_connect_within` hands back the
+  version it speaks, `ServerVersionMismatch`) is restarted (`service
   restart`, `kickstart -k`: a new supervisor, the holders and their panes
   untouched); a plist on disk whose job is not loaded is installed again;
   a server that does not answer is left to launchd. `build-server.sh --check` (run by `package.sh

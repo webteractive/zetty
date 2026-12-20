@@ -14,7 +14,9 @@ public enum ServerServiceAction: Equatable, Sendable {
 public enum RunningServerVersion: Equatable, Sendable {
     /// No answer (not started yet, stopped by hand): launchd's to start.
     case unreachable
-    /// Answered, but too old to know `GetVersion`.
+    /// Answered, but too old to know `GetVersion`, or refused the hello
+    /// for its protocol (one the update dropped): restarted onto the
+    /// bundled build.
     case tooOld
     case build(String)
 }

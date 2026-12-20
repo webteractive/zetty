@@ -41,9 +41,11 @@ typedef struct ZcConn ZcConn;
 ZcConn *zc_connect(const char *socket, const char *client, char **error);
 
 /* zc_connect bounded by `timeout_ms`: the hello and, until zc_set_timeout
- * says otherwise, every request (0: the defaults). */
+ * says otherwise, every request (0: the defaults). A server that refuses
+ * the hello for its protocol sets `*theirs` (if not NULL) to the newest
+ * version it speaks. */
 ZcConn *zc_connect_within(const char *socket, const char *client,
-                          uint32_t timeout_ms, char **error);
+                          uint32_t timeout_ms, uint16_t *theirs, char **error);
 
 /* One Msg as JSON in, the reply as JSON out (an error reply is a reply).
  * NULL when no reply came: bad JSON or a type this library does not know

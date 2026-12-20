@@ -6,11 +6,14 @@ public struct ServerUnreachable: Error, CustomStringConvertible, Sendable {
     public let description: String
 
     /// One request on a fresh connection bounded by `timeout`; any failure
-    /// before a reply is `ServerUnreachable`.
+    /// before a reply is `ServerUnreachable`, except a server on another
+    /// protocol, which answered: `ServerVersionMismatch`.
     static func asking(socket: String, client: String, _ msg: [String: Any],
                        timeout: TimeInterval) throws -> [String: Any] {
         do {
             return try ServerConnection(socket: socket, client: client, timeout: timeout).request(msg)
+        } catch let mismatch as ServerVersionMismatch {
+            throw mismatch
         } catch {
             throw ServerUnreachable(description: "\(error)")
         }

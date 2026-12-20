@@ -130,32 +130,36 @@ pub unsafe extern "C" fn zc_connect(
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
     // SAFETY: this function's contract is connect_with's.
-    unsafe { connect_with(socket, client, None, error) }
+    unsafe { connect_with(socket, client, None, std::ptr::null_mut(), error) }
 }
 
 /// `zc_connect` bounded by `timeout_ms`: the hello and, until
-/// `zc_set_timeout` says otherwise, every request (0: the defaults).
+/// `zc_set_timeout` says otherwise, every request (0: the defaults). When
+/// the server refuses the hello for its protocol, `*theirs` (if not NULL)
+/// is the newest version it speaks, else it is left alone.
 ///
 /// # Safety
-/// As `zc_connect`.
+/// As `zc_connect`; `theirs` is NULL or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn zc_connect_within(
     socket: *const c_char,
     client: *const c_char,
     timeout_ms: u32,
+    theirs: *mut u16,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
     let within = (timeout_ms > 0).then(|| Duration::from_millis(u64::from(timeout_ms)));
     // SAFETY: this function's contract is connect_with's.
-    unsafe { connect_with(socket, client, within, error) }
+    unsafe { connect_with(socket, client, within, theirs, error) }
 }
 
 /// # Safety
-/// As `zc_connect`.
+/// As `zc_connect_within`.
 unsafe fn connect_with(
     socket: *const c_char,
     client: *const c_char,
     within: Option<Duration>,
+    theirs: *mut u16,
     error: *mut *mut c_char,
 ) -> *mut ZcConn {
     // SAFETY (here and below): the arguments are as this function's contract says.
@@ -165,8 +169,13 @@ unsafe fn connect_with(
         .and_then(|s| Ok((s, unsafe { arg(client, "client name") }?)))
         .and_then(|(s, c)| match within {
             None => open(s, c),
-            Some(t) => Conn::connect_within(Path::new(s), c, t)
-                .map_err(|e| format!("cannot reach {s}: {e}")),
+            Some(t) => Conn::connect_within(Path::new(s), c, t).map_err(|e| {
+                if let (Some(newest), false) = (newest_of(&e), theirs.is_null()) {
+                    // SAFETY: the caller passes a writable slot or NULL.
+                    unsafe { *theirs = newest };
+                }
+                format!("cannot reach {s}: {e}")
+            }),
         });
     match opened.and_then(|conn| handle(conn, timeout)) {
         Ok(conn) => Box::into_raw(Box::new(conn)),
@@ -206,6 +215,13 @@ fn hello(
             None => (format!("cannot reach {whom}: {e}"), None),
         }
     })
+}
+
+/// The newest protocol a server that refused the hello speaks.
+fn newest_of(e: &std::io::Error) -> Option<u16> {
+    e.get_ref()
+        .and_then(|inner| inner.downcast_ref::<zetty_proto::client::VersionMismatch>())
+        .map(|m| *m.theirs.end())
 }
 
 /// Whether `host` may follow ssh's `--`: a name or `user@name`, never an

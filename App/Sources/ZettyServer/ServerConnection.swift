@@ -38,12 +38,17 @@ public final class ServerConnection: @unchecked Sendable {
 
     /// Connects to the server listening at `socket` (its `zettyd.sock`);
     /// `client` names this side in the server's logs. `timeout` bounds the
-    /// hello and each request (the library's defaults otherwise).
+    /// hello and each request (the library's defaults otherwise). A server
+    /// on another protocol (one an update left running) throws
+    /// `ServerVersionMismatch`.
     public init(socket: String, client: String, timeout: TimeInterval? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
+        var theirs: UInt16 = 0
         let ms = timeout.map { UInt32(clamping: max(1, Int(($0 * 1000).rounded(.up)))) } ?? 0
-        guard let conn = zc_connect_within(socket, client, ms, &error) else {
-            throw failure(error, "cannot reach \(socket)")
+        guard let conn = zc_connect_within(socket, client, ms, &theirs, &error) else {
+            let failed = failure(error, "cannot reach \(socket)")
+            if theirs > 0 { throw ServerVersionMismatch(message: failed.message, theirs: Int(theirs)) }
+            throw failed
         }
         self.conn = conn
     }

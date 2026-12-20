@@ -139,7 +139,7 @@ fn connect_within_gives_up_on_a_silent_server() {
     let (p, client) = (cstr(&path.display().to_string()), cstr("t"));
     let mut err = null_mut();
     let start = Instant::now();
-    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 300, &mut err) };
+    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 300, null_mut(), &mut err) };
     assert!(c.is_null());
     assert!(
         start.elapsed() < Duration::from_secs(2),
@@ -155,7 +155,7 @@ fn connect_within_sets_the_request_timeout() {
     let (_d, path) = slow_server(Duration::from_millis(600));
     let (p, client) = (cstr(&path.display().to_string()), cstr("t"));
     let mut err = null_mut();
-    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 200, &mut err) };
+    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 200, null_mut(), &mut err) };
     assert!(!c.is_null(), "{}", take(err));
     let start = Instant::now();
     let e = request(c, r#"{"type":"list"}"#).unwrap_err();
@@ -166,4 +166,34 @@ fn connect_within_sets_the_request_timeout() {
         start.elapsed()
     );
     unsafe { zc_close(c) };
+}
+
+/// A server the app's update moved off its protocol (an older or newer
+/// zettyd still running): the connect says which version it speaks, so
+/// the app restarts it instead of taking it for one that is down.
+#[test]
+fn connect_within_says_which_protocol_a_refusing_server_speaks() {
+    let dir = private_dir("zcr");
+    let path = dir.path().join("zettyd.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        let Ok((mut conn, _)) = listener.accept() else {
+            return;
+        };
+        if let Ok(Some(Frame::Control(Msg::Hello { .. }))) = read_frame(&mut conn) {
+            let refuse = Msg::Refuse {
+                reason: "no common version".into(),
+                min: PROTOCOL + 50,
+                max: PROTOCOL + 51,
+            };
+            let _ = write_frame(&mut conn, &Frame::Control(refuse));
+        }
+    });
+    let (p, client) = (cstr(&path.display().to_string()), cstr("t"));
+    let (mut err, mut theirs) = (null_mut(), 0u16);
+    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 2000, &mut theirs, &mut err) };
+    assert!(c.is_null());
+    let why = take(err);
+    assert_eq!(theirs, PROTOCOL + 51, "{why}");
+    assert!(why.contains("newer"), "{why}");
 }
