@@ -12,7 +12,7 @@ use crate::client::{CliError, EXIT_NO_SERVER};
 
 /// The verbs only zetty-rs has; every other call is the app's. `hook` is
 /// the hidden verb the hooks `hooks install` writes run (as this binary).
-const OWN_VERBS: [&str; 7] = [
+pub const OWN_VERBS: [&str; 7] = [
     "session",
     "hook",
     "servers",
@@ -59,30 +59,51 @@ pub fn app_binary(own_exe: &Path) -> Option<PathBuf> {
     bundled.then(|| contents.join("MacOS/zetty"))
 }
 
+/// Whether the call asks for the top-level help: `-h` or `--help` with no
+/// verb before a `--`.
+pub fn top_level_help(args: &[OsString]) -> bool {
+    let args: Vec<&str> = args
+        .iter()
+        .map(|a| a.to_str().unwrap_or(""))
+        .take_while(|a| *a != "--")
+        .collect();
+    args.iter().all(|a| a.starts_with('-')) && args.iter().any(|a| *a == "-h" || *a == "--help")
+}
+
 /// Runs the app's command in place of this process when the call is the
-/// app's; returns only when zetty-rs should run it, or with why it cannot.
-pub fn hand_to_app() -> Result<(), CliError> {
+/// app's; returns None when zetty-rs should run it, the exit code when it
+/// is done (the top-level help: the app's, then `own_help`, zetty-rs's own
+/// verbs, which the app's command does not know of), or why it cannot.
+pub fn hand_to_app(own_help: impl FnOnce() -> String) -> Result<Option<u8>, CliError> {
     let Some(app) = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .ok()
         .and_then(|exe| app_binary(&exe))
     else {
-        return Ok(());
+        return Ok(None);
     };
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let server = std::env::var("ZETTY_SERVER").ok();
     if !app_route(&args, server.as_deref()) {
-        return Ok(());
+        return Ok(None);
+    }
+    let cannot = |failure: std::io::Error| {
+        CliError::new(
+            EXIT_NO_SERVER,
+            format!(
+                "cannot run the Zetty app's command at {}: {failure}",
+                app.display()
+            ),
+        )
+    };
+    if top_level_help(&args) {
+        let status = Command::new(&app).args(&args).status().map_err(cannot)?;
+        print!("{}", own_help());
+        let code = status.code().unwrap_or(1);
+        return Ok(Some(u8::try_from(code).unwrap_or(1)));
     }
     // `exec` returns only on failure: same tty, exit code and signals.
-    let failure = Command::new(&app).args(&args).exec();
-    Err(CliError::new(
-        EXIT_NO_SERVER,
-        format!(
-            "cannot run the Zetty app's command at {}: {failure}",
-            app.display()
-        ),
-    ))
+    Err(cannot(Command::new(&app).args(&args).exec()))
 }
 
 #[cfg(test)]

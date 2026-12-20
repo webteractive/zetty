@@ -70,6 +70,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   that installed hooks run, `import-project`, `export-project`). So every verb behaves exactly as the app's command,
   `zmx` included, and app-owned projects stay visible: zetty-rs alone only
   sees the server's workspace. A missing app is exit 3, naming its path.
+  The top-level help (`-h`/`--help`, no verb) runs the app's help as a
+  child, then lists zetty-rs's own verbs (not the hidden `hook`), with the
+  app's exit code.
   Anywhere else (Linux, `target/`) it never hands off.
 - `ZETTY_BIN` (hooks, the mod) stays the app's binary.
 

@@ -65,3 +65,33 @@ fn a_missing_app_is_named() {
     assert_eq!(out.status.code(), Some(3), "{err}");
     assert!(err.contains("Z.app/Contents/MacOS/zetty"), "{err}");
 }
+
+/// `zetty --help` is the app's help, then the verbs only zetty-rs runs,
+/// which the app's command does not know of.
+#[test]
+fn top_level_help_also_lists_its_own_verbs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let link = bundle(tmp.path(), true);
+    for flag in ["--help", "-h"] {
+        let out = run(&link, &[flag]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.starts_with(&format!("app: {flag}\n")), "{text}");
+        for verb in [
+            "session",
+            "servers",
+            "permissions",
+            "hooks",
+            "import-project",
+        ] {
+            assert!(text.contains(&format!("  {verb} ")), "{verb}: {text}");
+        }
+        assert!(
+            !text.contains("  hook "),
+            "the hidden verb is listed: {text}"
+        );
+        assert_eq!(out.status.code(), Some(7), "the app's own exit code");
+    }
+    // A verb's help is the verb's alone.
+    let out = run(&link, &["status", "--help"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "app: status --help\n");
+}

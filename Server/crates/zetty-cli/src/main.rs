@@ -765,9 +765,27 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
     Ok(0)
 }
 
+/// The verbs only zetty-rs runs, for the end of the app's `zetty --help`.
+fn own_verbs_help() -> String {
+    use clap::CommandFactory;
+    let cli = Cli::command();
+    let mut text =
+        String::from("\nAlso, from Zetty's server (zetty-rs; `zetty <verb> --help` for each):\n");
+    for verb in cli.get_subcommands() {
+        let name = verb.get_name();
+        if handoff::OWN_VERBS.contains(&name) && !verb.is_hide_set() {
+            let about = verb.get_about().map(|a| a.to_string()).unwrap_or_default();
+            text.push_str(&format!("  {name:<16}{about}\n"));
+        }
+    }
+    text
+}
+
 fn main() -> ExitCode {
-    if let Err(e) = handoff::hand_to_app() {
-        return fail(&e);
+    match handoff::hand_to_app(own_verbs_help) {
+        Err(e) => return fail(&e),
+        Ok(Some(code)) => return ExitCode::from(code),
+        Ok(None) => {}
     }
     let mut cli = Cli::parse();
     // `remote run MACHINE VERB …` is `--server MACHINE VERB …`.
