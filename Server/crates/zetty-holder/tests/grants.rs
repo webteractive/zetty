@@ -15,7 +15,11 @@ fn full_disk_status_from_path() {
     let shut = dir.path().join("shut.db");
     std::fs::write(&shut, b"x").unwrap();
     std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert_eq!(full_disk_status_from(&shut), Status::Missing);
+    // Root opens a 0o000 file all the same (a Linux CI container).
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        assert_eq!(full_disk_status_from(&shut), Status::Missing);
+    }
     assert_eq!(
         full_disk_status_from(&dir.path().join("none.db")),
         Status::Unknown
