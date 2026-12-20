@@ -961,7 +961,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   unit pins `SHELL` (the login shell from the password database when unset),
   `PATH`, `LANG` and any `ZETTY_SERVER_DIR`/`ZETTY_STATE_DIR`/
   `ZETTY_CLONES_DIR`/`ZETTY_PROBE_SECS` set at install. Output goes to
-  `<state>/zettyd.log`.
+  `<state>/zettyd.log`. A server with no `SHELL` all the same starts a
+  pane with the password database's login shell too, `/bin/sh` only
+  when it names none (`sessions::login_shell`).
 - Tests fake the tools (`ZETTY_LAUNCHCTL`, `ZETTY_SYSTEMCTL`,
   `ZETTY_LOGINCTL`), the home and the label (`ZETTY_SERVICE_LABEL`). The
   real run is opt-in: `ZETTY_E2E_SERVICE=1 cargo test -p zettyd --test

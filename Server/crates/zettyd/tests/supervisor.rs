@@ -464,3 +464,38 @@ fn local_connections_past_the_cap_are_closed_until_one_ends() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// The login shell the password database names for this user.
+fn passwd_shell() -> String {
+    // SAFETY: read at once, on this thread.
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        assert!(!pw.is_null());
+        std::ffi::CStr::from_ptr((*pw).pw_shell)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[test]
+fn a_session_with_no_command_runs_the_login_shell_from_the_password_database() {
+    // launchd and systemd give a service no SHELL.
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[("SHELL", "")]);
+    let info = match s
+        .conn()
+        .request(Msg::Create(CreateSession {
+            name: None,
+            cwd: "/tmp".into(),
+            command: vec![],
+            env: vec![],
+            cols: 0,
+            rows: 0,
+        }))
+        .unwrap()
+    {
+        Msg::Created(info) => *info,
+        other => panic!("not created: {other:?}"),
+    };
+    assert_eq!(info.command, [passwd_shell(), "-l".to_owned()]);
+}

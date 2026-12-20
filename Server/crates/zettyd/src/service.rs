@@ -46,27 +46,11 @@ fn pinned_env() -> Vec<(String, String)> {
         })
         .collect();
     if !env.iter().any(|(k, _)| k == "SHELL")
-        && let Some(shell) = login_shell()
+        && let Some(shell) = crate::sessions::passwd_shell()
     {
         env.insert(0, ("SHELL".into(), shell));
     }
     env
-}
-
-/// The user's login shell from the password database.
-fn login_shell() -> Option<String> {
-    // SAFETY: getpwuid returns a pointer into static storage or null; it is
-    // read at once, on this thread.
-    unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if pw.is_null() || (*pw).pw_shell.is_null() {
-            return None;
-        }
-        let shell = std::ffi::CStr::from_ptr((*pw).pw_shell)
-            .to_string_lossy()
-            .into_owned();
-        (!shell.is_empty()).then_some(shell)
-    }
 }
 
 fn user_name() -> Option<String> {
@@ -75,7 +59,7 @@ fn user_name() -> Option<String> {
     {
         return Some(u);
     }
-    // SAFETY: as in `login_shell`.
+    // SAFETY: as in `sessions::passwd_shell`.
     unsafe {
         let pw = libc::getpwuid(libc::getuid());
         if pw.is_null() || (*pw).pw_name.is_null() {

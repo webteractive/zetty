@@ -33,11 +33,43 @@ pub fn home() -> String {
     std::env::var("HOME").unwrap_or_else(|_| "/".into())
 }
 
+/// `$SHELL -l`; with no `SHELL` (a service gets none), the login shell
+/// the password database names, then `/bin/sh`.
 pub fn login_shell() -> Vec<String> {
-    vec![
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()),
-        "-l".into(),
-    ]
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(passwd_shell)
+        .unwrap_or_else(|| "/bin/sh".into());
+    vec![shell, "-l".into()]
+}
+
+/// The user's login shell from the password database (`getpwuid_r`: the
+/// server starts sessions from several threads).
+pub fn passwd_shell() -> Option<String> {
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: an all-zero passwd is a valid value to be overwritten.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer is to storage that outlives the call; the
+    // strings it fills in point into `buf`.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut pw,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        )
+    };
+    if rc != 0 || found.is_null() || pw.pw_shell.is_null() {
+        return None;
+    }
+    // SAFETY: a NUL-terminated string inside `buf`.
+    let shell = unsafe { std::ffi::CStr::from_ptr(pw.pw_shell) }
+        .to_string_lossy()
+        .into_owned();
+    (!shell.is_empty()).then_some(shell)
 }
 
 /// Starts a holder for `spec` and registers it. The name must be valid and
