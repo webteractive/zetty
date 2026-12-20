@@ -167,15 +167,16 @@ unsafe fn connect_with(
     let timeout = within.unwrap_or(REQUEST_TIMEOUT);
     let opened = unsafe { arg(socket, "socket path") }
         .and_then(|s| Ok((s, unsafe { arg(client, "client name") }?)))
-        .and_then(|(s, c)| match within {
-            None => open(s, c),
-            Some(t) => Conn::connect_within(Path::new(s), c, t).map_err(|e| {
+        .and_then(|(s, c)| {
+            // The defaults too say which protocol a refusing server speaks.
+            let hello = within.unwrap_or(zetty_proto::client::DEFAULT_TIMEOUT);
+            Conn::connect_within(Path::new(s), c, hello).map_err(|e| {
                 if let (Some(newest), false) = (newest_of(&e), theirs.is_null()) {
                     // SAFETY: the caller passes a writable slot or NULL.
                     unsafe { *theirs = newest };
                 }
                 format!("cannot reach {s}: {e}")
-            }),
+            })
         });
     match opened.and_then(|conn| handle(conn, timeout)) {
         Ok(conn) => Box::into_raw(Box::new(conn)),

@@ -177,23 +177,36 @@ fn connect_within_says_which_protocol_a_refusing_server_speaks() {
     let path = dir.path().join("zettyd.sock");
     let listener = UnixListener::bind(&path).unwrap();
     std::thread::spawn(move || {
-        let Ok((mut conn, _)) = listener.accept() else {
-            return;
-        };
-        if let Ok(Some(Frame::Control(Msg::Hello { .. }))) = read_frame(&mut conn) {
-            let refuse = Msg::Refuse {
-                reason: "no common version".into(),
-                min: PROTOCOL + 50,
-                max: PROTOCOL + 51,
+        for _ in 0..2 {
+            let Ok((mut conn, _)) = listener.accept() else {
+                return;
             };
-            let _ = write_frame(&mut conn, &Frame::Control(refuse));
+            if let Ok(Some(Frame::Control(Msg::Hello { .. }))) = read_frame(&mut conn) {
+                let refuse = Msg::Refuse {
+                    reason: "no common version".into(),
+                    min: PROTOCOL + 50,
+                    max: PROTOCOL + 51,
+                };
+                let _ = write_frame(&mut conn, &Frame::Control(refuse));
+            }
         }
     });
     let (p, client) = (cstr(&path.display().to_string()), cstr("t"));
-    let (mut err, mut theirs) = (null_mut(), 0u16);
-    let c = unsafe { zc_connect_within(p.as_ptr(), client.as_ptr(), 2000, &mut theirs, &mut err) };
-    assert!(c.is_null());
-    let why = take(err);
-    assert_eq!(theirs, PROTOCOL + 51, "{why}");
-    assert!(why.contains("newer"), "{why}");
+    // A bound of its own, and 0 for the defaults: both say it.
+    for timeout_ms in [2000, 0] {
+        let (mut err, mut theirs) = (null_mut(), 0u16);
+        let c = unsafe {
+            zc_connect_within(
+                p.as_ptr(),
+                client.as_ptr(),
+                timeout_ms,
+                &mut theirs,
+                &mut err,
+            )
+        };
+        assert!(c.is_null());
+        let why = take(err);
+        assert_eq!(theirs, PROTOCOL + 51, "{timeout_ms} ms: {why}");
+        assert!(why.contains("newer"), "{timeout_ms} ms: {why}");
+    }
 }
