@@ -485,6 +485,18 @@ fn a_late_end_leaves_a_new_session_of_the_same_name_alone() {
     assert!(survived, "a late end of the old session ended the new one");
 }
 
+#[test]
+fn panes_of_a_client_that_never_claims_end_after_the_grace_period() {
+    // Their owner never said Claim, so no connection of it ever closes:
+    // without a timer of their own they would stay until a restart.
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[("ZETTY_OWNER_GRACE_SECS", "1")]);
+    let mut c = s.conn();
+    let project = new_project(&mut c);
+    let (pane, _) = client_tab(&mut c, &project, "never-claimed");
+    wait_for("the unclaimed pane to go", || !has_pane(&mut c, &pane));
+}
+
 fn owned_by(conn: &mut Conn, token: &str) -> usize {
     workspace(conn)
         .to_string()

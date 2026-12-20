@@ -364,6 +364,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         }
         let unclaimed = owners::owning_tokens(&state.workspace.workspace());
         state.owners.expire_unclaimed(&state, unclaimed);
+        tokio::spawn(owners::watch(state.clone()));
         serve(listener, state).await;
         Ok::<(), io::Error>(())
     })?;

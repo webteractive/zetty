@@ -531,7 +531,9 @@ here too). How each is carried out:
   set in the new session. A dim `── restored ──` line follows it.
 - **Client-owned panes** (`Owner::Client(token)`) end, one `ClosePane` each,
   once no connection has sent `Claim { token }` for 30 s; at start-up every
-  owning token gets that grace to come back. A claim during the closing
+  owning token gets that grace to come back, and so does a token that owns
+  panes and was never claimed (`owners::watch`, on every workspace
+  change). A claim during the closing
   stops it: `Claimed` waits for the close in progress, and no pane of the
   token closes after it.
 - **Test hooks**: `ZETTY_BOOT_ID` (act out a reboot by changing it; it is

@@ -28,6 +28,8 @@ struct Presence {
     /// Bumped on every claim and release, so a grace timer can tell whether
     /// the client came back while it slept.
     generation: u64,
+    /// A grace timer runs for this generation.
+    armed: bool,
     /// Held while one of its panes is being closed: a claim waits for it,
     /// so once `Claimed` is sent no more of the client's panes close.
     closing: Arc<tokio::sync::Mutex<()>>,
@@ -64,6 +66,7 @@ impl Owners {
             let p = clients.entry(token.to_owned()).or_default();
             p.connections += 1;
             p.generation += 1;
+            p.armed = false;
             p.closing.clone()
         };
         drop(closing.lock().await);
@@ -79,21 +82,24 @@ impl Owners {
             if p.connections > 0 {
                 return;
             }
+            p.armed = true;
             p.generation
         };
         self.expire_later(state, token.to_owned(), generation);
     }
 
     /// Starts the grace period for every client that owns panes but has no
-    /// connection: at start-up, none has reconnected yet.
+    /// connection and no timer yet: at start-up none has reconnected, and a
+    /// client may make panes it owns without ever claiming them.
     pub fn expire_unclaimed(&self, state: &Arc<State>, tokens: impl IntoIterator<Item = String>) {
         for token in tokens {
             let generation = {
                 let mut clients = self.lock();
                 let p = clients.entry(token.clone()).or_default();
-                if p.connections > 0 {
+                if p.connections > 0 || p.armed {
                     continue;
                 }
+                p.armed = true;
                 p.generation
             };
             self.expire_later(state, token, generation);
@@ -150,6 +156,21 @@ async fn close_owned(
             .workspace
             .edit(&state.registry, &state.holder_exe, Edit::ClosePane { pane })
             .await;
+    }
+}
+
+/// Arms a grace timer for every owner of panes that has none and no
+/// connection, whenever the workspace changes: panes may be made for a
+/// client that never claims them, by any edit.
+pub async fn watch(state: Arc<State>) {
+    let mut changes = state.workspace.subscribe();
+    loop {
+        match changes.recv().await {
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        }
+        let tokens = owning_tokens(&state.workspace.workspace());
+        state.owners.expire_unclaimed(&state, tokens);
     }
 }
 
