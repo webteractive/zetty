@@ -484,7 +484,9 @@ here too). How each is carried out:
 - **Checkpoints**: 60 s after start, then every 300 s, zettyd asks each awake
   pane's holder to `Checkpoint { path }`: the holder writes its screen and
   scrollback (text and styles, no modes) itself, skipping an unchanged
-  file; zettyd then flushes a file that was written to disk (the holder's
+  screen (told by the length and hash of what it last wrote there, never by
+  reading the file back in its loop; a file that has gone is written
+  again); zettyd then flushes a file that was written to disk (the holder's
   loop must not wait on it). Stale temp files are swept each round, and
   snapshots of panes that are gone are removed.
 - **Recovery only after a reboot** (the boot id differs from `boot-id`):

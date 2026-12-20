@@ -60,6 +60,10 @@ pub struct Holder {
     master_hup: bool,
     /// No accepting until then: the last accept failed.
     accept_after: Option<Instant>,
+    /// The last checkpoint written: its path, and its bytes' length and
+    /// hash. An unchanged screen is told from this, never by reading the
+    /// file back (up to 10 MB, from a disk that may be slow) in the loop.
+    last_checkpoint: Option<(PathBuf, usize, u64)>,
 }
 
 struct Client {
@@ -362,6 +366,7 @@ impl Holder {
                 killing: false,
                 master_hup: false,
                 accept_after: None,
+                last_checkpoint: None,
             }),
             Err(e) => {
                 meta::remove(&cfg.dir, &cfg.name);
@@ -658,7 +663,7 @@ impl Holder {
     /// Writes the screen for a later replay, whole or not at all, unless the
     /// file already holds it. No flush to disk here, which would stall the
     /// loop: zettyd flushes the file once this answers that it was written.
-    fn checkpoint(&self, path: &Path) -> io::Result<bool> {
+    fn checkpoint(&mut self, path: &Path) -> io::Result<bool> {
         if !path.is_absolute() {
             return Err(io::Error::new(
                 ErrorKind::InvalidInput,
@@ -666,7 +671,9 @@ impl Holder {
             ));
         }
         let bytes = self.session.capture_for_replay()?;
-        if std::fs::read(path).is_ok_and(|old| old == bytes) {
+        let seal = (path.to_path_buf(), bytes.len(), hash(&bytes));
+        // A file someone removed is written again, unchanged or not.
+        if self.last_checkpoint.as_ref() == Some(&seal) && path.exists() {
             return Ok(false);
         }
         let name = path
@@ -695,7 +702,9 @@ impl Holder {
         if written.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
-        written.map(|_| true)
+        written?;
+        self.last_checkpoint = Some(seal);
+        Ok(true)
     }
 
     /// The program has exited: hand on its last output, tell every client,
@@ -732,6 +741,13 @@ impl Holder {
         }
         status
     }
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 /// The divider drawn under a replayed screen, dim.

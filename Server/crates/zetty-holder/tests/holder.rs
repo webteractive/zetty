@@ -909,3 +909,37 @@ fn a_client_that_half_closes_still_gets_a_large_reply() {
         other => panic!("lost the reply: {other:?}"),
     }
 }
+
+fn checkpoint(c: &mut Client, path: &Path) -> bool {
+    c.send(Msg::Checkpoint {
+        path: path.display().to_string(),
+    });
+    loop {
+        match c.recv() {
+            Some(Frame::Control(Msg::Checkpointed { written })) => return written,
+            Some(Frame::Control(Msg::Error { message, .. })) => panic!("{message}"),
+            Some(_) => {}
+            None => panic!("no answer to the checkpoint"),
+        }
+    }
+}
+
+#[test]
+fn an_unchanged_screen_is_known_without_reading_the_last_snapshot() {
+    // The loop must not stop to read a snapshot of up to 10 MB back from
+    // the disk each round: the holder remembers what it last wrote.
+    let (h, tmp) = start("echo steady; sleep 60");
+    let mut c = Client::connect(&h);
+    capture_until(&mut c, false, "steady");
+    let snap = tmp.path().join("p.vt");
+    assert!(checkpoint(&mut c, &snap));
+    // Unreadable now: only a holder that reads it back would notice.
+    std::fs::set_permissions(&snap, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let unchanged = checkpoint(&mut c, &snap);
+    std::fs::set_permissions(&snap, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!unchanged, "an unchanged screen was written again");
+    // A snapshot that has gone is written again, changed or not.
+    std::fs::remove_file(&snap).unwrap();
+    assert!(checkpoint(&mut c, &snap));
+    assert!(snap.exists());
+}
