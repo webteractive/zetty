@@ -979,7 +979,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   zetty-rs; a plain `attach` would go to the app's Other Macs), and
   `RelayProcesses` finds it by `<peer>:<id>` to end it. The line runs
   through a shell, so `serverRelayCommand` lets in only a `zetty-` name of
-  letters, digits and dashes and a hex pane id. Server machines are
+  letters, digits and dashes and a hex pane id; a server whose name fails
+  that (`isUsableServerPeer`) shows a placeholder saying so, not panes
+  whose relay never starts. Server machines are
   see-and-type only: `takesCommands` stays false, so no layout edits, and
   the disabled edits say it is a Zetty server (not "update it"); `zetty
   remote run` naming one (`zetty-…-server`, `ssh:<host>`) says to use

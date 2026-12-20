@@ -49,15 +49,21 @@ public struct RemoteAttachTarget: Equatable, Sendable {
     /// only a `zetty-` device name of letters, digits and dashes, a hex
     /// pane id and an executable path without spaces are let in.
     public static func serverRelayCommand(executable: String, peer: String, pane: String) -> String? {
-        let name = peer.dropFirst("zetty-".count)
-        let tailnetPeer = peer.hasPrefix("zetty-") && !name.isEmpty && name.count <= 63
-            && name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
-        // Or over SSH (7p): `ssh:<host>`.
-        let sshHost = peer.hasPrefix("ssh:") && SSHServerHost.isValid(String(peer.dropFirst("ssh:".count)))
-        guard tailnetPeer || sshHost,
+        guard isUsableServerPeer(peer),
               RemoteAttachRequest(pane: pane, rows: 0, cols: 0, scrollback: false).isValidPane,
               !executable.isEmpty, !executable.contains(where: \.isWhitespace) else { return nil }
         return "\(executable) --server \(peer) attach --pane \(pane)"
+    }
+
+    /// Whether a server's name may go into its panes' relay line: a
+    /// `zetty-` device name of letters, digits and dashes, or `ssh:<host>`
+    /// (7p). The view shows a placeholder for any other, before its panes.
+    public static func isUsableServerPeer(_ peer: String) -> Bool {
+        let name = peer.dropFirst("zetty-".count)
+        let tailnetPeer = peer.hasPrefix("zetty-") && !name.isEmpty && name.count <= 63
+            && name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+        let sshHost = peer.hasPrefix("ssh:") && SSHServerHost.isValid(String(peer.dropFirst("ssh:".count)))
+        return tailnetPeer || sshHost
     }
 }
 

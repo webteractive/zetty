@@ -139,3 +139,15 @@ private func offline(_ name: String) -> RemoteMachine {
     // Still so at the polls after.
     #expect(tracker.update([offline("zetty-a-server")]).first?.lastSeen == Date(timeIntervalSince1970: 1))
 }
+
+/// A server whose name can't go into a relay line gets a placeholder that
+/// says so, not panes that die at once: the view asks before it builds.
+@Test func aServerNameThatCannotBeRelayedIsKnownBeforehand() {
+    for peer in ["zetty-box-server", "ssh:me@box"] {
+        #expect(RemoteAttachTarget.isUsableServerPeer(peer), "\(peer)")
+    }
+    for peer in ["zetty-a b-server", "zetty-a;x", "ssh:-oProxy", "box"] {
+        #expect(!RemoteAttachTarget.isUsableServerPeer(peer), "\(peer)")
+        #expect(RemoteAttachTarget.serverRelayCommand(executable: "/x/zetty-rs", peer: peer, pane: "ab12cd34") == nil)
+    }
+}

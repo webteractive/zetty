@@ -223,6 +223,14 @@ final class RemoteProjectController {
             showPlaceholder("\(machine.name) is offline. Its panes open here when it's back.")
             return
         }
+        // A server whose name can't go into a relay line: say so here,
+        // rather than build panes whose relay never starts.
+        if ServerPeerMachines.peer(of: machine) != nil, let peer = machine.address,
+           !RemoteAttachTarget.isUsableServerPeer(peer) {
+            showPlaceholder("\(machine.name)'s panes can't be opened here: Zetty takes a server's name only "
+                + "as letters, digits and dashes")
+            return
+        }
         let project = machine.workspace?.projects.first { ($0.id ?? $0.name) == projectID }
         if let project { projectName = project.name }
         if let project, project.hibernated {
