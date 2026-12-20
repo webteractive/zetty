@@ -26,12 +26,23 @@ fn bundle(tmp: &Path, app: bool) -> std::path::PathBuf {
     link
 }
 
+/// Runs the link, retrying while Linux says the file is busy: a copy or
+/// script just written here can still be open for writing in a child that
+/// another test thread forked meanwhile, until that child execs (ETXTBSY).
 fn run(link: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(link)
-        .args(args)
-        .env_remove("ZETTY_SERVER")
-        .output()
-        .unwrap()
+    for _ in 0..100 {
+        match Command::new(link)
+            .args(args)
+            .env_remove("ZETTY_SERVER")
+            .output()
+        {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            other => return other.unwrap(),
+        }
+    }
+    panic!("{} stayed busy", link.display())
 }
 
 #[test]
