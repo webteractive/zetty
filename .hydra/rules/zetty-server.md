@@ -1004,7 +1004,8 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   and less refused to run ("unknown terminal type", found on the VM in
   7p). The app's own panes pass TERM and TERMINFO themselves.
 - **Hooks, the mod and units name `current/bin`, never `versions/<v>/bin`**
-  (`update::stable_bin`, used by `setup::bin_dir`): Linux's `current_exe`
+  (`update::stable_bin`, used by `setup::bin_dir` and `zetty-rs hooks
+  install`): Linux's `current_exe`
   resolves the link, and a versioned path dies with the next prune.
 
 ## libghostty-vt and Zig

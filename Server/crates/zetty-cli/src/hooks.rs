@@ -136,11 +136,19 @@ fn claude_dir(given: Option<PathBuf>) -> Result<PathBuf, CliError> {
     Ok(PathBuf::from(home).join(".claude"))
 }
 
+/// This zetty-rs, named through `current` when it is an installed
+/// version's (`update::stable_bin`): the next update prunes the version.
 fn our_program() -> Result<String, CliError> {
     let exe = std::env::current_exe()
         .and_then(|e| e.canonicalize())
         .map_err(|e| CliError::new(EXIT_ERROR, format!("cannot tell where zetty-rs is: {e}")))?;
-    Ok(exe.display().to_string())
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else {
+        return Ok(exe.display().to_string());
+    };
+    Ok(zettyd::update::stable_bin(dir)
+        .join(name)
+        .display()
+        .to_string())
 }
 
 fn cli_err(e: String) -> CliError {

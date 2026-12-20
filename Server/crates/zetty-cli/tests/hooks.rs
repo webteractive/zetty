@@ -462,3 +462,35 @@ fn codex_hook_reports_and_chains() {
         "{o:?}"
     );
 }
+
+#[test]
+fn install_from_an_installed_version_names_current_not_the_version() {
+    // install.sh's layout: versions/<v>/bin, with current -> versions/<v>.
+    let root = private_dir();
+    let bin = root.path().join("versions/0.1.0/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(CLI, bin.join("zetty-rs")).unwrap();
+    std::os::unix::fs::symlink("versions/0.1.0", root.path().join("current")).unwrap();
+    let d = private_dir();
+    let out = Command::new(root.path().join("current/bin/zetty-rs"))
+        .args(["hooks", "install", "--claude-dir"])
+        .arg(d.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let command = settings(d.path())["hooks"]["Stop"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let stable = root
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("current/bin/zetty-rs");
+    assert!(
+        command.contains(&stable.display().to_string()),
+        "{command} does not name {}",
+        stable.display()
+    );
+    assert!(!command.contains("versions/"), "{command}");
+}
