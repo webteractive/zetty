@@ -2216,6 +2216,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_: Notification) {
+        // The server sees the app go now (calls fail at once), and the link
+        // is never attached again mid-teardown.
+        serverAppLink.apply(socket: nil)
         controlSocketServer?.stop()
         remoteServer?.stop()
         remoteMachinesClient?.stop()

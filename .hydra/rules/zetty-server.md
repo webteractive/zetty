@@ -385,7 +385,8 @@ here too). How each is carried out:
   `local` calls run: `relayed` and `peer` ones are refused, since Other
   Macs keep their own path and `RemoteRunPolicy` until Tailscale moves
   into the server. A call that reached the app before its caller gave up
-  (Ctrl-C, timeout) is still carried out.
+  (Ctrl-C, timeout) is still carried out. The link is dropped first thing
+  in `applicationWillTerminate`, so the server fails new calls at once.
 - **A pane is addressed** by `--pane <prefix>`, `--cwd <path>`, or
   `$ZETTY_PANE` on the local server; several matches are an error listing
   every one, never the first (`panes::resolve`). **A project** by its name
