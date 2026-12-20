@@ -163,5 +163,9 @@ identical numbers. Precompute the expected value into a typed constant.
 
 **Server panes** (`Surface.onServer`) list here under their zmx-shaped name
 (`zetty-<8 hex>`): `ZmxRunner.sessionPIDsIfListed` merges their shell pids
-from `ZmxRunner.servers`, and a kill from this view ends the server session
-through the same route (`zetty-server.md`, "Server panes").
+from `ZmxRunner.servers`. A kill from this view on a row with a pane closes
+the pane, as for a zmx pane (`killSession`); the close then ends the server
+session through the route (`ZmxRunner.kill` → `ServerSessionRoute.end`,
+`zetty-server.md`, "Server panes"). A row with no pane is a zmx orphan: a
+server pane's route exists only while its pane does, and server orphans are
+reaped at launch (`ServerPanes.orphans`).
