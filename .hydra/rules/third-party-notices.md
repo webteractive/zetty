@@ -73,10 +73,13 @@ notices** (`package-linux.sh` copies `THIRD_PARTY_NOTICES.md` and
 `Contents/Helpers` and links `zetty-client`; between them they reach every
 Rust crate `zettyd`, `zetty-holder`, `zetty-rs` and `zetty-client` pull in
 through normal dependencies, and on Linux five more Go modules of the
-Tailscale bridge. After any `Server/Cargo.lock` or
-`Bridge/tailnet/go.mod` change, run `Server/scripts/server-notices.py`: it
-rewrites `licenses/zetty-server-rust-crates.txt` and
-`licenses/tailscale-go-modules-linux.txt` and prints the two tables for the
+Tailscale bridge, and all of them the Rust standard library. After any
+`Server/Cargo.lock`, `Bridge/tailnet/go.mod` or `Server/rust-toolchain.toml`
+change, run `Server/scripts/server-notices.py`: it
+rewrites `licenses/zetty-server-rust-crates.txt`,
+`licenses/tailscale-go-modules-linux.txt` and
+`licenses/rust-standard-library.txt` (the toolchain's own
+`COPYRIGHT-library`, as text) and prints the two tables for the
 "The server (in the app, and the Linux tarball)" section. It stops on a crate with no license file
 (add its text by hand); Ghostty's own crates are covered by
 `ghostty-MIT.txt`.

@@ -9,14 +9,19 @@ notices that ship in the Linux tarball and the app:
   licenses/tailscale-go-modules-linux.txt  Go modules the Linux build of the
                                            Tailscale bridge links beyond the
                                            macOS set (tailscale-go-modules.txt)
+  licenses/rust-standard-library.txt       the Rust standard library every
+                                           binary links: the pinned
+                                           toolchain's own COPYRIGHT-library
 
 and prints the two tables for THIRD_PARTY_NOTICES.md. Run it from anywhere
-after a Cargo.lock or Bridge/tailnet/go.mod change; see
+after a Cargo.lock, Bridge/tailnet/go.mod or rust-toolchain.toml change; see
 .hydra/rules/third-party-notices.md.
 """
 
+import html
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -87,7 +92,28 @@ def module_dir(path):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
+def rust_std():
+    """The pinned toolchain's notices for its standard library, as text."""
+    run = lambda *a: subprocess.run(a, cwd=SERVER, check=True, capture_output=True,
+                                    text=True).stdout.strip()
+    source = os.path.join(run("rustc", "--print", "sysroot"),
+                          "share", "doc", "rust", "COPYRIGHT-library.html")
+    with open(source, encoding="utf-8") as fh:
+        text = html.unescape(re.sub(r"<[^>]+>", "", fh.read()))
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip("\n")
+    return run("rustc", "-V"), text
+
+
 def main():
+    version, std = rust_std()
+    with open(os.path.join(LICENSES, "rust-standard-library.txt"), "w", encoding="utf-8") as fh:
+        fh.write(f"The Rust standard library, linked into every program of the Zetty\n"
+                 f"server and the app's zetty-client: the notices {version}\n"
+                 f"ships (share/doc/rust/COPYRIGHT-library.html), as text. Regenerate\n"
+                 f"with Server/scripts/server-notices.py.\n\n")
+        fh.write(std + "\n")
+
     crates = rust_crates()
     with open(os.path.join(LICENSES, "zetty-server-rust-crates.txt"), "w", encoding="utf-8") as fh:
         fh.write("Licenses of the Rust crates linked into the Zetty server (zettyd,\n"

@@ -93,7 +93,10 @@ Highway and Wuffs, covered by the [`ghostty-MIT.txt`](licenses/ghostty-MIT.txt),
 [`simdutf-MIT.txt`](licenses/simdutf-MIT.txt), [`highway.txt`](licenses/highway.txt)
 and [`wuffs-Apache-2.0.txt`](licenses/wuffs-Apache-2.0.txt) texts above,
 plus the Zig standard library and compiler-rt (MIT), which require no
-notice in binary form. The Linux `zettyd` also links the Tailscale bridge
+notice in binary form. Every one of them links the Rust standard library
+(© The Rust Project Developers, MIT or Apache-2.0, with the crates it is
+built from); its notices, as the pinned Rust toolchain ships them, are in
+[`rust-standard-library.txt`](licenses/rust-standard-library.txt). The Linux `zettyd` also links the Tailscale bridge
 (the app's is built without it): the Go modules listed above, and these as well, whose texts are in
 [`tailscale-go-modules-linux.txt`](licenses/tailscale-go-modules-linux.txt):
 
