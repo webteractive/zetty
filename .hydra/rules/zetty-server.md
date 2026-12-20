@@ -903,6 +903,11 @@ here too). How each is carried out:
   (shared with zetty-cli's), which draws Claude's box and, asked to
   `/compact`, writes the marker, keeps a draft, or compacts forever, in a
   temp `HOME`; compaction itself is tested on a scripted `Pane`. `ZETTY_PROBE_SECS` speeds up the probe.
+  A test that runs a script the moment it writes it, while other tests
+  spawn, writes it from a child process (`write_program` in
+  zetty-client's `ssh.rs`): written by the test process, a child forked
+  meanwhile holds it open until its exec, and Linux then refuses to run
+  it with ETXTBSY (2026-12-20).
 
 ## Clones
 

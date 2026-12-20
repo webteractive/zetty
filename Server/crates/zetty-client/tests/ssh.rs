@@ -3,7 +3,6 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::ptr;
 use std::time::{Duration, Instant};
@@ -16,6 +15,25 @@ use zetty_client::*;
 /// `gone` (the relay's exit 3, ssh a moment later), and otherwise runs `zettyd relay` against `s`.
 struct FakeSsh {
     dir: tempfile::TempDir,
+}
+
+/// Writes an executable from another process: written here, it is open for
+/// writing in any test's child forked meanwhile, until that child's exec,
+/// and running it then fails with ETXTBSY (Linux).
+fn write_program(path: &std::path::Path, script: &str) {
+    use std::io::Write;
+    let mut sh = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    assert!(sh.wait().unwrap().success());
 }
 
 impl FakeSsh {
@@ -36,9 +54,7 @@ impl FakeSsh {
             server = s.dir.path().display(),
             zettyd = common::sibling("zettyd").display(),
         );
-        let path = dir.path().join("ssh");
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&dir.path().join("ssh"), &script);
         FakeSsh { dir }
     }
 

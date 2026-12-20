@@ -469,7 +469,14 @@ fn install_from_an_installed_version_names_current_not_the_version() {
     let root = private_dir();
     let bin = root.path().join("versions/0.1.0/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(CLI, bin.join("zetty-rs")).unwrap();
+    // Copied by cp: a copy this process writes is open for writing in any
+    // test's child forked meanwhile, and Linux refuses to run it (ETXTBSY).
+    let copied = Command::new("cp")
+        .arg(CLI)
+        .arg(bin.join("zetty-rs"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
     std::os::unix::fs::symlink("versions/0.1.0", root.path().join("current")).unwrap();
     let d = private_dir();
     let out = Command::new(root.path().join("current/bin/zetty-rs"))
