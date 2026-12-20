@@ -6,7 +6,6 @@ use std::cell::Cell;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, broadcast};
 use zetty_model::accounts::Account;
@@ -101,23 +100,21 @@ impl Workspaces {
         let ws = match loaded {
             Ok(Some((ws, source))) => {
                 if source == Source::Backup {
+                    // Aside before the next save, which would otherwise
+                    // make the unreadable file the backup.
+                    let moved = durable::set_aside(&file);
                     eprintln!(
-                        "zettyd: {} was unreadable; using its backup",
-                        file.display()
+                        "zettyd: {} was unreadable; using its backup{}",
+                        file.display(),
+                        if moved.is_ok() { " (moved aside)" } else { "" }
                     );
                 }
                 ws
             }
             Ok(None) => Workspace::default(),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                let stamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
                 for p in [file.clone(), durable::backup_path(&file)?] {
-                    let mut aside = p.clone().into_os_string();
-                    aside.push(format!(".corrupt-{stamp}"));
-                    let _ = std::fs::rename(&p, aside);
+                    let _ = durable::set_aside(&p);
                 }
                 eprintln!(
                     "zettyd: {} and its backup were unreadable; moved aside, starting empty",

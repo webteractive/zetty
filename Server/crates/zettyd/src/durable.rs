@@ -116,8 +116,20 @@ pub fn read_with_fallback<T>(
     }
 }
 
-/// Removes `.<name>.<random>.tmp` files older than `older_than` left by a
-/// write that never finished.
+/// Moves `path` aside as `<path>.corrupt-<unix time>`, keeping it for a
+/// person to look at. After a fallback to the backup this must come before
+/// the next `write`, which would otherwise link the unusable file in as
+/// the new backup in place of the good one.
+pub fn set_aside(path: &Path) -> io::Result<()> {
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(".corrupt-{stamp}"));
+    fs::rename(path, aside)
+}
+
 /// Flushes a file written elsewhere (a holder's checkpoint) to the disk,
 /// with its directory entry.
 pub fn sync_written(path: &Path) -> io::Result<()> {
@@ -128,6 +140,8 @@ pub fn sync_written(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Removes `.<name>.<random>.tmp` files older than `older_than` left by a
+/// write that never finished.
 pub fn sweep_temps(dir: &Path, older_than: Duration) -> io::Result<()> {
     let now = SystemTime::now();
     for entry in fs::read_dir(dir)? {

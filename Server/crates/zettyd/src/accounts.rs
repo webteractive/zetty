@@ -30,6 +30,15 @@ impl AccountStore {
     pub fn load(file: PathBuf) -> io::Result<AccountStore> {
         let parse = |b: &[u8]| serde_json::from_slice::<Vec<Account>>(b).ok();
         let list = match durable::read_with_fallback(&file, parse) {
+            Ok(Some((list, durable::Source::Backup))) => {
+                // Before the next save makes it the backup.
+                let _ = durable::set_aside(&file);
+                eprintln!(
+                    "zettyd: {} was unreadable; using its backup",
+                    file.display()
+                );
+                list
+            }
             Ok(found) => found.map(|(l, _)| l).unwrap_or_default(),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 let mut aside = file.clone().into_os_string();

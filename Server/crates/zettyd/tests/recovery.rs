@@ -234,6 +234,46 @@ fn a_corrupt_workspace_recovers_from_bak() {
 }
 
 #[test]
+fn the_backup_a_server_fell_back_to_survives_its_next_save() {
+    // Started from the backup, the next save must not link the torn main
+    // file in as the new backup: a second bad write would then leave
+    // nothing to fall back to.
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    let mut c = s.conn();
+    let a = edit(
+        &mut c,
+        json!({"type": "new_project", "name": "first", "root": "/tmp", "preserve": true}),
+    );
+    let project = a["project"].as_str().unwrap().to_owned();
+    edit(
+        &mut c,
+        json!({"type": "rename_project", "project": project, "name": "second"}),
+    );
+    drop(c);
+    s.kill();
+    let state = dir.path().join("state");
+    std::fs::write(state.join("workspace.json"), b"{ torn").unwrap();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    edit(
+        &mut c,
+        json!({"type": "rename_project", "project": project, "name": "third"}),
+    );
+    let bak = std::fs::read(state.join("workspace.json.bak")).unwrap();
+    let bak: serde_json::Value = serde_json::from_slice(&bak)
+        .unwrap_or_else(|e| panic!("the backup is {:?}: {e}", String::from_utf8_lossy(&bak)));
+    assert_eq!(bak["projects"][0]["name"], json!("first"));
+    // The torn file is kept aside, not lost.
+    let aside = std::fs::read_dir(&state)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+        .count();
+    assert_eq!(aside, 1);
+}
+
+#[test]
 fn a_pane_without_a_snapshot_is_rebuilt_as_a_plain_shell() {
     let dir = server_dir();
     let mut s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-a")]);

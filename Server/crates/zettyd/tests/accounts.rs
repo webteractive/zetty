@@ -152,6 +152,24 @@ fn accounts_survive_a_restart() {
 }
 
 #[test]
+fn the_accounts_backup_survives_the_save_after_a_fallback() {
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    add_account(&mut s.conn(), "codex", "one", "/tmp/codex-one").unwrap();
+    add_account(&mut s.conn(), "codex", "two", "/tmp/codex-two").unwrap();
+    s.kill();
+    let file = dir.path().join("state").join("accounts.json");
+    std::fs::write(&file, b"[ torn").unwrap();
+    let s = Server::start(dir.path());
+    assert_eq!(accounts(&mut s.conn())[0]["name"], "one");
+    add_account(&mut s.conn(), "codex", "three", "/tmp/codex-three").unwrap();
+    let bak = std::fs::read(dir.path().join("state").join("accounts.json.bak")).unwrap();
+    let bak: Value = serde_json::from_slice(&bak)
+        .unwrap_or_else(|e| panic!("the backup is {:?}: {e}", String::from_utf8_lossy(&bak)));
+    assert_eq!(bak[0]["name"], "one");
+}
+
+#[test]
 fn an_account_in_use_cannot_be_removed() {
     let dir = server_dir();
     let s = Server::start(dir.path());

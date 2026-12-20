@@ -458,8 +458,10 @@ here too). How each is carried out:
   the real workspace and starts its panes.
 - **Durable writes** (`durable::write`): a fresh 0600 temp file, full flush
   (F_FULLFSYNC on macOS), the old file hard-linked to `.bak`, rename, flush
-  the directory. A newest file that will not parse falls back to `.bak`; two
-  that do not parse are moved aside as `.corrupt-<time>` and the server
+  the directory. A newest file that will not parse falls back to `.bak`,
+  and is moved aside as `.corrupt-<time>` first (`durable::set_aside`), so
+  the next save does not make it the backup; two that do not parse are
+  moved aside as `.corrupt-<time>` and the server
   starts empty, which ends no session, and keeps every snapshot. A file that
   cannot be read (permissions, a disk error) stops the server rather than
   being taken for corrupt, and a file from a newer format is refused before
