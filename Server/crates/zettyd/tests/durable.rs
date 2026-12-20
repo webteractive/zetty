@@ -188,3 +188,21 @@ fn brought_home_marks_are_gone_for_readers_when_the_save_fails() {
         "readers still see a pane in the app"
     );
 }
+
+/// Each file set aside is kept: two in one second must not take one name.
+#[test]
+fn two_files_set_aside_in_one_second_are_both_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.json");
+    std::fs::write(&path, b"{ torn").unwrap();
+    durable::set_aside(&path).unwrap();
+    std::fs::write(&path, b"{ torn again").unwrap();
+    durable::set_aside(&path).unwrap();
+    let mut kept: Vec<Vec<u8>> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| std::fs::read(e.path()).unwrap())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, vec![b"{ torn".to_vec(), b"{ torn again".to_vec()]);
+}

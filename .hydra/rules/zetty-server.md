@@ -582,7 +582,10 @@ here too). How each is carried out:
   and is moved aside as `.corrupt-<time>` first (`durable::set_aside`), so
   the next save does not make it the backup; two that do not parse are
   moved aside as `.corrupt-<time>` and the server
-  starts empty, which ends no session, and keeps every snapshot. A file that
+  starts empty, which ends no session, and keeps every snapshot. A copy set
+  aside never takes the place of an earlier one: a second in the same
+  second gets `-1` after its time (a link, not a rename;
+  `two_files_set_aside_in_one_second_are_both_kept`, 2026-12-21). A file that
   cannot be read (permissions, a disk error) stops the server rather than
   being taken for corrupt, and a file from a newer format is refused before
   any fallback, even when this server cannot parse it.

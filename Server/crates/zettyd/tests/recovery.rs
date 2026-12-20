@@ -230,7 +230,8 @@ fn a_corrupt_workspace_recovers_from_bak() {
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
         .count();
-    assert_eq!(aside, 2);
+    // The torn main file from the first fallback, then both of these.
+    assert_eq!(aside, 3);
 }
 
 #[test]

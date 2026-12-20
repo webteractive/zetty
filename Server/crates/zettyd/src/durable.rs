@@ -116,18 +116,37 @@ pub fn read_with_fallback<T>(
     }
 }
 
-/// Moves `path` aside as `<path>.corrupt-<unix time>`, keeping it for a
-/// person to look at. After a fallback to the backup this must come before
-/// the next `write`, which would otherwise link the unusable file in as
-/// the new backup in place of the good one.
+/// Moves `path` aside as `<path>.corrupt-<unix time>` (`-1`, `-2`… after
+/// it when another was set aside that second), keeping it for a person to
+/// look at. After a fallback to the backup this must come before the next
+/// `write`, which would otherwise link the unusable file in as the new
+/// backup in place of the good one.
 pub fn set_aside(path: &Path) -> io::Result<()> {
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let mut aside = path.as_os_str().to_owned();
-    aside.push(format!(".corrupt-{stamp}"));
-    fs::rename(path, aside)
+    for n in 0..1000 {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(format!(".corrupt-{stamp}"));
+        if n > 0 {
+            aside.push(format!("-{n}"));
+        }
+        // A link, unlike a rename, never takes the place of a file kept
+        // aside before.
+        match fs::hard_link(path, &aside) {
+            Ok(()) => return fs::remove_file(path),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        ErrorKind::AlreadyExists,
+        format!(
+            "{} has too many copies set aside this second",
+            path.display()
+        ),
+    ))
 }
 
 /// Flushes a file written elsewhere (a holder's checkpoint) to the disk,
