@@ -881,6 +881,10 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   the device (`ServerTailnetView`, wording in `ServerTailnetLine`, client
   `ServerTailnet`): Sign In… opens the page `TailnetLogin` answers (https
   only) and polls every 2 s for 2 min; Sign Out sends `TailnetLogout`.
+  A node that failed to start (state `Off` with an `error`, such as an
+  unreadable saved sign-in) reads "Could not start (<why>)" and offers
+  Sign Out, not Sign In…: signing in would trip on the same saved
+  sign-in, and the logout forgets it.
 - **`Join { name }`** turns a supervisor connection into one to that
   session's holder (`Joined`, then the holder's own protocol, starting with
   the client's `Hello`): for clients that cannot reach a holder's socket.

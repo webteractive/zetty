@@ -20,6 +20,9 @@ final class ServerTailnetView: NSStackView {
     private let line = NSTextField(wrappingLabelWithString: "")
     private let button = NSButton(title: "", target: nil, action: nil)
     private var state: String?
+    /// Why the node last failed to start, from the server; it decides the
+    /// button with `state`.
+    private var problem: String?
     private var reading = false
     private var pollUntil = Date.distantPast
 
@@ -87,10 +90,12 @@ final class ServerTailnetView: NSStackView {
 
     private func show(_ state: String?, name: String?, address: String?, authURL: String?, problem: String?) {
         self.state = state
-        var text = ServerTailnetLine.text(state: state, name: name, address: address, authURL: authURL)
+        self.problem = problem
+        var text = ServerTailnetLine.text(state: state, name: name, address: address, authURL: authURL,
+                                          problem: problem)
         if let problem, !problem.isEmpty { text += " (\(problem))" }
         line.stringValue = text
-        let offered = ServerTailnetLine.button(state: state)
+        let offered = ServerTailnetLine.button(state: state, problem: problem)
         button.isHidden = offered == nil
         button.title = offered == .signOut ? "Sign Out" : "Sign In…"
         paint()
@@ -114,7 +119,8 @@ final class ServerTailnetView: NSStackView {
     }
 
     @objc private func buttonPressed(_: NSButton) {
-        guard let socket = socketProvider?(), let offered = ServerTailnetLine.button(state: state) else { return }
+        guard let socket = socketProvider?(),
+              let offered = ServerTailnetLine.button(state: state, problem: problem) else { return }
         button.isEnabled = false
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var problem: String?

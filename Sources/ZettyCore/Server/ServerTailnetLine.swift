@@ -10,9 +10,13 @@ public enum ServerTailnetLine {
 
     /// `authURL`: the sign-in page, while one is under way. Tailscale says
     /// `NeedsLogin` after a sign-out too, with no page: that is signed out.
-    public static func text(state: String?, name: String?, address: String?, authURL: String?) -> String {
+    /// `problem`: why the node last failed to start (an unreadable saved
+    /// sign-in); the view shows it after the line.
+    public static func text(state: String?, name: String?, address: String?, authURL: String?,
+                            problem: String? = nil) -> String {
         switch state {
         case nil: return "The server is not running"
+        case "Off" where failed(problem): return "Could not start"
         case "Off", "Stopped": return "Not signed in"
         case "NeedsLogin": return authURL == nil ? "Not signed in" : "Waiting for you to sign in, in your browser"
         case "NeedsMachineAuth": return "Waiting for your tailnet's admin to approve this device"
@@ -24,11 +28,18 @@ public enum ServerTailnetLine {
         }
     }
 
-    public static func button(state: String?) -> Button? {
+    /// A node that failed to start offers Sign Out: signing in again would
+    /// trip on the same saved sign-in, and signing out forgets it.
+    public static func button(state: String?, problem: String? = nil) -> Button? {
         switch state {
         case nil, "Starting": return nil
         case "Running": return .signOut
+        case "Off" where failed(problem): return .signOut
         default: return .signIn
         }
+    }
+
+    private static func failed(_ problem: String?) -> Bool {
+        !(problem ?? "").isEmpty
     }
 }

@@ -33,3 +33,16 @@ import Testing
     #expect(ServerTailnetLine.text(state: "NeedsLogin", name: nil, address: nil, authURL: nil) == "Not signed in")
     #expect(ServerTailnetLine.button(state: "NeedsLogin") == .signIn)
 }
+
+/// A start that failed (an unreadable saved sign-in) leaves the node off
+/// with the reason. Signing in again would trip on the same sign-in, so the
+/// row offers Sign Out, which forgets it; the view adds the reason.
+@Test func aNodeThatFailedToStartOffersSignOut() {
+    let why = "the saved sign-in could not be read"
+    #expect(ServerTailnetLine.text(state: "Off", name: nil, address: nil, authURL: nil, problem: why)
+        == "Could not start")
+    #expect(ServerTailnetLine.button(state: "Off", problem: why) == .signOut)
+    // No reason: plainly signed out.
+    #expect(ServerTailnetLine.button(state: "Off", problem: nil) == .signIn)
+    #expect(ServerTailnetLine.button(state: "Off", problem: "") == .signIn)
+}
