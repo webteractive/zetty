@@ -97,14 +97,17 @@ enum ZmxRunner {
 
     /// Kills the given sessions in the background (fire-and-forget).
     static func kill(sessions all: [String], zmxPath: String) {
+        guard !all.isEmpty else { return }
         let onServer = all.filter(servers.owns)
-        servers.kill(onServer)
         let sessions = all.filter { !onServer.contains($0) }
-        guard !sessions.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
-            // A closed pane comes through here, and a Codex among them would
-            // otherwise leave its commands running under its daemon.
-            stopCodexTerminals(in: sessions, zmxPath: zmxPath)
+            // A closed pane comes through here, and a Codex among them, on
+            // zmx or the server (typed through the route, still registered),
+            // would otherwise leave its commands running under its daemon.
+            stopCodexTerminals(in: all, zmxPath: zmxPath)
+            // Server panes end through the server, never `zmx kill`.
+            servers.end(onServer)
+            guard !sessions.isEmpty else { return }
             _ = run(zmxPath, ["kill"] + sessions)
             // The last session of an older zmx may just have ended: its store
             // copy goes in the same run.

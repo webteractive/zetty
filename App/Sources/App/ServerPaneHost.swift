@@ -86,6 +86,16 @@ final class ServerPaneHost {
         DispatchQueue.global(qos: .userInitiated).async { ServerPane.kill(socket: socket, names: unlinked) }
     }
 
+    /// Panes closed while zmx is in reach: each terminal lets go of its
+    /// stream, and the session is left to `ZmxRunner.kill`, which stops a
+    /// Codex in it through the route, ends it and forgets the route.
+    func release(_ ids: [UUID]) {
+        for id in ids where known.remove(id) != nil {
+            sessions[id] = nil
+            links.removeValue(forKey: id)?.end(kill: false)
+        }
+    }
+
     /// Hibernation, before its teardown (`ZmxRunner.endSessions`, which ends
     /// these sessions through the route and waits for them): each pane's
     /// terminal lets go of its stream, so a session ending under it is never

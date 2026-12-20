@@ -79,6 +79,16 @@ public final class ServerSessionRoute: @unchecked Sendable {
         }
     }
 
+    /// Closed panes: ends their sessions now (blocking; call off main) and
+    /// forgets their names. The caller stops a Codex in them first, which
+    /// needs the route. Names it does not own are ignored.
+    public func end(_ zmxNames: [String]) {
+        let targets = zmxNames.compactMap(target)
+        guard let socket = targets.first?.socket else { return }
+        ServerPane.kill(socket: socket, names: targets.map(\.name))
+        forget(zmxNames: zmxNames)
+    }
+
     /// Ends these panes' sessions and waits, up to `timeout`, until their
     /// holders are gone: a pane woken right after then gets a fresh session,
     /// never the one being ended.

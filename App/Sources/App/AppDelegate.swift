@@ -1536,8 +1536,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let server = serverPanes
         if let zmx = zmxPath {
             tvc.onSurfacesClosed = { ids in
-                MainActor.assumeIsolated { server.end(ids) }
+                // The kill reads the server panes' routes now and ends them
+                // after stopping a Codex in them; the host only lets go.
                 ZmxRunner.kill(sessions: ids.map(SessionPersistence.sessionName(for:)), zmxPath: zmx)
+                MainActor.assumeIsolated { server.release(ids) }
             }
             tvc.onSurfacesHibernating = { plan, completion in
                 // Server panes end through the same teardown (the route), and

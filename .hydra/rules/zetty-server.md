@@ -228,7 +228,11 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   wait for the holder to go). So the foreground probe (tool logos, busy
   checks), ⟳ / `restart-agent`, `handoff`, hibernate handoffs and the
   Sessions view work on server panes unchanged; a name the route does not
-  own takes the zmx path as before. Hibernate detaches the panes' streams
+  own takes the zmx path as before. A closed pane goes through
+  `ZmxRunner.kill` while its route still stands (the host only lets go,
+  `ServerPaneHost.release`), so a Codex in a server pane is stopped first
+  as in a zmx one, then the session ends through the server
+  (`ServerSessionRoute.end`, which forgets the route), never `zmx kill`. Hibernate detaches the panes' streams
   first (a session ending under a link is never reopened) and forgets them
   once teardown is done. Not yet: remote attach. Clients refuse a socket another user serves
   (`local::check_own_peer`).

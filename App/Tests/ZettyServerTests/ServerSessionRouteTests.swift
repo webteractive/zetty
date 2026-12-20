@@ -77,6 +77,19 @@ import Testing
         #expect(pids["zetty-33333333"] == ServerPane.holderPIDs(socket: s.serverSocket)["p-333333333333"])
     }
 
+    /// A closed pane: its session ends before the call returns (after a
+    /// Codex in it was stopped through the route), and the route goes.
+    @Test func endEndsTheSessionThenForgetsIt() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let stream = try session(s, "p-999999999999"); defer { stream.close() }
+        let route = route(s, [("zetty-99999999", "p-999999999999"), ("zetty-aaaaaaaa", "p-aaaaaaaaaaaa")])
+        #expect(wait { !route.sessionPIDs().isEmpty })
+        route.end(["zetty-99999999", "zetty-unknown"])
+        #expect(!route.owns("zetty-99999999"))
+        #expect(route.owns("zetty-aaaaaaaa"))
+        #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket)["p-999999999999"] == nil })
+    }
+
     /// Hibernate's teardown: a wake right after must not find the session.
     @Test func killAndWaitReturnsOnceTheHolderIsGone() throws {
         let s = try ServerFixture(); defer { s.stop() }
