@@ -307,6 +307,32 @@ fn uninstall_removes_only_ours() {
 }
 
 #[test]
+fn uninstall_leaves_a_file_without_our_hooks_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = private_dir();
+    let file = d.path().join("settings.json");
+    std::fs::write(&file, OTHER).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let out = hooks(&["uninstall"], d.path());
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        OTHER,
+        "reformatted"
+    );
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o644);
+    assert!(
+        !d.path().join("settings.json.bak").exists(),
+        "left a backup"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("not installed"),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn install_writes_through_a_symlinked_settings_file() {
     // Settings kept in a dotfiles repo and linked into the Claude folder.
     let d = private_dir();

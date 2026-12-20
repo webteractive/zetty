@@ -615,8 +615,10 @@ here too). How each is carried out:
   (`--claude-dir`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`), keeping
   everything else; entries are ours by program name (`zetty-rs`/`zetty`)
   plus `hook claude`, wherever the binary lives. A `settings.json` that is
-  a link (dotfiles) stays one: its target is replaced in place. The file
-  logic is `zettyd::claude_hooks`, shared with `zettyd setup`.
+  a link (dotfiles) stays one: its target is replaced in place. `uninstall`
+  rewrites only a file it took one of ours out of: anyone else's is left
+  byte for byte (no reformat, 0600 or `.bak`). The file logic is
+  `zettyd::claude_hooks`, shared with `zettyd setup`.
 - **`zettyd setup [--off]`** (`zettyd::setup`, rules in
   `zetty_model::setup`) installs, for the server's panes: the Claude hooks
   in `~/.claude` and each Claude account's folder; Codex's `notify` in

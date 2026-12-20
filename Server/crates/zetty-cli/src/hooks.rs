@@ -161,15 +161,11 @@ pub fn install(dir: Option<PathBuf>) -> Result<u8, CliError> {
 
 pub fn uninstall(dir: Option<PathBuf>) -> Result<u8, CliError> {
     let file = claude_dir(dir)?.join("settings.json");
-    if claude_hooks::read_settings(&file)
-        .map_err(cli_err)?
-        .is_none()
-    {
+    if claude_hooks::uninstall(&file).map_err(cli_err)? {
+        outln!("claude hooks removed from {}", file.display());
+    } else {
         outln!("claude hooks not installed in {}", file.display());
-        return Ok(0);
     }
-    claude_hooks::uninstall(&file).map_err(cli_err)?;
-    outln!("claude hooks removed from {}", file.display());
     Ok(0)
 }
 

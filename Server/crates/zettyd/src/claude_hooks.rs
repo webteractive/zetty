@@ -154,11 +154,13 @@ pub fn install(file: &Path, program: &str) -> Result<bool, String> {
 }
 
 /// Takes our hooks out, leaving everyone else's. Whether the file changed;
-/// a missing file is left missing.
+/// a missing file is left missing, and one with none of ours is not
+/// rewritten (no reformatting, no mode change, no backup).
 pub fn uninstall(file: &Path) -> Result<bool, String> {
     let Some(mut settings) = read_settings(file)? else {
         return Ok(false);
     };
+    let mut removed = false;
     if let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
         for (event, _, _) in EVENTS {
             let Some(groups) = hooks.get_mut(event).and_then(Value::as_array_mut) else {
@@ -166,7 +168,9 @@ pub fn uninstall(file: &Path) -> Result<bool, String> {
             };
             for g in groups.iter_mut() {
                 if let Some(inner) = g.get_mut("hooks").and_then(Value::as_array_mut) {
+                    let before = inner.len();
                     inner.retain(|h| !h["command"].as_str().is_some_and(is_ours));
+                    removed |= inner.len() != before;
                 }
             }
             groups.retain(|g| !g["hooks"].as_array().is_some_and(Vec::is_empty));
@@ -177,6 +181,9 @@ pub fn uninstall(file: &Path) -> Result<bool, String> {
         if hooks.is_empty() {
             settings.remove("hooks");
         }
+    }
+    if !removed {
+        return Ok(false);
     }
     write_settings(file, &settings)
 }
