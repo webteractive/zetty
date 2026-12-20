@@ -119,13 +119,9 @@ fn a_refused_peer_is_told_why_and_nothing_it_sent_is_read() {
 #[test]
 fn a_refused_hello_gives_the_servers_reason() {
     let (_d, _s, net) = server();
-    let err = Conn::over(
-        dial_as(&net, "192.0.2.17"),
-        "peer",
-        Duration::from_secs(10),
-    )
-    .err()
-    .expect("a refused peer was welcomed");
+    let err = Conn::over(dial_as(&net, "192.0.2.17"), "peer", Duration::from_secs(10))
+        .err()
+        .expect("a refused peer was welcomed");
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
     let why = err.to_string();
     assert!(why.contains("isn't signed in to Tailscale as you"), "{why}");

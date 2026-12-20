@@ -156,7 +156,9 @@ fn a_dns_name_or_address_finds_that_device_whatever_its_host_name() {
     );
     assert_eq!(find(&status, "192.0.2.12").unwrap().stable_id, "n-8");
     assert_eq!(
-        find(&status, "ZETTY-TWO.tailnet.example").unwrap().stable_id,
+        find(&status, "ZETTY-TWO.tailnet.example")
+            .unwrap()
+            .stable_id,
         "n-2"
     );
     assert!(find(&status, "zetty-three").is_none());
