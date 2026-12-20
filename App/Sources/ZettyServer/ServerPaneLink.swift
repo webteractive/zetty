@@ -34,8 +34,11 @@ public final class ServerPaneLink: @unchecked Sendable {
     private var retries = 0
     private let started = Date()
 
-    /// Test seam: called on `queue` with each stream as it opens.
+    #if DEBUG
+    /// Test seam: called on `queue` with each stream as it opens. Debug
+    /// builds only (the tests).
     var onStreamOpened: ((ServerStream) -> Void)?
+    #endif
 
     /// How often, and how many times, a failed open is tried again on its own
     /// (the server may still be starting); a resize tries again after that.
@@ -126,7 +129,9 @@ public final class ServerPaneLink: @unchecked Sendable {
             }
             stream = opened
             lock.unlock()
+            #if DEBUG
             onStreamOpened?(opened)
+            #endif
             attachedOnce = true
             lastError = nil
             for data in pending { opened.input(data) }

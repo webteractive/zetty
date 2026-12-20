@@ -46,9 +46,11 @@ public final class ServerStream: @unchecked Sendable {
     /// Calls inside the library now; `close()` frees the handle only at 0.
     private var inFlight = 0
     private let sink: Unmanaged<EventSink>
+    #if DEBUG
     /// Test seam: runs inside `input` after it has taken the handle and
-    /// before it calls into the library.
+    /// before it calls into the library. Debug builds only (the tests).
     var beforeCall: (@Sendable () -> Void)?
+    #endif
 
     private init(
         _ open: (zc_on_event, UnsafeMutableRawPointer, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> OpaquePointer?,
@@ -95,7 +97,9 @@ public final class ServerStream: @unchecked Sendable {
     public func input(_ data: Data) -> Bool {
         guard let stream = enter() else { return false }
         defer { leave() }
+        #if DEBUG
         beforeCall?()
+        #endif
         return data.withUnsafeBytes { raw in
             zc_stream_input(stream, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
         }

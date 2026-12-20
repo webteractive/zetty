@@ -48,8 +48,9 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
         #expect(term.exitCode == 3)
     }
 
+    #if DEBUG
     /// Closing a pane whose program is not reading (an input stuck in the
-    /// stream) must still end its session at once.
+    /// stream) must still end its session at once. Uses the Debug-only seams.
     @Test func endKillsWhileAnInputIsStuck() throws {
         let s = try ServerFixture(); defer { s.stop() }
         let (link, term) = link(s.serverSocket, "p-333333333333")
@@ -64,6 +65,7 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
         #expect(term.wait(3) { (try? ServerPane.sessions(socket: s.serverSocket))?.contains("p-333333333333") == false })
         #expect(Date().timeIntervalSince(start) < 2, "the kill waited behind the stuck input")
     }
+    #endif
 
     /// What is typed at a pane whose server cannot be reached is dropped,
     /// never sent when the server comes back.

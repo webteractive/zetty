@@ -199,9 +199,11 @@ final class Events: @unchecked Sendable {
         stream.close()
     }
 
+    #if DEBUG
     /// A close must wait for a call already inside the library: freeing the
-    /// handle under it is a use-after-free. The hook holds `input` between
-    /// taking the handle and calling into C while another thread closes.
+    /// handle under it is a use-after-free. The hook (Debug builds only)
+    /// holds `input` between taking the handle and calling into C while
+    /// another thread closes.
     @Test func closeWaitsForACallInFlight() throws {
         let s = try ServerFixture(); defer { s.stop() }
         try s.create("cat", ["/bin/cat"])
@@ -226,5 +228,6 @@ final class Events: @unchecked Sendable {
         #expect(done.wait(timeout: .now() + 2) == .success)
         #expect(!stream.input(Data("y".utf8)))
     }
+    #endif
 }
 
