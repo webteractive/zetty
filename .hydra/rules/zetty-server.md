@@ -61,7 +61,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   signed `co.webteractive.zetty.cli`). While `zetty-server` is on,
   `~/.local/bin/zetty` points at it (`CLILinkTarget`); `CLILink.follow()`
   repoints a link that is this build's, in either form, whenever the
-  setting is applied, and never makes one the user did not install.
+  setting is applied, and one left dangling at a Zetty app that moved or
+  was deleted (`shouldRepoint`); it never makes one the user did not
+  install, nor takes over another tool's link or a Zetty still there.
 - A `zetty-rs` inside an app bundle (`handoff.rs`: its canonical path is
   `<x>.app/Contents/Helpers/zetty-rs`) `exec`s `<x>.app/Contents/MacOS/zetty`
   with the same arguments for every call that is local (no `--server`

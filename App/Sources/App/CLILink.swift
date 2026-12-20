@@ -57,12 +57,15 @@ enum CLILink {
     }
 
     /// Repoints a link that is this build's, in either form, at the target
-    /// for the current setting; a missing or foreign link is left alone.
+    /// for the current setting, and one left dangling by a Zetty that moved
+    /// or was deleted (`CLILinkTarget.shouldRepoint`); a missing or foreign
+    /// link is left alone.
     static func follow() {
         guard let app = Bundle.main.executablePath,
               let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path),
-              [app, CLILinkTarget.path(appExecutable: app, serverOn: true)].contains(dest),
-              dest != target else { return }
+              CLILinkTarget.shouldRepoint(dest: dest, appExecutable: app, serverOn: serverOn,
+                                          destExists: FileManager.default.fileExists(atPath: dest))
+        else { return }
         install()
     }
 }
