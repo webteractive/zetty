@@ -64,9 +64,9 @@ ship as part of Zetty's binary. Every license text, with copyright lines, is in
 | `github.com/x448/float16` v0.8.4 | MIT |
 | `go4.org/mem` v0.0.0-… | Apache-2.0 |
 | `go4.org/netipx` v0.0.0-… | BSD-3-Clause |
-| `golang.org/x/crypto` v0.59.0 | BSD-3-Clause |
+| `golang.org/x/crypto` v0.60.0 | BSD-3-Clause |
 | `golang.org/x/exp` v0.0.0-… | BSD-3-Clause |
-| `golang.org/x/net` v0.62.0 | BSD-3-Clause |
+| `golang.org/x/net` v0.64.0 | BSD-3-Clause |
 | `golang.org/x/oauth2` v0.37.0 | BSD-3-Clause |
 | `golang.org/x/sync` v0.25.0 | BSD-3-Clause |
 | `golang.org/x/sys` v0.50.0 | BSD-3-Clause |
@@ -74,7 +74,7 @@ ship as part of Zetty's binary. Every license text, with copyright lines, is in
 | `golang.org/x/text` v0.44.0 | BSD-3-Clause |
 | `golang.org/x/time` v0.16.0 | BSD-3-Clause |
 | `gvisor.dev/gvisor` v0.0.0-… | Apache-2.0 |
-| `tailscale.com` v1.106.4 | BSD-3-Clause |
+| `tailscale.com` v1.106.7 | BSD-3-Clause |
 
 Tailscale's code is © Tailscale Inc & contributors. "Tailscale" is a trademark
 of Tailscale Inc.; Zetty is not affiliated with or endorsed by Tailscale.
