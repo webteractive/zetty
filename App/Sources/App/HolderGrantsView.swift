@@ -12,7 +12,7 @@ final class HolderGrantsView: NSStackView {
     /// The server's socket, or nil while there is none.
     var socketProvider: (() -> String?)?
 
-    private struct Row {
+    @MainActor private struct Row {
         let dot = NSView()
         let title = NSTextField(labelWithString: "")
         let detail = NSTextField(wrappingLabelWithString: "")
@@ -155,7 +155,7 @@ final class HolderGrantsView: NSStackView {
         for (grant, status) in statuses { paint(grant, status) }
     }
 
-    private static let notRunning = "the server is not running or not answering"
+    nonisolated private static let notRunning = "the server is not running or not answering"
 
     /// `why` names what kept a status unknown (empty: nothing known yet).
     private func show(_ list: [HolderGrantRow], unknownBecause why: String) {

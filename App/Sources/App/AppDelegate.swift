@@ -2514,8 +2514,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// `zetty remote run`: `request` run on another Mac, dialled through the
     /// node like a relay (`relayClient`, never the main-only `tailnet`).
-    /// Off main, on the control socket's remote queue.
-    private func runRemoteCommand(machine query: String, request: ControlRequest,
+    /// Off main: on the control socket's remote queue, or `RemoteEditSender`'s
+    /// queue for the window's edits; it reads only the lock-guarded `relayClient`.
+    nonisolated private func runRemoteCommand(machine query: String, request: ControlRequest,
                                   hello: RemoteHello) -> ControlResponse {
         guard let client = relayClient.value else {
             return .error(RemoteRunPolicy.serverHint(for: query)
@@ -2842,13 +2843,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let hello = RemoteHello(machine: thisMachineName, zettyVersion: zettyVersion,
                                 protocolVersion: RemoteProtocol.version, machineID: machineID,
                                 features: RemoteFeature.all, command: true)
-        server.remoteRunner = { [weak self] machine, request in
+        server.remoteRunner = { @Sendable [weak self] machine, request in
             self?.runRemoteCommand(machine: machine, request: request, hello: hello)
                 ?? .error("Zetty is shutting down")
         }
         // The window's edits of another Mac's project go the same way
         // (phase 4), one at a time per Mac on `RemoteEditSender`'s queues.
-        terminalViewController?.remoteCommandRunner = { [weak self] machine, request in
+        terminalViewController?.remoteCommandRunner = { @Sendable [weak self] machine, request in
             self?.runRemoteCommand(machine: machine, request: request, hello: hello)
                 ?? .error("Zetty is shutting down")
         }
