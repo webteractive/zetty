@@ -234,7 +234,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   as in a zmx one, then the session ends through the server
   (`ServerSessionRoute.end`, which forgets the route), never `zmx kill`. Hibernate detaches the panes' streams
   first (a session ending under a link is never reopened) and forgets them
-  once teardown is done. Not yet: remote attach. Clients refuse a socket another user serves
+  once teardown is done. Not yet: remote attach (an Other Macs attach to a
+  server pane is refused in plain words, `prepareRemoteAttach`, rather than
+  ending silently). Clients refuse a socket another user serves
   (`local::check_own_peer`).
 - `zetty-client` (7d): the app's client library, a `staticlib` behind a C
   ABI whose contract is the hand-written `include/zetty_client.h` (a C

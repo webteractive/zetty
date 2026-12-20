@@ -5909,6 +5909,11 @@ final class TerminalViewController: NSViewController {
         if project.isHibernated {
             return .refused("\(project.name) is hibernated on \(machine)")
         }
+        // A server pane has no zmx session for this path to attach to.
+        if serverPanes?.contains(location.surfaceID) == true {
+            return .refused("that pane runs on Zetty's own session server on \(machine), "
+                            + "which can't be opened from another Mac yet")
+        }
         guard sessionCommandProvider?(location.surfaceID) != nil else {
             return .refused("\(project.name) on \(machine) doesn't keep sessions, so it can't be opened from "
                             + "another Mac. Turn on Keep sessions for it on \(machine).")
