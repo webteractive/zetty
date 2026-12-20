@@ -325,7 +325,7 @@ fn jobs_for(
                 ready.insert(pane);
             }
             Handoff::Needed if Some(pane) == own => {
-                let from = compact::transcript_end(&home, &agent).unwrap_or(0);
+                let from = compact::transcript_end(&home, &agent);
                 jobs.push(Job::Own { pane, agent, from });
             }
             Handoff::Needed => jobs.push(Job::Pane {
@@ -396,7 +396,8 @@ enum Job {
     Own {
         pane: Id,
         agent: AgentInfo,
-        from: u64,
+        /// Where its transcript ended before the reply; none if unreadable.
+        from: Option<u64>,
     },
 }
 

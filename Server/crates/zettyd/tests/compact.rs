@@ -256,7 +256,8 @@ fn submit_refuses_once_cancelled() {
 fn own_compaction_is_read_from_the_transcript() {
     let home = private_dir("zco");
     let (agent, path) = conversation(home.path(), Harness::Claude, Some(CLAUDE_CHAT));
-    let from = transcript_end(home.path(), &agent).unwrap();
+    let from = transcript_end(home.path(), &agent);
+    assert!(from.is_some());
     let writer = {
         let path = path.clone();
         std::thread::spawn(move || {
@@ -283,7 +284,7 @@ fn own_compaction_is_read_from_the_transcript() {
         await_own(
             home.path(),
             &agent,
-            transcript_end(home.path(), &agent).unwrap(),
+            transcript_end(home.path(), &agent),
             &quick,
             &not_cancelled()
         ),
@@ -338,4 +339,19 @@ fn a_key_that_cannot_be_sent_fails_as_the_app_does() {
         &not_cancelled(),
     );
     assert_eq!(r, Err("its screen could not be read".to_owned()));
+}
+
+#[test]
+fn an_unknown_transcript_end_is_never_read_from_the_start() {
+    // An earlier compaction's marker, then more said since: read from its
+    // start, the old marker would pass for this compaction.
+    let home = private_dir("zco");
+    let old = format!(
+        "{CLAUDE_CHAT}{{\"type\":\"system\",\"subtype\":\"compact_boundary\"}}\n{CLAUDE_CHAT}"
+    );
+    let (agent, _) = conversation(home.path(), Harness::Claude, Some(&old));
+    assert_eq!(
+        await_own(home.path(), &agent, None, &TIMING, &not_cancelled()),
+        PaneResult::Failed("its transcript could not be read".into())
+    );
 }

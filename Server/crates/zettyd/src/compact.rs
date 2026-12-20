@@ -229,7 +229,12 @@ pub fn compact(
     let Some(line) = compaction_line(&agent.harness) else {
         return PaneResult::Skipped;
     };
-    let mut offset = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    // Read from where it ends now: from 0 would load the whole transcript
+    // each poll and take an old compaction's marker for this one.
+    let mut offset = match std::fs::metadata(&path) {
+        Ok(m) => m.len(),
+        Err(e) => return PaneResult::Failed(format!("its transcript could not be read: {e}")),
+    };
     let started = Instant::now();
     if let Err(reason) = submit(pane, &line, &agent.harness, mid_turn, t, cancelled) {
         return PaneResult::Failed(reason);
@@ -282,18 +287,21 @@ pub fn transcript_end(home: &Path, agent: &AgentInfo) -> Option<u64> {
 
 /// The pane that asked for its own project's hibernate compacts itself (the
 /// mod types `/compact`); its screen is never read and nothing is typed.
-/// `from` is `transcript_end` from before it was told to.
+/// `from` is `transcript_end` from before it was told to; none (its end
+/// could not be read) fails rather than read the transcript from its start.
 pub fn await_own(
     home: &Path,
     agent: &AgentInfo,
-    from: u64,
+    from: Option<u64>,
     t: &Timing,
     cancelled: &AtomicBool,
 ) -> PaneResult {
     let Some(path) = conversation(home, agent) else {
         return PaneResult::Skipped;
     };
-    let mut offset = from;
+    let Some(mut offset) = from else {
+        return PaneResult::Failed("its transcript could not be read".into());
+    };
     let started = Instant::now();
     while started.elapsed() < t.deadline {
         if cancelled.load(Ordering::SeqCst) {
