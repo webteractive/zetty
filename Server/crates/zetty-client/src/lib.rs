@@ -357,7 +357,8 @@ pub unsafe extern "C" fn zc_connect_ssh(
 
 /// Sends one message (`msg_json`, a `Msg` as JSON) and returns the reply as
 /// JSON. An error reply from the server is a reply; NULL (with `*error`) is
-/// for what never got one: bad JSON, a lost connection, a timeout. Blocks.
+/// for what never got one: bad JSON or an unknown type (never sent), a lost
+/// connection, a timeout. Blocks.
 ///
 /// # Safety
 /// `conn` is NULL or from `zc_connect` and not closed; `msg_json` is NULL
@@ -375,6 +376,16 @@ pub unsafe extern "C" fn zc_request(
     let conn = unsafe { &*conn };
     let msg = match arg(msg_json, "message") {
         Ok(text) => match serde_json::from_str::<Msg>(text) {
+            // Any type serde does not know reads as `Unknown`, which the
+            // server answers as from a newer client; here it is the
+            // caller's mistake, so it is not sent.
+            Ok(Msg::Unknown) => {
+                let named = serde_json::from_str::<serde_json::Value>(text)
+                    .ok()
+                    .and_then(|v| v.get("type").map(|t| t.to_string()))
+                    .unwrap_or_else(|| "none".to_owned());
+                return fail(error, &format!("not a message: unknown type {named}"));
+            }
             Ok(msg) => msg,
             Err(e) => return fail(error, &format!("not a message: {e}")),
         },

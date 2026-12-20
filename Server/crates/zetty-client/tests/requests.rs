@@ -45,6 +45,19 @@ fn bad_json_is_an_error_not_a_crash() {
 }
 
 #[test]
+fn an_unknown_type_is_refused_before_it_is_sent() {
+    let s = Server::start();
+    let c = connect(&s.socket()).unwrap();
+    // Serde reads any unknown type as `Msg::Unknown`, which the server
+    // would answer as from a newer client: the caller made a typo instead.
+    let e = request(c, r#"{"type":"bogus"}"#).unwrap_err();
+    assert!(e.contains("not a message") && e.contains("bogus"), "{e}");
+    // Nothing was sent, so the connection still works.
+    assert!(request(c, r#"{"type":"list"}"#).is_ok());
+    unsafe { zc_close(c) };
+}
+
+#[test]
 fn null_arguments_are_errors() {
     let mut err = null_mut();
     let c = unsafe { zc_connect(std::ptr::null(), cstr("t").as_ptr(), &mut err) };

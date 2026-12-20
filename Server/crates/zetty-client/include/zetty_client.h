@@ -45,8 +45,8 @@ ZcConn *zc_connect_within(const char *socket, const char *client,
                           uint32_t timeout_ms, char **error);
 
 /* One Msg as JSON in, the reply as JSON out (an error reply is a reply).
- * NULL when no reply came: bad JSON, a lost connection, a timeout, an
- * interrupt. Replies carry no request id, so after a timeout or an
+ * NULL when no reply came: bad JSON or a type this library does not know
+ * (never sent), a lost connection, a timeout, an interrupt. Replies carry no request id, so after a timeout or an
  * interrupt the connection is dead: every later call says to reconnect. */
 char *zc_request(ZcConn *conn, const char *msg_json, char **error);
 
