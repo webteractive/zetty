@@ -161,7 +161,9 @@ fn stand_in_app(
     ));
     std::thread::spawn(move || {
         loop {
-            if let Some(Frame::Control(Msg::AppCall { id, verb, args, .. })) = app.recv().unwrap() {
+            // The server closing the link ends the stand-in, never spins it.
+            let frame = app.recv().unwrap().expect("the server closed the app link");
+            if let Frame::Control(Msg::AppCall { id, verb, args, .. }) = frame {
                 std::thread::sleep(delay);
                 app.send(&Frame::Control(Msg::AppReply {
                     id,
