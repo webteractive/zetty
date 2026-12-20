@@ -290,3 +290,42 @@ fn peers_and_dial_wait_for_a_node_still_starting() {
         Msg::WorkspaceState { .. }
     ));
 }
+
+/// A peer cannot attach as the app, and its window verbs reach this
+/// machine's app marked `peer`, for the app to weigh.
+#[test]
+fn a_peer_cannot_be_the_app_and_its_calls_say_peer() {
+    let net = Net::new();
+    let (_one, one) = net.server(ONE);
+    let (_two, two) = net.server(TWO);
+    let mut far = dial(&one, "zetty-two");
+    let why = refused(far.request(Msg::AttachApp).unwrap());
+    assert!(why.contains("only this machine's"), "{why}");
+    let mut app = conn(&two);
+    assert!(matches!(
+        app.request(Msg::AttachApp).unwrap(),
+        Msg::AppAttached
+    ));
+    let asked = std::thread::spawn(move || {
+        far.request(Msg::AppRequest {
+            verb: "view".into(),
+            args: json!({"argv": []}),
+        })
+        .unwrap()
+    });
+    let (id, origin) = loop {
+        match app.recv().unwrap() {
+            Some(Frame::Control(Msg::AppCall { id, origin, .. })) => break (id, origin),
+            Some(_) => {}
+            None => panic!("the server closed the app link"),
+        }
+    };
+    assert_eq!(origin, "peer");
+    app.send(&Frame::Control(Msg::AppReply {
+        id,
+        output: String::new(),
+        error: Some("refused".into()),
+    }))
+    .unwrap();
+    assert!(matches!(asked.join().unwrap(), Msg::Error { .. }));
+}

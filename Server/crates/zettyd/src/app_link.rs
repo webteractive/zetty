@@ -27,6 +27,19 @@ pub struct AppLink {
     next_id: AtomicU64,
 }
 
+/// How long a call waits for the app: `APP_CALL_TIMEOUT`, which tests
+/// shorten with `ZETTY_APP_CALL_MS` (debug builds only).
+fn call_timeout() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("ZETTY_APP_CALL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    APP_CALL_TIMEOUT
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -111,7 +124,8 @@ impl AppLink {
                 "no Zetty app is attached to this server",
             );
         }
-        match tokio::time::timeout(APP_CALL_TIMEOUT, answer).await {
+        let limit = call_timeout();
+        match tokio::time::timeout(limit, answer).await {
             Ok(Ok(Ok(output))) => Msg::AppDone { output },
             Ok(Ok(Err(message))) => error(ErrorCode::Internal, message),
             Ok(Err(_)) => error(
@@ -122,10 +136,7 @@ impl AppLink {
                 lock(&self.pending).remove(&id);
                 error(
                     ErrorCode::Internal,
-                    format!(
-                        "the Zetty app did not answer within {} s",
-                        APP_CALL_TIMEOUT.as_secs()
-                    ),
+                    format!("the Zetty app did not answer within {} s", limit.as_secs()),
                 )
             }
         }

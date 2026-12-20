@@ -317,3 +317,33 @@ fn a_caller_waiting_on_the_app_still_gets_workspace_changes() {
         }
     }
 }
+
+/// A call the app leaves unanswered fails after the server's wait (60 s,
+/// shortened here), and the app's late reply goes nowhere.
+#[test]
+fn a_call_the_app_never_answers_times_out() {
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[("ZETTY_APP_CALL_MS", "500")]);
+    let mut a = app(&s);
+    let started = Instant::now();
+    let asked = ask(&s, "view");
+    let (id, ..) = next_call(&mut a);
+    match asked.join().unwrap() {
+        Msg::Error {
+            code: ErrorCode::Internal,
+            message,
+        } => assert!(message.contains("did not answer within"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(10));
+    // Too late: dropped, and the link still carries the next call.
+    reply(&mut a, id, "late", None);
+    let asked = ask(&s, "focus");
+    let (id, verb, ..) = next_call(&mut a);
+    assert_eq!(verb, "focus");
+    reply(&mut a, id, "on time", None);
+    match asked.join().unwrap() {
+        Msg::AppDone { output } => assert_eq!(output, "on time"),
+        other => panic!("{other:?}"),
+    }
+}

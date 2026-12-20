@@ -317,8 +317,8 @@ here too). How each is carried out:
   `AppReply { id, output, error }` is the caller's `AppDone` or error. A
   reply counts only from the connection the call went to. The app's
   connection ending fails its unanswered calls at once ("went away");
-  a call unanswered after `APP_CALL_TIMEOUT` (60 s) fails, and its late
-  reply is dropped. A subscribed caller is still pushed workspace changes
+  a call unanswered after `APP_CALL_TIMEOUT` (60 s; `ZETTY_APP_CALL_MS`
+  in debug builds, for tests) fails, and its late reply is dropped. A subscribed caller is still pushed workspace changes
   and statuses while its call waits (`Pushes::while_waiting`); other
   requests hold pushes until they are answered. The link is a dedicated
   connection: once attached it
