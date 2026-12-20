@@ -786,6 +786,15 @@ fn main() -> ExitCode {
             .map(str::to_owned)
             .chain(verb.iter().cloned());
         cli = Cli::parse_from(argv);
+        if let Command::Remote {
+            verb: RemoteVerb::Run { .. },
+        } = &cli.command
+        {
+            return fail(&CliError::new(
+                EXIT_ERROR,
+                "remote run names one machine; it cannot run remote run there",
+            ));
+        }
     }
     // `attach MACHINE:PANE` is `--server MACHINE attach PANE`.
     if let Command::Attach {

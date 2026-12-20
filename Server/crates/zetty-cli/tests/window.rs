@@ -4,7 +4,7 @@
 mod common;
 
 use std::io::{Read, Write};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -113,6 +113,20 @@ fn remote_run_is_server() {
     assert_eq!(via_run, via_server);
     assert!(via_run.contains("far"), "{via_run}");
     assert_eq!(ok(one.run(&["remote", "list"])), ok(one.run(&["servers"])));
+}
+
+#[test]
+fn remote_run_inside_remote_run_is_refused_not_a_panic() {
+    let o = Command::new(CLI)
+        .args(["remote", "run", "a", "remote", "run", "b", "status"])
+        .env_remove("ZETTY_SERVER")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("one machine"),
+        "{o:?}"
+    );
 }
 
 #[test]
