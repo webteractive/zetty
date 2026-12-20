@@ -19,8 +19,9 @@ if [ "${1:-}" = --check ]; then CHECK=1; shift; fi
 ARCHS_LIST="${*:-$(uname -m)}"
 HOST_ARCH="$(uname -m)"
 
-# Xcode runs build phases without the login PATH.
-PATH="$HOME/.cargo/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# Xcode runs build phases without the login PATH. Go's own installer puts
+# it in /usr/local/go/bin, which build-tailnet-bridge.sh looks in too.
+PATH="$HOME/.cargo/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/local/go/bin"
 export PATH
 die() { echo "error: $*" >&2; exit 1; }
 command -v cargo >/dev/null || die "Rust is needed to build Zetty's server (https://rustup.rs)"
