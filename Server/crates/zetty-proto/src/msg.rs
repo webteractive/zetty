@@ -73,8 +73,6 @@ pub enum Msg {
     Resolved {
         socket: String,
     },
-    /// The workspace the server owns (projects, tabs, panes), as JSON in
-    /// `zetty-model`'s shape, so this crate stays free of the model.
     /// The workspace as the app's `zetty status` shows it: its
     /// `StatusSnapshot` keys, with which sessions are live, the program in
     /// front of each and its agent's state.
@@ -182,6 +180,8 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// The workspace the server owns (projects, tabs, panes), as JSON in
+    /// `zetty-model`'s shape, so this crate stays free of the model.
     GetWorkspace,
     WorkspaceState {
         workspace: serde_json::Value,
