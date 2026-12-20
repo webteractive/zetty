@@ -65,7 +65,7 @@ private func codeLines(_ text: String) -> [String] {
         "App/Sources/App/ModInstaller.swift": 1,              // applyEnvironment's first call only
         "Sources/ZettyCore/Accounts/LaunchEnvironment.swift": 1, // clearInherited, from main.swift
         "Sources/ZettyCore/CLI/ControlCLI.swift": 2,          // the CLI process, right before exec
-        "Bridge/tailnet/bridge.go": 3,                        // zt_prepare_env, from main.swift
+        "Bridge/tailnet/bridge.go": 5,                        // zt_prepare_env (3 knobs, then libcRestore puts libc back), from main.swift
     ]
     let pattern = try! NSRegularExpression(
         pattern: #"\b(setenv|unsetenv|putenv)\(|os\.Setenv\(|envknob\.Setenv\(|envknob\.SetNoLogsNoSupport\("#)
