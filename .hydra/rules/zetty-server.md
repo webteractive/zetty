@@ -614,7 +614,9 @@ here too). How each is carried out:
   install` merges the Claude Code hook groups into `settings.json`
   (`--claude-dir`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`), keeping
   everything else; entries are ours by program name (`zetty-rs`/`zetty`)
-  plus `hook claude`, wherever the binary lives. A `settings.json` that is
+  plus `hook claude`, wherever the binary lives. A reinstall replaces our
+  command and matcher in our group and keeps a command the user added to
+  it; an event whose value is not a list leaves the file alone (an error). A `settings.json` that is
   a link (dotfiles) stays one: its target is replaced in place. `uninstall`
   rewrites only a file it took one of ours out of: anyone else's is left
   byte for byte (no reformat, 0600 or `.bak`). The file logic is

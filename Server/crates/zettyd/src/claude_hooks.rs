@@ -129,7 +129,8 @@ fn our_group(program: &str, status: &str, matcher: Option<&str>) -> Value {
 }
 
 /// Adds (or updates) our hook to every event, with `program` (a
-/// `zetty-rs`) as the command. Whether the file changed.
+/// `zetty-rs`) as the command. Whether the file changed. An event whose
+/// value is not a list leaves the whole file as it is.
 pub fn install(file: &Path, program: &str) -> Result<bool, String> {
     let mut settings = read_settings(file)?.unwrap_or_default();
     let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
@@ -139,6 +140,18 @@ pub fn install(file: &Path, program: &str) -> Result<bool, String> {
             file.display()
         ));
     };
+    let odd: Vec<&str> = EVENTS
+        .iter()
+        .map(|(event, _, _)| *event)
+        .filter(|event| hooks.get(*event).is_some_and(|v| !v.is_array()))
+        .collect();
+    if !odd.is_empty() {
+        return Err(format!(
+            "{}: the hooks for {} are not a list; left as it is",
+            file.display(),
+            odd.join(", ")
+        ));
+    }
     for (event, status, matcher) in EVENTS {
         let group = our_group(program, status, matcher);
         let groups = hooks.entry(event).or_insert_with(|| json!([]));
@@ -146,11 +159,34 @@ pub fn install(file: &Path, program: &str) -> Result<bool, String> {
             continue;
         };
         match groups.iter_mut().find(|g| group_is_ours(g)) {
-            Some(ours) => *ours = group,
+            Some(ours) => update_group(ours, group),
             None => groups.push(group),
         }
     }
     write_settings(file, &settings)
+}
+
+/// Brings a group holding our hook up to date with `fresh`: our command
+/// and matcher replaced, any command the user added to it kept.
+fn update_group(ours: &mut Value, fresh: Value) {
+    let ours_now = fresh["hooks"][0].clone();
+    if let Some(inner) = ours["hooks"].as_array_mut() {
+        let at = inner
+            .iter()
+            .position(|h| h["command"].as_str().is_some_and(is_ours))
+            .unwrap_or(0);
+        inner.retain(|h| !h["command"].as_str().is_some_and(is_ours));
+        inner.insert(at.min(inner.len()), ours_now);
+    }
+    match (ours.as_object_mut(), fresh.get("matcher")) {
+        (Some(group), Some(m)) => {
+            group.insert("matcher".into(), m.clone());
+        }
+        (Some(group), None) => {
+            group.remove("matcher");
+        }
+        (None, _) => {}
+    }
 }
 
 /// Takes our hooks out, leaving everyone else's. Whether the file changed;

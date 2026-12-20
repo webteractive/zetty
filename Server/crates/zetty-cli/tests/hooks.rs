@@ -307,6 +307,54 @@ fn uninstall_removes_only_ours() {
 }
 
 #[test]
+fn install_keeps_a_command_added_to_our_group() {
+    let d = private_dir();
+    std::fs::write(d.path().join("settings.json"), OTHER).unwrap();
+    hooks(&["install"], d.path());
+    let mut s = settings(d.path());
+    let stop = s["hooks"]["Stop"][0]["hooks"].as_array_mut().unwrap();
+    stop.push(json!({"type": "command", "command": "my-extra"}));
+    std::fs::write(
+        d.path().join("settings.json"),
+        serde_json::to_vec_pretty(&s).unwrap(),
+    )
+    .unwrap();
+    let out = hooks(&["install"], d.path());
+    assert!(out.status.success(), "{out:?}");
+    let stop = settings(d.path())["hooks"]["Stop"].clone();
+    let commands: Vec<&str> = stop
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["hooks"].as_array().unwrap())
+        .map(|h| h["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert!(commands.contains(&"my-extra"), "{commands:?}");
+    assert!(
+        commands.iter().any(|c| c.ends_with(" hook claude idle")),
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn install_refuses_an_event_that_is_not_a_list() {
+    let d = private_dir();
+    let file = d.path().join("settings.json");
+    let odd = r#"{"hooks": {"Stop": "not a list"}}"#;
+    std::fs::write(&file, odd).unwrap();
+    let out = hooks(&["install"], d.path());
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("Stop"), "{err}");
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("installed"),
+        "{out:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), odd);
+}
+
+#[test]
 fn uninstall_leaves_a_file_without_our_hooks_untouched() {
     use std::os::unix::fs::PermissionsExt;
     let d = private_dir();
