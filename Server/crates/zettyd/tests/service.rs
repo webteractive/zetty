@@ -383,3 +383,21 @@ fn a_percent_in_the_log_path_is_not_read_as_a_systemd_specifier() {
         "{unit}"
     );
 }
+
+/// The app reads these endings (`ServerService.upkeep` in ZettyCore): a
+/// plist whose job is not loaded is installed again, and only a job that
+/// runs is restarted for another build. Rewording either breaks the app.
+#[test]
+fn status_ends_with_the_words_the_app_reads() {
+    let b = Sandbox::new();
+    ok(&b.install());
+    let running = ok(&b.zettyd(&["service", "status"], "none"));
+    assert!(running.trim_end().ends_with(", running"), "{running}");
+    if cfg!(target_os = "macos") {
+        let unloaded = ok(&b.zettyd(&["service", "status"], "print"));
+        assert!(unloaded.trim_end().ends_with(", not loaded"), "{unloaded}");
+    } else {
+        let stopped = ok(&b.zettyd(&["service", "status"], "is-active"));
+        assert!(stopped.trim_end().ends_with(", not running"), "{stopped}");
+    }
+}

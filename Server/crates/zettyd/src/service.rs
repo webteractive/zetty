@@ -355,7 +355,9 @@ pub fn is_running() -> bool {
     }
 }
 
-/// `service status`: installed, loaded, running, in one line.
+/// `service status`: installed, loaded, running, in one line. The app reads
+/// its endings (", running", "not loaded": `ServerService.upkeep`), pinned
+/// by `status_ends_with_the_words_the_app_reads`.
 pub fn status() -> Result<String, String> {
     let path = unit_path().map_err(|e| e.to_string())?;
     if !path.exists() {

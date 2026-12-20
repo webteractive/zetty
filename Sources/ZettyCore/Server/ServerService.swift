@@ -101,7 +101,9 @@ public enum ServerService {
     /// build is not the bundled one (an update replaced the binary under a
     /// running supervisor) is restarted, only while the job itself runs:
     /// another zettyd on the socket (run by hand) is not the job's to fix.
-    /// Anything unknown is left alone.
+    /// Anything unknown is left alone. The endings read are zettyd's
+    /// `service status` words, pinned on its side by
+    /// `status_ends_with_the_words_the_app_reads`.
     public static func upkeep(status: String, running: RunningServerVersion, bundled: String?) -> ServerServiceAction {
         if status.hasSuffix("not loaded") { return .install }
         guard status.hasSuffix(", running") else { return .none }
