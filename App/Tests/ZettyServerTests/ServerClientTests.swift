@@ -120,6 +120,34 @@ final class Events: @unchecked Sendable {
         } throws: { ($0 as? ServerError)?.message.contains("not a message") == true }
     }
 
+    /// A value JSON cannot carry is an error, not an Objective-C exception
+    /// that ends the app.
+    @Test func aMessageJSONCannotCarryThrows() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let conn = try s.connect()
+        #expect {
+            _ = try conn.request(["type": "list", "when": Date()])
+        } throws: { ($0 as? ServerError)?.message.contains("not a message") == true }
+        #expect {
+            _ = try conn.request(["type": "list", "ratio": Double.nan])
+        } throws: { ($0 as? ServerError)?.message.contains("not a message") == true }
+        // Nothing was sent: the connection still works.
+        #expect(try conn.request(["type": "list"])["type"] as? String == "sessions")
+    }
+
+    /// Any timeout is taken: infinite waits for ever, as 0 does; a negative
+    /// or NaN one, too; a huge one does not overflow.
+    @Test func anyTimeoutIsTaken() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let conn = try s.connect()
+        #expect(conn.setTimeout(.infinity))
+        #expect(conn.setTimeout(.nan))
+        #expect(conn.setTimeout(-1))
+        #expect(conn.setTimeout(1e300))
+        #expect(conn.setTimeout(2))
+        #expect(try conn.request(["type": "list"])["type"] as? String == "sessions")
+    }
+
     @Test func attachShowsWhatTheSessionPrints() throws {
         let s = try ServerFixture(); defer { s.stop() }
         try s.create("ready", ["/bin/sh", "-c", "printf ready; exec sleep 30"])

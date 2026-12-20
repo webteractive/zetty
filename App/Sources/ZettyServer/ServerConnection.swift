@@ -94,8 +94,13 @@ public final class ServerConnection: @unchecked Sendable {
         return reply
     }
 
-    /// `request(_:)` for a message built as a dictionary.
+    /// `request(_:)` for a message built as a dictionary. A value JSON
+    /// cannot carry (a date, NaN) throws, and nothing is sent.
     public func request(_ msg: [String: Any]) throws -> [String: Any] {
+        // An invalid object would raise an Objective-C exception, not throw.
+        guard JSONSerialization.isValidJSONObject(msg) else {
+            throw ServerError(message: "not a message: a value JSON cannot carry")
+        }
         let data = try JSONSerialization.data(withJSONObject: msg)
         let reply = try request(String(decoding: data, as: UTF8.self))
         guard let object = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any] else {
@@ -104,11 +109,20 @@ public final class ServerConnection: @unchecked Sendable {
         return object
     }
 
-    /// How long a request waits for its reply; 0 waits for ever. The
-    /// library's default is 65 s. False once the connection is lost.
+    /// How long a request waits for its reply; 0, infinity (or anything
+    /// past what fits in milliseconds) waits for ever, as does a negative or
+    /// NaN value. The library's default is 65 s. False once the connection
+    /// is lost.
     @discardableResult
     public func setTimeout(_ seconds: TimeInterval) -> Bool {
-        zc_set_timeout(conn, UInt64(max(0, seconds) * 1000))
+        zc_set_timeout(conn, Self.millis(seconds))
+    }
+
+    /// `seconds` as the library's milliseconds (0: no limit), never trapping.
+    static func millis(_ seconds: TimeInterval) -> UInt64 {
+        let ms = (seconds * 1000).rounded(.up)
+        guard ms.isFinite, ms > 0, ms < Double(UInt64.max) else { return 0 }
+        return UInt64(ms)
     }
 
     /// Ends the connection from any thread without freeing it: a request
