@@ -643,3 +643,27 @@ fn a_record_of_another_conversation_is_not_woken_from() {
     );
     wait_for("the stale record to go", 5, || w.records().is_empty());
 }
+
+#[test]
+fn a_record_that_cannot_be_saved_fails_its_own_pane() {
+    let mut w = world(&["compacts", "compacts"]);
+    // Pane 1's record cannot be written: a folder stands in its place.
+    let blocked =
+        w.s.dir
+            .join("state/handoffs")
+            .join(format!("{}.json", w.panes[1].0));
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::set_permissions(
+        blocked.parent().unwrap(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    assert!(matches!(w.hibernate(true, None), Msg::Hibernating { .. }));
+    wait_for("the failure", 30, || {
+        w.handoff_states()
+            .iter()
+            .any(|s| s.as_deref() == Some("failed"))
+    });
+    assert_eq!(w.handoff_states(), [None, Some("failed".to_owned())]);
+    assert!(!w.hibernated());
+}

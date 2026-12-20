@@ -474,9 +474,8 @@ async fn run(state: Arc<State>, project: Id, jobs: Vec<Job>, cancelled: Arc<Atom
 /// Saves the compacted panes' records, then hibernates the project. The
 /// project must still be the one the attempt started with.
 async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
-    let fail = |reason: &str| {
+    let fail = |pane: Id, reason: &str| {
         if state.hibernations.cancel(project) {
-            let pane = compacted.iter().next().copied().unwrap_or(project);
             lock(&state.hibernations.failures).insert(project, (pane, reason.to_owned()));
         }
     };
@@ -523,7 +522,7 @@ async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
             for pane in saved {
                 remove(&dir, pane);
             }
-            fail("its record could not be saved");
+            fail(pane.id, "its record could not be saved");
             return;
         }
         saved.push(pane.id);
