@@ -155,3 +155,15 @@ fn a_holder_from_two_bumps_back_is_still_reached() {
     assert!(negotiate_with(&old_holder, *peers.start(), *peers.end()).is_err());
     assert_eq!(HOLDERS, holder_window(PROTOCOL));
 }
+
+#[test]
+fn a_device_waiting_for_its_admin_says_so() {
+    let info = zetty_proto::TailnetInfo {
+        state: "NeedsMachineAuth".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        info.describe(),
+        "waiting for your tailnet's admin to approve this device"
+    );
+}

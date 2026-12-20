@@ -408,6 +408,8 @@ impl TailnetInfo {
     pub const OFF: &'static str = "Off";
     pub const RUNNING: &'static str = "Running";
     pub const NEEDS_LOGIN: &'static str = "NeedsLogin";
+    /// Signed in, waiting for the tailnet's admin to approve the device.
+    pub const NEEDS_MACHINE_AUTH: &'static str = "NeedsMachineAuth";
 
     pub fn off() -> TailnetInfo {
         TailnetInfo {
@@ -424,6 +426,9 @@ impl TailnetInfo {
                 Some(url) => format!("signed out of Tailscale; sign in at {url}"),
                 None => "signed out of Tailscale".to_owned(),
             },
+            TailnetInfo::NEEDS_MACHINE_AUTH => {
+                "waiting for your tailnet's admin to approve this device".to_owned()
+            }
             TailnetInfo::RUNNING => {
                 let name = self.name.as_deref().unwrap_or("this node");
                 match &self.address {

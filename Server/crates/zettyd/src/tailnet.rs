@@ -360,8 +360,11 @@ impl Transport for Node {
     }
 
     fn login(&self) -> io::Result<TailnetInfo> {
-        if self.info().state == TailnetInfo::RUNNING {
-            return Ok(self.info());
+        // Signed in already, or waiting on the tailnet's admin: no page to
+        // open either way.
+        let now = self.info();
+        if now.state == TailnetInfo::RUNNING || now.state == TailnetInfo::NEEDS_MACHINE_AUTH {
+            return Ok(now);
         }
         if let Ok(mut last) = EVENT.lock()
             && let Some(e) = last.as_mut()
@@ -376,7 +379,9 @@ impl Transport for Node {
             .map_err(|_| io::Error::other("a poisoned lock"))?;
         loop {
             if let Some(e) = last.as_ref()
-                && ((e.browse && e.auth_url.is_some()) || e.state == TailnetInfo::RUNNING)
+                && ((e.browse && e.auth_url.is_some())
+                    || e.state == TailnetInfo::RUNNING
+                    || e.state == TailnetInfo::NEEDS_MACHINE_AUTH)
             {
                 break;
             }
@@ -395,7 +400,7 @@ impl Transport for Node {
         let page = last.as_ref().and_then(|e| e.auth_url.clone());
         drop(last);
         let mut info = self.info();
-        if info.state != TailnetInfo::RUNNING {
+        if info.state != TailnetInfo::RUNNING && info.state != TailnetInfo::NEEDS_MACHINE_AUTH {
             info.state = TailnetInfo::NEEDS_LOGIN.into();
             info.auth_url = page;
         }
