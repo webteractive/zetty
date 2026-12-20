@@ -128,6 +128,22 @@ import Testing
         #expect(Date().timeIntervalSince(start) < 4)
     }
 
+    /// A zettyd that accepts but never answers costs a kill its timeout,
+    /// once, not 65 s a name: the rest go to the holders directly.
+    @Test func aKillToAServerThatDoesNotAnswerKeepsToItsTimeout() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let a = try session(s, "p-bbbbbbbbbbbb"); defer { a.close() }
+        let b = try session(s, "p-cccccccccccc"); defer { b.close() }
+        #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket).count == 2 })
+        let server = s.process.processIdentifier
+        kill(server, SIGSTOP)
+        defer { kill(server, SIGCONT) }
+        let start = Date()
+        ServerPane.kill(socket: s.serverSocket, names: ["p-bbbbbbbbbbbb", "p-cccccccccccc"], timeout: 0.5)
+        #expect(Date().timeIntervalSince(start) < 2)
+        #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket).isEmpty })
+    }
+
     @Test func killAndWaitGivesUpAtItsTimeout() throws {
         let s = try ServerFixture(); defer { s.stop() }
         let stream = try session(s, "p-666666666666"); defer { stream.close() }

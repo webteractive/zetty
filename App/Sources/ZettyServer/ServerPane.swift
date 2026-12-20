@@ -37,12 +37,17 @@ public enum ServerPane {
     /// which forgets it at once; with zettyd off, restarting or not
     /// answering, through the session's holder itself (`zc_kill`), so a
     /// pane closed or hibernated meanwhile still ends its program.
-    public static func kill(socket: String, names: [String]) {
+    /// `timeout` bounds each step: zettyd not answering costs it once, and
+    /// the remaining names go straight to their holders.
+    public static func kill(socket: String, names: [String], timeout: TimeInterval = 5) {
         guard !names.isEmpty else { return }
-        let conn = try? ServerConnection(socket: socket, client: client)
+        var conn = try? ServerConnection(socket: socket, client: client, timeout: timeout)
         for name in names {
             let answered = (try? conn?.request(["type": "to", "name": name, "msg": ["type": "kill"]])) != nil
-            if !answered { _ = killHolder(socket: socket, name: name) }
+            if !answered {
+                conn = nil
+                killHolder(socket: socket, name: name, timeout: timeout)
+            }
         }
     }
 

@@ -218,7 +218,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   holders' files): its agent never stopped, and a resume would be typed
   into its prompt. A server pane closed or hibernated while zettyd is off,
   restarting or not answering is ended through its holder itself
-  (`ServerPane.kill` falls back to `zc_kill`, `holders/<name>.sock`). At launch, with the setting on, `p-`
+  (`ServerPane.kill` falls back to `zc_kill`, `holders/<name>.sock`; each
+  step bounded by its 5 s timeout, so a zettyd that accepts but never
+  answers costs one timeout, not 65 s a name). At launch, with the setting on, `p-`
   sessions no pane and no server-owned project owns are ended
   (`ServerPanes.orphans`). **zmx's per-session paths reach server panes
   (7g)** through `ZmxRunner.servers` (`ServerSessionRoute`): the host

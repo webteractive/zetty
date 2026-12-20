@@ -69,17 +69,8 @@ public final class ServerSessionRoute: @unchecked Sendable {
         return Data(text.utf8)
     }
 
-    /// Ends these panes' sessions in the background; names it does not
-    /// own are ignored.
-    public func kill(_ zmxNames: [String]) {
-        let targets = zmxNames.compactMap(target)
-        guard let socket = targets.first?.socket else { return }
-        DispatchQueue.global(qos: .utility).async {
-            ServerPane.kill(socket: socket, names: targets.map(\.name))
-        }
-    }
-
-    /// Closed panes: ends their sessions now (blocking; call off main) and
+    /// Closed panes: ends their sessions now (blocking, within
+    /// `ServerPane.kill`'s timeout; call off main) and
     /// forgets their names. The caller stops a Codex in them first, which
     /// needs the route. Names it does not own are ignored.
     public func end(_ zmxNames: [String]) {
