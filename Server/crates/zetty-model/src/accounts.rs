@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::Harness;
+use crate::agents::{Harness, typeable};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
@@ -21,10 +21,12 @@ impl Account {
             return Err(format!("{} has no accounts", String::from(harness)));
         }
         let name = name.trim();
-        if name.is_empty() || name.chars().any(char::is_control) {
+        // The same rule as the lines typed into a pane, where the folder
+        // ends up (`start_line`): no C0, DEL or C1 control.
+        if name.is_empty() || !typeable(name) {
             return Err("an account needs a name, with no control characters".into());
         }
-        if !config_dir.starts_with('/') || config_dir.chars().any(char::is_control) {
+        if !config_dir.starts_with('/') || !typeable(config_dir) {
             return Err(
                 "the config folder must be an absolute path with no control characters".into(),
             );

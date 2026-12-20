@@ -236,3 +236,28 @@ fn a_backslash_or_an_untypeable_folder_means_no_resume_line() {
     assert_eq!(resume_line(&h, "conv-1", "/tmp/a\nb", &[], &[]), None);
     assert!(resume_line(&h, "conv-1", "/tmp/plain dir", &[], &[]).is_some());
 }
+
+#[test]
+fn an_account_takes_only_what_a_resume_line_can_type() {
+    // The account's folder ends up in a typed line: accounts refuse control
+    // characters by the same rule the line does (`typeable`).
+    use zetty_model::accounts::Account;
+    use zetty_model::agents::{Harness, typeable};
+    for bad in [
+        "/tmp/a\u{7f}b",
+        "/tmp/a\u{85}b",
+        "/tmp/a\u{1b}b",
+        "/tmp/a\nb",
+    ] {
+        assert!(!typeable(bad));
+        assert!(
+            Account::new(Harness::Claude, "work", bad).is_err(),
+            "{bad:?}"
+        );
+        assert!(
+            Account::new(Harness::Claude, bad, "/tmp/ok").is_err(),
+            "{bad:?}"
+        );
+    }
+    assert!(Account::new(Harness::Claude, "wörk", "/tmp/ünï").is_ok());
+}
