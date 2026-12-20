@@ -190,3 +190,19 @@ fn closing_ends_ssh() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// A connection that fails after ssh started (here the handle's timeout is
+/// refused; in life, out of file descriptors) ends that ssh and reaps it.
+#[test]
+fn a_failure_after_ssh_started_ends_it() {
+    let s = Server::start();
+    let fake = FakeSsh::new(&s);
+    let made = connect_ssh_with(&fake.program(), "box", "t", Duration::ZERO);
+    assert!(made.is_err());
+    let pid = fake.pid().expect("ssh ran");
+    let start = Instant::now();
+    while alive(pid) && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(pid), "the ssh was left running (or unreaped)");
+}

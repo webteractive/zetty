@@ -287,7 +287,15 @@ pub fn connect_ssh_with(
             );
         }
     };
-    let mut handle = handle(conn, timeout).map_err(unreachable)?;
+    let mut handle = match handle(conn, timeout) {
+        Ok(handle) => handle,
+        Err(why) => {
+            // Nothing else owns the ssh yet: end it and reap it here.
+            let _ = ssh.kill();
+            let _ = ssh.wait();
+            return Err(unreachable(why));
+        }
+    };
     handle.ssh = Some(ssh);
     Ok(handle)
 }
