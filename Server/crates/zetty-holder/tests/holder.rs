@@ -414,6 +414,44 @@ fn a_missing_replay_file_still_starts_the_session() {
 }
 
 #[test]
+fn an_empty_replay_file_starts_the_session_with_only_the_divider() {
+    // A checkpoint cut short before any byte reached the disk.
+    let tmp = tempfile::tempdir().unwrap();
+    let snap = tmp.path().join("snap.vt");
+    std::fs::write(&snap, b"").unwrap();
+    let (h, _t) = start_with(
+        "echo after-start; sleep 30",
+        &["--replay", snap.to_str().unwrap()],
+    );
+    let text = capture_until(&mut Client::connect(&h), false, "after-start");
+    assert!(text.contains("restored"), "{text:?}");
+}
+
+#[test]
+fn a_torn_replay_file_never_swallows_the_new_sessions_output() {
+    // A checkpoint cut short mid-sequence: an escape left open in the
+    // screen would eat what the new program writes after it.
+    for torn in [
+        &b"old-line\r\n\x1b]0;a title that never ends"[..],
+        &b"old-line\r\n\x1b[38;2;10;20"[..],
+        &b"old-line\r\n\x1bP+q54"[..],
+        &b"old-line\r\n\xe2\x94"[..],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let snap = tmp.path().join("snap.vt");
+        std::fs::write(&snap, torn).unwrap();
+        let (h, _t) = start_with(
+            "echo after-start; sleep 30",
+            &["--replay", snap.to_str().unwrap()],
+        );
+        let text = capture_until(&mut Client::connect(&h), false, "after-start");
+        let old = text.find("old-line").unwrap_or_else(|| panic!("{text:?}"));
+        let divider = text.find("restored").unwrap_or_else(|| panic!("{text:?}"));
+        assert!(old < divider, "{text:?}");
+    }
+}
+
+#[test]
 fn soft_wrapped_rows_survive_attach() {
     // zmx#303: a long line wraps at 80 columns; the attach snapshot must keep
     // it one logical line, not two lines with a hard newline between.
