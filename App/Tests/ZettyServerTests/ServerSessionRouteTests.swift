@@ -100,19 +100,38 @@ import Testing
         #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket)["p-777777777777"] == nil })
     }
 
+    /// Hibernate while zettyd is down: the teardown still ends the session,
+    /// so a later wake starts a fresh one rather than attaching to the old
+    /// one, where a handoff's resume would land in a running agent.
+    @Test func killAndWaitEndsASessionWhileTheServerIsDown() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let stream = try session(s, "p-888888888888"); defer { stream.close() }
+        let route = route(s, [("zetty-88888888", "p-888888888888")])
+        #expect(wait { !route.sessionPIDs().isEmpty })
+        s.process.terminate(); s.process.waitUntilExit()
+        let start = Date()
+        route.killAndWait(["zetty-88888888"], timeout: 5)
+        #expect(ServerPane.holderPIDs(socket: s.serverSocket)["p-888888888888"] == nil)
+        #expect(Date().timeIntervalSince(start) < 4)
+    }
+
     @Test func killAndWaitGivesUpAtItsTimeout() throws {
-        let s = try ServerFixture()
-        let stream = try session(s, "p-666666666666")
+        let s = try ServerFixture(); defer { s.stop() }
+        let stream = try session(s, "p-666666666666"); defer { stream.close() }
         let route = route(s, [("zetty-66666666", "p-666666666666")])
         #expect(wait { !route.sessionPIDs().isEmpty })
-        // The holder outlives its server: zettyd gone, the kill cannot be
-        // asked for, and the holder's files stay.
+        // Nothing can end it: zettyd is gone and the holder is stopped, so
+        // the kill sent to it directly waits on a hello it never answers.
+        let file = s.dir + "/server/holders/p-666666666666.json"
+        let info = try JSONSerialization.jsonObject(with: try Data(contentsOf: URL(fileURLWithPath: file)))
+        let holder = try #require((info as? [String: Any])?["holder_pid"] as? Int32)
         s.process.terminate(); s.process.waitUntilExit()
+        kill(holder, SIGSTOP)
+        defer { kill(holder, SIGCONT) }
         let start = Date()
         route.killAndWait(["zetty-66666666"], timeout: 0.5)
         #expect(Date().timeIntervalSince(start) < 1.0)
-        stream.close()
-        s.stop()
+        #expect(ServerPane.holderPIDs(socket: s.serverSocket)["p-666666666666"] != nil)
     }
 
     /// A file naming a dead holder, one without its socket, or one that is
