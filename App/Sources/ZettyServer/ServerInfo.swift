@@ -23,12 +23,14 @@ public struct ServerUnreachable: Error, CustomStringConvertible, Sendable {
 /// What the running server says about itself.
 public enum ServerInfo {
     /// Its build (`GetVersion`), e.g. `0.1.0 (4400e3e, 2026-12-19)`. A
-    /// server too old to know the question throws its `ServerError`.
+    /// server too old to know the question throws its `ServerError`, code
+    /// `unsupported`.
     public static func version(socket: String, timeout: TimeInterval) throws -> String {
         let reply = try ServerUnreachable.asking(socket: socket, client: "zetty-app", ["type": "get_version"],
                                                  timeout: timeout)
         guard reply["type"] as? String == "version", let build = reply["server"] as? String else {
-            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
+            throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)",
+                              code: reply["code"] as? String)
         }
         return build
     }

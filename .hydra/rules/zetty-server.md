@@ -142,7 +142,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   helpers, each launch and config reload asks the server its build
   (`GetVersion`, `zetty_proto::VERSION` with the commit) and compares it
   with the bundled `zettyd --version` (`ServerService.upkeep`): another
-  build, a server too old to know the question, or one on a protocol the
+  build, a server too old to know the question (it answers `unsupported`;
+  any other error leaves it alone, or it would restart at every launch),
+  or one on a protocol the
   update dropped (it refuses the hello: `zc_connect_within` hands back the
   version it speaks, `ServerVersionMismatch`) is restarted (`service
   restart`, `kickstart -k`: a new supervisor, the holders and their panes

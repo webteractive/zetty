@@ -93,8 +93,10 @@ final class ServerServiceRunner: @unchecked Sendable {
         } catch is ServerVersionMismatch {
             // Its protocol is not the bundled one's: an update dropped it.
             running = .tooOld
+        } catch let error as ServerError {
+            running = RunningServerVersion(errorCode: error.code)
         } catch {
-            running = .tooOld
+            running = .failed
         }
         let bundled = ServerService.bundledVersion(fromVersionOutput: run(["--version"]))
         switch ServerService.upkeep(status: status, running: running, bundled: bundled) {

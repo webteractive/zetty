@@ -18,7 +18,16 @@ public enum RunningServerVersion: Equatable, Sendable {
     /// for its protocol (one the update dropped): restarted onto the
     /// bundled build.
     case tooOld
+    /// Answered `GetVersion` with another error: left alone.
+    case failed
     case build(String)
+
+    /// A server that answered `GetVersion` with an error: only one that
+    /// does not know the request (`unsupported`) is too old. Any other
+    /// would restart the server at every launch for nothing.
+    public init(errorCode: String?) {
+        self = errorCode == "unsupported" ? .tooOld : .failed
+    }
 }
 
 public enum ServerService {
@@ -94,7 +103,7 @@ public enum ServerService {
     public static func upkeep(status: String, running: RunningServerVersion, bundled: String?) -> ServerServiceAction {
         if status.hasSuffix("not loaded") { return .install }
         switch running {
-        case .unreachable: return .none
+        case .unreachable, .failed: return .none
         case .tooOld: return .restart
         case .build(let build):
             guard let bundled else { return .none }

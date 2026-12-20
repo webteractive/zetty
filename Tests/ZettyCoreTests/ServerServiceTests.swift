@@ -108,3 +108,13 @@ private let build = "0.1.0 (aaaaaaa, 2026-12-19)"
     #expect(ServerService.bundledVersion(fromVersionOutput: "zettyd \(build)\n") == build)
     #expect(ServerService.bundledVersion(fromVersionOutput: "") == nil)
 }
+
+/// Only a server that does not know `GetVersion` is too old; any other
+/// error it answers with (a newer server's, a holder's) leaves it alone,
+/// or the server would restart at every launch.
+@Test func onlyAnUnsupportedAnswerIsTooOld() {
+    #expect(RunningServerVersion(errorCode: "unsupported") == .tooOld)
+    #expect(RunningServerVersion(errorCode: "internal") == .failed)
+    #expect(RunningServerVersion(errorCode: nil) == .failed)
+    #expect(ServerService.upkeep(status: installed, running: .failed, bundled: build) == .none)
+}
