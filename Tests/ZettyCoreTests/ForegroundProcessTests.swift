@@ -62,6 +62,29 @@ private let psSample = """
     #expect(ForegroundProcess.command(forSessionPID: 200, psOutput: sample) == "htop")
 }
 
+@Test func aShellAtItsPromptWithJobsOnItsTerminalHasJobs() {
+    // ttys040: `npm run dev &` running; ttys041: vim stopped with ^Z;
+    // ttys042: nothing but the shell; ttys043: a finished job not yet
+    // reaped; ttys044: a program in front, so not a shell at its prompt.
+    let sample = """
+    100 1 100 Ss+ ttys040 0:01.00 1024 -zsh
+    101 100 101 S ttys040 0:01.00 1024 node /x/node_modules/.bin/vite
+    200 1 200 Ss+ ttys041 0:01.00 1024 -zsh
+    201 200 201 T ttys041 0:01.00 1024 vim notes.md
+    300 1 300 Ss+ ttys042 0:01.00 1024 -zsh
+    400 1 400 Ss+ ttys043 0:01.00 1024 -zsh
+    401 400 401 Z ttys043 0:00.00 0 (sleep)
+    500 1 500 Ss ttys044 0:01.00 1024 -zsh
+    501 500 501 S+ ttys044 0:01.00 1024 vim
+    """
+    #expect(ForegroundProcess.shellHasJobs(forSessionPID: 100, psOutput: sample))
+    #expect(ForegroundProcess.shellHasJobs(forSessionPID: 200, psOutput: sample))
+    #expect(!ForegroundProcess.shellHasJobs(forSessionPID: 300, psOutput: sample))
+    #expect(!ForegroundProcess.shellHasJobs(forSessionPID: 400, psOutput: sample))
+    #expect(!ForegroundProcess.shellHasJobs(forSessionPID: 500, psOutput: sample))
+    #expect(!ForegroundProcess.shellHasJobs(forSessionPID: 999, psOutput: sample))
+}
+
 @Test func zmxListPIDsParse() {
     // The foreign line carries an extra `cmd=` token with spaces in it, which
     // is what this case is really for: it must not derail the parse. It is

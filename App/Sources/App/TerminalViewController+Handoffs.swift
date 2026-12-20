@@ -33,21 +33,34 @@ extension TerminalViewController {
         probePanes(surfaceIDs, zmxPath: zmxPath)?.foreground
     }
 
+    /// What the same `ps` sweep says about each pane.
+    struct PaneProbe {
+        /// Each pane's foreground command, "" for a shell at its prompt.
+        var foreground: [UUID: String]
+        /// Panes whose foreground program has a command of its own running.
+        var backgroundWork: Set<UUID>
+        /// Shells at their prompt with jobs on their terminal.
+        var shellJobs: Set<UUID>
+        /// Panes whose foreground could not be read, which `foreground`
+        /// still gives as "" (its callers' long-standing reading).
+        var unreadable: Set<UUID>
+    }
+
     /// `probeForeground`, plus the panes whose foreground program has a
     /// command of its own still running, from the same `ps` sweep.
-    nonisolated static func probePanes(_ surfaceIDs: [UUID], zmxPath: String)
-        -> (foreground: [UUID: String], backgroundWork: Set<UUID>)? {
+    nonisolated static func probePanes(_ surfaceIDs: [UUID], zmxPath: String) -> PaneProbe? {
         let timeout = ZmxRunner.teardownCallTimeout
         let pids = ZmxRunner.sessionPIDs(zmxPath: zmxPath, timeout: timeout)
         guard !pids.isEmpty, let ps = ZmxRunner.psSnapshot(timeout: timeout) else { return nil }
-        var commands: [UUID: String] = [:]
-        var working: Set<UUID> = []
+        var probe = PaneProbe(foreground: [:], backgroundWork: [], shellJobs: [], unreadable: [])
         for id in surfaceIDs {
             guard let pid = pids[SessionPersistence.sessionName(for: id)] else { continue }
-            commands[id] = ForegroundProcess.command(forSessionPID: pid, psOutput: ps) ?? ""
-            if ForegroundProcess.hasDetachedWork(forSessionPID: pid, psOutput: ps) { working.insert(id) }
+            probe.foreground[id] = ForegroundProcess.command(forSessionPID: pid, psOutput: ps) ?? ""
+            if ForegroundProcess.foreground(forSessionPID: pid, psOutput: ps) == .unknown { probe.unreadable.insert(id) }
+            if ForegroundProcess.hasDetachedWork(forSessionPID: pid, psOutput: ps) { probe.backgroundWork.insert(id) }
+            if ForegroundProcess.shellHasJobs(forSessionPID: pid, psOutput: ps) { probe.shellJobs.insert(id) }
         }
-        return (commands, working)
+        return probe
     }
 
     /// The panes a hibernate somebody asked for may end without asking: each

@@ -75,6 +75,22 @@ public enum ForegroundProcess {
         hasDetachedWork(forSessionPID: sessionPID, in: parse(psOutput))
     }
 
+    /// Whether the shell of `sessionPID`, at its prompt, has jobs: anything
+    /// else on its terminal outside the foreground group, running in the
+    /// background (`npm run dev &`) or stopped (an editor put away with
+    /// ^Z). Ending the session hangs them up. False when a program is in
+    /// front (that is `command`'s answer) or the session cannot be read; a
+    /// finished job not yet reaped is not one.
+    public static func shellHasJobs(forSessionPID sessionPID: Int32, psOutput: String) -> Bool {
+        let rows = parse(psOutput)
+        guard let session = rows.first(where: { $0.pid == sessionPID }),
+              !session.tty.isEmpty, session.tty != "??",
+              foreground(forSessionPID: sessionPID, psOutput: psOutput) == .shell else { return false }
+        return rows.contains {
+            $0.tty == session.tty && !$0.stat.contains("+") && !$0.stat.contains("Z")
+        }
+    }
+
     /// `hasDetachedWork(forSessionPID:psOutput:)` for every session at once,
     /// parsing the snapshot a single time: the names of the sessions whose
     /// foreground program has work of its own still running.

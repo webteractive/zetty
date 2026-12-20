@@ -45,11 +45,41 @@ private func pane(_ change: (inout Policy.Pane) -> Void = { _ in }) -> Policy.Pa
 }
 
 @Test func anIdleClaudeMovesWithItsConversation() {
-    let idle = pane { $0.foreground = "claude"; $0.agentStatus = .idle; $0.resumable = true }
+    let idle = pane {
+        $0.foreground = "claude"; $0.agentStatus = .idle; $0.resumable = true; $0.promptBoxEmpty = true
+    }
     #expect(Policy.decide(idle, mode: .automatic) == .move(resume: true))
-    // needsAttention at rest counts, as it does for hibernation.
-    let waiting = pane { $0.foreground = "claude"; $0.agentStatus = .needsAttention; $0.resumable = true }
+    // needsAttention at rest counts when the box is empty, as it does for
+    // hibernation: Claude reports it after a minute at its prompt too.
+    let waiting = pane {
+        $0.foreground = "claude"; $0.agentStatus = .needsAttention; $0.resumable = true; $0.promptBoxEmpty = true
+    }
     #expect(Policy.decide(waiting, mode: .automatic) == .move(resume: true))
+}
+
+@Test func aClaudeWithADraftOrAQuestionWaits() {
+    // A permission question replaces the box with a menu, so the box does
+    // not read empty: moving would end the turn and lose the question.
+    for status in [AgentStatus.idle, .needsAttention] {
+        let asking = pane {
+            $0.foreground = "claude"; $0.agentStatus = status; $0.resumable = true; $0.promptBoxEmpty = false
+        }
+        #expect(Policy.decide(asking, mode: .automatic) == .wait(.draft))
+        #expect(Policy.decide(asking, mode: .manual) == .wait(.draft))
+        #expect(Policy.decide(asking, mode: .forced) == .move(resume: true))
+        // A screen that could not be read is not an empty box.
+        let unread = pane { $0.foreground = "claude"; $0.agentStatus = status; $0.resumable = true }
+        #expect(Policy.decide(unread, mode: .automatic) == .wait(.unprobed))
+    }
+}
+
+@Test func aShellWithJobsWaits() {
+    // `npm run dev &` or an editor stopped with ^Z: ending the session
+    // hangs them up.
+    let jobs = pane { $0.shellHasJobs = true }
+    #expect(Policy.decide(jobs, mode: .automatic) == .wait(.jobs))
+    #expect(Policy.decide(jobs, mode: .manual) == .wait(.jobs))
+    #expect(Policy.decide(jobs, mode: .forced) == .move(resume: false))
 }
 
 @Test func aWorkingClaudeWaits() {
@@ -115,7 +145,8 @@ private func pane(_ change: (inout Policy.Pane) -> Void = { _ in }) -> Policy.Pa
 
 @Test func everyReasonSaysWhyInWords() {
     let reasons: [Policy.Reason] = [.unreachable, .scratch, .hibernated, .remoteViewer, .typing,
-                                    .busy("sleep"), .unprobed, .noConversation, .inFlight, .backingOff]
+                                    .busy("sleep"), .unprobed, .noConversation, .inFlight, .backingOff,
+                                    .draft, .jobs]
     for reason in reasons { #expect(!reason.description.isEmpty) }
     #expect(Policy.Reason.busy("sleep").description.contains("sleep"))
 }

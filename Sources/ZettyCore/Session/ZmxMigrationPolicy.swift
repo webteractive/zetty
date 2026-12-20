@@ -5,9 +5,10 @@ import Foundation
 ///
 /// Moving a pane starts a new session in its slot and ends the old one, so
 /// whatever runs in it ends. Only a pane at rest moves on its own: an idle
-/// shell (the screen is replayed), or a Claude its hooks prove at rest, which
-/// is resumed on the same conversation. Everything else waits for the user to
-/// finish, or for `zetty zmx migrate --force`.
+/// shell with no jobs (the screen is replayed), or a Claude its hooks prove
+/// at rest with an empty prompt box, which is resumed on the same
+/// conversation. Everything else waits for the user to finish, or for
+/// `zetty zmx migrate --force`.
 public enum ZmxMigrationPolicy {
     /// How long the focused pane must have had no key before it may move.
     public static let typingQuietPeriod: TimeInterval = 30
@@ -30,6 +31,12 @@ public enum ZmxMigrationPolicy {
         /// The foreground program has a command of its own still running
         /// (`ForegroundProcess.hasDetachedWork`).
         public var hasBackgroundWork: Bool
+        /// A shell at its prompt has jobs on its terminal, running in the
+        /// background or stopped (`ForegroundProcess.shellHasJobs`).
+        public var shellHasJobs: Bool
+        /// An agent's prompt box reads empty (`PromptBox.boxIsEmpty`): no
+        /// draft, and no question's menu in its place. nil when not read.
+        public var promptBoxEmpty: Bool?
         /// An agent pane has a conversation it can be resumed on.
         public var resumable: Bool
         /// It is the pane keys go to.
@@ -49,6 +56,7 @@ public enum ZmxMigrationPolicy {
 
         public init(sessionVersion: String?, bundledVersion: String?, foreground: String?,
                     agentStatus: AgentStatus? = nil, hasBackgroundWork: Bool = false,
+                    shellHasJobs: Bool = false, promptBoxEmpty: Bool? = nil,
                     resumable: Bool = false, isFocused: Bool = false, sinceKeyInput: TimeInterval? = nil,
                     remoteViewer: Bool = false, projectHibernated: Bool = false, scratch: Bool = false,
                     unreachable: Bool = false, jobInFlight: Bool = false, backingOff: Bool = false) {
@@ -57,6 +65,8 @@ public enum ZmxMigrationPolicy {
             self.foreground = foreground
             self.agentStatus = agentStatus
             self.hasBackgroundWork = hasBackgroundWork
+            self.shellHasJobs = shellHasJobs
+            self.promptBoxEmpty = promptBoxEmpty
             self.resumable = resumable
             self.isFocused = isFocused
             self.sinceKeyInput = sinceKeyInput
@@ -100,6 +110,8 @@ public enum ZmxMigrationPolicy {
         case noConversation
         case inFlight
         case backingOff
+        case draft
+        case jobs
 
         public var description: String {
             switch self {
@@ -113,6 +125,8 @@ public enum ZmxMigrationPolicy {
             case .noConversation: return "its agent has no conversation to resume"
             case .inFlight: return "a restart, handoff or move is already working on it"
             case .backingOff: return "its last move failed; trying again in a few minutes"
+            case .draft: return "its agent has a draft or a question waiting"
+            case .jobs: return "its shell has jobs running or stopped"
             }
         }
     }
@@ -133,7 +147,9 @@ public enum ZmxMigrationPolicy {
             }
         }
         guard let foreground = pane.foreground else { return .wait(.unprobed) }
-        if foreground.isEmpty { return .move(resume: false) }
+        if foreground.isEmpty {
+            return pane.shellHasJobs && mode != .forced ? .wait(.jobs) : .move(resume: false)
+        }
         if AgentRegistry.match(command: foreground) != nil {
             if mode != .forced {
                 // The hibernation rule, not a second one: a Claude its hooks
@@ -142,6 +158,12 @@ public enum ZmxMigrationPolicy {
                     foreground: foreground, agentStatus: pane.agentStatus,
                     hasBackgroundWork: pane.hasBackgroundWork))
                 guard quiet else { return .wait(.busy(foreground)) }
+                guard pane.resumable else { return .wait(.noConversation) }
+                // The status alone cannot tell a Claude idle at its prompt
+                // from one asking permission; the box can (a question puts a
+                // menu in its place). A draft would be lost too.
+                guard let empty = pane.promptBoxEmpty else { return .wait(.unprobed) }
+                guard empty else { return .wait(.draft) }
             }
             return pane.resumable ? .move(resume: true) : .wait(.noConversation)
         }

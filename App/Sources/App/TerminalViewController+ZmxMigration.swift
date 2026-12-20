@@ -269,9 +269,22 @@ extension TerminalViewController {
             // Its own reading: the probe's map stops while no Zetty window is
             // on screen, which is when panes come to rest.
             let probed = Self.probePanes(ids, zmxPath: zmx)
+            // An agent's prompt box, read from its screen: a draft or a
+            // question's menu keeps it where it is.
+            var boxEmpty: [UUID: Bool] = [:]
+            for id in ids {
+                guard let command = probed?.foreground[id], let agent = AgentKind(rawValue: command),
+                      let candidate = candidates.first(where: { $0.surfaceID == id }),
+                      let history = ZmxRunner.historyVT(session: candidate.session, zmxPath: zmx,
+                                                        timeout: ZmxRunner.teardownCallTimeout)
+                else { continue }
+                boxEmpty[id] = PromptBox.boxIsEmpty(vtScreen: PromptBox.tail(of: history), agent: agent)
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
-                let foreground = probed?.foreground ?? [:]
+                // A pane whose foreground could not be read is not an idle
+                // shell: left out, it waits as unprobed.
+                let foreground = (probed?.foreground ?? [:]).filter { !(probed?.unreadable.contains($0.key) ?? false) }
                 var targets: [AgentSessionLookup.Target] = []
                 for id in ids {
                     guard let command = foreground[id], AgentRegistry.match(command: command) != nil,
@@ -290,6 +303,8 @@ extension TerminalViewController {
                         var facts = candidate.facts
                         facts.foreground = foreground[id]
                         facts.hasBackgroundWork = probed?.backgroundWork.contains(id) ?? false
+                        facts.shellHasJobs = probed?.shellJobs.contains(id) ?? false
+                        facts.promptBoxEmpty = boxEmpty[id]
                         let conversation = facts.foreground.flatMap { AgentRegistry.match(command: $0) } != nil
                             ? self.knownResumableSession(for: id, using: foreground) : nil
                         let line = conversation != nil ? self.agentResumeCommand(for: id, using: foreground) : nil
@@ -386,13 +401,17 @@ extension TerminalViewController {
 
     /// Puts the replacement in the pane's slot, queues what it starts with,
     /// and ends the old session through the routed kill. False, with nothing
-    /// changed, when the pane is gone or its project is going away.
+    /// changed, when the pane is gone, its project is going away, or another
+    /// job has started on it since it was decided.
     private func completeZmxMove(_ decision: ZmxMigrationDecision, newID: UUID, snapshot: String?) -> Bool {
         let oldID = decision.candidate.surfaceID
         guard case .move(let resume) = decision.verdict,
               let old = workspace.surface(with: oldID),
               let project = workspace.project(containing: oldID),
-              !project.isHibernated, hibernationsInProgress[project.id] == nil
+              !project.isHibernated, hibernationsInProgress[project.id] == nil,
+              // A restart or handoff the person started while the screen
+              // was read and the pane decided again owns the session now.
+              !zmxJobInFlight(oldID, in: project)
         else { return false }
         // Where keys went: kept there, never moved to the new pane unless the
         // old one had them.

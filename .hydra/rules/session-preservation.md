@@ -524,11 +524,20 @@ downloads and `~/.zetty/bin/zmx` are no longer used for new sessions.
     on the pane (restart, handoff, pending start), or watched from another
     Mac (`RemoteServer.isServing`). Automatic only: not the focused pane
     within 30 s of a key, not backing off. Then: idle shell (probe `""`)
-    moves; Claude only when `HibernationEligibility.handsOffQuietly`, with a
-    conversation to resume (else it waits); Codex and anything else are
-    busy. The foreground is the migrator's own `probePanes` reading (the 3 s
-    probe pauses while no window is visible), and the verdict is re-taken on
-    main after the screen is read; a changed verdict leaves the pane.
+    moves unless it has jobs on its terminal (`npm run dev &`, an editor
+    stopped with ^Z: `ForegroundProcess.shellHasJobs`), which ending the
+    session would hang up; a pane whose foreground cannot be read is
+    unprobed, never an idle shell. Claude only when
+    `HibernationEligibility.handsOffQuietly`, with a conversation to resume
+    (else it waits), AND its prompt box reads empty (`PromptBox.boxIsEmpty`
+    on its screen): `needsAttention` is both "a minute at its prompt" and a
+    permission question, and only the box tells them apart (a question puts
+    a menu there), so a draft or a question waits (2026-12-20 bug sweep).
+    Codex and anything else are busy. The foreground is the migrator's own
+    `probePanes` reading (the 3 s probe pauses while no window is visible),
+    and the verdict is re-taken on main after the screen is read; a changed
+    verdict leaves the pane, and so does a restart, handoff or other job
+    started on it meanwhile (checked again just before the swap).
   - **`zetty zmx migrate <pane>|--all [--force]`** decides now and answers
     before the panes move; `--force` overrides "busy" only (a remote viewer,
     a missing conversation and the rest still refuse). Refused over
