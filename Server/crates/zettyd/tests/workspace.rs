@@ -484,3 +484,44 @@ fn a_late_end_leaves_a_new_session_of_the_same_name_alone() {
     common::kill(new.holder_pid);
     assert!(survived, "a late end of the old session ended the new one");
 }
+
+fn owned_by(conn: &mut Conn, token: &str) -> usize {
+    workspace(conn)
+        .to_string()
+        .matches(&format!("{{\"client\":\"{token}\"}}"))
+        .count()
+}
+
+#[test]
+fn a_client_back_while_its_panes_are_closing_keeps_the_rest() {
+    let dir = server_dir();
+    let s = Server::start_env(dir.path(), &[("ZETTY_OWNER_GRACE_SECS", "1")]);
+    let mut app = s.conn();
+    claim(&mut app, "app-1");
+    let project = new_project(&mut app);
+    for _ in 0..40 {
+        client_tab(&mut app, &project, "app-1");
+    }
+    assert_eq!(owned_by(&mut app, "app-1"), 40);
+    drop(app);
+    let mut watch = s.conn();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while owned_by(&mut watch, "app-1") == 40 {
+        assert!(Instant::now() < deadline, "nothing was closed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Back while they are closing: once Claimed, what is left stays.
+    let mut again = s.conn();
+    claim(&mut again, "app-1");
+    let kept = owned_by(&mut again, "app-1");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        owned_by(&mut again, "app-1"),
+        kept,
+        "panes closed after Claimed"
+    );
+    assert!(
+        kept > 0,
+        "every pane closed before the claim (the test missed)"
+    );
+}

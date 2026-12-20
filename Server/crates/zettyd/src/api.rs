@@ -418,7 +418,7 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             if let Some(old) = claim.token.replace(token.clone()) {
                                 state.owners.release(state, &old);
                             }
-                            state.owners.claim(&token);
+                            state.owners.claim(&token).await;
                             Msg::Claimed
                         }
                         Frame::Control(Msg::Subscribe) => {

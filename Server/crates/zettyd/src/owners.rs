@@ -28,6 +28,15 @@ struct Presence {
     /// Bumped on every claim and release, so a grace timer can tell whether
     /// the client came back while it slept.
     generation: u64,
+    /// Held while one of its panes is being closed: a claim waits for it,
+    /// so once `Claimed` is sent no more of the client's panes close.
+    closing: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Presence {
+    fn gone_since(&self, generation: u64) -> bool {
+        self.connections == 0 && self.generation == generation
+    }
 }
 
 pub struct Owners {
@@ -47,11 +56,17 @@ impl Owners {
         self.clients.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn claim(&self, token: &str) {
-        let mut clients = self.lock();
-        let p = clients.entry(token.to_owned()).or_default();
-        p.connections += 1;
-        p.generation += 1;
+    /// A connection claims `token`. Returns once no pane of it is being
+    /// closed: a close that had started finishes first, and none follows.
+    pub async fn claim(&self, token: &str) {
+        let closing = {
+            let mut clients = self.lock();
+            let p = clients.entry(token.to_owned()).or_default();
+            p.connections += 1;
+            p.generation += 1;
+            p.closing.clone()
+        };
+        drop(closing.lock().await);
     }
 
     /// A connection that claimed `token` has closed.
@@ -85,25 +100,40 @@ impl Owners {
         }
     }
 
+    fn still_gone(&self, token: &str, generation: u64) -> bool {
+        self.lock()
+            .get(token)
+            .is_some_and(|p| p.gone_since(generation))
+    }
+
     fn expire_later(&self, state: &Arc<State>, token: String, generation: u64) {
         let (state, grace) = (state.clone(), self.grace);
         tokio::spawn(async move {
             tokio::time::sleep(grace).await;
-            let still_gone = state
-                .owners
-                .lock()
+            let closing = match state.owners.lock().get(&token) {
+                Some(p) if p.gone_since(generation) => p.closing.clone(),
+                _ => return,
+            };
+            close_owned(&state, &token, generation, &closing).await;
+            let mut clients = state.owners.lock();
+            if clients
                 .get(&token)
-                .is_some_and(|p| p.connections == 0 && p.generation == generation);
-            if still_gone {
-                state.owners.lock().remove(&token);
-                close_owned(&state, &token).await;
+                .is_some_and(|p| p.gone_since(generation))
+            {
+                clients.remove(&token);
             }
         });
     }
 }
 
-/// Closes every pane `token` owns, one edit each, so subscribers see them go.
-async fn close_owned(state: &Arc<State>, token: &str) {
+/// Closes every pane `token` owns, one edit each, so subscribers see them
+/// go; stops as soon as the client is back.
+async fn close_owned(
+    state: &Arc<State>,
+    token: &str,
+    generation: u64,
+    closing: &tokio::sync::Mutex<()>,
+) {
     let owner = Owner::Client(token.to_owned());
     let ws = state.workspace.workspace();
     let panes: Vec<_> = ws
@@ -112,6 +142,10 @@ async fn close_owned(state: &Arc<State>, token: &str) {
         .map(|(_, _, p)| p.id)
         .collect();
     for pane in panes {
+        let _held = closing.lock().await;
+        if !state.owners.still_gone(token, generation) {
+            return;
+        }
         let _ = state
             .workspace
             .edit(&state.registry, &state.holder_exe, Edit::ClosePane { pane })
