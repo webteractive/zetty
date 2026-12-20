@@ -65,7 +65,7 @@ fn change(ws: &Workspace) -> Change {
 
 impl Workspaces {
     /// Reads the saved workspace, falling back to the previous generation if
-    /// the newest does not parse. Two files that do not parse are moved aside
+    /// the newest does not parse or fails `Workspace::validate`. Two files that do not parse are moved aside
     /// and the server starts empty: an empty workspace ends no session, it
     /// only stops listing them. A file that cannot be read (permissions, a
     /// disk error) or comes from a newer server is refused, never replaced.
@@ -82,7 +82,16 @@ impl Workspaces {
                 newer.set(Some(v));
                 return None;
             }
-            serde_json::from_slice::<Workspace>(b).ok()
+            // One that parses but does not hold together counts as
+            // unreadable: its sessions are what this server starts and ends.
+            let mut ws = serde_json::from_slice::<Workspace>(b).ok()?;
+            match ws.validate() {
+                Ok(()) => Some(ws),
+                Err(why) => {
+                    eprintln!("zettyd: a saved workspace does not hold together: {why}");
+                    None
+                }
+            }
         };
         let loaded = durable::read_with_fallback(&file, parse);
         // Checked first: a newer file must not lose to an older backup,

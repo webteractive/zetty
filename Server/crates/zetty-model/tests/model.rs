@@ -300,3 +300,52 @@ fn replace_project_keeps_each_panes_agent() {
     assert_eq!(p.agent, Some(agent), "the server's agent survives");
     assert_eq!(p.cwd, "/tmp/p/src", "the app's layout wins");
 }
+
+/// A workspace with one split tab, as saved; `edit` changes its JSON first.
+fn saved(edit: impl FnOnce(&mut serde_json::Value)) -> Workspace {
+    let (mut ws, _, _, pane) = ws_with_tab();
+    ws.apply(Edit::Split {
+        pane,
+        dir: Dir::Horizontal,
+        cwd: "/tmp/p".into(),
+        account: None,
+    })
+    .unwrap();
+    let mut v = serde_json::to_value(&ws).unwrap();
+    edit(&mut v);
+    serde_json::from_value(v).unwrap()
+}
+
+#[test]
+fn a_sound_workspace_passes_its_check() {
+    assert_eq!(saved(|_| {}).validate(), Ok(()));
+}
+
+#[test]
+fn a_pane_whose_session_is_not_its_own_fails_the_check() {
+    // Its session name is what the server starts, probes and ends: one
+    // edited in by hand could name any session, or none a holder takes.
+    let mut ws = saved(|v| {
+        v["projects"][0]["tabs"][0]["root"]["split"]["first"]["pane"]["session"] = "../evil".into()
+    });
+    assert!(ws.validate().is_err());
+}
+
+#[test]
+fn an_id_used_twice_fails_the_check() {
+    let mut ws = saved(|v| {
+        let first = v["projects"][0]["tabs"][0]["root"]["split"]["first"]["pane"].clone();
+        v["projects"][0]["tabs"][0]["root"]["split"]["second"]["pane"] = first;
+    });
+    assert!(ws.validate().is_err());
+}
+
+#[test]
+fn a_ratio_out_of_range_is_brought_into_it() {
+    let mut ws = saved(|v| v["projects"][0]["tabs"][0]["root"]["split"]["ratio"] = 7.0.into());
+    assert_eq!(ws.validate(), Ok(()));
+    match &ws.projects[0].tabs[0].root {
+        Node::Split { ratio, .. } => assert!(*ratio <= zetty_model::RATIO_MAX),
+        other => panic!("{other:?}"),
+    }
+}

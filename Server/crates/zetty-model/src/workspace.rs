@@ -299,6 +299,37 @@ impl Workspace {
         None
     }
 
+    /// Checks a workspace read from disk: every pane's session is the one
+    /// its id names (the server starts, probes and ends that session, so a
+    /// name edited in could reach any), and no id is used twice. Split
+    /// ratios are brought into range; one that is not a number is an error.
+    pub fn validate(&mut self) -> Result<(), String> {
+        let mut ids = std::collections::HashSet::new();
+        for project in &mut self.projects {
+            if !ids.insert(project.id) {
+                return Err(format!("project {} appears twice", project.id));
+            }
+            for tab in &mut project.tabs {
+                if !ids.insert(tab.id) {
+                    return Err(format!("tab {} appears twice", tab.id));
+                }
+                tab.root.fit_ratios()?;
+                for pane in tab.root.panes() {
+                    if !ids.insert(pane.id) {
+                        return Err(format!("pane {} appears twice", pane.id));
+                    }
+                    if pane.session != format!("p-{}", &pane.id.to_string()[..12]) {
+                        return Err(format!(
+                            "pane {} has the session {:?}, not its own",
+                            pane.id, pane.session
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Applies one edit. On error nothing changed and `seq` stays.
     pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditError> {
         let applied = self.apply_inner(edit)?;

@@ -461,7 +461,9 @@ here too). How each is carried out:
   the real workspace and starts its panes.
 - **Durable writes** (`durable::write`): a fresh 0600 temp file, full flush
   (F_FULLFSYNC on macOS), the old file hard-linked to `.bak`, rename, flush
-  the directory. A newest file that will not parse falls back to `.bak`,
+  the directory. A newest file that will not parse (for the workspace,
+  or fails `Workspace::validate`: a pane whose session is not its id's,
+  an id used twice) falls back to `.bak`,
   and is moved aside as `.corrupt-<time>` first (`durable::set_aside`), so
   the next save does not make it the backup; two that do not parse are
   moved aside as `.corrupt-<time>` and the server

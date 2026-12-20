@@ -274,6 +274,41 @@ fn the_backup_a_server_fell_back_to_survives_its_next_save() {
 }
 
 #[test]
+fn a_workspace_that_parses_but_does_not_hold_together_falls_back() {
+    // A pane whose session is not its own (edited by hand, or a bug): the
+    // server must not start, probe or end whatever that name reaches.
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    let mut c = s.conn();
+    edit(
+        &mut c,
+        json!({"type": "new_project", "name": "kept", "root": "/tmp", "preserve": true}),
+    );
+    let a = edit(
+        &mut c,
+        json!({"type": "new_project", "name": "bad", "root": "/tmp", "preserve": true}),
+    );
+    let project = a["project"].as_str().unwrap().to_owned();
+    edit(
+        &mut c,
+        json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"}),
+    );
+    drop(c);
+    s.kill();
+    let state = dir.path().join("state");
+    let main = state.join("workspace.json");
+    let mut ws: Value = serde_json::from_slice(&std::fs::read(&main).unwrap()).unwrap();
+    ws["projects"][1]["tabs"][0]["root"]["pane"]["session"] = json!("someone-elses");
+    std::fs::write(&main, ws.to_string()).unwrap();
+    let s = Server::start(dir.path());
+    // The backup: the generation before the tab was added.
+    let now = workspace(&mut s.conn());
+    assert!(!now.to_string().contains("someone-elses"), "{now}");
+    assert_eq!(now["projects"][1]["name"], json!("bad"));
+    assert_eq!(now["projects"][1]["tabs"], json!([]));
+}
+
+#[test]
 fn a_pane_without_a_snapshot_is_rebuilt_as_a_plain_shell() {
     let dir = server_dir();
     let mut s = Server::start_env(dir.path(), &[("ZETTY_BOOT_ID", "boot-a")]);
