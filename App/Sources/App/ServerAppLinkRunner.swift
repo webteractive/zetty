@@ -59,7 +59,7 @@ final class ServerAppLinkRunner: @unchecked Sendable {
             lock.lock()
             guard generation == self.generation else {
                 lock.unlock()
-                link.close()
+                link.interrupt()
                 return
             }
             self.link = link

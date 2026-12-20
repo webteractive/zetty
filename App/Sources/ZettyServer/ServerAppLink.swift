@@ -81,9 +81,8 @@ public final class ServerAppLink: @unchecked Sendable {
         zc_app_link_reply(link, id, output, error, status)
     }
 
-    /// Ends the link: a blocked `next()` throws at once.
+    /// Ends the link: a blocked `next()` throws at once, and the server
+    /// fails the calls it had not had answered. The handle itself is freed
+    /// with the object, once nothing holds it (no `next()` can be inside).
     public func interrupt() { _ = zc_app_link_interrupt(link) }
-
-    /// Ends the link now (the handle is freed with the object).
-    public func close() { interrupt() }
 }

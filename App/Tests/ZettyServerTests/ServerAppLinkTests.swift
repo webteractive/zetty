@@ -14,7 +14,7 @@ import Testing
     @Test func aCallArrivesAndItsReplyReachesTheCaller() async throws {
         let s = try ServerFixture(); defer { s.stop() }
         let link = try ServerAppLink(socket: s.serverSocket)
-        defer { link.close() }
+        defer { link.interrupt() }
         let asked = ask(s.serverSocket, "focus", argv: ["--pane", "ab12"])
         let call = try link.next()
         #expect(call.verb == "focus")
@@ -32,7 +32,7 @@ import Testing
     @Test func aUsageErrorKeepsItsStatus() async throws {
         let s = try ServerFixture(); defer { s.stop() }
         let link = try ServerAppLink(socket: s.serverSocket)
-        defer { link.close() }
+        defer { link.interrupt() }
         let asked = ask(s.serverSocket, "tiles", argv: ["--nope"])
         let call = try link.next()
         #expect(link.reply(call.id, output: "", error: "unknown flag --nope", status: 2))
@@ -65,7 +65,7 @@ import Testing
     @Test func interruptEndsNext() async throws {
         let s = try ServerFixture(); defer { s.stop() }
         let link = try ServerAppLink(socket: s.serverSocket)
-        defer { link.close() }
+        defer { link.interrupt() }
         let waiting = Task.detached { try link.next() }
         try await Task.sleep(for: .milliseconds(300))
         link.interrupt()
@@ -75,7 +75,7 @@ import Testing
     @Test func aSecondAppIsRefused() throws {
         let s = try ServerFixture(); defer { s.stop() }
         let first = try ServerAppLink(socket: s.serverSocket)
-        defer { first.close() }
+        defer { first.interrupt() }
         #expect(throws: ServerError.self) { try ServerAppLink(socket: s.serverSocket) }
     }
 }
