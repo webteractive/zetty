@@ -760,8 +760,9 @@ The app's clones (`project-clones.md`) on the server's machine:
 delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
 `Project.clone_source` is the app's `cloneSource` (`cloneOf` in status).
 
-- **The clones folder is `$ZETTY_CLONES_DIR`, else `~/.zetty/clones`**;
-  tests always set it. Nothing outside it is ever deleted
+- **The clones folder is `$ZETTY_CLONES_DIR`, else `~/.zetty/clones`**,
+  made absolute from zettyd's folder and without `.` or `..` (a relative
+  one made clones the delete guard then refused); tests always set it. Nothing outside it is ever deleted
   (`is_safe_to_delete`, `..` and relative paths refused), whatever a
   project's `clone_source` says.
 - **Copy:** `cp -Rc` on macOS, `cp -R --reflink=auto` on Linux, then

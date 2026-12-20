@@ -25,15 +25,30 @@ fn home() -> String {
     std::env::var("HOME").unwrap_or_default()
 }
 
-/// `$ZETTY_CLONES_DIR`, else `~/.zetty/clones`.
+/// `$ZETTY_CLONES_DIR`, else `~/.zetty/clones`: absolute, from zettyd's
+/// working folder, and without `.` or `..`. A clone's path is made under
+/// it and only a path strictly inside it may be deleted
+/// (`is_safe_to_delete`, which refuses anything relative), so a relative
+/// one made clones that could never be removed.
 pub fn clones_root() -> String {
-    match std::env::var("ZETTY_CLONES_DIR") {
-        Ok(d) if !d.is_empty() => d,
-        _ => Path::new(&home())
-            .join(".zetty/clones")
-            .to_string_lossy()
-            .into_owned(),
-    }
+    clones_root_in(
+        std::env::var("ZETTY_CLONES_DIR").ok(),
+        &home(),
+        std::env::current_dir().ok(),
+    )
+}
+
+fn clones_root_in(var: Option<String>, home: &str, cwd: Option<PathBuf>) -> String {
+    let dir = match var {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => Path::new(home).join(".zetty/clones"),
+    };
+    let dir = if dir.is_absolute() {
+        dir
+    } else {
+        cwd.unwrap_or_else(|| PathBuf::from("/")).join(dir)
+    };
+    zetty_model::paths::normalize(&dir.to_string_lossy())
 }
 
 /// `git -C dir args…`: whether it succeeded, and what it printed. A path
@@ -467,5 +482,30 @@ pub async fn remove(state: &Arc<State>, project: &str, fetch: bool, discard: boo
             format!("removed {} but could not delete {}: {e}", p.name, p.root),
         ),
         Err(e) => e,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_clones_folder_is_made_absolute() {
+        let cwd = Some(PathBuf::from("/srv/work"));
+        for (var, want) in [
+            (Some("clones"), "/srv/work/clones"),
+            (Some("./a/../clones/"), "/srv/work/clones"),
+            (Some("/x/./y/../clones"), "/x/clones"),
+            (None, "/Users/me/.zetty/clones"),
+            (Some(""), "/Users/me/.zetty/clones"),
+        ] {
+            let root = clones_root_in(var.map(str::to_owned), "/Users/me", cwd.clone());
+            assert_eq!(root, want, "{var:?}");
+            // So a clone made under it can be removed again.
+            assert!(clone::is_safe_to_delete(
+                &format!("{root}/web-app-fix"),
+                &root
+            ));
+        }
     }
 }
