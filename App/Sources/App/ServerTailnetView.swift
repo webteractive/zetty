@@ -133,12 +133,17 @@ final class ServerTailnetView: NSStackView {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var problem: String?
             var page: URL?
+            var noPage: String?
             do {
                 switch offered {
                 case .signIn:
                     // Starting the node can take a few seconds.
                     let info = try ServerTailnet.login(socket: socket, timeout: 30)
-                    if let link = info.authURL, let url = URL(string: link), url.scheme == "https" { page = url }
+                    if let link = info.authURL, let url = URL(string: link), url.scheme == "https" {
+                        page = url
+                    } else {
+                        noPage = ServerTailnetLine.signInWithoutPage(state: info.state)
+                    }
                 case .signOut:
                     _ = try ServerTailnet.logout(socket: socket, timeout: 10)
                 }
@@ -149,6 +154,7 @@ final class ServerTailnetView: NSStackView {
                 guard let self else { return }
                 self.button.isEnabled = true
                 if let page { NSWorkspace.shared.open(page) }
+                if let noPage { self.failure = noPage }
                 if let problem {
                     // Kept through the polls still running from before.
                     self.failure = "Could not \(offered == .signIn ? "sign in" : "sign out"): \(problem)"

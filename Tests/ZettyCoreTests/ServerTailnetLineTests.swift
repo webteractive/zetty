@@ -63,3 +63,11 @@ import Testing
     #expect(ServerTailnetLine.text(state: "Running", name: "zetty-mac-server", address: nil, authURL: nil,
                                    failure: failed) == "On Tailscale as zetty-mac-server")
 }
+
+/// Sign In… that brings back no page says why nothing opened.
+@Test func aSignInWithoutAPageSaysSo() {
+    #expect(ServerTailnetLine.signInWithoutPage(state: "NeedsLogin") != nil)
+    #expect(ServerTailnetLine.signInWithoutPage(state: "Starting") != nil)
+    #expect(ServerTailnetLine.signInWithoutPage(state: "Running") == nil, "already on")
+    #expect(ServerTailnetLine.signInWithoutPage(state: "NeedsMachineAuth") == nil, "the line says why")
+}

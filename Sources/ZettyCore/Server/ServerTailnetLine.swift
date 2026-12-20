@@ -44,6 +44,15 @@ public enum ServerTailnetLine {
         }
     }
 
+    /// What to say when Sign In… brought back no page to open (nil when
+    /// none is needed: on Tailscale already, or waiting for the admin).
+    public static func signInWithoutPage(state: String?) -> String? {
+        switch state {
+        case "Running", "NeedsMachineAuth": return nil
+        default: return "Could not sign in: Tailscale sent no sign-in page (\(state ?? "no state")). Try again."
+        }
+    }
+
     private static func failed(_ problem: String?) -> Bool {
         !(problem ?? "").isEmpty
     }
