@@ -57,8 +57,9 @@ impl Install {
         std::fs::write(
             &systemctl,
             format!(
-                "#!/bin/sh\necho \"systemctl $*\" >> '{}'\n",
-                i.root.join("calls").display()
+                "#!/bin/sh\necho \"systemctl $*\" >> '{calls}'\ncase \" $* \" in\n  *\" restart \"*) [ -f '{root}/fail-restart' ] && {{ echo 'Job failed' >&2; exit 1; }} ;;\n  *\" is-active \"*) [ -f '{root}/down' ] && {{ echo activating; exit 3; }} ;;\nesac\nexit 0\n",
+                calls = i.root.join("calls").display(),
+                root = i.root.display()
             ),
         )
         .unwrap();
@@ -67,6 +68,18 @@ impl Install {
             std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
+        // A curl that notes how it was called, then is the real one.
+        let curl = i.root.join("fake/curl");
+        std::fs::write(
+            &curl,
+            format!(
+                "#!/bin/sh\necho \"curl $*\" >> '{}'\nexec /usr/bin/curl \"$@\"\n",
+                i.root.join("curl-calls").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
         std::fs::create_dir_all(i.root.join("release")).unwrap();
         i
     }
@@ -81,6 +94,11 @@ impl Install {
 
     /// A version folder whose `zettyd --version` works or fails.
     fn fake_version(&self, dir: &Path, v: &str, works: bool) {
+        self.fake_version_without(dir, v, works, "");
+    }
+
+    /// The same, leaving out the program `missing`.
+    fn fake_version_without(&self, dir: &Path, v: &str, works: bool, missing: &str) {
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let script = if works {
             format!("#!/bin/sh\necho \"zettyd {v} (abc1234, 2026-12-19)\"\n")
@@ -88,6 +106,9 @@ impl Install {
             "#!/bin/sh\nexit 1\n".to_owned()
         };
         for exe in ["zettyd", "zetty-rs", "zetty-holder"] {
+            if exe == missing {
+                continue;
+            }
             let p = dir.join("bin").join(exe);
             std::fs::write(&p, &script).unwrap();
             std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -99,10 +120,17 @@ impl Install {
     /// the release's JSON. `tamper` breaks the checksum line.
     #[cfg(target_os = "linux")]
     fn release(&self, v: &str, works: bool, tamper: bool) -> PathBuf {
+        self.release_without(v, works, tamper, "")
+    }
+
+    /// `release`, its `bin` without the program `missing`.
+    #[cfg(target_os = "linux")]
+    fn release_without(&self, v: &str, works: bool, tamper: bool, missing: &str) -> PathBuf {
         let rel = self.root.join("release");
         let build = self.root.join(format!("build-{v}"));
+        let _ = std::fs::remove_dir_all(&build);
         let top = format!("zetty-server-{v}");
-        self.fake_version(&build.join(&top), v, works);
+        self.fake_version_without(&build.join(&top), v, works, missing);
         let name = format!("zetty-server-{v}-linux-{}.tar.gz", arch());
         let tarball = rel.join(&name);
         let o = Command::new("tar")
@@ -149,6 +177,15 @@ impl Install {
             .env_remove("XDG_CONFIG_HOME")
             .env("ZETTY_SERVICE_LABEL", LABEL)
             .env("ZETTY_SYSTEMCTL", self.root.join("fake/systemctl"))
+            .env("ZETTY_UPDATE_SETTLE_MS", "100")
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    self.root.join("fake").display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
             .env(
                 "ZETTY_UPDATE_URL",
                 format!("file://{}", self.root.join("release/latest.json").display()),
@@ -332,4 +369,85 @@ fn install_sh_installs_the_service_even_when_setup_fails() {
         "{err}"
     );
     assert_eq!(i.current(), "versions/2.0.0");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_older_tarball_is_refused_and_an_older_release_is_nothing_to_do() {
+    let i = Install::new();
+    let tarball = i.release("0.9.0", true, false);
+    let o = i.update(&["--from", tarball.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("older than the installed 1.0.0"),
+        "{o:?}"
+    );
+    let out = ok(i.update(&[]));
+    assert!(out.contains("nothing to do"), "{out}");
+    assert_eq!(i.current(), "versions/1.0.0");
+    assert_eq!(i.versions(), ["1.0.0"]);
+    assert!(i.calls().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_release_missing_a_program_changes_nothing() {
+    let i = Install::new();
+    i.release_without("1.1.0", true, false, "zetty-holder");
+    let o = i.update(&[]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("bin/zetty-holder"),
+        "{o:?}"
+    );
+    assert_eq!(i.current(), "versions/1.0.0");
+    assert_eq!(i.versions(), ["1.0.0"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_restart_that_fails_still_says_the_switch_happened() {
+    let i = Install::new();
+    i.release("1.1.0", true, false);
+    std::fs::write(i.root.join("fail-restart"), "").unwrap();
+    let o = i.update(&[]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("updated 1.0.0 to 1.1.0") && err.contains("did not restart"),
+        "{err}"
+    );
+    assert_eq!(i.current(), "versions/1.1.0");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_server_that_does_not_stay_up_is_rolled_back() {
+    let i = Install::new();
+    i.release("1.1.0", true, false);
+    std::fs::write(i.root.join("down"), "").unwrap();
+    let o = i.update(&[]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("went back to 1.0.0"), "{err}");
+    assert_eq!(i.current(), "versions/1.0.0");
+    let restarts = i
+        .calls()
+        .lines()
+        .filter(|l| l.contains(" restart "))
+        .count();
+    assert_eq!(restarts, 2, "{}", i.calls());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn downloads_never_follow_a_redirect_off_https() {
+    let i = Install::new();
+    i.release("1.1.0", true, false);
+    ok(i.update(&[]));
+    let calls = std::fs::read_to_string(i.root.join("curl-calls")).unwrap();
+    assert!(
+        calls.lines().all(|l| l.contains("--proto-redir =https")),
+        "{calls}"
+    );
 }

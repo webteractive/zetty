@@ -999,12 +999,18 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   the tarball carries the server's, and an app-only release is passed over
   (`ZETTY_UPDATE_URL` overrides the GitHub API URL, a list of releases or
   one release; `file://` for tests),
-  or a tarball with `SHA256SUMS` beside it. Through `curl`, `sha256sum` and
-  `tar`, no crates. Nothing changes until the tarball matches its sum,
-  unpacks and its `bin/zettyd --version` says that version; then `current`
-  flips by renaming a new link over it, the service restarts (holders
-  stay), and only the new and previous versions are kept. macOS refuses:
-  the server updates with the app.
+  or a tarball with `SHA256SUMS` beside it. Through `curl` (https only,
+  redirects too: `--proto-redir =https`), `sha256sum` and `tar`, no
+  crates. A version older than the installed one is refused (`--from`) or
+  nothing to do (the feed). Nothing changes until the tarball matches its
+  sum, unpacks with `zettyd`, `zetty-holder` and `zetty-rs` in its `bin`,
+  and its `bin/zettyd --version` says that version; then `current` flips
+  by renaming a new link over it, the service restarts (holders stay), and
+  only the new and previous versions are kept. A restart that fails is
+  reported as such, after the flip; a supervisor not running 2 s later
+  (`ZETTY_UPDATE_SETTLE_MS` in debug builds) sends `current` back to the
+  previous version and restarts again. macOS refuses: the server updates
+  with the app.
 - **A session the server starts itself gets `xterm-256color` where the box
   has no Ghostty terminfo** (`pty::default_term_in`): the holder looks where
   ncurses does (`$TERMINFO`, `~/.terminfo`, `$TERMINFO_DIRS`, the system

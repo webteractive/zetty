@@ -72,6 +72,55 @@ fn valid_version(v: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }
 
+/// Orders two versions: dotted numbers compared as numbers, and a
+/// version with a pre-release part (`-rc1`) before the same one without.
+fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let split = |v: &str| -> (Vec<String>, Option<String>) {
+        let core_end = v.find(['-', '+']).unwrap_or(v.len());
+        let pre = v[core_end..]
+            .strip_prefix('-')
+            .map(|p| p.split('+').next().unwrap_or_default().to_owned());
+        (v[..core_end].split('.').map(str::to_owned).collect(), pre)
+    };
+    let ((ac, ap), (bc, bp)) = (split(a), split(b));
+    for i in 0..ac.len().max(bc.len()) {
+        let (x, y) = (
+            ac.get(i).map_or("0", String::as_str),
+            bc.get(i).map_or("0", String::as_str),
+        );
+        let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(x), Ok(y)) => x.cmp(&y),
+            _ => x.cmp(y),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+    match (ap, bp) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(x), Some(y)) => x.cmp(&y),
+    }
+}
+
+/// How long a restarted service must stay up to count as running.
+fn settle() -> std::time::Duration {
+    // Tests shorten it (debug builds only).
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("ZETTY_UPDATE_SETTLE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    std::time::Duration::from_secs(2)
+}
+
+/// The programs a version's `bin` must hold.
+const PROGRAMS: [&str; 3] = ["zettyd", "zetty-holder", "zetty-rs"];
+
 /// The installed version: what `current` names.
 fn current_version(root: &Path) -> Option<String> {
     let target = std::fs::read_link(root.join("current")).ok()?;
@@ -95,7 +144,17 @@ fn fetch(url: &str, to: Option<&Path>) -> Result<Vec<u8>, String> {
         return Err(format!("refusing to download {url}: only https"));
     }
     let mut cmd = Command::new("curl");
-    cmd.args(["-fsSL", "--proto", "=https,file", "--max-time", "600"]);
+    // A redirect must stay on https too (curl's own default lets one go
+    // to http).
+    cmd.args([
+        "-fsSL",
+        "--proto",
+        "=https,file",
+        "--proto-redir",
+        "=https",
+        "--max-time",
+        "600",
+    ]);
     if let Some(to) = to {
         cmd.arg("-o").arg(to);
     }
@@ -201,6 +260,16 @@ pub fn update(from: Option<&Path>, check: bool) -> Result<String, String> {
     if *v == current {
         return Ok(format!("already at {v}"));
     }
+    if compare_versions(v, &current).is_lt() {
+        return match from {
+            Some(_) => Err(format!(
+                "{v} is older than the installed {current}; nothing changed"
+            )),
+            None => Ok(format!(
+                "{current} is newer than the latest release ({v}); nothing to do"
+            )),
+        };
+    }
     if check {
         return Ok(format!("would update {current} to {v}"));
     }
@@ -213,12 +282,30 @@ pub fn update(from: Option<&Path>, check: bool) -> Result<String, String> {
     let previous = current;
     flip(&root, v)?;
     prune(&root, &[v.as_str(), previous.as_str()]);
-    let restarted = if crate::service::unit_path().is_ok_and(|p| p.exists()) {
-        crate::service::restart().map(|_| ", restarted the service")?
-    } else {
-        " (no service installed to restart)"
-    };
-    Ok(format!("updated {previous} to {v}{restarted}"))
+    if !crate::service::unit_path().is_ok_and(|p| p.exists()) {
+        return Ok(format!(
+            "updated {previous} to {v} (no service installed to restart)"
+        ));
+    }
+    if let Err(e) = crate::service::restart() {
+        return Err(format!(
+            "updated {previous} to {v}, but the service did not restart ({e}); run `zettyd service restart`"
+        ));
+    }
+    std::thread::sleep(settle());
+    if crate::service::is_running() {
+        return Ok(format!("updated {previous} to {v}, restarted the service"));
+    }
+    // The new supervisor does not stay up: back to the one that did.
+    let back = flip(&root, &previous).and_then(|()| crate::service::restart());
+    Err(match back {
+        Ok(_) => format!(
+            "{v} did not stay up after the restart; went back to {previous} (its log: zettyd.log in the server's state folder)"
+        ),
+        Err(e) => format!(
+            "{v} did not stay up after the restart, and going back to {previous} failed: {e}"
+        ),
+    })
 }
 
 /// Downloads (or copies), checks and unpacks `source` into
@@ -262,6 +349,18 @@ fn install_version(root: &Path, source: &Source, work: &Path) -> Result<(), Stri
             .args(["--no-same-owner", "--strip-components=1"]),
         "unpacking",
     )?;
+    for program in PROGRAMS {
+        let path = unpacked.join("bin").join(program);
+        let runs = std::fs::metadata(&path).is_ok_and(|m| {
+            use std::os::unix::fs::PermissionsExt;
+            m.is_file() && m.permissions().mode() & 0o111 != 0
+        });
+        if !runs {
+            return Err(format!(
+                "the release has no bin/{program} to run; nothing changed"
+            ));
+        }
+    }
     let zettyd = unpacked.join("bin/zettyd");
     let says = Command::new(&zettyd)
         .arg("--version")
@@ -331,6 +430,16 @@ mod tests {
             root.join("current/bin")
         );
         assert_eq!(stable_bin(Path::new("/opt/x/bin")), Path::new("/opt/x/bin"));
+    }
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        use std::cmp::Ordering::*;
+        assert_eq!(compare_versions("0.1.10", "0.1.9"), Greater);
+        assert_eq!(compare_versions("1.0.0", "1.0"), Equal);
+        assert_eq!(compare_versions("1.0.0-rc1", "1.0.0"), Less);
+        assert_eq!(compare_versions("1.0.0-rc2", "1.0.0-rc1"), Greater);
+        assert_eq!(compare_versions("2.0.0", "10.0.0"), Less);
     }
 
     #[test]

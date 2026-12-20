@@ -343,6 +343,18 @@ pub fn restart() -> Result<String, String> {
     Ok("restarted".to_owned())
 }
 
+/// Whether the service's supervisor is running now (systemd: active, not
+/// restarting after a crash).
+pub fn is_running() -> bool {
+    let label = label();
+    if cfg!(target_os = "macos") {
+        launchctl(&["print", &format!("{}/{label}", domain())])
+            .is_ok_and(|text| text.contains("state = running"))
+    } else {
+        systemctl(&["is-active", &format!("{label}.service")]).is_ok()
+    }
+}
+
 /// `service status`: installed, loaded, running, in one line.
 pub fn status() -> Result<String, String> {
     let path = unit_path().map_err(|e| e.to_string())?;
