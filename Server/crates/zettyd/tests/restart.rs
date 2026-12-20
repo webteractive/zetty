@@ -276,3 +276,26 @@ fn restart_types_nothing_into_an_old_holder() {
         "typed into a pane whose program it could not name"
     );
 }
+
+#[test]
+fn a_half_typed_shell_line_is_cleared_before_the_resume() {
+    // The agent is gone and the shell holds a line someone started typing:
+    // the resume line must not be appended to it.
+    let dir = server_dir();
+    let (s, pane, session) = server_with_pane(dir.path(), false);
+    let mut c = s.conn();
+    report_agent(&mut c, &pane, "claude");
+    type_into(&s, &session, "garbage");
+    wait_for_screen(&mut c, &session, "garbage", 1);
+    match c
+        .request(Msg::RestartAgent {
+            pane: pane.clone(),
+            force: true,
+        })
+        .unwrap()
+    {
+        Msg::Restarted => {}
+        other => panic!("{other:?}"),
+    }
+    wait_for_screen(&mut c, &session, "fake-claude args=--resume conv-1", 1);
+}

@@ -135,6 +135,11 @@ pub fn line_for(pane: &Pane, accounts: &[Account], resume: bool) -> Option<Strin
     typeable(&line).then_some(line)
 }
 
+/// Ctrl-U, typed before a line into a shell: it clears whatever was
+/// half-typed there (readline, zle and fish, and the tty's own line
+/// discipline in a shell without an editor), so the line runs as it is.
+pub const CLEAR_LINE: &str = "\u{15}";
+
 /// Types a resume line into its pane once the shell has drawn: its screen
 /// has changed from the replayed one and then held still, or
 /// `READY_WITHIN` has passed. Then only while the shell is in front: a
@@ -184,6 +189,8 @@ pub fn type_resume(holders: &Path, resume: &Resume) -> Result<(), String> {
         Duration::from_secs(1),
     )
     .map_err(|e| e.to_string())?;
-    conn.send(&Frame::Input(format!("{}\r", resume.line).into_bytes()))
-        .map_err(|e| e.to_string())
+    conn.send(&Frame::Input(
+        format!("{CLEAR_LINE}{}\r", resume.line).into_bytes(),
+    ))
+    .map_err(|e| e.to_string())
 }

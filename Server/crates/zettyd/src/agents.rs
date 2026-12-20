@@ -480,5 +480,5 @@ fn restart_in(
             }
         }
     }
-    type_in(&format!("{line}\r"))
+    type_in(&format!("{}{line}\r", crate::recovery::CLEAR_LINE))
 }

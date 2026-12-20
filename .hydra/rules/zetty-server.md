@@ -653,7 +653,9 @@ here too). How each is carried out:
   `cd '<folder>' &&`) are made only when every part is typeable and has no
   backslash: inside fish's single quotes `\'` is an escape, so POSIX quoting
   would not hold. Nothing is dropped to make one (a resume in another folder
-  or login finds no conversation): no line instead.
+  or login finds no conversation): no line instead. Every typed resume or
+  start line goes after Ctrl-U (`recovery::CLEAR_LINE`), so a half-typed
+  shell line is cleared rather than run with it.
 - **Resume after a reboot**: a rebuilt pane with a saved conversation gets
   its resume line once the shell has drawn (the screen changed from the
   replayed one, then held still; 4 s at most), and only while the shell is
