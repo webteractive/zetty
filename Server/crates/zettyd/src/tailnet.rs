@@ -152,7 +152,15 @@ extern "C" fn on_log(line: *const c_char) {
     }
     // SAFETY: as on_state.
     let line = unsafe { CStr::from_ptr(line) }.to_string_lossy();
-    eprintln!("zettyd: tailscale: {line}");
+    log(format_args!("zettyd: tailscale: {line}"));
+}
+
+/// A line to stderr that never panics: `eprintln!` panics when the write
+/// fails (a closed terminal after `zettyd serve &`), and a panic in a
+/// callback from Go aborts the server.
+fn log(line: std::fmt::Arguments) {
+    use std::io::Write;
+    let _ = writeln!(io::stderr().lock(), "{line}");
 }
 
 /// The device name: `ZETTY_TAILNET_NAME` when it is a Zetty name, else
@@ -228,7 +236,9 @@ pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Node>> {
             .spawn(move || {
                 for blob in rx {
                     if let Err(e) = state.save(&blob) {
-                        eprintln!("zettyd: could not save the Tailscale sign-in: {e}");
+                        log(format_args!(
+                            "zettyd: could not save the Tailscale sign-in: {e}"
+                        ));
                     }
                 }
             })?;
