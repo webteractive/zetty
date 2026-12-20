@@ -234,8 +234,10 @@ mise exec -- swift test >/dev/null || die "tests failed — not releasing"
 
 # --- Bump + commit -----------------------------------------------------------
 echo "==> bumping $PLIST_KEY to $VERSION"
-# A local release puts Project.swift back however the script ends.
-[ "$LOCAL" -eq 0 ] || trap 'git checkout --quiet -- Project.swift' EXIT
+# A local release puts Project.swift back however the script ends, and the
+# project generated from it: package.sh generated it at the new version, and
+# the generated Info.plists are not tracked, so later builds said they were it.
+[ "$LOCAL" -eq 0 ] || trap 'git checkout --quiet -- Project.swift && { mise exec -- tuist generate --no-open >/dev/null 2>&1 || echo "warning: run mise exec -- tuist generate --no-open: the generated project still carries $VERSION" >&2; }' EXIT
 sed -i '' "s/\"$PLIST_KEY\": \"$CURRENT\"/\"$PLIST_KEY\": \"$VERSION\"/" Project.swift
 git diff --quiet -- Project.swift && die "version bump changed nothing — check Project.swift"
 

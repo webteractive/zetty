@@ -188,8 +188,10 @@ A release-ready build kept off GitHub, to test on the VM, beam and the
 other Mac before a real release (Glen's ruling). `scripts/release.sh
 --local --notes <file> [--linux <dir>] patch` runs what a release runs, the
 test gate, the bump and `package.sh` (signed and notarized), but commits,
-tags, pushes and publishes nothing, and puts `Project.swift` back (a trap,
-so a failure does too). It needs no `--review`: the real release of the
+tags, pushes and publishes nothing, and puts `Project.swift` back and
+regenerates the project from it (a trap, so a failure does too: the
+generated Info.plists are untracked, and without it every later build said
+it was the version cut locally; `aLocalReleasePutsTheGeneratedProjectBackToo`). It needs no `--review`: the real release of the
 same commits still does. The build stamp reads `<sha>*`, the bump being
 uncommitted.
 

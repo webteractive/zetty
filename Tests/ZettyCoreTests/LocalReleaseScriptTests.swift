@@ -178,3 +178,19 @@ private func stubTailscale(serveStatus: String = "{}") throws -> (path: String, 
     let left = try FileManager.default.contentsOfDirectory(atPath: root.path)
     #expect(left == ["release.json"], "\(left)")
 }
+
+// package.sh regenerates the Xcode project from the bumped Project.swift,
+// and the generated Info.plists are not tracked: putting Project.swift back
+// alone left every later build saying it was the version cut locally
+// (a Debug build of the next commit said 0.1.65 after the 0.1.65 local
+// release, 2026-12-21). The exit trap regenerates after putting it back.
+@Test func aLocalReleasePutsTheGeneratedProjectBackToo() throws {
+    let script = try String(contentsOf: scripts.appendingPathComponent("release.sh"), encoding: .utf8)
+    let trap = script.split(separator: "\n").first { $0.contains("trap ") && $0.contains("Project.swift") }
+    let line = String(trap ?? "")
+    #expect(line.contains("git checkout --quiet -- Project.swift"), "\(line)")
+    let put = line.range(of: "git checkout --quiet -- Project.swift")
+    let regen = line.range(of: "tuist generate --no-open")
+    #expect(regen != nil && put != nil && put!.upperBound <= regen!.lowerBound,
+            "the trap must regenerate after putting Project.swift back: \(line)")
+}
