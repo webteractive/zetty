@@ -12,8 +12,11 @@ public enum ServerTailnetLine {
     /// `NeedsLogin` after a sign-out too, with no page: that is signed out.
     /// `problem`: why the node last failed to start (an unreadable saved
     /// sign-in); the view shows it after the line.
+    /// `failure`: what a Sign In… or Sign Out that failed said; it stays on
+    /// the line through later polls until the device is on Tailscale.
     public static func text(state: String?, name: String?, address: String?, authURL: String?,
-                            problem: String? = nil) -> String {
+                            problem: String? = nil, failure: String? = nil) -> String {
+        if let failure, state != "Running" { return failure }
         switch state {
         case nil: return "The server is not running"
         case "Off" where failed(problem): return "Could not start"

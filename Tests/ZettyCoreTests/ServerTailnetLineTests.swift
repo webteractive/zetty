@@ -52,3 +52,14 @@ import Testing
 @Test func aDeviceAwaitingApprovalOffersSignOut() {
     #expect(ServerTailnetLine.button(state: "NeedsMachineAuth") == .signOut)
 }
+
+/// A failed Sign In… or Sign Out stays on the line through the polls that
+/// follow, until the device is on Tailscale after all.
+@Test func aFailureStaysUntilTheDeviceIsOn() {
+    let failed = "Could not sign in: timed out"
+    #expect(ServerTailnetLine.text(state: "NeedsLogin", name: nil, address: nil, authURL: nil,
+                                   failure: failed) == failed)
+    #expect(ServerTailnetLine.text(state: nil, name: nil, address: nil, authURL: nil, failure: failed) == failed)
+    #expect(ServerTailnetLine.text(state: "Running", name: "zetty-mac-server", address: nil, authURL: nil,
+                                   failure: failed) == "On Tailscale as zetty-mac-server")
+}

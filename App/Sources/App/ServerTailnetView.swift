@@ -23,6 +23,11 @@ final class ServerTailnetView: NSStackView {
     /// Why the node last failed to start, from the server; it decides the
     /// button with `state`.
     private var problem: String?
+    /// What a failed Sign In… or Sign Out said: kept on the line through
+    /// later polls (`ServerTailnetLine.text`), until the next press or the
+    /// device is on Tailscale.
+    private var failure: String?
+    private var last: (name: String?, address: String?, authURL: String?) = (nil, nil, nil)
     private var reading = false
     private var pollUntil = Date.distantPast
 
@@ -91,9 +96,11 @@ final class ServerTailnetView: NSStackView {
     private func show(_ state: String?, name: String?, address: String?, authURL: String?, problem: String?) {
         self.state = state
         self.problem = problem
+        last = (name, address, authURL)
+        if state == "Running" { failure = nil }
         var text = ServerTailnetLine.text(state: state, name: name, address: address, authURL: authURL,
-                                          problem: problem)
-        if let problem, !problem.isEmpty { text += " (\(problem))" }
+                                          problem: problem, failure: failure)
+        if failure == nil, let problem, !problem.isEmpty { text += " (\(problem))" }
         line.stringValue = text
         let offered = ServerTailnetLine.button(state: state, problem: problem)
         button.isHidden = offered == nil
@@ -122,6 +129,7 @@ final class ServerTailnetView: NSStackView {
         guard let socket = socketProvider?(),
               let offered = ServerTailnetLine.button(state: state, problem: problem) else { return }
         button.isEnabled = false
+        failure = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var problem: String?
             var page: URL?
@@ -142,7 +150,10 @@ final class ServerTailnetView: NSStackView {
                 self.button.isEnabled = true
                 if let page { NSWorkspace.shared.open(page) }
                 if let problem {
-                    self.line.stringValue = "Could not \(offered == .signIn ? "sign in" : "sign out"): \(problem)"
+                    // Kept through the polls still running from before.
+                    self.failure = "Could not \(offered == .signIn ? "sign in" : "sign out"): \(problem)"
+                    self.show(self.state, name: self.last.name, address: self.last.address,
+                              authURL: self.last.authURL, problem: self.problem)
                 } else {
                     self.refresh(pollFor: offered == .signIn ? 120 : 0)
                 }
