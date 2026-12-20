@@ -153,7 +153,9 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   `service status` ends ", running" (a zettyd run by hand on the socket is
   not the job's to restart) (`service
   restart`, `kickstart -k`: a new supervisor, the holders and their panes
-  untouched); a plist on disk whose job is not loaded is installed again;
+  untouched); a plist on disk whose job is not loaded is installed again
+  (so a `launchctl bootout` by hand lasts only until the next launch or
+  config save: the `zetty-server` setting is the off switch);
   a server that does not answer is left to launchd. `build-server.sh --check` (run by `package.sh
   --preflight`, before a release bumps) names a missing Rust target or the
   wrong Zig (only `Server/mise.toml`'s pin builds libghostty-vt; Homebrew's
