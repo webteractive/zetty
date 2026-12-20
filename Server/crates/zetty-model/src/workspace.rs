@@ -190,13 +190,24 @@ impl fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
-/// A project brought in whole (`ImportProject`, `ReplaceProject`), checked
-/// as a saved workspace is: a ratio that is not a number saves as null, and
+/// The most panes a project brought in whole may have: an import starts
+/// each one's session under the edit lock, one after another, and no
+/// window holds this many.
+pub const MAX_PANES_PER_PROJECT: usize = 128;
+
+/// A project brought in whole (`ImportProject`, `ReplaceProject`): at
+/// most `MAX_PANES_PER_PROJECT` panes, and checked as a saved workspace is: a ratio that is not a number saves as null, and
 /// a file that does not load sets the whole workspace aside; a pane with
 /// another's session name would share its holder. And no agent: the server
 /// records that from a pane's hooks, never from a client (a raw edit could
 /// otherwise set what a reboot resumes).
 fn incoming(project: &mut Project) -> Result<(), EditError> {
+    let panes: usize = project.tabs.iter().map(|t| t.root.panes().len()).sum();
+    if panes > MAX_PANES_PER_PROJECT {
+        return Err(EditError::Invalid(format!(
+            "a project of {panes} panes is more than {MAX_PANES_PER_PROJECT}"
+        )));
+    }
     for t in &mut project.tabs {
         t.root.fit_ratios().map_err(EditError::Invalid)?;
         for pane in t.root.panes() {
