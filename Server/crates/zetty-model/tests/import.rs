@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use zetty_model::app_format::{AppProject, import};
-use zetty_model::{Edit, EditError, Node, RATIO_MIN, Workspace};
+use zetty_model::{Edit, EditError, Node, RATIO_MAX, RATIO_MIN, Workspace};
 
 const FIXTURE: &str =
     include_str!("../../../../Tests/ZettyCoreTests/Fixtures/app-format/project.json");
@@ -24,19 +24,31 @@ fn split(v: &mut Value) -> &mut Value {
 
 #[test]
 fn a_ratio_that_is_not_a_number_is_refused() {
-    let e = with(|v| split(v)["ratio"] = serde_json::json!(1e39)).unwrap_err();
+    // JSON has no NaN (and a ratio is a Double): one comes only through
+    // the model's own API.
+    let app: AppProject = serde_json::from_str(FIXTURE).unwrap();
+    let mut project = import(&app, &BTreeMap::new(), None).unwrap();
+    let Node::Split { ratio, .. } = &mut project.tabs[0].root else {
+        panic!()
+    };
+    *ratio = f64::NAN;
+    let e = Workspace::default()
+        .apply(Edit::ImportProject { project })
+        .unwrap_err();
     assert!(matches!(e, EditError::Invalid(_)), "{e}");
 }
 
 #[test]
 fn a_ratio_out_of_range_is_clamped_and_saves() {
-    let ws = with(|v| split(v)["ratio"] = serde_json::json!(-3)).unwrap();
-    let Node::Split { ratio, .. } = &ws.projects[0].tabs[0].root else {
-        panic!()
-    };
-    assert_eq!(*ratio, RATIO_MIN);
-    let saved = serde_json::to_string(&ws).unwrap();
-    assert!(serde_json::from_str::<Workspace>(&saved).is_ok());
+    for (given, kept) in [(-3.0, RATIO_MIN), (1e39, RATIO_MAX)] {
+        let ws = with(|v| split(v)["ratio"] = serde_json::json!(given)).unwrap();
+        let Node::Split { ratio, .. } = &ws.projects[0].tabs[0].root else {
+            panic!()
+        };
+        assert_eq!(*ratio, kept);
+        let saved = serde_json::to_string(&ws).unwrap();
+        assert!(serde_json::from_str::<Workspace>(&saved).is_ok());
+    }
 }
 
 #[test]

@@ -538,7 +538,8 @@ here too). How each is carried out:
   account itself; a pane this server starts on its own (after a reboot,
   at a wake) runs under the harness's default login while status still
   names the account, until the app's accounts reach the server. The app's `vertical`
-  divider is `Dir::Horizontal`. `elsewhere` maps a surface id to
+  divider is `Dir::Horizontal`, and a split's ratio is an `f64` (the
+  app's Double: an `f32` lost digits past the seventh). `elsewhere` maps a surface id to
   `{"kind":"zmx","session","binary"}` or `{"kind":"app"}` (a pane named
   that is not in the project is `NotFound`); `client` owns the panes of a
   project that does not preserve its sessions. `ExportProject { project,

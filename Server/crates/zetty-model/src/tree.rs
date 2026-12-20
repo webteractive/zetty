@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::agents::AgentInfo;
 use crate::id::Id;
 
-pub const RATIO_MIN: f32 = 0.05;
-pub const RATIO_MAX: f32 = 0.95;
+pub const RATIO_MIN: f64 = 0.05;
+pub const RATIO_MAX: f64 = 0.95;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,7 +90,9 @@ pub enum Node {
     Pane(Pane),
     Split {
         dir: Dir,
-        ratio: f32,
+        /// A Double, as the app keeps it, so no digit is lost going
+        /// through the server.
+        ratio: f64,
         first: Box<Node>,
         second: Box<Node>,
     },
@@ -205,7 +207,7 @@ impl Node {
     }
 
     /// The ratio of the split that directly holds the leaf `id`.
-    pub(crate) fn ratio_around(&mut self, id: Id) -> Option<&mut f32> {
+    pub(crate) fn ratio_around(&mut self, id: Id) -> Option<&mut f64> {
         let Node::Split {
             ratio,
             first,

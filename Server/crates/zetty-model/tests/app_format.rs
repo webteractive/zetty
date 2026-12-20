@@ -189,3 +189,18 @@ fn export_writes_no_account_as_the_apps_default() {
         "claude-work"
     );
 }
+
+/// The app keeps a ratio as a Double; the server keeps every digit too.
+#[test]
+fn a_ratio_keeps_every_digit_through_the_server() {
+    let mut v: Value = serde_json::from_str(FIXTURE).unwrap();
+    v["sessions"][0]["tabs"][0]["layout"]["root"]["split"]["ratio"] =
+        serde_json::json!(0.123456789012345);
+    let a: AppProject = serde_json::from_value(v).unwrap();
+    let out: Value =
+        serde_json::to_value(export(&import(&a, &BTreeMap::new(), None).unwrap())).unwrap();
+    assert_eq!(
+        out["sessions"][0]["tabs"][0]["layout"]["root"]["split"]["ratio"],
+        0.123456789012345
+    );
+}

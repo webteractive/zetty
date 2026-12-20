@@ -81,7 +81,7 @@ fn ratio_is_clamped() {
     assert!(
         ws.apply(Edit::SetRatio {
             pane,
-            ratio: f32::NAN
+            ratio: f64::NAN
         })
         .is_err()
     );

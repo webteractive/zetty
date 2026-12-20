@@ -107,7 +107,7 @@ pub enum Edit {
     /// The ratio of the split directly holding `pane`.
     SetRatio {
         pane: Id,
-        ratio: f32,
+        ratio: f64,
     },
     SetCwd {
         pane: Id,

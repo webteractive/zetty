@@ -213,7 +213,7 @@ fn node(n: &AppNode, elsewhere: &BTreeMap<Id, Elsewhere>, owner: &Owner) -> Resu
                 AppDirection::Vertical => Dir::Horizontal,
                 AppDirection::Horizontal => Dir::Vertical,
             },
-            ratio: *ratio as f32,
+            ratio: *ratio,
             first: Box::new(node(first, elsewhere, owner)?),
             second: Box::new(node(second, elsewhere, owner)?),
         },
@@ -279,8 +279,7 @@ fn app_node(n: &Node) -> AppNode {
                 Dir::Horizontal => AppDirection::Vertical,
                 Dir::Vertical => AppDirection::Horizontal,
             },
-            // Through its shortest text, so 0.62f32 is 0.62, not 0.6200000047.
-            ratio: ratio.to_string().parse().unwrap_or(f64::from(*ratio)),
+            ratio: *ratio,
             first: Box::new(app_node(first)),
             second: Box::new(app_node(second)),
         },
