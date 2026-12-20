@@ -36,7 +36,9 @@ pub fn clones_root() -> String {
     }
 }
 
-/// `git -C dir args…`: whether it succeeded, and what it printed.
+/// `git -C dir args…`: whether it succeeded, and what it printed. A path
+/// among `args` goes after `--end-of-options`: a root from a raw edit may
+/// be relative, and one named `--upload-pack=…` would run its command.
 fn git(dir: &str, args: &[&str]) -> (bool, String) {
     match Command::new("git").arg("-C").arg(dir).args(args).output() {
         Ok(o) => {
@@ -88,6 +90,7 @@ fn copy(source: &str, target: &str) -> Result<(), String> {
     let run = |args: &[&str]| -> Result<(), String> {
         let out = Command::new("cp")
             .args(args)
+            .arg("--")
             .arg(source)
             .arg(target)
             .output()
@@ -261,8 +264,11 @@ fn update_from_source(clone_root: &str, source_root: &str) -> Result<Update, Str
     if is_dirty(clone_root) {
         return Err("clone has uncommitted changes — commit them first, then update".into());
     }
-    git_ok(clone_root, &["fetch", source_root, "HEAD"])
-        .map_err(|e| format!("fetch from source failed — nothing changed: {e}"))?;
+    git_ok(
+        clone_root,
+        &["fetch", "--end-of-options", source_root, "HEAD"],
+    )
+    .map_err(|e| format!("fetch from source failed — nothing changed: {e}"))?;
     if git(
         clone_root,
         &["merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD"],
@@ -292,8 +298,11 @@ fn merge_into_source(clone_root: &str, source_root: &str) -> Result<String, Stri
     if is_dirty(source_root) {
         return Err("the source has uncommitted changes — commit or stash them first".into());
     }
-    git_ok(source_root, &["fetch", clone_root, "HEAD"])
-        .map_err(|e| format!("fetching the clone into the source failed — nothing changed: {e}"))?;
+    git_ok(
+        source_root,
+        &["fetch", "--end-of-options", clone_root, "HEAD"],
+    )
+    .map_err(|e| format!("fetching the clone into the source failed — nothing changed: {e}"))?;
     match git(source_root, &["merge", "--no-edit", "FETCH_HEAD"]) {
         (true, out) => Ok(first_line(&out, "merged")),
         (false, out) => {
@@ -419,7 +428,10 @@ pub async fn remove(state: &Arc<State>, project: &str, fetch: bool, discard: boo
             let branch = current_branch(&clone_root).ok_or(
                 "fetch-back failed — the clone has no current branch (detached HEAD?); nothing was deleted",
             )?;
-            git_ok(&source, &["fetch", &clone_root, &format!("{branch}:{branch}")])
+            git_ok(
+                &source,
+                &["fetch", "--end-of-options", &clone_root, &format!("{branch}:{branch}")],
+            )
                 .map_err(|e| format!("fetch-back failed — nothing was deleted: {e}"))?;
         }
         Ok(())

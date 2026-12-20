@@ -763,7 +763,10 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   (`is_safe_to_delete`, `..` and relative paths refused), whatever a
   project's `clone_source` says.
 - **Copy:** `cp -Rc` on macOS, `cp -R --reflink=auto` on Linux, then
-  `cp -R`; only socket and fifo noise is tolerated. A branch that cannot
+  `cp -R`; only socket and fifo noise is tolerated. A root reaches `cp`
+  after `--` and `git fetch` after `--end-of-options`: a raw edit's root
+  may be relative, and one named `--upload-pack=…` ran its command
+  (`a_source_named_like_an_option_runs_nothing`). A branch that cannot
   be made (the source already has one by that name checked out, say)
   leaves the copy and comes back as `Cloned.warning`.
 - **Dirty means `git status --porcelain` says anything, untracked files

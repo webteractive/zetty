@@ -103,3 +103,51 @@ fn clone_verbs_drive_a_clone() {
     ok(s.run(&["remove-project", "api/fork-1"]));
     assert!(!clones.join("api-fork-1").exists());
 }
+
+/// A source path is a repository to git, never an option: one named
+/// `--upload-pack=…` (relative, from a raw edit) once ran its command.
+#[test]
+fn a_source_named_like_an_option_runs_nothing() {
+    let work = private_dir("zk");
+    let sdir = private_dir("zc");
+    let home = sdir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let evil = "--upload-pack=touch pwned";
+    let source = work.path().join(evil);
+    let clone = work.path().join("clones/x");
+    for dir in [&source, &clone] {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "-b", "main"]);
+        commit(dir, "a.txt");
+    }
+    let mut env = GIT_ENV.to_vec();
+    let clones = work.path().join("clones");
+    env.extend([
+        ("SHELL", "/bin/sh"),
+        ("ZETTY_CLONES_DIR", clones.to_str().unwrap()),
+    ]);
+    // The source is relative to zettyd's folder.
+    let child = zettyd_command(sdir.path(), &home, &env)
+        .current_dir(work.path())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let s = Server { child, dir: sdir };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::os::unix::net::UnixStream::connect(s.socket()).is_err() {
+        assert!(std::time::Instant::now() < deadline, "zettyd did not start");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    edit(
+        &s,
+        serde_json::json!({"type": "new_project", "name": "x", "root": clone.to_str().unwrap(), "preserve": true, "clone_source": evil}),
+    );
+    let _ = s.run(&["update-clone", "x"]);
+    let _ = s.run(&["merge-clone", "x"]);
+    for dir in [work.path(), &clone, &source] {
+        assert!(
+            !dir.join("pwned").exists(),
+            "git ran the source's option in {dir:?}"
+        );
+    }
+}
