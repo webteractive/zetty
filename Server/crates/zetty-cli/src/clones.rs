@@ -28,14 +28,10 @@ pub fn clone(project: Option<&str>, name: Option<String>) -> Result<(Conn, Strin
     }
 }
 
-/// A clone by its project name ("api/fix"), or by its own name ("fix")
-/// when exactly one clone has it.
+/// A clone by its project name ("api/fix") or id, or by its own name
+/// ("fix") when exactly one clone has it.
 fn find<'a>(ws: &'a Workspace, name: &str) -> Result<&'a Project, CliError> {
-    if let Some(p) = ws
-        .projects
-        .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(name))
-    {
+    if let Some(p) = layout::by_name(ws, name)? {
         return Ok(p);
     }
     let suffix = format!("/{}", name.to_lowercase());

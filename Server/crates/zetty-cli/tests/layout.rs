@@ -300,3 +300,29 @@ fn a_projects_folder_is_kept_without_dots() {
     assert_eq!(root("here"), real(&inner));
     assert_eq!(root("up"), real(tmp.path()));
 }
+
+#[test]
+fn same_named_projects_are_listed_not_the_first_taken() {
+    let s = plain();
+    project(&s, "twin");
+    project(&s, "Twin");
+    let ids: Vec<String> = workspace(&s)["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect();
+    for verb in [&["remove-project", "twin"][..], &["hibernate", "twin"]] {
+        let o = s.run(verb);
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(e.contains("2 projects are named \"twin\""), "{e}");
+        assert!(ids.iter().all(|id| e.contains(id.as_str())), "{e}");
+    }
+    assert_eq!(workspace(&s)["projects"].as_array().unwrap().len(), 2);
+    // An id names one.
+    ok(s.run(&["remove-project", &ids[0]]));
+    let left = workspace(&s)["projects"].as_array().unwrap().clone();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["id"], ids[1].as_str());
+}

@@ -345,7 +345,9 @@ here too). How each is carried out:
   (Ctrl-C, timeout) is still carried out.
 - **A pane is addressed** by `--pane <prefix>`, `--cwd <path>`, or
   `$ZETTY_PANE` on the local server; several matches are an error listing
-  every one, never the first (`panes::resolve`).
+  every one, never the first (`panes::resolve`). **A project** by its name
+  (any case) or its id; two of one name are an error listing each id and
+  root, never the first (`layout::by_name`).
 - **The busy rule** is the app's `BusyPaneGate`: anything but a bare shell in
   front, or a front that cannot be read, is busy; the verb names each busy
   pane and needs `--force`.
@@ -791,9 +793,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   lexical, in `OpenProject` and both sides of `is_cloneable_source`):
   `add-project .` in `~` would otherwise slip past the home guard and clone
   the whole home folder into itself.
-- **The CLI finds a clone by its project name (`api/fix`), or by its own
-  name (`fix`) when only one clone has it**; `remove-project` takes the
-  full name only.
+- **The CLI finds a clone by its project name (`api/fix`) or id, or by its
+  own name (`fix`) when only one clone has it**; `remove-project` takes the
+  full name or the id only.
 
 ## Reach
 

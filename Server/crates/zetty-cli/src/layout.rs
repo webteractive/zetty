@@ -76,17 +76,46 @@ pub fn focus(sup: &mut Conn, pane: &str) {
     }
 }
 
-/// The project `name` names (any case), else the one `$ZETTY_PANE` is in,
-/// else the only one.
+/// The project whose id is `name`, else the one named `name` (any case);
+/// two or more of that name are an error listing each with its id, never
+/// the first of them.
+pub fn by_name<'a>(
+    ws: &'a Workspace,
+    name: &str,
+) -> Result<Option<&'a zetty_model::Project>, CliError> {
+    if let Some(p) = ws.projects.iter().find(|p| p.id.to_string() == name) {
+        return Ok(Some(p));
+    }
+    let found: Vec<_> = ws
+        .projects
+        .iter()
+        .filter(|p| p.name.eq_ignore_ascii_case(name))
+        .collect();
+    match found.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        many => Err(CliError::new(
+            EXIT_ERROR,
+            format!(
+                "{} projects are named {name:?}: name one by its id ({})",
+                many.len(),
+                many.iter()
+                    .map(|p| format!("{} in {}", p.id, p.root))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )),
+    }
+}
+
+/// The project `name` names (`by_name`), else the one `$ZETTY_PANE` is
+/// in, else the only one.
 pub fn project<'a>(
     ws: &'a Workspace,
     name: Option<&str>,
 ) -> Result<&'a zetty_model::Project, CliError> {
     if let Some(name) = name {
-        return ws
-            .projects
-            .iter()
-            .find(|p| p.name.eq_ignore_ascii_case(name))
+        return by_name(ws, name)?
             .ok_or_else(|| CliError::new(EXIT_ERROR, format!("no project named {name:?}")));
     }
     if client::is_local()
