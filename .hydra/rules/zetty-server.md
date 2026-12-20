@@ -605,10 +605,14 @@ here too). How each is carried out:
   shutdown's SIGTERM runs Claude's SessionEnd hook too, and that
   conversation must still resume (final review, 2026-12-19).
 - **Hooks**: `zetty-rs hook <harness> <state>` reports for `$ZETTY_PANE`
-  (zettyd sets it in every pane) and never fails or prints: no pane, no
+  (zettyd sets it in every pane) to the server named by the pane's
+  `ZETTY_SERVER_DIR`, which `pane_spec` does not set: a pane inherits
+  zettyd's own through its holder (or neither has one and both use the
+  default), the same server either way. It never fails or prints: no pane, no
   server or a bad payload is silence within a second. Server panes do not
   set `ZETTY=1`, so the app's own hook stays quiet in them. `zetty-rs hooks
-  install` merges the Claude Code hook groups into `settings.json`, keeping
+  install` merges the Claude Code hook groups into `settings.json`
+  (`--claude-dir`, else `$CLAUDE_CONFIG_DIR`, else `~/.claude`), keeping
   everything else; entries are ours by program name (`zetty-rs`/`zetty`)
   plus `hook claude`, wherever the binary lives. A `settings.json` that is
   a link (dotfiles) stays one: its target is replaced in place. The file

@@ -270,8 +270,10 @@ target/debug/zettyd tailnet status    # the server's Tailscale node (built with 
 with `ZETTY_SERVER_DIR` set, and `zettyd tailnet logout` afterwards. Over
 SSH the other machine needs `zettyd` on its PATH and a running server.
 
-`zetty-rs hooks install` edits the real `~/.claude/settings.json` unless
-given `--claude-dir`: point it at a scratch folder when trying it.
+`zetty-rs hooks install` edits the real `settings.json` in
+`$CLAUDE_CONFIG_DIR`, else `~/.claude`, unless given `--claude-dir`: point
+it at a scratch folder when trying it (in an account's pane
+`$CLAUDE_CONFIG_DIR` is that account's folder).
 `zettyd setup` edits the real `~/.claude`, `~/.codex` and `~/.zetty/mods`
 of whatever `HOME` it runs with: try it with `HOME` set to a scratch
 folder (and `ZETTY_MOD_DIR=Mods/zetty-bridge` to copy the mod).
