@@ -350,3 +350,22 @@ fn ssh_reaches_a_box_whose_login_shell_is_csh() {
         .unwrap());
     assert!(out.contains("\"far\""), "{out}");
 }
+
+/// A new session on another machine's server starts in its home there with
+/// its login shell: this machine's folder and `$SHELL` may not exist there.
+#[test]
+fn a_session_on_another_machine_starts_in_its_home_with_its_shell() {
+    let s = Server::start_env(&[("SHELL", "/bin/sh")]);
+    let ssh = fake_ssh();
+    let here = private_dir("zh");
+    let out = ok(with_ssh(&s, ssh.path(), "ssh:box")
+        .current_dir(here.path())
+        .env("SHELL", "/nowhere/zsh")
+        .args(["session", "new", "--name", "there", "--json"])
+        .output()
+        .unwrap());
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let home = s.dir.path().join("home");
+    assert_eq!(v["cwd"], home.to_string_lossy().as_ref(), "{out}");
+    assert_eq!(v["command"][0], "/bin/sh", "{out}");
+}

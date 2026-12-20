@@ -419,8 +419,9 @@ enum SessionVerb {
         /// The session's name (default: s-<8 hex>)
         #[arg(long)]
         name: Option<String>,
-        /// Where it starts (default: the current directory; a relative
-        /// path is taken from it)
+        /// Where it starts (default: the current directory, or your home
+        /// on another machine's server; a relative path is taken from the
+        /// current directory)
         #[arg(long)]
         cwd: Option<String>,
         /// COLSxROWS (default: this terminal's size, else 80x24)
@@ -698,9 +699,16 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
                         ),
                     ));
                 }
-                None => std::env::current_dir()?.display().to_string(),
+                None if client::is_local() => std::env::current_dir()?.display().to_string(),
+                // Another machine's server: its home there (this folder may
+                // not exist on it), as an empty folder asks.
+                None => String::new(),
             };
-            let command = if command.is_empty() {
+            // Another machine's server picks its own login shell: this
+            // one's `$SHELL` may not exist there.
+            let command = if command.is_empty() && !client::is_local() {
+                command
+            } else if command.is_empty() {
                 vec![
                     std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()),
                     "-l".into(),

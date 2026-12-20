@@ -412,7 +412,11 @@ here too). How each is carried out:
   `output::printable` (`printable_text` keeps newlines and tabs), since
   with `--server` they come from another machine. Only `capture` and
   `attach` print pane content as it is, as the app does.
-- Raw sessions by name stay under `zetty-rs session …`.
+- Raw sessions by name stay under `zetty-rs session …`. `session new` on
+  another machine's server sends no folder or command unless given, so it
+  starts in that machine's home with its login shell: this one's folder and
+  `$SHELL` may not exist there (found on beam, where a bare `session new`
+  failed with "No such file or directory").
 - **The CLI waits 65 s for a server's answer** (`REQUEST_TIMEOUT`, as
   the client library does; the hello still gets 10 s): an edit starts its
   holders one after another, 5 s each, and at 10 s the CLI reported a
