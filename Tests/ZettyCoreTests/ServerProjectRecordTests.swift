@@ -45,3 +45,54 @@ import Testing
     let other = ServerProjectRecord.sendAll([giver], retryable: { _ in false }) { _ in throw Refused(exists: false) }
     #expect(other.map(\.0) == [giver], "other failures are not retried")
 }
+
+/// What one switch-on did, for the tests below.
+private final class SwitchOnLog {
+    var known = false
+    var calls: [String] = []
+}
+
+private struct Refused: Error { let code: String }
+private struct NoAnswer: Error {}
+
+private func switchOn(_ log: SwitchOnLog, importing: Error?, replacing: Error? = nil) throws {
+    try ServerProjectRecord.switchOn(
+        remember: { log.known = true; log.calls.append("remember") },
+        forget: { log.known = false; log.calls.append("forget") },
+        importProject: { log.calls.append("import"); if let importing { throw importing } },
+        replace: { log.calls.append("replace"); if let replacing { throw replacing } },
+        refusal: { ($0 as? Refused)?.code })
+}
+
+/// An import that timed out may have reached the server, which finishes an
+/// edit it started: the project stays known, so a later sync releases it if
+/// the app never takes it as switched.
+@Test func aSwitchOnWithNoAnswerStaysKnown() {
+    let log = SwitchOnLog()
+    #expect(throws: NoAnswer.self) { try switchOn(log, importing: NoAnswer()) }
+    #expect(log.known)
+    #expect(log.calls == ["remember", "import"])
+}
+
+/// The server holds it already (an earlier switch whose answer never came):
+/// the switch replaces its copy and succeeds.
+@Test func aSwitchOnTheServerHasAlreadyIsAReplace() throws {
+    let log = SwitchOnLog()
+    try switchOn(log, importing: Refused(code: "exists"))
+    #expect(log.known)
+    #expect(log.calls == ["remember", "import", "replace"])
+}
+
+/// Refused outright (or `exists` over a pane of another project, which the
+/// replace then cannot find): the server took nothing, so it is not known.
+@Test func aRefusedSwitchOnIsForgotten() {
+    let log = SwitchOnLog()
+    #expect(throws: Refused.self) { try switchOn(log, importing: Refused(code: "bad_request")) }
+    #expect(!log.known)
+    let other = SwitchOnLog()
+    #expect(throws: Refused.self) {
+        try switchOn(other, importing: Refused(code: "exists"), replacing: Refused(code: "not_found"))
+    }
+    #expect(!other.known)
+    #expect(other.calls == ["remember", "import", "replace", "forget"])
+}

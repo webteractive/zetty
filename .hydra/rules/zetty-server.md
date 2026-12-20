@@ -190,7 +190,14 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   over is kept in `server-projects.json` beside `workspace.json`
   (`ServerProjectRecord`), so one removed before its release reached the
   server (a quit, the server down) is released at a later sync; a project
-  mid-switch is left alone until main marks it (`settle`). A send that
+  mid-switch is left alone until main marks it (`settle`). A switch-on
+  records the project before its import goes out
+  (`ServerProjectRecord.switchOn`): an import that timed out (3 s) may
+  still have reached the server, which finishes an edit it started, and
+  only a recorded project is released when the app never took it as
+  switched; an import refused as `exists` (that earlier switch) replaces
+  the server's copy and succeeds; a refusal forgets it (2026-12-20 bug
+  sweep). A send that
   fails is logged and retried at the next save; the app keeps working. A switched
   project's panes are forgotten from `ExistingPanes` as it is put away
   (`onProjectPutAway`, not at the next save, which a wake can beat), so

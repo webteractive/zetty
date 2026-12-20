@@ -44,4 +44,32 @@ public struct ServerProjectRecord: Sendable {
         }
         return failed
     }
+
+    /// Switches a project over. It is remembered before the import goes
+    /// out: one that times out may still reach the server, which finishes an
+    /// edit it started, and only a remembered project is released by a later
+    /// sync when the app never takes it as switched. An import refused as
+    /// `exists` is a project the server holds already (an earlier switch
+    /// whose answer never came), so its copy is replaced instead; when the
+    /// replace cannot find it, the `exists` was over a pane of another
+    /// project. A refusal (`refusal` names the server's error code; nil for
+    /// no answer) forgets it again: the server took nothing.
+    public static func switchOn(remember: () -> Void, forget: () -> Void,
+                                importProject: () throws -> Void, replace: () throws -> Void,
+                                refusal: (Error) -> String?) throws {
+        remember()
+        do {
+            try importProject()
+        } catch {
+            guard let code = refusal(error) else { throw error }
+            guard code == "exists" else { forget(); throw error }
+            do {
+                try replace()
+            } catch let replaceError {
+                guard let again = refusal(replaceError) else { throw replaceError }
+                forget()
+                throw again == "not_found" ? error : replaceError
+            }
+        }
+    }
 }

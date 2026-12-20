@@ -60,9 +60,17 @@ final class ServerProjectSync: @unchecked Sendable {
             var failure: Error?
             if let payload {
                 do {
-                    try ServerProjects.importProject(socket: socket, project: payload.json,
-                                                     elsewhere: elsewhere, timeout: Self.timeout)
-                    remember(project.id)
+                    try ServerProjectRecord.switchOn(
+                        remember: { remember(project.id) }, forget: { released(project.id) },
+                        importProject: {
+                            try ServerProjects.importProject(socket: socket, project: payload.json,
+                                                             elsewhere: elsewhere, timeout: Self.timeout)
+                        },
+                        replace: {
+                            try ServerProjects.replace(socket: socket, project: payload.json,
+                                                       elsewhere: elsewhere, timeout: Self.timeout)
+                        },
+                        refusal: { ($0 as? ServerError)?.code })
                     sent[project.id] = Self.sentKey(payload.data, elsewhere)
                 } catch { failure = error }
             } else {
