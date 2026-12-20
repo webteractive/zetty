@@ -174,7 +174,12 @@ to Zetty's own server ships, each release attaches
 `zetty-server-<version>-linux-{x86_64,aarch64}.tar.gz` (built on Linux by
 `Server/scripts/package-linux.sh`, the other arch with `x86_64`/`aarch64`
 as a cross build) with their lines in the release's
-`SHA256SUMS`, which `zettyd update` checks before it changes anything. Not
+`SHA256SUMS`, which `zettyd update` checks before it changes anything.
+**A release that changes the server moves its version** (`[workspace.package]`
+in `Server/Cargo.toml`, apart from the app's): `install.sh` leaves an
+install of the same version as it is and `zettyd update` answers "already
+at", so a tarball that kept it would reach no box that has the previous
+one (0.1.1, 2026-12-21, over the 0.1.0 dev builds on the test boxes). Not
 wired into `release.sh`; `zetty-server.md` has the layout.
 
 ## Local release (`release.sh --local`, 2026-12-20)
