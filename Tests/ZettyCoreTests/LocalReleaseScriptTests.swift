@@ -104,7 +104,9 @@ private func stubTailscale(serveStatus: String = "{}") throws -> (path: String, 
     other.arguments = ["30"]
     try other.run()
     defer { other.terminate() }
-    try write("\(other.processIdentifier)\n", root.appendingPathComponent(".server.pid"))
+    let state = URL(fileURLWithPath: root.path + ".serve")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try write("\(other.processIdentifier)\n", state.appendingPathComponent("pid"))
     let tailscale = try stubTailscale()
     let env = ["PATH": tailscale.path, "ZETTY_LOCAL_RELEASES": root.path]
 
@@ -122,7 +124,7 @@ private func stubTailscale(serveStatus: String = "{}") throws -> (path: String, 
     let tailscale = try stubTailscale(serveStatus: #"{"AllowFunnel":{"mac.example.com:443":true}}"#)
     let env = ["PATH": tailscale.path, "ZETTY_LOCAL_RELEASES": root.path,
                "ZETTY_LOCAL_RELEASES_PORT": String(Int.random(in: 40_000...49_000))]
-    let pidfile = root.appendingPathComponent(".server.pid")
+    let pidfile = URL(fileURLWithPath: root.path + ".serve/pid")
     defer {
         if let pid = try? String(contentsOf: pidfile, encoding: .utf8), let n = Int32(pid.trimmingCharacters(in: .whitespacesAndNewlines)) {
             kill(n, SIGTERM)
@@ -148,4 +150,31 @@ private func stubTailscale(serveStatus: String = "{}") throws -> (path: String, 
         #expect(r.status != 0, "\(version)")
         #expect(r.err.contains("not a version"), "\(version): \(r.err)")
     }
+}
+
+// The served folder is the feed: the file server's own pid and log stay
+// out of it, so its listing shows only the releases.
+@Test func theFileServersOwnFilesAreNotServed() throws {
+    let root = try tempDir()
+    try write("{}\n", root.appendingPathComponent("release.json"))
+    let tailscale = try stubTailscale()
+    let port = Int.random(in: 40_000...49_000)
+    let env = ["PATH": tailscale.path, "ZETTY_LOCAL_RELEASES": root.path,
+               "ZETTY_LOCAL_RELEASES_PORT": String(port)]
+    let started = try run("serve-local-releases.sh", ["start"], env: env)
+    defer { _ = try? run("serve-local-releases.sh", ["stop"], env: env) }
+    #expect(started.status == 0, "\(started.err)")
+
+    let curl = Process()
+    curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+    curl.arguments = ["-s", "http://127.0.0.1:\(port)/"]
+    let out = Pipe()
+    curl.standardOutput = out
+    try curl.run()
+    let listing = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    curl.waitUntilExit()
+    #expect(listing.contains("release.json"), "\(listing)")
+    #expect(!listing.contains(".server"), "\(listing)")
+    let left = try FileManager.default.contentsOfDirectory(atPath: root.path)
+    #expect(left == ["release.json"], "\(left)")
 }

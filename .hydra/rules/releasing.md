@@ -204,6 +204,9 @@ uncommitted.
   it (the mount path is stripped). It lasts until `stop` or a restart of the
   Mac; `start` brings it back, `status` prints the feed. Glen's other serve
   config (another port) is left alone.
+- The file server's pidfile and log live beside the root
+  (`<root>.serve/pid`, `log`), never in it: the listing shows everything in
+  the root.
 - The pidfile counts only while its process is still `http.server <port>`
   (after a restart the pid may be anyone's, and `stop` would kill it), and
   `start` refuses when `:443` has Funnel on, which would put the releases
