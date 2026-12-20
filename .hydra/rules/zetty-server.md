@@ -616,7 +616,10 @@ here too). How each is carried out:
   everything else; entries are ours by program name (`zetty-rs`/`zetty`)
   plus `hook claude`, wherever the binary lives. A reinstall replaces our
   command and matcher in our group and keeps a command the user added to
-  it; an event whose value is not a list leaves the file alone (an error). A `settings.json` that is
+  it; an event whose value is not a list leaves the file alone (an error).
+  Install and `zettyd setup` warn on stderr when the `zetty-rs` they would
+  name sits in a cargo build folder (an ancestor with `CACHEDIR.TAG`):
+  `cargo clean` would break every hook. A `settings.json` that is
   a link (dotfiles) stays one: its target is replaced in place. `uninstall`
   rewrites only a file it took one of ours out of: anyone else's is left
   byte for byte (no reformat, 0600 or `.bak`). The file logic is

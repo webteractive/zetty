@@ -119,6 +119,21 @@ pub fn replace_in_place(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
+/// A warning when `program` lives in a cargo build folder (an ancestor
+/// holds cargo's `CACHEDIR.TAG`): every hook would name it, and `cargo
+/// clean` would break each one.
+pub fn build_folder_warning(program: &Path) -> Option<String> {
+    let target = program
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join("CACHEDIR.TAG").is_file())?;
+    Some(format!(
+        "warning: the hooks run {}, in the build folder {}: `cargo clean` there breaks every Claude hook until they are installed again from an installed zetty-rs",
+        program.display(),
+        target.display()
+    ))
+}
+
 /// The group of hooks for each event, with `program` as the command.
 fn our_group(program: &str, status: &str, matcher: Option<&str>) -> Value {
     let mut group = json!({"hooks": [{"type": "command", "command": format!("{} hook claude {status}", quote(program))}]});

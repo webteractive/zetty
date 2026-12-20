@@ -124,6 +124,10 @@ fn setup_command(args: &[String]) -> ExitCode {
         );
     }
     let report = if off { setup.off() } else { setup.on() };
+    if !off && let Some(w) = zettyd::claude_hooks::build_folder_warning(&setup.bin.join("zetty-rs"))
+    {
+        eprintln!("zettyd: {w}");
+    }
     for line in &report.done {
         println!("{line}");
     }

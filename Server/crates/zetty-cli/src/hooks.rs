@@ -3,7 +3,7 @@
 //! which installs that hook into Claude Code's settings.
 
 use std::io::{IsTerminal, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
@@ -149,7 +149,11 @@ fn cli_err(e: String) -> CliError {
 
 pub fn install(dir: Option<PathBuf>) -> Result<u8, CliError> {
     let file = claude_dir(dir)?.join("settings.json");
-    let changed = claude_hooks::install(&file, &our_program()?).map_err(cli_err)?;
+    let program = our_program()?;
+    let changed = claude_hooks::install(&file, &program).map_err(cli_err)?;
+    if let Some(w) = claude_hooks::build_folder_warning(Path::new(&program)) {
+        eprintln!("{w}");
+    }
     let word = if changed {
         "installed"
     } else {

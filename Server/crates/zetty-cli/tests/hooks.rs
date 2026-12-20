@@ -307,6 +307,23 @@ fn uninstall_removes_only_ours() {
 }
 
 #[test]
+fn install_from_a_build_folder_warns_that_cargo_clean_breaks_the_hooks() {
+    // The tests run target/debug/zetty-rs, which is what a developer's
+    // install would point every Claude hook at.
+    let d = private_dir();
+    let out = hooks(&["install"], d.path());
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("warning") && err.contains("cargo clean"),
+        "{err}"
+    );
+    // Not on a status or an uninstall.
+    let out = hooks(&["status"], d.path());
+    assert!(out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
 fn install_keeps_a_command_added_to_our_group() {
     let d = private_dir();
     std::fs::write(d.path().join("settings.json"), OTHER).unwrap();
