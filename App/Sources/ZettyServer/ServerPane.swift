@@ -33,13 +33,27 @@ public enum ServerPane {
             socket: socket, client: client, session: name, cols: cols, rows: rows, onEvent: onEvent)
     }
 
-    /// Ends each session; one already gone, or a server not running, is
-    /// not an error.
+    /// Ends each session; one already gone is not an error. Through zettyd,
+    /// which forgets it at once; with zettyd off, restarting or not
+    /// answering, through the session's holder itself (`zc_kill`), so a
+    /// pane closed or hibernated meanwhile still ends its program.
     public static func kill(socket: String, names: [String]) {
-        guard !names.isEmpty, let conn = try? ServerConnection(socket: socket, client: client) else { return }
+        guard !names.isEmpty else { return }
+        let conn = try? ServerConnection(socket: socket, client: client)
         for name in names {
-            _ = try? conn.request(["type": "to", "name": name, "msg": ["type": "kill"]])
+            let answered = (try? conn?.request(["type": "to", "name": name, "msg": ["type": "kill"]])) != nil
+            if !answered { _ = killHolder(socket: socket, name: name) }
         }
+    }
+
+    /// Ends session `name` through its holder directly: no zettyd needed.
+    @discardableResult
+    static func killHolder(socket: String, name: String, timeout: TimeInterval = 5) -> Bool {
+        let ms = UInt32(clamping: Int((max(0.001, timeout) * 1000).rounded(.up)))
+        var error: UnsafeMutablePointer<CChar>?
+        let killed = zc_kill(socket, client, name, ms, &error)
+        if !killed { _ = takeString(error) }
+        return killed
     }
 
     /// The session's screen and scrollback, as text or VT sequences.

@@ -89,6 +89,17 @@ import Testing
         #expect(Date().timeIntervalSince(start) < 4)
     }
 
+    /// A pane closed while zettyd is off or restarting still ends its
+    /// program: the kill goes to the holder itself.
+    @Test func aKillWhileTheServerIsDownEndsTheHolder() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let stream = try session(s, "p-777777777777"); defer { stream.close() }
+        #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket)["p-777777777777"] != nil })
+        s.process.terminate(); s.process.waitUntilExit()
+        ServerPane.kill(socket: s.serverSocket, names: ["p-777777777777"])
+        #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket)["p-777777777777"] == nil })
+    }
+
     @Test func killAndWaitGivesUpAtItsTimeout() throws {
         let s = try ServerFixture()
         let stream = try session(s, "p-666666666666")

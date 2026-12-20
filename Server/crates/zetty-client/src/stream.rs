@@ -288,6 +288,46 @@ pub unsafe extern "C" fn zc_send(
     }
 }
 
+/// Ends the pane session `session` of the server at `socket` through its
+/// holder directly (`holders/<session>.sock`): the holder hangs up its
+/// program and, after a grace, kills it. Needs no zettyd, so a pane closed
+/// while the server is off or restarting still ends. `timeout_ms` bounds
+/// the connect and the write (0: the library's default). False with
+/// `*error` set on failure.
+///
+/// # Safety
+/// As `zc_send`, without the bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_kill(
+    socket: *const c_char,
+    client: *const c_char,
+    session: *const c_char,
+    timeout_ms: u32,
+    error: *mut *mut c_char,
+) -> bool {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
+    let killed = (|| {
+        let socket = unsafe { arg(socket, "socket path") }?;
+        let client = unsafe { arg(client, "client name") }?;
+        let session = unsafe { arg(session, "session name") }?;
+        let timeout = match timeout_ms {
+            0 => OPEN_TIMEOUT,
+            ms => Duration::from_millis(u64::from(ms)),
+        };
+        holder(socket, client, session, timeout)?
+            .send(&Frame::Control(Msg::Kill))
+            .map_err(|e| format!("cannot end {session}: {e}"))
+    })();
+    match killed {
+        Ok(()) => true,
+        Err(why) => {
+            let _: *mut u8 = error.fail(&why);
+            false
+        }
+    }
+}
+
 /// # Safety
 /// `stream` is NULL or live.
 unsafe fn write(stream: *mut ZcStream, frame: Frame) -> bool {

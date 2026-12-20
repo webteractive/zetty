@@ -440,6 +440,34 @@ fn send_reaches_a_session_while_the_server_is_down() {
     assert!(why.contains("not a session name"), "{why}");
 }
 
+/// Ending a session needs no zettyd either: a pane closed while the server
+/// is off or restarting still ends its program.
+#[test]
+fn kill_reaches_a_holder_while_the_server_is_down() {
+    let mut s = Server::start();
+    session(&s, "t-kill", &["/bin/sh"]);
+    let sock = s.dir.path().join("holders/t-kill.sock");
+    assert!(sock.exists());
+    s.child.kill().unwrap();
+    s.child.wait().unwrap();
+    let mut err = null_mut();
+    let (path, client, name) = (
+        cstr(&s.socket().display().to_string()),
+        cstr("t"),
+        cstr("t-kill"),
+    );
+    let ok = unsafe { zc_kill(path.as_ptr(), client.as_ptr(), name.as_ptr(), 0, &mut err) };
+    assert!(ok, "{}", take(err));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sock.exists() {
+        assert!(Instant::now() < deadline, "the holder outlived its kill");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let gone = cstr("t-nobody");
+    assert!(!unsafe { zc_kill(path.as_ptr(), client.as_ptr(), gone.as_ptr(), 0, &mut err) });
+    assert!(take(err).contains("no such session"));
+}
+
 #[test]
 fn send_to_a_missing_session_is_an_error() {
     let s = Server::start();

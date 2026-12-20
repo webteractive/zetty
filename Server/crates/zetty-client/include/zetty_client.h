@@ -116,6 +116,14 @@ bool zc_send(const char *socket, const char *client, const char *session,
              const uint8_t *bytes, size_t len, uint32_t timeout_ms,
              char **error);
 
+/* Ends a pane session through its holder directly (holders/<session>.sock
+ * beside `socket`): its program is hung up, then killed after a grace.
+ * Needs no zettyd, so it works while the server is off or restarting.
+ * `timeout_ms` bounds the connect and the write, 0 for the default. False
+ * with *error set on failure. */
+bool zc_kill(const char *socket, const char *client, const char *session,
+             uint32_t timeout_ms, char **error);
+
 /* For an attached session; false on a subscription, and once the stream
  * has ended or been closed. */
 bool zc_stream_input(ZcStream *stream, const uint8_t *bytes, size_t len);
