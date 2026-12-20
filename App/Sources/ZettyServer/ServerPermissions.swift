@@ -21,7 +21,7 @@ public enum ServerPermissions {
     }
 
     private static func ask(socket: String, _ msg: [String: Any], timeout: TimeInterval) throws -> [String: Any] {
-        let reply = try ServerUnreachable.asking(socket: socket, client: client, msg, timeout: timeout)
+        let reply = try ServerConnection.once(socket: socket, client: client, msg, timeout: timeout)
         guard reply["type"] as? String == "permissions", let report = reply["report"] as? [String: Any] else {
             throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)")
         }

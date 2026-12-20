@@ -28,7 +28,7 @@ public enum ServerProjects {
     public static func release(socket: String, project: UUID, timeout: TimeInterval) throws -> [String: Any] {
         // The server writes an id as 32 lower-case hex digits.
         let id = project.uuidString.lowercased().replacingOccurrences(of: "-", with: "")
-        let reply = try ServerUnreachable.asking(
+        let reply = try ServerConnection.once(
             socket: socket, client: client,
             ["type": "export_project", "project": id, "release": true], timeout: timeout)
         guard reply["type"] as? String == "exported", let project = reply["project"] as? [String: Any] else {
@@ -39,7 +39,7 @@ public enum ServerProjects {
     }
 
     private static func edited(socket: String, _ msg: [String: Any], timeout: TimeInterval) throws {
-        let reply = try ServerUnreachable.asking(socket: socket, client: client, msg, timeout: timeout)
+        let reply = try ServerConnection.once(socket: socket, client: client, msg, timeout: timeout)
         guard reply["type"] as? String == "edited" else {
             throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)",
                               code: reply["code"] as? String)

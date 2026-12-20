@@ -10,6 +10,16 @@ public enum ServerServiceAction: Equatable, Sendable {
     case restart
 }
 
+/// What the app does about a LaunchAgent that already runs this app's
+/// helpers (`ServerService.upkeep`).
+public enum ServerUpkeep: Equatable, Sendable {
+    case none
+    /// Loaded again: its plist is on disk, its job is not.
+    case install
+    /// A new supervisor on the installed binary; the holders stay.
+    case restart
+}
+
 /// What the running server said about its build.
 public enum RunningServerVersion: Equatable, Sendable {
     /// No answer (not started yet, stopped by hand): launchd's to start.
@@ -104,7 +114,7 @@ public enum ServerService {
     /// Anything unknown is left alone. The endings read are zettyd's
     /// `service status` words, pinned on its side by
     /// `status_ends_with_the_words_the_app_reads`.
-    public static func upkeep(status: String, running: RunningServerVersion, bundled: String?) -> ServerServiceAction {
+    public static func upkeep(status: String, running: RunningServerVersion, bundled: String?) -> ServerUpkeep {
         if status.hasSuffix("not loaded") { return .install }
         guard status.hasSuffix(", running") else { return .none }
         switch running {
@@ -130,5 +140,4 @@ public enum ServerService {
 public struct ServerServiceIdentity: Equatable, Sendable {
     public let label: String
     public let environment: [String: String]
-
 }

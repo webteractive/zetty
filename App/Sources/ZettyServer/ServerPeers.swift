@@ -46,7 +46,7 @@ public enum ServerPeers {
 
     /// The `zetty-` peers on this server's tailnet; empty while it runs no node.
     public static func list(socket: String, timeout: TimeInterval) throws -> [ServerPeer] {
-        let reply = try ServerUnreachable.asking(socket: socket, client: client, ["type": "peers"], timeout: timeout)
+        let reply = try ServerConnection.once(socket: socket, client: client, ["type": "peers"], timeout: timeout)
         guard reply["type"] as? String == "peer_list", let peers = reply["peers"] as? [[String: Any]] else {
             throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)",
                               code: reply["code"] as? String)

@@ -102,7 +102,7 @@ final class ServerServiceRunner: @unchecked Sendable {
         switch ServerService.upkeep(status: status, running: running, bundled: bundled) {
         case .install: return install()
         case .restart: return restart()
-        case .none, .uninstall: return status
+        case .none: return status
         }
     }
 

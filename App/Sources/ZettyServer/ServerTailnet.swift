@@ -55,7 +55,7 @@ public enum ServerTailnet {
     }
 
     private static func ask(_ socket: String, _ type: String, _ timeout: TimeInterval) throws -> ServerTailnetInfo {
-        let reply = try ServerUnreachable.asking(socket: socket, client: client, ["type": type], timeout: timeout)
+        let reply = try ServerConnection.once(socket: socket, client: client, ["type": type], timeout: timeout)
         guard let info = ServerTailnetInfo(reply: reply) else {
             throw ServerError(message: reply["message"] as? String ?? "unexpected reply: \(reply)",
                               code: reply["code"] as? String)
