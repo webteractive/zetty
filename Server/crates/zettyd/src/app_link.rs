@@ -54,9 +54,11 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
 
 impl AppLink {
     /// Makes connection `conn` the app; its calls arrive on the receiver.
+    /// One app at a time: the receiver lives as long as its connection,
+    /// whose end clears the slot (`detach`, from the connection's guard).
     pub fn attach(&self, conn: u64) -> Result<mpsc::UnboundedReceiver<Msg>, Msg> {
         let mut app = lock(&self.app);
-        if app.as_ref().is_some_and(|(_, tx)| !tx.is_closed()) {
+        if app.is_some() {
             return Err(error(
                 ErrorCode::Exists,
                 "a Zetty app is attached to this server already",
