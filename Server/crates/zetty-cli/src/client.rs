@@ -200,8 +200,7 @@ fn over_ssh(host: &str) -> Result<Conn, CliError> {
             Ok(conn)
         }
         Err(e) => {
-            let _ = ssh.kill();
-            let why = match ssh.wait().ok().and_then(|s| s.code()) {
+            let why = match zettyd::client::ssh_exit_code(&mut ssh, zettyd::client::SSH_EXIT_WAIT) {
                 Some(3) => "zettyd is not running there".to_owned(),
                 Some(255) => "ssh could not connect".to_owned(),
                 Some(code) => format!("the relay ended with status {code} ({})", plain(&e)),

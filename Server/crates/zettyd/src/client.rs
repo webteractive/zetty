@@ -189,3 +189,25 @@ impl Conn {
         self.stream
     }
 }
+
+/// The exit code of an `ssh` whose connection failed. It gets `within` to
+/// end on its own first: the remote's status (`zettyd relay`'s 3 for no
+/// server there) reaches ssh a moment after its output ends, and killing it
+/// before then loses that status to the signal.
+pub fn ssh_exit_code(ssh: &mut std::process::Child, within: Duration) -> Option<i32> {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        match ssh.try_wait() {
+            Ok(Some(status)) => return status.code(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => break,
+        }
+    }
+    let _ = ssh.kill();
+    ssh.wait().ok().and_then(|s| s.code())
+}
+
+/// How long a failed ssh is given to say how it ended.
+pub const SSH_EXIT_WAIT: Duration = Duration::from_secs(2);

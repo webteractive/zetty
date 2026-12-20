@@ -12,7 +12,8 @@ use common::{Server, connect, cstr, private_dir, request, take};
 use zetty_client::*;
 
 /// A stand-in `ssh` for `s`: records its arguments and pid, fails like ssh
-/// for the host `nowhere`, and otherwise runs `zettyd relay` against `s`.
+/// for the host `nowhere`, stands for a box with no server running for
+/// `gone` (the relay's exit 3, ssh a moment later), and otherwise runs `zettyd relay` against `s`.
 struct FakeSsh {
     dir: tempfile::TempDir,
 }
@@ -28,6 +29,7 @@ impl FakeSsh {
              [ \"$2\" = nowhere ] && {{ echo 'ssh: Could not resolve hostname nowhere' >&2; exit 255; }}\n\
              [ \"$2\" = mute ] && exit 1\n\
              [ \"$2\" = slow ] && sleep 3\n\
+             [ \"$2\" = gone ] && {{ exec 0<&- 1>&-; sleep 0.5; exit 3; }}\n\
              ZETTY_SERVER_DIR='{server}' exec '{zettyd}' relay\n",
             args = dir.path().join("args").display(),
             pid = dir.path().join("pid").display(),
@@ -127,6 +129,14 @@ fn a_slow_login_is_waited_for() {
     let args = fake.args();
     assert!(args.iter().any(|a| a == "ConnectTimeout=10"), "{args:?}");
     drop(conn);
+}
+
+#[test]
+fn a_box_with_no_server_running_says_so() {
+    let s = Server::start();
+    let fake = FakeSsh::new(&s);
+    let why = over(&fake, "gone").unwrap_err();
+    assert!(why.contains("zettyd is not running there"), "{why}");
 }
 
 #[test]

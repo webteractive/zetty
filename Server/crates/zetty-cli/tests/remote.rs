@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use common::*;
 
 /// A directory holding a fake `ssh`: `ssh -T <host> … zettyd relay`
-/// runs this machine's relay; host `nowhere` cannot be resolved.
+/// runs this machine's relay; host `nowhere` cannot be resolved, and
+/// `gone` has no server running (the relay's exit 3, ssh a moment later).
 fn fake_ssh() -> tempfile::TempDir {
     let dir = private_dir("zs");
     let script = format!(
@@ -24,6 +25,7 @@ fn fake_ssh() -> tempfile::TempDir {
          eval b=\\${{$#}}\n\
          [ \"$a $b\" = \"zettyd relay\" ] || {{ echo \"fake ssh: unexpected $*\" >&2; exit 64; }}\n\
          [ \"$host\" = nowhere ] && {{ echo 'ssh: Could not resolve hostname nowhere' >&2; exit 255; }}\n\
+         [ \"$host\" = gone ] && {{ exec 0<&- 1>&-; sleep 0.5; exit 3; }}\n\
          exec '{}' relay\n",
         sibling("zettyd").display()
     );
@@ -153,6 +155,19 @@ fn an_unreachable_server_is_named_in_the_error() {
         s.run(&["--server", "zetty-gone", "session", "list"]),
         "zetty-gone",
     );
+}
+
+#[test]
+fn a_box_with_no_server_running_says_so() {
+    let s = Server::start();
+    let ssh = fake_ssh();
+    let o = with_ssh(&s, ssh.path(), "ssh:gone")
+        .args(["session", "list"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    assert!(err.contains("zettyd is not running there"), "{err}");
 }
 
 #[test]

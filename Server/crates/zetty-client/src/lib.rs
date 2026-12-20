@@ -244,13 +244,14 @@ pub fn connect_ssh_with(
             return Err(mismatch);
         }
         Err((why, None)) => {
-            let _ = ssh.kill();
             // `hello` already named the host.
-            return Err(match ssh.wait().ok().and_then(|s| s.code()) {
-                Some(3) => unreachable("zettyd is not running there".to_owned()),
-                Some(255) => unreachable("ssh could not connect".to_owned()),
-                _ => (why, None),
-            });
+            return Err(
+                match zettyd::client::ssh_exit_code(&mut ssh, zettyd::client::SSH_EXIT_WAIT) {
+                    Some(3) => unreachable("zettyd is not running there".to_owned()),
+                    Some(255) => unreachable("ssh could not connect".to_owned()),
+                    _ => (why, None),
+                },
+            );
         }
     };
     let mut handle = handle(conn, timeout).map_err(unreachable)?;
