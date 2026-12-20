@@ -98,9 +98,15 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
 /// How long to wait before accepting again after an accept failed.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(250);
 
+/// Local connections at once (the app's, the CLI's, SSH relays). Past it
+/// a new one is closed at once: a client stuck opening connections in a
+/// loop cannot make the server hold one task and descriptor each.
+pub const MAX_LOCAL: usize = 512;
+
 pub async fn serve(listener: UnixListener, state: Arc<State>) {
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
+    let slots = Arc::new(Semaphore::new(MAX_LOCAL));
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
@@ -116,7 +122,15 @@ pub async fn serve(listener: UnixListener, state: Arc<State>) {
         if stream.peer_cred().map(|c| c.uid()).ok() != Some(uid) {
             continue;
         }
-        tokio::spawn(connection(stream, state.clone()));
+        // Held for the connection's life.
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            continue;
+        };
+        let state = state.clone();
+        tokio::spawn(async move {
+            connection(stream, state).await;
+            drop(slot);
+        });
     }
 }
 
@@ -244,6 +258,9 @@ pub async fn serve_peer(
     }
 }
 
+/// Most of a frame read at once.
+const READ_CHUNK: usize = 64 * 1024;
+
 async fn read_frame_async(s: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Frame>> {
     let mut len = [0u8; 4];
     match s.read_exact(&mut len).await {
@@ -258,9 +275,19 @@ async fn read_frame_async(s: &mut (impl AsyncRead + Unpin)) -> io::Result<Option
             format!("bad frame length {n}"),
         ));
     }
-    let mut buf = vec![0u8; 4 + n];
-    buf[..4].copy_from_slice(&len);
-    s.read_exact(&mut buf[4..]).await?;
+    // Grown as the bytes arrive, never to the length the header claims
+    // before they do: a header alone must not cost 16 MiB.
+    let mut buf = Vec::with_capacity(4 + n.min(READ_CHUNK));
+    buf.extend_from_slice(&len);
+    let mut chunk = vec![0u8; n.min(READ_CHUNK)];
+    while buf.len() < 4 + n {
+        let want = (4 + n - buf.len()).min(chunk.len());
+        let got = s.read(&mut chunk[..want]).await?;
+        if got == 0 {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        buf.extend_from_slice(&chunk[..got]);
+    }
     read_frame(&mut &buf[..]).map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))
 }
 
@@ -904,5 +931,58 @@ fn create(state: &State, c: CreateSession) -> Msg {
             ErrorCode::Internal,
             format!("could not start the session: {e}"),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    /// Sends a frame header promising `MAX_FRAME` bytes and a few of them,
+    /// then nothing; notes the most room any read offered.
+    struct Promise {
+        sent: Vec<u8>,
+        pos: usize,
+        most_room: usize,
+    }
+
+    impl AsyncRead for Promise {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            self.most_room = self.most_room.max(buf.remaining());
+            if self.pos == self.sent.len() {
+                return Poll::Pending;
+            }
+            let n = buf.remaining().min(self.sent.len() - self.pos);
+            let start = self.pos;
+            buf.put_slice(&self.sent[start..start + n]);
+            self.pos += n;
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_header_alone_does_not_claim_its_whole_length() {
+        // A client that says 16 MiB follow and sends five bytes must not
+        // cost the server 16 MiB per connection.
+        let mut sent = (MAX_FRAME as u32).to_be_bytes().to_vec();
+        sent.extend_from_slice(&[2, b'a', b'b', b'c', b'd']);
+        let mut p = Promise {
+            sent,
+            pos: 0,
+            most_room: 0,
+        };
+        let read = tokio::time::timeout(Duration::from_millis(200), read_frame_async(&mut p));
+        assert!(read.await.is_err(), "a frame cannot be whole yet");
+        assert!(
+            p.most_room < 1024 * 1024,
+            "a read offered {} bytes of room",
+            p.most_room
+        );
     }
 }

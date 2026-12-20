@@ -404,6 +404,9 @@ here too). How each is carried out:
   tty but runs on) leaves the poll set and its queued input is dropped:
   Linux reports POLLHUP whatever was asked for, and the holder spun at 100%
   CPU, also when input was still waiting to be written.
+  zettyd serves at most 512 local connections at once (`MAX_LOCAL`; past
+  it a new one is closed), and reads a frame as its bytes arrive, never
+  allocating the length a header claims before they do.
   An accept that fails (out of descriptors) pauses accepting for 250 ms,
   in the holder and in zettyd: Linux keeps that connection queued and the
   socket readable, so retrying at once spins (macOS drops it).

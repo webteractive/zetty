@@ -420,3 +420,47 @@ fn creates_racing_for_one_name_start_one_holder() {
         }
     }
 }
+
+/// Raises this process's descriptor limit to `n` if it is lower (zettyd,
+/// started after, inherits it).
+fn at_least_descriptors(n: u64) {
+    unsafe {
+        let mut lim: libc::rlimit = std::mem::zeroed();
+        libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim);
+        if (lim.rlim_cur as u64) < n {
+            lim.rlim_cur = (n as libc::rlim_t).min(lim.rlim_max);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+        }
+    }
+}
+
+#[test]
+fn local_connections_past_the_cap_are_closed_until_one_ends() {
+    at_least_descriptors(4096);
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    // Idle, never saying hello: each still holds a slot.
+    // One at a time past a full listen queue (macOS keeps 128).
+    let connect = || loop {
+        match std::os::unix::net::UnixStream::connect(s.socket()) {
+            Ok(c) => return c,
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let idle: Vec<std::os::unix::net::UnixStream> =
+        (0..zettyd::api::MAX_LOCAL).map(|_| connect()).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        Conn::connect(&s.socket(), "test").is_err(),
+        "a connection past the cap was served"
+    );
+    drop(idle);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Conn::connect(&s.socket(), "test").is_err() {
+        assert!(Instant::now() < deadline, "no slot came free");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
