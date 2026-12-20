@@ -33,7 +33,10 @@ public final class ServerAppLink: @unchecked Sendable {
     deinit { zc_app_link_close(link) }
 
     /// Blocks for the next call; throws once the link has ended (the server
-    /// went away, or `interrupt`).
+    /// went away, or `interrupt`). A call it cannot read is answered with
+    /// why at once, never run with what could be read (argv with a
+    /// non-string dropped would run the verb bare), and never left for the
+    /// caller to wait out; one without an id cannot be answered.
     public func next() throws -> Call {
         while true {
             var error: UnsafeMutablePointer<CChar>?
@@ -41,12 +44,32 @@ public final class ServerAppLink: @unchecked Sendable {
                 throw failure(error, "the link ended")
             }
             guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-                  let id = (object["id"] as? NSNumber)?.uint64Value,
-                  let verb = object["verb"] as? String else { continue }
-            let args = object["args"] as? [String: Any] ?? [:]
-            return Call(id: id, verb: verb, argv: args["argv"] as? [String] ?? [],
-                        cwd: args["cwd"] as? String, pane: args["pane"] as? String,
-                        origin: object["origin"] as? String ?? "")
+                  let id = (object["id"] as? NSNumber)?.uint64Value else { continue }
+            switch Self.read(object) {
+            case .success(let read):
+                return Call(id: id, verb: read.verb, argv: read.argv, cwd: read.args["cwd"] as? String,
+                            pane: read.args["pane"] as? String, origin: object["origin"] as? String ?? "")
+            case .failure(let why):
+                reply(id, output: "", error: why.message)
+            }
+        }
+    }
+
+    private static func read(_ object: [String: Any])
+        -> Result<(verb: String, args: [String: Any], argv: [String]), ServerError> {
+        guard let verb = object["verb"] as? String else {
+            return .failure(ServerError(message: "the app could not read that call: it names no verb"))
+        }
+        let args: [String: Any]
+        switch object["args"] {
+        case nil: args = [:]
+        case let given as [String: Any]: args = given
+        default: return .failure(ServerError(message: "the app could not read that call: its args are not an object"))
+        }
+        switch args["argv"] {
+        case nil: return .success((verb, args, []))
+        case let argv as [String]: return .success((verb, args, argv))
+        default: return .failure(ServerError(message: "the app runs argv only as a list of strings"))
         }
     }
 

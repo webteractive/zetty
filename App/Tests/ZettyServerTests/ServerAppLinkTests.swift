@@ -41,6 +41,27 @@ import Testing
         #expect(answer["code"] as? String == "usage")
     }
 
+    /// argv that is not all strings is refused at once, never run bare
+    /// (`zetty view` with no arguments): the caller is answered and the
+    /// link goes on to the next call.
+    @Test func argvThatIsNotStringsIsRefused() async throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let link = try ServerAppLink(socket: s.serverSocket)
+        defer { link.interrupt() }
+        let waiting = Task.detached { try link.next() }
+        let bad = try await Task.detached {
+            try ServerConnection(socket: s.serverSocket, client: "test", timeout: 10)
+                .request(["type": "app_request", "verb": "view", "args": ["argv": [1, "x"]]])
+        }.value
+        #expect(bad["type"] as? String == "error", "\(bad)")
+        #expect((bad["message"] as? String ?? "").contains("argv"), "\(bad)")
+        let asked = ask(s.serverSocket, "focus", argv: ["--pane", "ab12"])
+        let call = try await waiting.value
+        #expect(call.verb == "focus")
+        link.reply(call.id, output: "", error: nil)
+        _ = try await asked.value
+    }
+
     @Test func interruptEndsNext() async throws {
         let s = try ServerFixture(); defer { s.stop() }
         let link = try ServerAppLink(socket: s.serverSocket)
