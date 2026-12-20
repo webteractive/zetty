@@ -26,14 +26,15 @@ impl Sandbox {
             std::fs::write(root.join("bin").join(exe), "").unwrap();
         }
         // Each stand-in logs how it was called; `fail` names a word that
-        // makes it fail.
+        // makes it fail, `FAKE_FAIL_ONCE` one that fails the first time.
         for t in ["launchctl", "systemctl", "loginctl"] {
             let p = root.join("fake").join(t);
             std::fs::write(
                 &p,
                 format!(
-                    "#!/bin/sh\necho \"{t} $*\" >> '{log}'\ncase \" $* \" in *\" $FAKE_FAIL \"*) echo \"{t}: refused\" >&2; exit 5;; esac\n[ \"$1\" = print ] && echo 'state = running'\nexit 0\n",
-                    log = root.join("calls").display()
+                    "#!/bin/sh\necho \"{t} $*\" >> '{log}'\ncase \" $* \" in *\" $FAKE_FAIL \"*) echo \"{t}: refused\" >&2; exit 5;; esac\ncase \" $* \" in *\" $FAKE_FAIL_ONCE \"*) [ -f '{once}' ] || {{ : > '{once}'; echo \"{t}: Bootstrap failed: 5: Input/output error\" >&2; exit 5; }};; esac\n[ \"$1\" = print ] && echo 'state = running'\nexit 0\n",
+                    log = root.join("calls").display(),
+                    once = root.join("failed-once").display()
                 ),
             )
             .unwrap();
@@ -44,6 +45,10 @@ impl Sandbox {
     }
 
     fn zettyd(&self, args: &[&str], fail: &str) -> Output {
+        self.zettyd_failing_once(args, fail, "none")
+    }
+
+    fn zettyd_failing_once(&self, args: &[&str], fail: &str, once: &str) -> Output {
         let fake = |t: &str| self.root.join("fake").join(t);
         Command::new(ZETTYD)
             .args(args)
@@ -58,6 +63,7 @@ impl Sandbox {
             .env("SHELL", "/bin/test-shell")
             .env("USER", "tester")
             .env("FAKE_FAIL", fail)
+            .env("FAKE_FAIL_ONCE", once)
             .output()
             .unwrap()
     }
@@ -236,6 +242,27 @@ fn a_failed_load_is_reported_not_hidden() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(1), "{err}");
     assert!(err.contains("refused") && err.contains(word), "{err}");
+}
+
+/// launchd refuses a bootstrap (error 5) while it is still taking out the
+/// job a bootout just ended.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_bootstrap_refused_right_after_a_bootout_is_tried_again() {
+    let b = Sandbox::new();
+    let bin = b.root.join("bin");
+    let o = b.zettyd_failing_once(
+        &["service", "install", "--bin-dir", bin.to_str().unwrap()],
+        "none",
+        "bootstrap",
+    );
+    ok(&o);
+    let bootstraps = b
+        .calls()
+        .lines()
+        .filter(|l| l.starts_with("launchctl bootstrap"))
+        .count();
+    assert_eq!(bootstraps, 2, "{}", b.calls());
 }
 
 #[test]

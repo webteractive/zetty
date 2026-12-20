@@ -948,7 +948,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   (`~/Library/LaunchAgents/co.webteractive.zetty.server.plist`) or a systemd
   user unit (`~/.config/systemd/user/zettyd.service`) running
   `D/zettyd serve --holder D/zetty-holder` (`D` defaults to zettyd's own
-  folder), then loads it (`launchctl bootout` + `bootstrap gui/<uid>`;
+  folder), then loads it (`launchctl bootout` + `bootstrap gui/<uid>`, a
+  refused bootstrap tried again for 3 s: launchd says "5: Input/output
+  error" while still taking the old job out;
   `systemctl --user enable` + `restart`, and `loginctl enable-linger` so it
   runs with no one logged in). Run again, it rewrites and restarts.
   `uninstall`, `restart`, `status` (one line) as named.

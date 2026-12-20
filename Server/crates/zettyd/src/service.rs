@@ -236,6 +236,24 @@ fn launchctl(args: &[&str]) -> Result<String, String> {
     run("ZETTY_LAUNCHCTL", "launchctl", args)
 }
 
+/// How long a refused bootstrap is tried again.
+const BOOTSTRAP_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Loads the LaunchAgent. Right after a bootout launchd may still be taking
+/// the old job out, and refuses a bootstrap meanwhile ("5: Input/output
+/// error"), so a refusal is tried again for a few seconds.
+fn bootstrap(plist: &Path) -> Result<String, String> {
+    let deadline = std::time::Instant::now() + BOOTSTRAP_WAIT;
+    loop {
+        match launchctl(&["bootstrap", &domain(), &plist.to_string_lossy()]) {
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            done => return done,
+        }
+    }
+}
+
 fn systemctl(args: &[&str]) -> Result<String, String> {
     let mut all = vec!["--user"];
     all.extend_from_slice(args);
@@ -281,7 +299,7 @@ pub fn install(bin: &Path, start: bool) -> Result<String, String> {
             // Not loaded yet is fine; a loaded one is replaced.
             let _ = launchctl(&["bootout", &service]);
             launchctl(&["enable", &service])?;
-            launchctl(&["bootstrap", &domain(), &path.to_string_lossy()])?;
+            bootstrap(&path)?;
         }
     } else {
         write_unit(&path, &systemd_unit(bin, &env, &log))?;
