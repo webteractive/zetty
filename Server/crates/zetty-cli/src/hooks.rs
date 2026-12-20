@@ -155,7 +155,7 @@ pub fn install(dir: Option<PathBuf>) -> Result<u8, CliError> {
     } else {
         "already installed"
     };
-    println!("claude hooks {word} in {}", file.display());
+    outln!("claude hooks {word} in {}", file.display());
     Ok(0)
 }
 
@@ -165,11 +165,11 @@ pub fn uninstall(dir: Option<PathBuf>) -> Result<u8, CliError> {
         .map_err(cli_err)?
         .is_none()
     {
-        println!("claude hooks not installed in {}", file.display());
+        outln!("claude hooks not installed in {}", file.display());
         return Ok(0);
     }
     claude_hooks::uninstall(&file).map_err(cli_err)?;
-    println!("claude hooks removed from {}", file.display());
+    outln!("claude hooks removed from {}", file.display());
     Ok(0)
 }
 
@@ -180,6 +180,6 @@ pub fn status(dir: Option<PathBuf>) -> Result<u8, CliError> {
         n if n == claude_hooks::EVENTS.len() => "installed",
         _ => "partly installed (run `zetty-rs hooks install`)",
     };
-    println!("claude hooks {word} in {}", file.display());
+    outln!("claude hooks {word} in {}", file.display());
     Ok(0)
 }

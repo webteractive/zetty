@@ -1,6 +1,24 @@
 //! zetty-rs: talk to Zetty's session server (zettyd). Renamed `zetty` when
 //! the app switches over to the server.
 
+/// `print!` that ends the command quietly once stdout's reader has gone
+/// (`zetty-rs capture | head`), where `print!` would panic.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        $crate::output::write_stdout(format_args!($($arg)*))
+    };
+}
+
+/// `println!`, as `out!`.
+macro_rules! outln {
+    () => {
+        $crate::output::write_stdout(format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        $crate::output::write_stdout(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 mod agent_verbs;
 mod attach;
 mod client;
@@ -462,7 +480,7 @@ fn json<T: serde::Serialize>(v: &T) -> Result<String, CliError> {
 
 fn run(cmd: Command) -> Result<u8, CliError> {
     match cmd {
-        Command::Version => println!("zetty-rs {}", zetty_proto::VERSION),
+        Command::Version => outln!("zetty-rs {}", zetty_proto::VERSION),
         Command::Hook { harness, rest } => {
             return Ok(match (harness.as_str(), rest.as_slice()) {
                 ("codex", _) => hooks::codex(&rest),
@@ -514,10 +532,10 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             discard,
         } => layout::remove_project(&name, force, fetch, discard)?,
         Command::ImportProject { file, zmx } => {
-            print!("{}", switch::import(&file, zmx.as_deref())?)
+            out!("{}", switch::import(&file, zmx.as_deref())?)
         }
         Command::ExportProject { name, release } => {
-            print!("{}", switch::export(&name, release)?)
+            out!("{}", switch::export(&name, release)?)
         }
         Command::Clone {
             project,
@@ -553,20 +571,20 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         } => return run(Command::Servers { json: as_json }),
         Command::Remote {
             verb: RemoteVerb::SignIn,
-        } => println!("{}", window::sign_in()?),
+        } => outln!("{}", window::sign_in()?),
         Command::Remote {
             verb: RemoteVerb::Run { .. },
         } => unreachable!("remote run is handled in main"),
-        Command::UpdateClone { name } => println!("{}", clones::sync(&name, "update")?),
-        Command::MergeClone { name } => println!("{}", clones::sync(&name, "merge")?),
-        Command::PushClone { name } => println!("{}", clones::sync(&name, "push")?),
+        Command::UpdateClone { name } => outln!("{}", clones::sync(&name, "update")?),
+        Command::MergeClone { name } => outln!("{}", clones::sync(&name, "merge")?),
+        Command::PushClone { name } => outln!("{}", clones::sync(&name, "push")?),
         Command::Hibernate {
             name,
             force,
             no_handoff,
             asking,
             cancel,
-        } => print!(
+        } => out!(
             "{}",
             agent_verbs::hibernate(
                 &name,
@@ -579,16 +597,16 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             )?
         ),
         Command::Wake { name, fresh, shell } => {
-            println!("{}", agent_verbs::wake(&name, fresh, shell)?)
+            outln!("{}", agent_verbs::wake(&name, fresh, shell)?)
         }
         Command::RestartAgent { target, force } => {
-            println!("{}", agent_verbs::restart_agent(&target, force)?)
+            outln!("{}", agent_verbs::restart_agent(&target, force)?)
         }
-        Command::Accounts { json: as_json } => print!("{}", agent_verbs::accounts(as_json)?),
+        Command::Accounts { json: as_json } => out!("{}", agent_verbs::accounts(as_json)?),
         Command::Permissions {
             request: kind,
             json: as_json,
-        } => print!("{}", agent_verbs::permissions(kind.as_deref(), as_json)?),
+        } => out!("{}", agent_verbs::permissions(kind.as_deref(), as_json)?),
         Command::Run { account, args } => agent_verbs::run(&account, &args)?,
         Command::Send {
             target,
@@ -597,7 +615,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             text,
         } => drive::send(&target, &text, &keys, enter)?,
         Command::Capture { target, lines } => {
-            print!("{}", drive::capture(&target, lines.map(|n| n as usize))?);
+            out!("{}", drive::capture(&target, lines.map(|n| n as usize))?);
         }
         Command::Status { json: as_json } => {
             let mut sup = client::supervisor()?;
@@ -606,10 +624,10 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 other => return Err(unexpected(&other)),
             };
             if as_json {
-                println!("{}", json(&status)?);
+                outln!("{}", json(&status)?);
             } else {
                 for line in status::lines(&status) {
-                    println!("{line}");
+                    outln!("{line}");
                 }
             }
         }
@@ -622,9 +640,9 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             if as_json {
                 let mut servers = vec![serde_json::json!({"name": "local", "local": true})];
                 servers.extend(peers);
-                println!("{}", json(&serde_json::json!({ "servers": servers }))?);
+                outln!("{}", json(&serde_json::json!({ "servers": servers }))?);
             } else {
-                print!("{}", output::server_table(&peers));
+                out!("{}", output::server_table(&peers));
             }
         }
         Command::Session { verb } => return session(verb),
@@ -634,7 +652,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
 
 /// Prints the pane a verb made or moved, then asks the app to show it.
 fn made((mut sup, pane): (zettyd::client::Conn, String), focus: bool) {
-    println!("{}", output::printable(&pane));
+    outln!("{}", output::printable(&pane));
     if focus {
         layout::focus(&mut sup, &pane);
     }
@@ -650,9 +668,9 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
                 other => return Err(unexpected(&other)),
             };
             if as_json {
-                println!("{}", json(&serde_json::json!({ "sessions": sessions }))?);
+                outln!("{}", json(&serde_json::json!({ "sessions": sessions }))?);
             } else {
-                print!("{}", output::session_table(&sessions));
+                out!("{}", output::session_table(&sessions));
             }
         }
         SessionVerb::New {
@@ -701,8 +719,8 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
                 rows,
             };
             match request(&mut sup, Msg::Create(create))? {
-                Msg::Created(info) if as_json => println!("{}", json(&info)?),
-                Msg::Created(info) => println!("{}", output::printable(&info.name)),
+                Msg::Created(info) if as_json => outln!("{}", json(&info)?),
+                Msg::Created(info) => outln!("{}", output::printable(&info.name)),
                 other => return Err(unexpected(&other)),
             }
         }
@@ -726,7 +744,7 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
                     msg: Box::new(Msg::Capture { vt }),
                 },
             )? {
-                Msg::Captured { text } => print!("{text}"),
+                Msg::Captured { text } => out!("{text}"),
                 other => return Err(unexpected(&other)),
             }
         }
@@ -739,7 +757,7 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
                     msg: Box::new(Msg::Kill),
                 },
             )? {
-                Msg::Exited { status } => println!("Ended {name} (status {status})."),
+                Msg::Exited { status } => outln!("Ended {name} (status {status})."),
                 other => return Err(unexpected(&other)),
             }
         }

@@ -30,7 +30,7 @@ pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
     };
     match request(&mut sup, req)? {
         Msg::AppDone { output } => {
-            print!("{}", crate::output::printable_text(&output));
+            out!("{}", crate::output::printable_text(&output));
             Ok(())
         }
         other => Err(unexpected(&other)),

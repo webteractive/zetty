@@ -1,6 +1,25 @@
 //! What people read. Scripts use `--json` instead (see each command).
 
+use std::io::Write;
+
 use zetty_proto::SessionInfo;
+
+/// Writes to stdout. A reader that has gone (`| head`) ends the command
+/// there, quietly and with 0, as the rest of the output has nowhere to go;
+/// any other failure is said, with 1.
+pub fn write_stdout(args: std::fmt::Arguments<'_>) {
+    let mut stdout = std::io::stdout().lock();
+    if let Err(e) = stdout.write_fmt(args).and_then(|_| stdout.flush()) {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!(
+            "zetty-rs: cannot write the output: {}",
+            crate::client::plain(&e)
+        );
+        std::process::exit(i32::from(crate::client::EXIT_ERROR));
+    }
+}
 
 /// `s` with every control character (C0, DEL and C1) shown as `?`: what a
 /// server sends, another user's device name among it, never reaches the

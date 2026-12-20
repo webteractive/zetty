@@ -379,3 +379,35 @@ fn an_attach_interrupted_from_outside_restores_the_terminal() {
         assert_not_raw(&slave, &before);
     }
 }
+
+#[test]
+fn a_reader_that_goes_away_ends_the_output_quietly() {
+    // `zetty-rs capture | head -1`: head leaves, and the next write fails.
+    let s = Server::start();
+    ok(s.run(&[
+        "session",
+        "new",
+        "--name",
+        "p",
+        "--",
+        "sh",
+        "-c",
+        "seq 1 2000; sleep 60",
+    ]));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ok(s.run(&["session", "capture", "p"])).contains("2000") {
+        assert!(Instant::now() < deadline, "no output");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (read_end, write_end): (OwnedFd, OwnedFd) = nix::unistd::pipe().unwrap();
+    drop(read_end);
+    let out = s
+        .cli()
+        .args(["session", "capture", "p"])
+        .stdout(Stdio::from(write_end))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+}
