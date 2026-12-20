@@ -140,23 +140,27 @@ fn agent_in_front(pane: &PaneRef) -> Result<(), CliError> {
     ))
 }
 
-/// Waits, up to `SETTLE_WITHIN`, for the pane's screen to stop changing:
-/// a program just started is not reading its input yet.
+/// Waits, up to `SETTLE_WITHIN`, for the program just brought to the front
+/// to draw (the screen changes from how it was when it came to the front)
+/// and then hold still: until it has drawn it is not reading its input yet,
+/// and a screen that is merely still says nothing of a program slow to
+/// start.
 fn settle(session: &str) {
     let capture = || match holder_ask(session, Msg::Capture { vt: false }) {
         Some(Msg::Captured { text }) => Some(text),
         _ => None,
     };
     let deadline = Instant::now() + SETTLE_WITHIN;
-    let mut last = capture();
-    let mut drawn = last.as_deref().is_some_and(|t| !t.trim().is_empty());
+    let before = capture();
+    let mut last = before.clone();
+    let mut drawn = false;
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(250));
         let now = capture();
         if drawn && now == last {
             return;
         }
-        drawn |= now.as_deref().is_some_and(|t| !t.trim().is_empty());
+        drawn |= now.is_some() && now != before;
         last = now;
     }
 }

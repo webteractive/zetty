@@ -188,7 +188,9 @@ fn agent_server(tmp: &std::path::Path) -> Server {
     let claude = bin.join("claude");
     std::fs::write(
         &claude,
-        "#!/bin/sh\necho \"fake-claude args=$*\"\nexec cat\n",
+        // Slow to draw, as a real agent under load: in front at once, its
+        // first output a moment later.
+        "#!/bin/sh\nsleep 1\necho \"fake-claude args=$*\"\nexec cat\n",
     )
     .unwrap();
     let shell = tmp.join("shell");

@@ -262,7 +262,10 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   bare shell, type the text into it and let the probe forget the
   conversation), then `send` waits for its session (10 s), for an agent
   pane's agent to be in front (15 s, or an error and nothing sent), and for
-  the screen to settle (up to 4 s, the app's `resumeGracePeriod`). `capture` of a hibernated pane is an
+  it to draw (the screen changes from how it was when it came to the front)
+  and then hold still (up to 4 s, the app's `resumeGracePeriod`): a screen
+  merely still said nothing of an agent slow to start, and the text arrived
+  before it read its input. `capture` of a hibernated pane is an
   error, not a wake. `split` follows the app's words: side by side by
   default, stacked with `--horizontal` (the app names a split by its
   divider; the model's `Dir` by how the panes lie, so `--horizontal` is
