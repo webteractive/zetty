@@ -295,7 +295,7 @@ here too). How each is carried out:
 | `import-project FILE [--zmx BINARY]`, `export-project NAME [--release]` | `ImportProject`, `ExportProject` | the app's project format; see Switching a project |
 | `new-tab`, `split`, `break`, `add-project`, `new-project` | `Edit`, `OpenProject` | print the new pane; `--focus` asks the app |
 | `close`, `remove-project` | `Busy`, then `Edit` / `RemoveClone` | busy panes refused without `--force` |
-| `hibernate` | `Busy`, then `Hibernate` / `CancelHibernate` | busy panes refused without `--force` (`--self`'s pane is not counted); prints `compacting N agents; …`, or for `--self` only `compact` / `none`; `--cancel` |
+| `hibernate` | `Busy`, then `Hibernate` / `CancelHibernate` | busy panes refused without `--force` (`--self`'s pane is not counted), unless one is writing its handoff (`GetStatus`): then "already being hibernated", as the app says first; prints `compacting N agents; …`, or for `--self` only `compact` / `none`; `--cancel` |
 | `wake`, `restart-agent` | `Wake`, `RestartAgent` | resume, `--fresh` or `--shell`; a turn in progress refuses a restart |
 | `accounts`, `run` | `GetAccounts` | `run` execs the harness here; local only |
 | `permissions [--request KIND]` | `GetPermissions`, `RequestPermission` | the holder identity's Full Disk Access, Accessibility and Screen Recording, read (and asked for) by a holder zettyd starts disclaimed; `--request` may show macOS's prompt |

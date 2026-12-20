@@ -236,3 +236,48 @@ fn hibernate_without_agents_is_put_away_before_it_returns() {
     assert_eq!(out, "");
     assert!(w.hibernated());
 }
+
+fn refused(o: &std::process::Output) -> String {
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn hibernate_says_why_before_asking_for_force() {
+    let w = world();
+    let pane = project(&w.s, "a");
+    prompt_drawn(&w.s, &pane);
+    w.agent(&pane, "conv-p", "idle", true);
+    w.busy_claude(&pane, "conv-p");
+    ok(w.s.run(&["hibernate", "a", "--force"]));
+    wait("the handoff to be written", || {
+        w.handoffs() == [json!("writing")]
+    });
+    // Its agent is busy compacting: being hibernated is the reason.
+    let err = refused(&w.s.run(&["hibernate", "a"]));
+    assert!(
+        err.contains("project \"a\" is already being hibernated"),
+        "{err}"
+    );
+    ok(w.s.run(&["hibernate", "a", "--cancel"]));
+
+    let err = refused(&w.s.run(&["hibernate", "a", "--self", "ffffffff"]));
+    assert!(
+        err.contains("pane ffffffff is not one of project \"a\"'s panes"),
+        "{err}"
+    );
+}
+
+#[test]
+fn hibernate_of_a_hibernated_project_says_so() {
+    let w = world();
+    let one = project(&w.s, "a");
+    let two = second_pane(&w.s, &one);
+    for p in [&one, &two] {
+        prompt_drawn(&w.s, p);
+    }
+    ok(w.s.run(&["hibernate", "a"]));
+    assert!(w.hibernated());
+    let err = refused(&w.s.run(&["hibernate", "a"]));
+    assert!(err.contains("project \"a\" is already hibernated"), "{err}");
+}

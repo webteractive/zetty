@@ -23,6 +23,27 @@ pub struct HibernateArgs<'a> {
 /// Starts a hibernate; the agents compact first, so the project is put away
 /// later, unless none has anything to hand off. Prints what it started:
 /// for `--self`, only `compact` or `none`, the asking pane's next step.
+/// Whether any of these panes is writing its handoff (a hibernate of their
+/// project in progress), from the server's status.
+fn handing_off(sup: &mut zettyd::client::Conn, panes: &[&zetty_model::Pane]) -> bool {
+    let Ok(Msg::Status { status }) = sup.request(Msg::GetStatus) else {
+        return false;
+    };
+    let writing: Vec<&str> = status["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|p| p["tabs"].as_array().into_iter().flatten())
+        .flat_map(|t| t["panes"].as_array().into_iter().flatten())
+        .filter(|q| q["handoff"] == "writing")
+        .filter_map(|q| q["id"].as_str())
+        .collect();
+    panes.iter().any(|q| {
+        let id = q.id.to_string();
+        writing.iter().any(|w| !w.is_empty() && id.starts_with(w))
+    })
+}
+
 pub fn hibernate(name: &str, args: &HibernateArgs) -> Result<String, CliError> {
     let mut sup = client::supervisor()?;
     let ws = drive::workspace(&mut sup)?;
@@ -58,13 +79,13 @@ pub fn hibernate(name: &str, args: &HibernateArgs) -> Result<String, CliError> {
                 _ => {
                     return Err(CliError::new(
                         EXIT_ERROR,
-                        format!("pane {prefix} is not one of {}'s panes", p.name),
+                        format!("pane {prefix} is not one of project \"{}\"'s panes", p.name),
                     ));
                 }
             }
         }
     };
-    layout::gate(
+    let gated = layout::gate(
         &mut sup,
         panes
             .iter()
@@ -72,7 +93,21 @@ pub fn hibernate(name: &str, args: &HibernateArgs) -> Result<String, CliError> {
             .filter(|q| Some(q) != own.as_ref())
             .collect(),
         args.force,
-    )?;
+    );
+    if let Err(busy) = gated {
+        // Its agents are busy writing their handoffs: that is the reason,
+        // and --force would not get past it.
+        if handing_off(&mut sup, &panes) {
+            return Err(CliError::new(
+                EXIT_ERROR,
+                format!(
+                    "project \"{}\" is already being hibernated; its handoffs are being written",
+                    p.name
+                ),
+            ));
+        }
+        return Err(busy);
+    }
     let kept = panes.iter().filter(|q| q.agent.is_some()).count();
     let asking = own.is_some();
     let msg = Msg::Hibernate {
