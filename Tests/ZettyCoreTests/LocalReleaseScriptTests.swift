@@ -136,3 +136,16 @@ private func stubTailscale(serveStatus: String = "{}") throws -> (path: String, 
     #expect(!calls.contains("serve --bg"))
     #expect(!FileManager.default.fileExists(atPath: pidfile.path), "the file server started anyway")
 }
+
+// The version names the local release's folder, which is emptied with
+// `rm -rf` before it is filled: only X.Y.Z may reach it. The shell's own
+// pattern let anything that starts like one through.
+@Test func aVersionThatIsNotXYZIsRefusedFirst() throws {
+    let notes = try tempDir().appendingPathComponent("notes.md")
+    try write("Notes.\n", notes)
+    for version in ["1.2.3/../../x", "1.2.3.4", "1.2.3-rc", "1.2.3\nx", "1.2..3"] {
+        let r = try run("release.sh", ["--local", "--notes", notes.path, version, "--dry-run"])
+        #expect(r.status != 0, "\(version)")
+        #expect(r.err.contains("not a version"), "\(version): \(r.err)")
+    }
+}

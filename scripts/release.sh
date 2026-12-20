@@ -89,6 +89,14 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$LEVEL" ] || die "specify a bump level (patch|minor|major) or an explicit X.Y.Z"
+# The case pattern above lets "1.2.3/../x" through, and the version names a
+# folder --local empties with rm -rf: only digits and exactly two dots.
+case "$LEVEL" in
+  patch|minor|major) ;;
+  *[!0-9.]*|.*|*.|*..*|*.*.*.*) die "not a version: $LEVEL (X.Y.Z, digits only)" ;;
+  *.*.*) ;;
+  *) die "not a version: $LEVEL (X.Y.Z, digits only)" ;;
+esac
 [ -n "$NOTES" ] || die "--notes <file> is required; releases ship human-written notes (see .hydra/rules/releasing.md)"
 [ -f "$NOTES" ] || die "notes file not found: $NOTES"
 [ -s "$NOTES" ] || die "notes file is empty: $NOTES"
