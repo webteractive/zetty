@@ -129,7 +129,6 @@ fn export_writes_swifts_encoding() {
     assert_eq!(split["ratio"], 0.62, "no f32 drift: {}", split["ratio"]);
     let leaf = &split["first"]["leaf"]["_0"];
     assert_eq!(leaf["id"], "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE");
-    assert_eq!(leaf["workingDir"], "/Users/me/code/thing/src");
     assert_eq!(leaf["fileTreeVisible"], false);
     assert_eq!(
         split["second"]["split"]["first"]["leaf"]["_0"]["accountID"],
@@ -160,4 +159,20 @@ fn unknown_keys_are_ignored_and_a_bad_id_is_refused() {
     let a: AppProject = serde_json::from_value(v).unwrap();
     let e = import(&a, &BTreeMap::new(), None).unwrap_err();
     assert!(e.contains("not-a-uuid"), "{e}");
+}
+
+/// The app keeps where a pane started (`workingDir`) apart from where it is
+/// now (`currentDirectory`); a project that went to the server and back
+/// keeps both, not the second in place of the first.
+#[test]
+fn export_keeps_where_a_pane_started_and_where_it_is() {
+    let v: Value = serde_json::to_value(export(&imported())).unwrap();
+    let split = &v["sessions"][0]["tabs"][0]["layout"]["root"]["split"];
+    let a = &split["first"]["leaf"]["_0"];
+    assert_eq!(a["workingDir"], "/Users/me/code/thing");
+    assert_eq!(a["currentDirectory"], "/Users/me/code/thing/src");
+    // One that never reported a folder has none.
+    let b = &split["second"]["split"]["first"]["leaf"]["_0"];
+    assert_eq!(b["workingDir"], "/Users/me/code/thing");
+    assert!(b.get("currentDirectory").is_none(), "{b}");
 }

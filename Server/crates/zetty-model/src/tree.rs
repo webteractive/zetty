@@ -57,6 +57,11 @@ pub struct Pane {
     /// Set while the pane still lives in zmx or the app (see `Elsewhere`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elsewhere: Option<Elsewhere>,
+    /// The app's `workingDir`, where it started the pane, for a pane that
+    /// came from the app with a `currentDirectory` too (then `cwd`): kept
+    /// only to write the app's format back as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_working_dir: Option<String>,
 }
 
 impl Pane {
@@ -71,6 +76,7 @@ impl Pane {
             owner,
             agent: None,
             elsewhere: None,
+            app_working_dir: None,
         }
     }
 }

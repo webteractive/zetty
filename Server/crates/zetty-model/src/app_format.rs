@@ -198,6 +198,9 @@ fn node(n: &AppNode, elsewhere: &BTreeMap<Id, Elsewhere>, owner: &Owner) -> Resu
                 .clone()
                 .filter(|a| a != DEFAULT_ACCOUNT && !a.is_empty());
             pane.elsewhere = elsewhere.get(&pane.id).cloned();
+            if surface.current_directory.is_some() {
+                pane.app_working_dir = Some(surface.working_dir.clone());
+            }
             Node::Pane(pane)
         }
         AppNode::Split {
@@ -252,8 +255,10 @@ fn app_node(n: &Node) -> AppNode {
         Node::Pane(p) => AppNode::Leaf {
             surface: AppSurface {
                 id: uuid(p.id),
-                working_dir: p.cwd.clone(),
-                current_directory: None,
+                // Where the app started it and where it is now, when the
+                // app said both; else the one folder the server has.
+                working_dir: p.app_working_dir.clone().unwrap_or_else(|| p.cwd.clone()),
+                current_directory: p.app_working_dir.as_ref().map(|_| p.cwd.clone()),
                 account_id: p.account.clone(),
                 file_tree_visible: false,
             },

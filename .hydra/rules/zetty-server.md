@@ -528,7 +528,9 @@ here too). How each is carried out:
   `workspace.json` projects (Swift's Codable shape: `{"leaf":{"_0":…}}`,
   `{"split":{…}}`, upper-case UUIDs) with its ids, a surface's UUID
   becoming its pane's id; every session's tabs become the project's tabs;
-  cwd is `currentDirectory` else `workingDir`; `accountID` `@default` is
+  cwd is `currentDirectory` else `workingDir` (beside one, `workingDir`
+  is kept as `Pane::app_working_dir`, so export writes both back);
+  `accountID` `@default` is
   no account and `runningAccountID` is ignored. An `accountID` this server
   does not have is kept unchecked (unlike `NewTab`'s): it is the app's
   record of the pane, and the app starts its switched panes under that
