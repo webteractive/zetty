@@ -8,6 +8,11 @@ fn sh(script: &str) -> Vec<String> {
 }
 
 fn spawn(script: &str, cols: u16, rows: u16) -> Session {
+    // One at a time: a pty is made close-on-exec just after it opens, and
+    // another test's program started in between would inherit it. (A
+    // holder starts one program, on one thread.)
+    static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
     Session::spawn(&sh(script), Path::new("/tmp"), &[], cols, rows).expect("spawn")
 }
 
