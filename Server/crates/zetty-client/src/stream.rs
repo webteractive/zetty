@@ -49,6 +49,8 @@ impl Sink {
 pub struct ZcStream {
     /// Input and resizes go here; after the end, nothing more is written.
     writer: Mutex<Conn>,
+    /// An attached session takes input and resizes; a subscription does not.
+    takes_input: bool,
     /// The same socket, shut down from outside the writer's lock, so an
     /// interrupt or a close never waits behind a stalled write.
     socket: UnixStream,
@@ -62,7 +64,7 @@ pub struct ZcStream {
 
 /// Starts the reader over `conn`: `first` (the reply that opened the
 /// stream) is delivered first, then every frame until the end.
-fn start(conn: Conn, first: Msg, sink: Sink) -> Result<*mut ZcStream, String> {
+fn start(conn: Conn, first: Msg, sink: Sink, takes_input: bool) -> Result<*mut ZcStream, String> {
     conn.set_timeout(None).map_err(|e| e.to_string())?;
     let mut reader = conn.stream().try_clone().map_err(|e| e.to_string())?;
     let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
@@ -111,6 +113,7 @@ fn start(conn: Conn, first: Msg, sink: Sink) -> Result<*mut ZcStream, String> {
     let reader_id = handle.thread().id();
     Ok(Box::into_raw(Box::new(ZcStream {
         writer: Mutex::new(conn),
+        takes_input,
         socket,
         closed,
         ended,
@@ -143,7 +146,7 @@ pub unsafe extern "C" fn zc_subscribe(
         let sink = sink(on, ctx)?;
         let mut conn = open(socket, client)?;
         match conn.request(Msg::Subscribe).map_err(|e| e.to_string())? {
-            first @ Msg::WorkspaceChanged { .. } => start(conn, first, sink),
+            first @ Msg::WorkspaceChanged { .. } => start(conn, first, sink, false),
             Msg::Error { message, .. } => Err(message),
             other => Err(format!("unexpected reply: {other:?}")),
         }
@@ -190,7 +193,7 @@ pub unsafe extern "C" fn zc_attach(
             .request(Msg::Attach { cols, rows })
             .map_err(|e| e.to_string())?
         {
-            first @ Msg::Attached { .. } => start(conn, first, sink),
+            first @ Msg::Attached { .. } => start(conn, first, sink, true),
             Msg::Error { message, .. } => Err(format!("{session}: {message}")),
             other => Err(format!("unexpected reply: {other:?}")),
         }
@@ -266,7 +269,10 @@ fn write(stream: *mut ZcStream, frame: Frame) -> bool {
     }
     // SAFETY: a live handle from zc_subscribe or zc_attach.
     let stream = unsafe { &*stream };
-    if stream.ended.load(Ordering::SeqCst) || stream.closed.load(Ordering::SeqCst) {
+    if !stream.takes_input
+        || stream.ended.load(Ordering::SeqCst)
+        || stream.closed.load(Ordering::SeqCst)
+    {
         return false;
     }
     let mut w = stream.writer.lock().unwrap_or_else(|e| e.into_inner());
@@ -274,7 +280,7 @@ fn write(stream: *mut ZcStream, frame: Frame) -> bool {
 }
 
 /// Types `len` bytes into an attached session. False once it has ended,
-/// or for a NULL stream.
+/// for a subscription, or for a NULL stream.
 ///
 /// # Safety
 /// `stream` is NULL or live; `bytes` points at `len` readable bytes.
@@ -296,7 +302,7 @@ pub unsafe extern "C" fn zc_stream_input(
     write(stream, Frame::Input(data))
 }
 
-/// Resizes an attached session.
+/// Resizes an attached session. False as `zc_stream_input`.
 ///
 /// # Safety
 /// `stream` is NULL or live.

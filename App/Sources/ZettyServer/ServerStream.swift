@@ -89,8 +89,8 @@ public final class ServerStream: @unchecked Sendable {
             what: "session \(session)", onEvent: onEvent)
     }
 
-    /// Types `data` into the session. False once the stream has ended or
-    /// been closed.
+    /// Types `data` into the session. False on a subscription, and once the
+    /// stream has ended or been closed.
     @discardableResult
     public func input(_ data: Data) -> Bool {
         guard let stream = enter() else { return false }
@@ -101,7 +101,7 @@ public final class ServerStream: @unchecked Sendable {
         }
     }
 
-    /// Tells the session its new size.
+    /// Tells the session its new size. False as `input`.
     @discardableResult
     public func resize(cols: UInt16, rows: UInt16) -> Bool {
         guard let stream = enter() else { return false }

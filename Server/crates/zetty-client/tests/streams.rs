@@ -163,6 +163,33 @@ fn subscribe_pushes_changes() {
 }
 
 #[test]
+fn a_subscription_refuses_input_and_resizes() {
+    let s = Server::start();
+    let seen = Arc::new(Seen::default());
+    let st = subscribe(&s, &seen);
+    seen.until("the current workspace", |e| control(e, "workspace_changed"));
+    // Nothing on a subscription takes input: nothing is sent to the server.
+    assert!(!unsafe { zc_stream_input(st, b"x".as_ptr(), 1) });
+    assert!(!unsafe { zc_stream_resize(st, 100, 30) });
+    // The subscription goes on.
+    let c = connect(&s.socket()).unwrap();
+    request(
+        c,
+        r#"{"type":"edit","edit":{"type":"new_project","name":"still","root":"/tmp","preserve":true}}"#,
+    )
+    .unwrap();
+    seen.until("the new project", |e| {
+        e.iter()
+            .any(|(k, b)| *k == 0 && String::from_utf8_lossy(b).contains("still"))
+    });
+    assert_eq!(ends(&seen.events.lock().unwrap()), 0);
+    unsafe {
+        zc_stream_close(st);
+        zc_close(c);
+    }
+}
+
+#[test]
 fn attach_streams_output_and_takes_input() {
     let s = Server::start();
     session(&s, "t-io", &["/bin/sh"]);
