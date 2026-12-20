@@ -18,6 +18,13 @@ final class ServerPaneHost {
     private var known: Set<UUID> = []
     private var links: [UUID: ServerPaneLink] = [:]
     private var sessions: [UUID: InMemoryTerminalSession] = [:]
+    /// `zetty-server`, which the links read from their own queues to say a
+    /// pane cannot open because the setting is off.
+    private let setting = ServerSetting()
+    nonisolated var serverEnabled: Bool {
+        get { setting.value }
+        set { setting.value = newValue }
+    }
 
     nonisolated init(socket: String) {
         self.socket = socket
@@ -55,6 +62,7 @@ final class ServerPaneHost {
             write: { [weak link] data in link?.input(data) },
             resize: { [weak link] viewport in link?.resized(cols: viewport.columns, rows: viewport.rows) })
         link.terminal = session
+        link.serverEnabled = { [setting] in setting.value }
         links[id] = link
         sessions[id] = session
         return .inMemory(session)
@@ -101,5 +109,15 @@ final class ServerPaneHost {
     /// so copy mode and path hover can ask on main.
     func viewportText(_ id: UUID) -> String? {
         sessions[id]?.readViewportText()
+    }
+}
+
+/// A flag set on main and read from any thread.
+private final class ServerSetting: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = true
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return on }
+        set { lock.lock(); on = newValue; lock.unlock() }
     }
 }

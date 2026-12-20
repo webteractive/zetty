@@ -286,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                             socket: appConfig.serverEnabled ? serverPanes.socket : "")
         serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
         syncServerPeers()
+        serverPanes.serverEnabled = appConfig.serverEnabled
         CLILink.serverOn = appConfig.serverEnabled
         CLILink.follow()
         refreshCLIStatus()
@@ -955,6 +956,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                             socket: appConfig.serverEnabled ? serverPanes.socket : "")
         serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
         syncServerPeers()
+        serverPanes.serverEnabled = appConfig.serverEnabled
         CLILink.serverOn = appConfig.serverEnabled
         CLILink.follow()
         refreshCLIStatus()                 // zetty-server

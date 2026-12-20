@@ -198,8 +198,10 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   libghostty does, `ServerPanes.shellFeatures`, so `no-cursor` holds) on
   the first resize, at that size, and feeds it. The stream goes to the
   holder directly, so the pane keeps working with the server stopped; a
-  relaunch then cannot open it until the server is back (the pane says so
-  and retries; what is typed meanwhile is dropped, never run later).
+  relaunch then cannot open it until the server is back (the pane says so,
+  that `zetty-server` is off when it is, and retries every 2 s for a
+  minute, then says a resize tries again; what is typed meanwhile is
+  dropped, never run later).
   Close, hibernate, `quit --kill-sessions` and `--simulate-power-loss` end
   the session, also for a pane not shown since launch (`ServerPaneHost`
   knows every `onServer` pane, not only built ones; the kill never waits

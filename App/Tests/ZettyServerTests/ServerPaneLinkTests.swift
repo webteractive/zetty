@@ -78,6 +78,28 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
         #expect(link.pendingBytes == 0)
     }
 
+    /// With `zetty-server` off nothing runs the server: the pane says so,
+    /// and where to turn it on, rather than only that it is unreachable.
+    @Test func anUnreachablePaneSaysTheSettingIsOff() throws {
+        let (link, term) = link("/tmp/zst-none/zettyd.sock", "p-464646464646")
+        defer { link.end(kill: false) }
+        link.serverEnabled = { false }
+        link.retryDelay = 0.1
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { term.text.contains("session server is off") }, "\(term.text)")
+        #expect(term.text.contains("Settings"), "\(term.text)")
+    }
+
+    /// When the retries run out the pane says so, and how to try again.
+    @Test func anUnreachablePaneSaysWhenItStopsTrying() throws {
+        let (link, term) = link("/tmp/zst-none/zettyd.sock", "p-474747474747")
+        defer { link.end(kill: false) }
+        link.retryDelay = 0.1
+        link.retryLimit = 2
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { term.text.contains("resize the pane to try again") }, "\(term.text)")
+    }
+
     /// A server restarting as the app updates is down for a moment: the
     /// first failed open retries quietly, and only a second one says so.
     @Test func aFirstFailedOpenRetriesQuietly() throws {

@@ -42,8 +42,12 @@ public final class ServerPaneLink: @unchecked Sendable {
 
     /// How often, and how many times, a failed open is tried again on its own
     /// (the server may still be starting); a resize tries again after that.
-    static let retryDelay: TimeInterval = 2
-    static let retryLimit = 30
+    /// Set before the first `resized` (tests shorten them).
+    var retryDelay: TimeInterval = 2
+    var retryLimit = 30
+    /// Whether `zetty-server` is on, asked on the link's queue when an open
+    /// fails: with it off nothing runs the server, and the pane says so.
+    public var serverEnabled: @Sendable () -> Bool = { true }
     /// Typed input held while the session first opens, at most this much.
     private static let pendingLimit = 64 * 1024
 
@@ -138,18 +142,34 @@ public final class ServerPaneLink: @unchecked Sendable {
             pending.removeAll()
         } catch {
             pending.removeAll()
-            let message = "\(error)"
+            let message = Self.unreachable(socket: socket, error: "\(error)", serverEnabled: serverEnabled())
             // The first failure retries quietly: a server restarting as the
             // app updates is down for a moment.
             if retries > 0, message != lastError {
                 lastError = message
-                terminal?.receive(Data(
-                    "\r\n\u{1b}[2mZetty's server is not reachable at \(socket): \(message)\u{1b}[0m\r\n".utf8))
+                say(message)
             }
-            guard retries < Self.retryLimit else { return }
+            guard retries < retryLimit else {
+                say("Stopped trying after \(retries + 1) attempts; resize the pane to try again.")
+                return
+            }
             retries += 1
-            queue.asyncAfter(deadline: .now() + Self.retryDelay) { [weak self] in self?.open() }
+            queue.asyncAfter(deadline: .now() + retryDelay) { [weak self] in self?.open() }
         }
+    }
+
+    /// A dim line of the link's own in the pane.
+    private func say(_ line: String) {
+        terminal?.receive(Data("\r\n\u{1b}[2m\(line)\u{1b}[0m\r\n".utf8))
+    }
+
+    /// What an open that failed says: with `zetty-server` off, that the
+    /// setting is (nothing runs the server); otherwise where and why.
+    static func unreachable(socket: String, error: String, serverEnabled: Bool) -> String {
+        serverEnabled
+            ? "Zetty's server is not reachable at \(socket): \(error)"
+            : "Zetty's own session server is off, and this pane runs on it: turn on "
+                + "Settings → Sessions → Run Zetty's own session server to reach it (\(error))"
     }
 
     /// On the stream's reader thread: output goes straight to the terminal
