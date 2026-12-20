@@ -384,3 +384,33 @@ fn setup_off_leaves_the_mod_to_the_app() {
         "our hooks are out: {settings}"
     );
 }
+
+#[test]
+fn serve_says_when_it_cannot_keep_setup_on() {
+    let h = Home::new();
+    h.setup(&[]);
+    let srv = common::server_dir();
+    // No home: the panes' setup cannot be found.
+    let mut child = Command::new(ZETTYD)
+        .args(["serve", "--holder"])
+        .arg(common::holder_exe())
+        .env("HOME", "")
+        .env("ZETTY_SERVER_DIR", srv.path())
+        .env("ZETTY_STATE_DIR", h.state())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !srv.path().join("zettyd.sock").exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let _ = child.kill();
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("setup") && err.contains("HOME is not set"),
+        "{err}"
+    );
+}

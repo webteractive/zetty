@@ -288,20 +288,28 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     let _ = durable::sweep_temps(&state_dirs.root, Duration::from_secs(60));
     let accounts = Arc::new(AccountStore::load(state_dirs.accounts.clone())?);
     // Before any pane starts, recovered ones included.
-    if let (Ok(bin), Ok(setup)) = (
-        zettyd::setup::bin_dir(),
-        zettyd::setup::Setup::new(state_dirs.root.clone(), accounts.all()),
-    ) {
-        zettyd::setup::init_panes(state_dirs.root.clone(), bin, setup.home.clone());
-        // Once set up, kept set up: a new account's folder, a harness
-        // installed since, a newer mod.
-        if zettyd::setup::marker(&state_dirs.root).exists() {
-            std::thread::spawn(move || {
-                for e in setup.on().failed {
-                    eprintln!("zettyd: setup: {e}");
-                }
-            });
+    let setup_on = zettyd::setup::marker(&state_dirs.root).exists();
+    match zettyd::setup::bin_dir().and_then(|bin| {
+        let setup = zettyd::setup::Setup::new(state_dirs.root.clone(), accounts.all())?;
+        Ok((bin, setup))
+    }) {
+        Ok((bin, setup)) => {
+            zettyd::setup::init_panes(state_dirs.root.clone(), bin, setup.home.clone());
+            // Once set up, kept set up: a new account's folder, a harness
+            // installed since, a newer mod.
+            if setup_on {
+                std::thread::spawn(move || {
+                    for e in setup.on().failed {
+                        eprintln!("zettyd: setup: {e}");
+                    }
+                });
+            }
         }
+        // Off, nothing is lost; on, panes would quietly go without it.
+        Err(e) if setup_on => eprintln!(
+            "zettyd: setup is on, but this server cannot apply it (panes get no ZETTY_BIN or mod): {e}"
+        ),
+        Err(_) => {}
     }
     let mut workspace = Workspaces::load(&state_dirs, accounts.clone())?;
     let recovered = recover(
