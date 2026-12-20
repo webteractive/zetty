@@ -225,9 +225,10 @@ what each check covers and what still needs a person.
 
 ## Zetty server (Rust)
 
-`Server/` is Zetty's own session server, being built to replace zmx (phases
-1 to 4: standalone, the app does not use it yet). `.hydra/rules/zetty-server.md`
-has the design rules.
+`Server/` is Zetty's own session server, being built to replace zmx. The app
+carries it, and with the `zetty-server` setting on, new panes of a project
+opted in run on it; every other pane still uses zmx.
+`.hydra/rules/zetty-server.md` has the design rules and where it stands.
 
 ```sh
 cd Server

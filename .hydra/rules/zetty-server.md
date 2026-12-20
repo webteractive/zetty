@@ -24,7 +24,7 @@ triggers:
 
 ## Status
 
-Phases 1 to 6 and 7a to 7f are built. The app carries the server, and new
+Phases 1 to 6 and 7a to 7p are built. The app carries the server, and new
 panes of a project opted in run on it; every other pane still uses zmx.
 With `zetty-server` off (the default) it runs no server code and starts
 nothing. Built: holders, the supervisor, the CLI, the workspace the server
@@ -48,8 +48,9 @@ switching a whole project over and back from the app (7j, "Switched
 projects" below), and the app answering `zetty-rs`'s window verbs (7k),
 and `zetty` being the bundled `zetty-rs` while the setting is on (7l,
 "The `zetty` command" below), and the app shipping the server with its
-Tailscale node and signing it in from Settings (7m). Not yet: Other Macs
-through the server. Glen's rulings
+Tailscale node and signing it in from Settings (7m), and other machines'
+servers in the sidebar, over the tailnet (7n) and SSH (7p). Not yet: Other
+Macs through the server. Glen's rulings
 (2026-12-19): the server keeps a tailnet node of its own (the app's device
 and Keychain item stay untouched); `zetty` is zetty-rs only while the
 setting is on; zmx stays bundled as the fallback whenever it is off.
