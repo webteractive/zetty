@@ -734,8 +734,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             + "Panes still use zmx unless a project turns on Server Panes in its settings."
         ))
         stack.addArrangedSubview(serverStatusCaption)
-        stack.addArrangedSubview(holderGrants)
-        stack.addArrangedSubview(serverTailnet)
+        addFullWidth(holderGrants, to: stack)
+        addFullWidth(serverTailnet, to: stack)
         let sshLabel = NSTextField(labelWithString: "SSH servers")
         sshLabel.font = ZTheme.chromeFont(size: 13, weight: .medium)
         sshLabel.textColor = ZTheme.current.fgColor

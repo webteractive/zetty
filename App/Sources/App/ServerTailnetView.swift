@@ -45,13 +45,15 @@ final class ServerTailnetView: NSStackView {
         button.controlSize = .small
         button.target = self
         button.action = #selector(buttonPressed(_:))
-        let row = NSStackView(views: [dot, line, button])
+        let row = NSStackView(views: [dot, line, HolderGrantsView.spacer(), button])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
         addArrangedSubview(header)
         addArrangedSubview(intro)
         addArrangedSubview(row)
+        // Full width: the button at the section's right edge, as a switch.
+        row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),

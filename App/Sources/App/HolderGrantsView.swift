@@ -43,7 +43,11 @@ final class HolderGrantsView: NSStackView {
         for grant in HolderGrant.allCases {
             let row = Row()
             rows[grant] = row
-            addArrangedSubview(layout(row, grant: grant))
+            let line = layout(row, grant: grant)
+            addArrangedSubview(line)
+            // Full width, so each button sits at the section's right edge
+            // with the switches above it.
+            line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         }
         addArrangedSubview(footnote)
         for label in [intro, footnote] {
@@ -113,7 +117,7 @@ final class HolderGrantsView: NSStackView {
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 2
-        let line = NSStackView(views: [row.dot, text, row.button])
+        let line = NSStackView(views: [row.dot, text, Self.spacer(), row.button])
         line.orientation = .horizontal
         line.alignment = .top
         line.spacing = 8
@@ -122,6 +126,15 @@ final class HolderGrantsView: NSStackView {
             row.dot.heightAnchor.constraint(equalToConstant: 8),
         ])
         return line
+    }
+
+    /// Takes the row's spare width, between the words and the button.
+    static func spacer() -> NSView {
+        let spacer = NSView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        return spacer
     }
 
     private func restyle() {
