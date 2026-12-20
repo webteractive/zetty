@@ -2492,7 +2492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func runRemoteCommand(machine query: String, request: ControlRequest,
                                   hello: RemoteHello) -> ControlResponse {
         guard let client = relayClient.value else {
-            return .error("Other Macs is off in this Zetty: turn on zetty-remote-machines")
+            return .error(RemoteRunPolicy.serverHint(for: query)
+                ?? "Other Macs is off in this Zetty: turn on zetty-remote-machines")
         }
         let target: RemoteRunTarget
         switch client.commandTarget(matching: query) {

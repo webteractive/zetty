@@ -129,3 +129,16 @@ import Testing
     #expect(RemoteRunPolicy.refusal(.tileAttach(target: .pane("ab12cd34"), slot: nil, view: "grid"), machine: "mini") == nil)
     #expect(RemoteRunPolicy.refusal(.tileSplit(slot: 2, vertical: true, view: "grid"), machine: "mini") == nil)
 }
+
+/// `remote run` reaches other Macs' apps; a Zetty server's row (7n, 7p) is
+/// reached with `--server`, and naming one says so instead of "no other
+/// Mac named".
+@Test func namingAServerPointsAtServer() {
+    for name in ["zetty-box-server", "ssh:me@box"] {
+        let refused = RemoteRunPolicy.target(matching: name, in: [], now: Date())
+        guard case .failure(let why) = refused else { Issue.record("\(name) matched"); continue }
+        #expect(why.message.contains("zetty --server \(name)"), "\(why.message)")
+    }
+    #expect(RemoteRunPolicy.serverHint(for: "laptop") == nil)
+    #expect(RemoteRunPolicy.serverHint(for: "zetty-laptop") == nil, "a Mac's app device")
+}

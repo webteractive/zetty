@@ -183,6 +183,15 @@ extension RemoteRunPolicy {
     /// `query` among `machines`, by stable id, then by name ignoring case
     /// (as `remote open` matches), refused unless it is online now, and
     /// refused when that name is more than one Mac's.
+    /// What to say when `remote run` names a Zetty server (a
+    /// `zetty-…-server` device, or `ssh:<host>`): those are reached with
+    /// `--server` (`zetty` is zetty-rs while the server is on), not Other
+    /// Macs. Nil for any other name.
+    public static func serverHint(for query: String) -> String? {
+        guard ServerPeerMachines.isServer(name: query) || query.hasPrefix("ssh:") else { return nil }
+        return "'\(query)' is a Zetty server, not another Mac's app: run `zetty --server \(query) <verb> …`"
+    }
+
     public static func target(matching query: String, in machines: [RemoteMachine],
                               now: Date) -> Result<RemoteRunTarget, RemoteRunRefusal> {
         let named = machines.filter { $0.name.caseInsensitiveCompare(query) == .orderedSame }
@@ -194,6 +203,7 @@ extension RemoteRunPolicy {
                     + "name one by its id: \(ids)"))
         }
         guard let machine = machines.first(where: { $0.stableID == query }) ?? named.first else {
+            if let hint = serverHint(for: query) { return .failure(RemoteRunRefusal(message: hint)) }
             let known = machines.map(\.name).sorted().joined(separator: ", ")
             return .failure(RemoteRunRefusal(
                 message: "no other Mac named '\(query)'" + (known.isEmpty ? "" : " — known: \(known)")))
