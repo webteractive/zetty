@@ -311,3 +311,28 @@ fn a_node_that_failed_to_start_says_why_in_its_status() {
         "{out}"
     );
 }
+
+#[test]
+fn signing_out_after_a_failed_start_forgets_it() {
+    let dir = server_dir();
+    let net = common::private_dirs(dir.path(), "net");
+    tailnet(&net);
+    let net_str = net.display().to_string();
+    let srv = dir.path().join("srv");
+    let _s = Server::start_env(
+        &srv,
+        &[
+            ("ZETTY_TEST_TAILNET", net_str.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+            (
+                "ZETTY_TEST_TAILNET_START_ERROR",
+                "the saved sign-in is unreadable",
+            ),
+        ],
+    );
+    let (code, out, err) = zettyd(&srv, &["tailnet", "logout"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains("unreadable"), "{out}");
+    let (_, out, _) = zettyd(&srv, &["tailnet", "status"]);
+    assert_eq!(out.trim(), "signed out of Tailscale");
+}

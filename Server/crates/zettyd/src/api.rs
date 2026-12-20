@@ -209,6 +209,24 @@ async fn tailnet_info(state: &Arc<State>) -> Msg {
 /// How long `GetTailnet` waits on a start under way.
 const START_WAIT: Duration = Duration::from_secs(1);
 
+/// Signing out with no node: after a start that could not use the saved
+/// sign-in (unreadable or corrupt), forgets it, as the app's Sign Out does,
+/// so the next sign-in starts over as a new device.
+async fn forget_failed_start(state: &Arc<State>) -> Msg {
+    let mut failed = state.node_start.lock().await;
+    if failed.is_some() && state.transport.get().is_none() {
+        let root = state.state_root.clone();
+        match blocking(move || transport::forget(&root)).await {
+            Ok(Ok(())) => *failed = None,
+            Ok(Err(e)) => return io_error(e),
+            Err(e) => return e,
+        }
+    }
+    Msg::Tailnet {
+        tailnet: TailnetInfo::off(),
+    }
+}
+
 /// Signs the node in, starting it first if this server runs none yet.
 async fn tailnet_login(state: &Arc<State>) -> Msg {
     let node = match start_node(state, true).await {
@@ -699,9 +717,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             },
         },
         Msg::TailnetLogout => match state.transport.get().cloned() {
-            None => Msg::Tailnet {
-                tailnet: TailnetInfo::off(),
-            },
+            None => forget_failed_start(state).await,
             Some(t) => match blocking(move || t.logout().map(|()| t.info())).await {
                 Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },
                 Ok(Err(e)) => io_error(e),

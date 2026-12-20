@@ -110,3 +110,16 @@ pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Arc<dyn T
         Ok(None)
     }
 }
+
+/// Forgets the node's saved sign-in (after a start that could not use it).
+pub fn forget(state_root: &Path) -> io::Result<()> {
+    #[cfg(feature = "tailnet")]
+    {
+        crate::node_state::NodeState::at(state_root).clear()
+    }
+    #[cfg(not(feature = "tailnet"))]
+    {
+        let _ = state_root;
+        Ok(())
+    }
+}

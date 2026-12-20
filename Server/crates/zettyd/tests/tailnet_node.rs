@@ -124,3 +124,27 @@ fn two_ephemeral_nodes_reach_each_other() {
         Msg::WorkspaceState { .. }
     ));
 }
+
+/// A corrupt saved sign-in starts no node; `tailnet status` says why, and
+/// signing out forgets it. Linux only: macOS keeps it in the Keychain.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_corrupt_saved_sign_in_is_reported_and_forgotten_on_sign_out() {
+    let d = server_dir();
+    let state = common::private_dirs(d.path(), "state");
+    let saved = state.join("tailnet-state");
+    std::fs::write(&saved, b"not json").unwrap();
+    std::fs::set_permissions(&saved, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let _s = Server::start(d.path());
+    let (code, out, err) = zettyd(d.path(), &["tailnet", "status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("unreadable") && out.contains("sign out"),
+        "{out}"
+    );
+    let (code, _, err) = zettyd(d.path(), &["tailnet", "logout"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!saved.exists(), "the corrupt sign-in is still saved");
+    let (_, out, _) = zettyd(d.path(), &["tailnet", "status"]);
+    assert_eq!(out.trim(), "signed out of Tailscale");
+}

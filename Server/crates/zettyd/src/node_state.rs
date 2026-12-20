@@ -85,6 +85,29 @@ impl NodeState {
             .map_err(io::Error::other)
     }
 
+    /// Deletes the saved sign-in; none saved is not an error.
+    #[cfg(target_os = "macos")]
+    pub fn clear(&self) -> io::Result<()> {
+        use security_framework::passwords::delete_generic_password;
+        // errSecItemNotFound
+        const NOT_FOUND: i32 = -25300;
+        match delete_generic_password(SERVICE, &self.account) {
+            Err(e) if e.code() != NOT_FOUND => Err(io::Error::other(e)),
+            _ => Ok(()),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn clear(&self) -> io::Result<()> {
+        for path in [self.file.clone(), crate::durable::backup_path(&self.file)?] {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(not(target_os = "macos"))]
     pub fn load(&self) -> Saved {
         match std::fs::read(&self.file) {

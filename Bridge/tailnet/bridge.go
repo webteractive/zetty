@@ -128,7 +128,7 @@ func zt_start(dir, hostname, authkey *C.char, ephemeral C.int, blob *C.uint8_t, 
 	}
 	st, err := newBlobStore(initial, persist)
 	if err != nil {
-		return result(errOut, fmt.Errorf("the saved Tailscale state is unreadable (%w); click Sign Out to sign in again", err))
+		return result(errOut, fmt.Errorf("the saved Tailscale state is unreadable (%w); sign out to forget it and sign in again", err))
 	}
 
 	s := &tsnet.Server{
