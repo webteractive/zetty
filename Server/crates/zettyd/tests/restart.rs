@@ -299,3 +299,68 @@ fn a_half_typed_shell_line_is_cleared_before_the_resume() {
     }
     wait_for_screen(&mut c, &session, "fake-claude args=--resume conv-1", 1);
 }
+
+fn listed(c: &mut Conn) -> Vec<zetty_proto::SessionInfo> {
+    match c.request(Msg::List).unwrap() {
+        Msg::Sessions { sessions } => sessions,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn create(c: &mut Conn, name: &str) -> zetty_proto::SessionInfo {
+    match c
+        .request(Msg::Create(zetty_proto::CreateSession {
+            name: Some(name.into()),
+            cwd: "/tmp".into(),
+            command: vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+            env: vec![],
+            cols: 0,
+            rows: 0,
+        }))
+        .unwrap()
+    {
+        Msg::Created(info) => *info,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The sessions an edit removed are written down before they are ended
+/// (`<holders>/ending/<name>@<pid>`): a server stopped before it ended them
+/// all (an update restarts it) ends the rest as it starts again, and leaves
+/// alone a newer holder that took one's name.
+#[test]
+fn sessions_left_to_end_are_ended_after_a_restart() {
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    let mut c = s.conn();
+    let gone = create(&mut c, "p-0000000000a1");
+    let kept = create(&mut c, "p-0000000000a2");
+    let ending = dir.path().join("holders/ending");
+    zetty_proto::local::ensure_private_dir(&ending).unwrap();
+    std::fs::write(
+        ending.join(format!("{}@{}", gone.name, gone.holder_pid)),
+        b"",
+    )
+    .unwrap();
+    // A record of an older holder of this name, not this one.
+    std::fs::write(ending.join(format!("{}@{}", kept.name, 1)), b"").unwrap();
+    s.kill();
+    let s2 = Server::start(dir.path());
+    let mut c = s2.conn();
+    // Its record goes once its holder has answered the kill, a moment
+    // after the session leaves the list.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let running = listed(&mut c).iter().any(|i| i.name == gone.name);
+        let left: Vec<_> = std::fs::read_dir(&ending).unwrap().flatten().collect();
+        if !running && left.is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "a session left to end still runs ({running}) or is still written down: {left:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(listed(&mut c).iter().any(|i| i.name == kept.name));
+}

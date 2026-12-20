@@ -580,7 +580,14 @@ here too). How each is carried out:
 - **Edits run one at a time** on a copy: the sessions an edit creates are
   started and the copy is saved before it becomes current, so a failed start
   or save changes nothing; `Edited` means it is on disk. Removed sessions end
-  in the background. `Subscribe` answers with the current state, then pushes
+  in the background, all at once (`sessions::end_many`), each written down
+  first as `<holders>/ending/<name>@<pid>` until it is gone: a server
+  stopped before it ended them (an update restarts it) ends the rest as it
+  starts again, once the holders are scanned, only while that same holder
+  runs under the name (`end_left_over`,
+  `sessions_left_to_end_are_ended_after_a_restart`, 2026-12-20 bug sweep).
+  A crash between an edit's starts and its save can still leave its new
+  holders unowned (a window of milliseconds). `Subscribe` answers with the current state, then pushes
   every change in `seq` order (the latest state if a subscriber lags).
   Readers (`GetWorkspace`, `Subscribe`, checkpoints) read the last committed
   state and never wait for an edit, which can take seconds while a wake

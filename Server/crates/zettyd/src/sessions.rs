@@ -146,6 +146,86 @@ fn end_unordered(registry: &Registry, session: &SessionInfo) {
     }
 }
 
+/// Where the sessions being ended are written down, an empty file each named
+/// `<name>@<holder pid>`, until each is gone: a server stopped before it
+/// ended them all (an update restarts it) ends the rest as it starts again.
+fn ending_dir(registry: &Registry) -> PathBuf {
+    registry.holders().join("ending")
+}
+
+fn record(session: &SessionInfo) -> String {
+    format!("{}@{}", session.name, session.holder_pid)
+}
+
+/// Ends `sessions` all at once (each may take its program's kill grace),
+/// each written down until it is gone; one still running after its kill (a
+/// stopped holder) stays written down for the next start.
+pub fn end_many(registry: &Registry, sessions: &[SessionInfo]) {
+    if sessions.is_empty() {
+        return;
+    }
+    let dir = ending_dir(registry);
+    let recorded = zetty_proto::local::ensure_private_dir(&dir).is_ok();
+    if recorded {
+        for session in sessions {
+            if let Err(e) = std::fs::File::create(dir.join(record(session))) {
+                eprintln!("zettyd: could not write down {} to end: {e}", session.name);
+            }
+        }
+    }
+    std::thread::scope(|scope| {
+        for session in sessions {
+            scope.spawn(|| end(registry, session));
+        }
+    });
+    if recorded {
+        for session in sessions {
+            let still = registry
+                .get(&session.name)
+                .is_some_and(|c| c.holder_pid == session.holder_pid);
+            if !still {
+                let _ = std::fs::remove_file(dir.join(record(session)));
+            }
+        }
+    }
+}
+
+/// At start, once the holders are scanned: ends each session written down
+/// and not yet ended, while that same holder still runs under its name (a
+/// newer one that took the name is left alone).
+pub fn end_left_over(registry: &Registry) {
+    let dir = ending_dir(registry);
+    if !dir.exists() {
+        return;
+    }
+    // Each record ends a session: only from a folder no one else can write.
+    if let Err(e) = zetty_proto::local::ensure_private_dir(&dir) {
+        eprintln!("zettyd: left the sessions written down to end alone: {e}");
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let mut left = Vec::new();
+    for entry in entries.flatten() {
+        let file = entry.file_name();
+        let found = file
+            .to_str()
+            .and_then(|f| f.rsplit_once('@'))
+            .and_then(|(name, pid)| {
+                let pid: i32 = pid.parse().ok()?;
+                registry.get(name).filter(|c| c.holder_pid == pid)
+            });
+        match found {
+            Some(info) => left.push(info),
+            None => {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    end_many(registry, &left);
+}
+
 /// Starts a session, first ending any holder still running under its name.
 pub fn replace(
     registry: &Registry,

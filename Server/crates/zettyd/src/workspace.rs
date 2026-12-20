@@ -325,9 +325,5 @@ fn end_in_background(registry: &Arc<Registry>, sessions: Vec<SessionInfo>) {
         return;
     }
     let reg = registry.clone();
-    tokio::task::spawn_blocking(move || {
-        for session in &sessions {
-            sessions::end(&reg, session);
-        }
-    });
+    tokio::task::spawn_blocking(move || sessions::end_many(&reg, &sessions));
 }

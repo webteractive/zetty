@@ -337,8 +337,15 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     }
     let resumes = recovered.resumes;
     let snapshots = state_dirs.snapshots.clone();
+    let registry = Arc::new(registry);
+    // Sessions a stopped server left half ended: in the background, as
+    // each may take its program's kill grace.
+    std::thread::spawn({
+        let registry = registry.clone();
+        move || zettyd::sessions::end_left_over(&registry)
+    });
     let state = Arc::new(State {
-        registry: Arc::new(registry),
+        registry,
         holder_exe: Arc::new(holder_exe),
         workspace,
         owners: Owners::new(owners::grace()),
