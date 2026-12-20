@@ -531,13 +531,68 @@ async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
         return;
     }
     let dir = records_dir(&state.state_root);
+    let panes: Vec<Pane> = p
+        .tabs
+        .iter()
+        .flat_map(|t| t.root.panes())
+        .cloned()
+        .collect();
+    // Transcripts and durable writes: off the async threads.
+    let saving = {
+        let (dir, compacted) = (dir.clone(), compacted.clone());
+        tokio::task::spawn_blocking(move || save_records(&dir, project, &panes, &compacted))
+    };
+    let saved = match saving.await {
+        Ok(Ok(saved)) => saved,
+        Ok(Err(pane)) => {
+            fail(pane, "its record could not be saved");
+            return;
+        }
+        Err(_) => {
+            let pane = compacted.iter().next().copied().unwrap_or(project);
+            fail(pane, "its record could not be saved");
+            return;
+        }
+    };
+    // Still ours? A cancel since leaves it awake, and its records go.
+    if !state.hibernations.cancel(project) {
+        remove_all(dir, saved).await;
+        return;
+    }
+    let edit = Edit::SetHibernated {
+        project,
+        hibernated: true,
+    };
+    if let Err(e) = state
+        .workspace
+        .edit(&state.registry, &state.holder_exe, edit)
+        .await
+    {
+        remove_all(dir, saved).await;
+        let reason = match e {
+            Msg::Error { message, .. } => message,
+            other => format!("{other:?}"),
+        };
+        let pane = compacted.iter().next().copied().unwrap_or(project);
+        lock(&state.hibernations.failures).insert(project, (pane, reason));
+    }
+}
+
+/// Writes a record for each compacted pane, and removes any other pane's
+/// (one left by a crash between an earlier save and its put-away must not
+/// be woken from). The panes saved, or the pane whose record could not be
+/// (the others saved are removed again).
+fn save_records(
+    dir: &Path,
+    project: Id,
+    panes: &[Pane],
+    compacted: &BTreeSet<Id>,
+) -> Result<Vec<Id>, Id> {
     let home = home();
     let mut saved = Vec::new();
-    for pane in p.tabs.iter().flat_map(|t| t.root.panes()) {
+    for pane in panes {
         if !compacted.contains(&pane.id) {
-            // A record this attempt did not write (left by a crash between
-            // an earlier save and its put-away) must not be woken from.
-            remove(&dir, pane.id);
+            remove(dir, pane.id);
             continue;
         }
         let Some(agent) = pane.agent.clone() else {
@@ -553,41 +608,24 @@ async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
             title,
             requested_at: now(),
         };
-        if save(&dir, &record).is_err() {
-            for pane in saved {
-                remove(&dir, pane);
+        if save(dir, &record).is_err() {
+            for saved in saved {
+                remove(dir, saved);
             }
-            fail(pane.id, "its record could not be saved");
-            return;
+            return Err(pane.id);
         }
         saved.push(pane.id);
     }
-    // Still ours? A cancel since leaves it awake, and its records go.
-    if !state.hibernations.cancel(project) {
-        for pane in saved {
+    Ok(saved)
+}
+
+async fn remove_all(dir: PathBuf, panes: Vec<Id>) {
+    let _ = tokio::task::spawn_blocking(move || {
+        for pane in panes {
             remove(&dir, pane);
         }
-        return;
-    }
-    let edit = Edit::SetHibernated {
-        project,
-        hibernated: true,
-    };
-    if let Err(e) = state
-        .workspace
-        .edit(&state.registry, &state.holder_exe, edit)
-        .await
-    {
-        for pane in saved {
-            remove(&dir, pane);
-        }
-        let reason = match e {
-            Msg::Error { message, .. } => message,
-            other => format!("{other:?}"),
-        };
-        let pane = compacted.iter().next().copied().unwrap_or(project);
-        lock(&state.hibernations.failures).insert(project, (pane, reason));
-    }
+    })
+    .await;
 }
 
 /// The handoff state a pane shows: `writing`, `failed`, or `ready` for a

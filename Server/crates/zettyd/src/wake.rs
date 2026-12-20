@@ -2,6 +2,7 @@
 //! kept an agent's conversation gets it back: resumed, started afresh, or
 //! (`shell`) forgotten.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use zetty_model::handoff::{WakeChoice, wake_plan};
@@ -59,22 +60,38 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
         state.agents.forget(pane.id);
     }
     // A pane's handoff is used once: shell drops them all now, the others
-    // as each pane's line is typed.
+    // as each pane's line is typed. Files: off the async threads.
     let records = hibernate::records_dir(&state.state_root);
-    let handed_off: std::collections::HashSet<Id> = p
-        .tabs
-        .iter()
-        .flat_map(|t| t.root.panes())
-        .filter(|pane| {
-            let kept = hibernate::load_for(&records, pane).is_some();
-            if !kept || choice == WakeChoice::Shell {
-                // Used now, or no handoff of this pane's conversation.
-                hibernate::remove(&records, pane.id);
-            }
-            kept
+    let handed_off: HashSet<Id> = {
+        let (records, panes): (_, Vec<_>) = (
+            records.clone(),
+            p.tabs
+                .iter()
+                .flat_map(|t| t.root.panes())
+                .cloned()
+                .collect(),
+        );
+        let shell = choice == WakeChoice::Shell;
+        match tokio::task::spawn_blocking(move || {
+            panes
+                .iter()
+                .filter(|pane| {
+                    let kept = hibernate::load_for(&records, pane).is_some();
+                    if !kept || shell {
+                        // Used now, or no handoff of this pane's conversation.
+                        hibernate::remove(&records, pane.id);
+                    }
+                    kept
+                })
+                .map(|pane| pane.id)
+                .collect()
         })
-        .map(|pane| pane.id)
-        .collect();
+        .await
+        {
+            Ok(ids) => ids,
+            Err(e) => return error(ErrorCode::Internal, e.to_string()),
+        }
+    };
     let edit = |e| state.workspace.edit(&state.registry, &state.holder_exe, e);
     if choice == WakeChoice::Shell {
         for pane in &agents {
@@ -100,32 +117,48 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
         return Msg::Woke { agents: 0 };
     }
     let accounts = state.workspace.accounts().all();
-    let home = std::path::PathBuf::from(sessions::home());
+    // Whether each handed-off conversation is still there: reading
+    // transcript stores, off the async threads.
+    let lines = match tokio::task::spawn_blocking(move || {
+        let home = std::path::PathBuf::from(sessions::home());
+        agents
+            .into_iter()
+            .map(|pane| {
+                let handoff = handed_off.contains(&pane.id);
+                let line = if handoff {
+                    let exists = pane
+                        .agent
+                        .as_ref()
+                        .is_some_and(|a| transcripts::conversation_exists(&home, a, &accounts));
+                    wake_plan(
+                        choice,
+                        exists,
+                        recovery::line_for(&pane, &accounts, true),
+                        recovery::line_for(&pane, &accounts, false),
+                    )
+                } else {
+                    recovery::line_for(&pane, &accounts, choice == WakeChoice::Resume)
+                };
+                (pane, handoff, line)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    {
+        Ok(lines) => lines,
+        Err(e) => return error(ErrorCode::Internal, e.to_string()),
+    };
     let mut typed = 0;
-    for pane in agents {
-        let handoff = handed_off.contains(&pane.id);
-        let line = if handoff {
-            let exists = pane
-                .agent
-                .as_ref()
-                .is_some_and(|a| transcripts::conversation_exists(&home, a, &accounts));
-            wake_plan(
-                choice,
-                exists,
-                recovery::line_for(&pane, &accounts, true),
-                recovery::line_for(&pane, &accounts, false),
-            )
-        } else {
-            recovery::line_for(&pane, &accounts, choice == WakeChoice::Resume)
-        };
+    for (pane, handoff, line) in lines {
+        let records = records.clone();
         let Some(line) = line else {
-            if handoff {
-                hibernate::remove(&records, pane.id);
-            }
             eprintln!(
                 "zettyd: wake: pane {} keeps a conversation that cannot be started safely",
                 pane.id
             );
+            if handoff {
+                tokio::task::spawn_blocking(move || hibernate::remove(&records, pane.id));
+            }
             continue;
         };
         typed += 1;
@@ -134,7 +167,6 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
             session: pane.session.clone(),
             line,
         };
-        let records = records.clone();
         // Typed once the new shell has drawn; the answer does not wait.
         tokio::task::spawn_blocking(move || {
             if let Err(why) = recovery::type_resume(&holders, &job) {
