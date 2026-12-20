@@ -401,7 +401,8 @@ enum SessionVerb {
         /// The session's name (default: s-<8 hex>)
         #[arg(long)]
         name: Option<String>,
-        /// Where it starts (default: the current directory)
+        /// Where it starts (default: the current directory; a relative
+        /// path is taken from it)
         #[arg(long)]
         cwd: Option<String>,
         /// COLSxROWS (default: this terminal's size, else 80x24)
@@ -661,8 +662,24 @@ fn session(verb: SessionVerb) -> Result<u8, CliError> {
             json: as_json,
             command,
         } => {
+            // The server starts the session from its own folder: a
+            // relative path means this one's, which only this machine's
+            // server can see.
             let cwd = match cwd {
-                Some(c) => c,
+                Some(c) if std::path::Path::new(&c).is_absolute() => c,
+                Some(c) if client::is_local() => std::env::current_dir()?
+                    .join(c)
+                    .to_string_lossy()
+                    .into_owned(),
+                Some(c) => {
+                    return Err(CliError::new(
+                        EXIT_ERROR,
+                        format!(
+                            "--cwd {} is relative: give another machine's server an absolute path",
+                            output::printable(&c)
+                        ),
+                    ));
+                }
                 None => std::env::current_dir()?.display().to_string(),
             };
             let command = if command.is_empty() {

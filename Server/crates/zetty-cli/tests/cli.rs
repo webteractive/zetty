@@ -228,3 +228,26 @@ fn a_server_slower_than_ten_seconds_is_waited_for() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn a_relative_cwd_is_taken_from_where_the_command_runs() {
+    let s = Server::start();
+    let here = private_dir("zw");
+    std::fs::create_dir(here.path().join("sub")).unwrap();
+    let out = ok(s
+        .cli()
+        .current_dir(here.path())
+        .args([
+            "session", "new", "--name", "rel", "--cwd", "sub", "--json", "--", "sh", "-c",
+            "sleep 60",
+        ])
+        .output()
+        .unwrap());
+    let info: SessionInfo = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(&info.cwd).ok(),
+        std::fs::canonicalize(here.path().join("sub")).ok(),
+        "{}",
+        info.cwd
+    );
+}
