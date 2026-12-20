@@ -126,3 +126,16 @@ private func offline(_ name: String) -> RemoteMachine {
                                              refusal: "not yours", status: nil, now: Date())
     #expect(tracker.update([refused]).map(\.state) == [.refused("not yours")])
 }
+
+/// An offline server row says when it was last seen, as an app's own
+/// device row does: the time comes from its last online poll.
+@Test func anOfflineServerKeepsWhenItWasLastSeen() {
+    var tracker = ServerPeerTracker()
+    _ = tracker.update([online("zetty-a-server")])
+    for _ in 0..<ServerPeerTracker.allowedMisses { _ = tracker.update([offline("zetty-a-server")]) }
+    let gone = tracker.update([offline("zetty-a-server")])
+    #expect(gone.map(\.state) == [.offline])
+    #expect(gone.first?.lastSeen == Date(timeIntervalSince1970: 1))
+    // Still so at the polls after.
+    #expect(tracker.update([offline("zetty-a-server")]).first?.lastSeen == Date(timeIntervalSince1970: 1))
+}

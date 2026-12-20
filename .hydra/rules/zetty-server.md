@@ -969,7 +969,8 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   an update). Going offline closes an open view and ends its relays, so
   `ServerPeerTracker` keeps an online server online through two polls that
   miss it, and an unreadable `Peers` (this Mac's server restarting) changes
-  nothing. Switching either setting off empties the rows at once, and a
+  nothing; an offline row keeps the time of its last online poll ("seen N
+  ago"). Switching either setting off empties the rows at once, and a
   poll in flight is dropped (`ServerPoller`'s generation). Each becomes a
   `RemoteMachine` keyed `server:<name>` with the peer's name as its
   `address`, merged after the app's Other Macs list in `AppDelegate`. A

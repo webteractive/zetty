@@ -88,7 +88,8 @@ public struct ServerPeerTracker: Sendable {
         if let polled {
             var next: [String: RemoteMachine] = [:]
             for machine in polled {
-                next[machine.stableID] = machine.state == .offline ? held(machine.stableID) ?? machine : release(machine)
+                next[machine.stableID] = machine.state == .offline
+                    ? held(machine.stableID) ?? seen(machine) : release(machine)
             }
             for id in last.keys where next[id] == nil {
                 if let kept = held(id) { next[id] = kept }
@@ -108,6 +109,14 @@ public struct ServerPeerTracker: Sendable {
         }
         missed[id, default: 0] += 1
         return previous
+    }
+
+    /// An offline row keeps when it was last seen online, as an app's own
+    /// device row does ("seen N ago").
+    private func seen(_ machine: RemoteMachine) -> RemoteMachine {
+        var machine = machine
+        if machine.lastSeen == nil { machine.lastSeen = last[machine.stableID]?.lastSeen }
+        return machine
     }
 
     private mutating func release(_ machine: RemoteMachine) -> RemoteMachine {
