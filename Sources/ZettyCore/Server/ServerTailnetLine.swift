@@ -29,11 +29,13 @@ public enum ServerTailnetLine {
     }
 
     /// A node that failed to start offers Sign Out: signing in again would
-    /// trip on the same saved sign-in, and signing out forgets it.
+    /// trip on the same saved sign-in, and signing out forgets it. So does
+    /// one waiting for the tailnet's admin: signed in already, it can only
+    /// give up.
     public static func button(state: String?, problem: String? = nil) -> Button? {
         switch state {
         case nil, "Starting": return nil
-        case "Running": return .signOut
+        case "Running", "NeedsMachineAuth": return .signOut
         case "Off" where failed(problem): return .signOut
         default: return .signIn
         }

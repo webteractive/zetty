@@ -46,3 +46,9 @@ import Testing
     #expect(ServerTailnetLine.button(state: "Off", problem: nil) == .signIn)
     #expect(ServerTailnetLine.button(state: "Off", problem: "") == .signIn)
 }
+
+/// Waiting for the tailnet's admin: signing in again changes nothing, so
+/// it offers Sign Out (to give up), as the app's own device row does.
+@Test func aDeviceAwaitingApprovalOffersSignOut() {
+    #expect(ServerTailnetLine.button(state: "NeedsMachineAuth") == .signOut)
+}
