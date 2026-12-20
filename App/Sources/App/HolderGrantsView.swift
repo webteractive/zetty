@@ -30,7 +30,7 @@ final class HolderGrantsView: NSStackView {
     private var asked: Set<HolderGrant> = []
     private var reading = false
     private var pollUntil = Date.distantPast
-    private var activeObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     init() {
         super.init(frame: .zero)
@@ -59,15 +59,8 @@ final class HolderGrantsView: NSStackView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         restyle()
-        if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
-        activeObserver = nil
-        guard window != nil else { return }
-        // Back from System Settings: show what was switched there.
-        activeObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = refreshesWhenShown { [weak self] in self?.refresh() }
     }
 
     /// Reads the statuses again, off main, and keeps reading every second
@@ -75,7 +68,9 @@ final class HolderGrantsView: NSStackView {
     /// still starting).
     func refresh(pollFor seconds: TimeInterval = 0) {
         pollUntil = max(pollUntil, Date().addingTimeInterval(seconds))
-        guard !isHidden, window != nil, !reading else { return }
+        // Settings closed (its window stays) or on another page: no holder
+        // starts for a screen nobody sees, and a poll ends here.
+        guard isOnScreen, !reading else { return }
         guard let socket = socketProvider?() else {
             show(HolderGrant.rows(report: nil), unknownBecause: Self.notRunning)
             return
@@ -201,5 +196,26 @@ final class HolderGrantsView: NSStackView {
             NSWorkspace.shared.activateFileViewerSelecting([holder])
         }
         refresh(pollFor: 15)
+    }
+}
+
+extension NSView {
+    /// In a window that is open, on the page showing: Settings' window
+    /// outlives its closing and keeps every page, so `window != nil` and
+    /// `isHidden` alone say neither.
+    var isOnScreen: Bool { window?.isVisible == true && !isHiddenOrHasHiddenAncestor }
+
+    /// Calls `refresh` when this view's window comes to the front (Settings
+    /// opened, or back from System Settings) and when the app does; the
+    /// caller removes the observers when the view moves.
+    func refreshesWhenShown(_ refresh: @escaping @MainActor @Sendable () -> Void) -> [NSObjectProtocol] {
+        guard let window else { return [] }
+        let center = NotificationCenter.default
+        let run: @Sendable (Notification) -> Void = { _ in MainActor.assumeIsolated { refresh() } }
+        return [
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main, using: run),
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main,
+                               using: run),
+        ]
     }
 }
