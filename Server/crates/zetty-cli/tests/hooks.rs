@@ -494,3 +494,33 @@ fn install_from_an_installed_version_names_current_not_the_version() {
     );
     assert!(!command.contains("versions/"), "{command}");
 }
+
+#[test]
+fn install_keeps_the_settings_files_mode_and_leaves_nothing_beside_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = private_dir();
+    let file = d.path().join("settings.json");
+    std::fs::write(&file, OTHER).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    for verb in ["install", "uninstall", "install"] {
+        let out = hooks(&[verb], d.path());
+        assert!(out.status.success(), "{out:?}");
+    }
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o644, "{mode:o}");
+    let names: Vec<String> = std::fs::read_dir(d.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["settings.json"], "left beside it");
+    // A new one is an ordinary file too, not a private one.
+    let fresh = private_dir();
+    assert!(hooks(&["install"], fresh.path()).status.success());
+    let mode = std::fs::metadata(fresh.path().join("settings.json"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_ne!(mode, 0o600, "{mode:o}");
+}

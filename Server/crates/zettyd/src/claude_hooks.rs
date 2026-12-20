@@ -59,9 +59,10 @@ pub fn read_settings(file: &Path) -> Result<Option<Map<String, Value>>, String> 
     }
 }
 
-/// Writes the settings back, only if they changed. A `settings.json` that
-/// links elsewhere (kept in a dotfiles repo) stays a link: its target is
-/// replaced in place, keeping its mode, with no backup left beside it.
+/// Writes the settings back, only if they changed. The user's file is
+/// replaced through a temporary one, keeping its mode, with no backup left
+/// beside it; one that links elsewhere (kept in a dotfiles repo) stays a
+/// link, its target replaced in place. A new one gets the usual mode.
 pub fn write_settings(file: &Path, settings: &Map<String, Value>) -> Result<bool, String> {
     let fail = |e: std::io::Error| format!("cannot write {}: {e}", file.display());
     let mut bytes = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
@@ -80,15 +81,31 @@ pub fn write_settings(file: &Path, settings: &Map<String, Value>) -> Result<bool
     if std::fs::read(&target).is_ok_and(|old| old == bytes) {
         return Ok(false);
     }
-    if linked {
+    if target.exists() {
         replace_in_place(&target, &bytes).map_err(fail)?;
     } else {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(fail)?;
         }
-        crate::durable::write(file, &bytes).map_err(fail)?;
+        write_new(file, &bytes).map_err(fail)?;
     }
     Ok(true)
+}
+
+/// Creates `file` whole (through a temporary file beside it), with the
+/// mode any new file gets.
+fn write_new(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = file.with_file_name(format!(".{name}.{}.zetty.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Replaces `target` with `bytes` through a temporary file beside it,
