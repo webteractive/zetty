@@ -43,9 +43,21 @@ final class ServerFixture {
     // The server's socket lives under ZETTY_SERVER_DIR.
     var serverSocket: String { dir + "/server/zettyd.sock" }
 
-    func stop() {
+    /// Ends zettyd and waits for it by polling, not `waitUntilExit()`: that
+    /// waits on the calling thread's run loop, and on a Swift Testing thread
+    /// the wake-up can be missed, which once hung the suite for hours with
+    /// zettyd long gone. A zettyd still up after 5 s is killed.
+    func endServer() {
         process.terminate()
-        process.waitUntilExit()
+        let deadline = Date().addingTimeInterval(5)
+        while process.isRunning && Date() < deadline { usleep(10_000) }
+        guard process.isRunning else { return }
+        kill(process.processIdentifier, SIGKILL)
+        while process.isRunning { usleep(10_000) }
+    }
+
+    func stop() {
+        endServer()
         let holders = dir + "/server/holders"
         for name in (try? FileManager.default.contentsOfDirectory(atPath: holders)) ?? []
         where name.hasSuffix(".json") {

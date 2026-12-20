@@ -108,7 +108,7 @@ import Testing
         let s = try ServerFixture(); defer { s.stop() }
         let stream = try session(s, "p-777777777777"); defer { stream.close() }
         #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket)["p-777777777777"] != nil })
-        s.process.terminate(); s.process.waitUntilExit()
+        s.endServer()
         ServerPane.kill(socket: s.serverSocket, names: ["p-777777777777"])
         #expect(wait { ServerPane.holderPIDs(socket: s.serverSocket)["p-777777777777"] == nil })
     }
@@ -121,7 +121,7 @@ import Testing
         let stream = try session(s, "p-888888888888"); defer { stream.close() }
         let route = route(s, [("zetty-88888888", "p-888888888888")])
         #expect(wait { !route.sessionPIDs().isEmpty })
-        s.process.terminate(); s.process.waitUntilExit()
+        s.endServer()
         let start = Date()
         route.killAndWait(["zetty-88888888"], timeout: 5)
         #expect(ServerPane.holderPIDs(socket: s.serverSocket)["p-888888888888"] == nil)
@@ -154,7 +154,7 @@ import Testing
         let file = s.dir + "/server/holders/p-666666666666.json"
         let info = try JSONSerialization.jsonObject(with: try Data(contentsOf: URL(fileURLWithPath: file)))
         let holder = try #require((info as? [String: Any])?["holder_pid"] as? Int32)
-        s.process.terminate(); s.process.waitUntilExit()
+        s.endServer()
         kill(holder, SIGSTOP)
         defer { kill(holder, SIGCONT) }
         let start = Date()
