@@ -7,7 +7,9 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-use zetty_proto::{Frame, HOLDERS, Msg, PROTOCOL, ProtoError, SUPPORTED, read_frame, write_frame};
+use zetty_proto::{
+    ErrorCode, Frame, HOLDERS, Msg, PROTOCOL, ProtoError, SUPPORTED, read_frame, write_frame,
+};
 
 /// How long a reply may take before a request gives up, by default.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -125,6 +127,16 @@ impl Conn {
             Some(Frame::Control(Msg::Refuse { min, max, .. })) => Err(io::Error::new(
                 ErrorKind::Unsupported,
                 VersionMismatch { theirs: min..=max },
+            )),
+            // A server that turns the connection away says why (a tailnet
+            // peer it does not admit).
+            Some(Frame::Control(Msg::Error { code, message })) => Err(io::Error::new(
+                if code == ErrorCode::Refused {
+                    ErrorKind::PermissionDenied
+                } else {
+                    ErrorKind::Other
+                },
+                message,
             )),
             Some(other) => Err(io::Error::new(
                 ErrorKind::InvalidData,
