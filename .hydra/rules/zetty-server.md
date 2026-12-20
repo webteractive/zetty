@@ -435,7 +435,9 @@ here too). How each is carried out:
   end, stdin closing, or SIGTERM, SIGHUP, SIGINT or SIGQUIT from outside
   (raw mode sends Ctrl+C as a byte, so those come only from `kill`), and
   only once its output thread has stopped writing. Its handlers are put
-  back before the wake pipe closes.
+  back before the wake pipe closes. Those exit 0; a connection that ends
+  with no `Exited` (the holder killed, a server restart under a remote
+  attach) says the connection was lost and exits 1.
 - **`send --enter` is two writes**, the `\r` 50 ms after the text (the lesson
   in `agent-pane-refresh.md`).
 

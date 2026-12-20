@@ -120,8 +120,16 @@ fn readable(fds: &mut [PollFd<'_>], i: usize) -> bool {
         .is_some_and(|r| r.intersects(PollFlags::POLLIN | PollFlags::POLLHUP | PollFlags::POLLERR))
 }
 
+/// Why the keyboard loop stopped.
+enum Stop {
+    /// stdin closed, or a signal asked the attach to end.
+    Asked,
+    /// The output side ended: the session's end, or the connection's.
+    Output,
+}
+
 /// Returns the exit code: 0 when the session ended, stdin closed or a
-/// signal ended the attach.
+/// signal ended the attach; 1 when the connection was lost first.
 pub fn run(name: &str) -> Result<u8, CliError> {
     let mut conn = client::holder(name)?;
     conn.set_timeout(None)?;
@@ -173,11 +181,18 @@ pub fn run(name: &str) -> Result<u8, CliError> {
     let status = output.join().unwrap_or(None);
     drop(raw);
     drop(handlers);
-    stopped?;
-    if let Some(status) = status {
-        eprintln!("\r\n[session {name} ended: status {status}]");
+    let stopped = stopped?;
+    match (status, stopped) {
+        (Some(status), _) => {
+            eprintln!("\r\n[session {name} ended: status {status}]");
+            Ok(0)
+        }
+        (None, Stop::Asked) => Ok(0),
+        (None, Stop::Output) => {
+            eprintln!("\r\n[the connection to session {name} was lost]");
+            Ok(client::EXIT_ERROR)
+        }
     }
-    Ok(0)
 }
 
 /// Sends keystrokes and resizes until stdin closes, a signal ends the
@@ -186,7 +201,7 @@ fn keyboard(
     writer: &mut std::os::unix::net::UnixStream,
     wake_r: &OwnedFd,
     done_r: &OwnedFd,
-) -> Result<(), CliError> {
+) -> Result<Stop, CliError> {
     let stdin = io::stdin();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -202,13 +217,13 @@ fn keyboard(
             Err(e) => return Err(io::Error::from(e).into()),
         }
         if readable(&mut fds, 1) {
-            return Ok(());
+            return Ok(Stop::Output);
         }
         if readable(&mut fds, 0) {
             let mut wake = [0u8; 64];
             let n = nix::unistd::read(wake_r, &mut wake).unwrap_or(0);
             if wake[..n].contains(&WAKE_QUIT) {
-                return Ok(());
+                return Ok(Stop::Asked);
             }
             if let Some((cols, rows)) = terminal_size() {
                 write_frame(writer, &Frame::Control(Msg::Resize { cols, rows }))?;
@@ -217,7 +232,7 @@ fn keyboard(
         if readable(&mut fds, 2) {
             match stdin.lock().read(&mut buf) {
                 // stdin closed: the attach ends, the session carries on.
-                Ok(0) => return Ok(()),
+                Ok(0) => return Ok(Stop::Asked),
                 Ok(n) => write_frame(writer, &Frame::Input(buf[..n].to_vec()))?,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e.into()),

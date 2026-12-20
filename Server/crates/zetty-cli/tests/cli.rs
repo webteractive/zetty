@@ -324,6 +324,40 @@ fn assert_not_raw(slave: &OwnedFd, before: &nix::sys::termios::Termios) {
 }
 
 #[test]
+fn an_attach_whose_holder_vanishes_says_so_and_fails() {
+    let s = Server::start();
+    let out = ok(s.run(&[
+        "session",
+        "new",
+        "--name",
+        "v",
+        "--json",
+        "--",
+        "sh",
+        "-c",
+        "echo attached-here; sleep 60",
+    ]));
+    let info: SessionInfo = serde_json::from_str(&out).unwrap();
+    let (mut child, mut master, slave, before) = attach_on_a_pty(&s, "v");
+    let mut seen = String::new();
+    read_until(&mut master, "attached-here", &mut seen);
+    // The connection ends with no Exited: the session did not end, the
+    // link to it did.
+    unsafe {
+        libc::kill(info.holder_pid, libc::SIGKILL);
+        libc::kill(-info.child_pid, libc::SIGKILL);
+    }
+    let status = attach_exit(&mut child, &mut master, &mut seen);
+    let tail: String = seen
+        .chars()
+        .skip(seen.chars().count().saturating_sub(200))
+        .collect();
+    assert_eq!(status.code(), Some(1), "{tail:?}");
+    assert!(seen.contains("was lost"), "{tail:?}");
+    assert_not_raw(&slave, &before);
+}
+
+#[test]
 fn an_attach_interrupted_from_outside_restores_the_terminal() {
     let s = Server::start();
     ok(s.run(&[
