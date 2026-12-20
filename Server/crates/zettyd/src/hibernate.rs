@@ -13,7 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::mpsc;
 use zetty_model::agents::{AgentInfo, AgentState};
-use zetty_model::handoff::{HandoffRecord, Outcome, Preparation, compaction_line, title};
+use zetty_model::handoff::{
+    HandoffRecord, Outcome, PaneResult, Preparation, compaction_line, title,
+};
 use zetty_model::{Edit, Id, Pane, Workspace};
 use zetty_proto::{ErrorCode, Msg};
 
@@ -359,6 +361,31 @@ impl Drop for LiveJob {
     }
 }
 
+/// A job's answer: sent once, and if the job ends without sending one (it
+/// panicked), a failure, so its project is left awake rather than
+/// `writing` until a wake or a cancel.
+struct Reply {
+    tx: Option<mpsc::UnboundedSender<(Id, PaneResult)>>,
+    pane: Id,
+}
+
+impl Reply {
+    fn send(mut self, result: PaneResult) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send((self.pane, result));
+        }
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let reason = "its handoff stopped unexpectedly".to_owned();
+            let _ = tx.send((self.pane, PaneResult::Failed(reason)));
+        }
+    }
+}
+
 enum Job {
     Pane {
         pane: Id,
@@ -398,9 +425,12 @@ async fn run(state: Arc<State>, project: Id, jobs: Vec<Job>, cancelled: Arc<Atom
         let (tx, cancelled, holders, home) =
             (tx.clone(), cancelled.clone(), holders.clone(), home.clone());
         let live = LiveJob::start(&state.hibernations.live, job.pane());
+        let reply = Reply {
+            tx: Some(tx),
+            pane: job.pane(),
+        };
         tokio::task::spawn_blocking(move || {
             let _live = live;
-            let pane = job.pane();
             let result = match job {
                 Job::Pane {
                     session,
@@ -419,7 +449,7 @@ async fn run(state: Arc<State>, project: Id, jobs: Vec<Job>, cancelled: Arc<Atom
                     compact::await_own(&home, &agent, from, &timing, &cancelled)
                 }
             };
-            let _ = tx.send((pane, result));
+            reply.send(result);
         });
     }
     drop(tx);
@@ -438,7 +468,12 @@ async fn run(state: Arc<State>, project: Id, jobs: Vec<Job>, cancelled: Arc<Atom
     while outcome.is_none() {
         tokio::select! {
             done = rx.recv() => {
-                let Some((pane, result)) = done else { return };
+                let Some((pane, result)) = done else {
+                    // Every job has answered (`Reply`): not reached, but
+                    // never leave the project `writing`.
+                    state.hibernations.cancel(project);
+                    return;
+                };
                 let mut running = lock(&state.hibernations.running);
                 let Some(r) = running.get_mut(&project) else { return };
                 outcome = r.prep.finish(pane, &result);
@@ -566,5 +601,34 @@ pub fn pane_state(state: &State, pane: &Pane, hibernated: bool) -> Option<&'stat
         Some("ready")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_that_panics_still_answers_with_a_failure() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let pane = Id::random();
+        let job = std::thread::spawn(move || {
+            let _reply = Reply { tx: Some(tx), pane };
+            panic!("a job that never answers");
+        });
+        assert!(job.join().is_err());
+        match rx.try_recv() {
+            Ok((p, PaneResult::Failed(_))) => assert_eq!(p, pane),
+            other => panic!("no failure from the panicked job: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_job_answers_once() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let pane = Id::random();
+        Reply { tx: Some(tx), pane }.send(PaneResult::Compacted);
+        assert_eq!(rx.try_recv().ok(), Some((pane, PaneResult::Compacted)));
+        assert!(rx.try_recv().is_err());
     }
 }

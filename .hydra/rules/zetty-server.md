@@ -706,7 +706,8 @@ here too). How each is carried out:
   after the reply. All compacted: records go to `<state>/handoffs/<pane>.json`
   (0600, `durable::write`; any failure removes them all, "its record could
   not be saved"), then `SetHibernated`. One failure leaves the project awake
-  and the pane's status `handoff: failed`; `writing` while preparing, `ready`
+  and the pane's status `handoff: failed` (a job that panics answers as a
+  failure, `Reply`); `writing` while preparing, `ready`
   for a hibernated pane with a record. `CancelHibernate`, `Wake` and any
   change to the project's panes call it off; nothing is written before the
   put-away, so a server restarted mid-preparation leaves the project awake.
