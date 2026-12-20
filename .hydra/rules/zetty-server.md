@@ -413,7 +413,9 @@ here too). How each is carried out:
   socket readable, so retrying at once spins (macOS drops it).
 - **Frames that arrived before a client went away still count**, whether the
   close shows as end of file or, on Linux, as ECONNRESET (a socket closed
-  with a reply still unread in it). zettyd too: its connection reads on one
+  with a reply still unread in it). A holder keeps a client that closed only its
+  sending side until every reply has gone out (a big capture takes more
+  than one write). zettyd too: its connection reads on one
   task and answers on another that is never cut short by the client
   leaving, so every request read is answered (a client may close its
   sending side and wait) and an edit that started always finishes; one cut

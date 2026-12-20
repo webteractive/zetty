@@ -479,9 +479,10 @@ impl Holder {
         }
         for c in &mut self.clients {
             c.flush();
-            // A client that left with input still waiting for room stays
-            // until that input is queued.
-            if c.eof && !c.has_whole_frame() {
+            // A client that closed its sending side stays until its
+            // input is queued (it may be waiting for room) and every reply
+            // has gone out (it may be waiting to read them).
+            if c.eof && !c.has_whole_frame() && c.pending() == 0 {
                 c.dead = true;
             }
         }

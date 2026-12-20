@@ -856,3 +856,18 @@ fn read_output_until(c: &mut Client, what: &str) {
         }
     }
 }
+
+#[test]
+fn a_client_that_half_closes_still_gets_a_large_reply() {
+    // It asks, closes its sending side, and waits for the answer: more
+    // than the socket takes at once must still all arrive.
+    let (h, _t) = start(&format!("{STYLED_FLOOD}; sleep 60"));
+    let mut c = Client::connect(&h);
+    capture_until(&mut c, false, "all-written");
+    c.send(Msg::Capture { vt: true });
+    c.stream.shutdown(std::net::Shutdown::Write).unwrap();
+    match c.recv() {
+        Some(Frame::Control(Msg::Captured { text })) => assert!(text.contains("all-written")),
+        other => panic!("lost the reply: {other:?}"),
+    }
+}
