@@ -22,4 +22,6 @@ pub mod prompt_box;
 pub mod setup;
 pub use id::Id;
 pub use tree::{Dir, Elsewhere, Node, Owner, Pane, RATIO_MAX, RATIO_MIN};
-pub use workspace::{Applied, Edit, EditError, MAX_PANES_PER_PROJECT, Project, Tab, Workspace};
+pub use workspace::{
+    Applied, Edit, EditError, MAX_PANES_PER_PROJECT, MAX_SPLIT_DEPTH, Project, Tab, Workspace,
+};

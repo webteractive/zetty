@@ -195,6 +195,12 @@ impl std::error::Error for EditError {}
 /// window holds this many.
 pub const MAX_PANES_PER_PROJECT: usize = 128;
 
+/// How many splits a tab nests, one inside another. Each costs two levels of
+/// the saved workspace's JSON, which serde_json reads back only to 128: past
+/// about 60 the next start finds `workspace.json` unreadable and sets the
+/// whole workspace aside. No window shows panes this small anyway.
+pub const MAX_SPLIT_DEPTH: usize = 32;
+
 /// A project brought in whole (`ImportProject`, `ReplaceProject`): at
 /// most `MAX_PANES_PER_PROJECT` panes, and checked as a saved workspace is: a ratio that is not a number saves as null, and
 /// a file that does not load sets the whole workspace aside; a pane with
@@ -209,6 +215,12 @@ fn incoming(project: &mut Project) -> Result<(), EditError> {
         )));
     }
     for t in &mut project.tabs {
+        if t.root.depth() > MAX_SPLIT_DEPTH {
+            return Err(EditError::Invalid(format!(
+                "a tab nests splits {} deep, more than {MAX_SPLIT_DEPTH}",
+                t.root.depth()
+            )));
+        }
         t.root.fit_ratios().map_err(EditError::Invalid)?;
         for pane in t.root.panes() {
             if pane.session != format!("p-{}", &pane.id.to_string()[..12]) {
@@ -452,6 +464,11 @@ impl Workspace {
             } => {
                 let (pi, ti) = self.locate(pane)?;
                 let p = &mut self.projects[pi];
+                if p.tabs[ti].root.depth_of(pane).unwrap_or(0) >= MAX_SPLIT_DEPTH {
+                    return Err(EditError::Invalid(format!(
+                        "pane {pane} is {MAX_SPLIT_DEPTH} splits deep already"
+                    )));
+                }
                 let (owner, account) = p.tabs[ti]
                     .root
                     .find(pane)

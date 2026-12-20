@@ -105,6 +105,25 @@ impl Node {
         out
     }
 
+    /// How many splits nest here at most, one inside another.
+    pub fn depth(&self) -> usize {
+        match self {
+            Node::Pane(_) => 0,
+            Node::Split { first, second, .. } => 1 + first.depth().max(second.depth()),
+        }
+    }
+
+    /// How many splits the pane `id` sits inside.
+    pub fn depth_of(&self, id: Id) -> Option<usize> {
+        match self {
+            Node::Pane(p) => (p.id == id).then_some(0),
+            Node::Split { first, second, .. } => first
+                .depth_of(id)
+                .or_else(|| second.depth_of(id))
+                .map(|d| d + 1),
+        }
+    }
+
     fn collect<'a>(&'a self, out: &mut Vec<&'a Pane>) {
         match self {
             Node::Pane(p) => out.push(p),

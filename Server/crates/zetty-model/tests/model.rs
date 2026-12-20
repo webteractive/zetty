@@ -349,3 +349,72 @@ fn a_ratio_out_of_range_is_brought_into_it() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Splits one inside another: a saved workspace must stay within what
+/// serde_json reads back (128 levels), or the next start sets it aside.
+#[test]
+fn splits_nest_only_as_deep_as_a_saved_workspace_reads_back() {
+    let (mut ws, _, _, mut pane) = ws_with_tab();
+    let split = |ws: &mut Workspace, pane| {
+        ws.apply(Edit::Split {
+            pane,
+            dir: Dir::Vertical,
+            cwd: "/tmp".into(),
+            account: None,
+        })
+    };
+    for _ in 0..zetty_model::MAX_SPLIT_DEPTH {
+        pane = split(&mut ws, pane).unwrap().created[0].id;
+    }
+    let e = split(&mut ws, pane).unwrap_err();
+    assert!(matches!(e, EditError::Invalid(_)), "{e}");
+    let saved = serde_json::to_string(&ws).unwrap();
+    let back: Workspace = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        back.projects[0].tabs[0].root.panes().len(),
+        zetty_model::MAX_SPLIT_DEPTH + 1
+    );
+}
+
+/// A project brought in nested deeper than a split can make is refused.
+#[test]
+fn an_import_nested_too_deep_is_refused() {
+    let (mut ws, project, _, mut pane) = ws_with_tab();
+    for _ in 0..zetty_model::MAX_SPLIT_DEPTH {
+        pane = ws
+            .apply(Edit::Split {
+                pane,
+                dir: Dir::Vertical,
+                cwd: "/tmp".into(),
+                account: None,
+            })
+            .unwrap()
+            .created[0]
+            .id;
+    }
+    let mut deep = ws
+        .projects
+        .iter()
+        .find(|p| p.id == project)
+        .unwrap()
+        .clone();
+    let root = deep.tabs[0].root.clone();
+    let extra = match &root {
+        Node::Split { second, .. } => second.panes()[0].clone(),
+        Node::Pane(p) => p.clone(),
+    };
+    let mut other = extra.clone();
+    other.id = Id::random();
+    other.session = format!("p-{}", &other.id.to_string()[..12]);
+    // One more level, around the whole tree.
+    deep.tabs[0].root = Node::Split {
+        dir: Dir::Horizontal,
+        ratio: 0.5,
+        first: Box::new(root),
+        second: Box::new(Node::Pane(other)),
+    };
+    let e = ws
+        .apply(Edit::ReplaceProject { project: deep })
+        .unwrap_err();
+    assert!(matches!(e, EditError::Invalid(_)), "{e}");
+}

@@ -603,8 +603,11 @@ here too). How each is carried out:
   `import_project` or `replace_project` edit too) has at most
   `MAX_PANES_PER_PROJECT` (128) panes, as an import starts them all under
   the edit lock, and is checked as a saved workspace is: each pane's session is its own `p-<12 hex>`, and it
-  carries no agent (the server records that from hooks only), else
-  `Invalid`. A removed pane that lived elsewhere ends no
+  carries no agent (the server records that from hooks only), and no tab
+  nests splits deeper than `MAX_SPLIT_DEPTH` (32), else `Invalid`; a
+  `Split` past that depth is refused too. Each split is two levels of the
+  saved JSON and serde_json reads back only 128: deeper, the next start set
+  the whole workspace aside (2026-12-20 bug sweep). A removed pane that lived elsewhere ends no
   holder, whatever runs under its name.
 - **Switching a project** (7c, `switch.rs`, zetty-model `app_format`):
   `ImportProject { project, elsewhere, client }` takes one of the app's
