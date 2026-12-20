@@ -31,17 +31,54 @@ extern "C" fn on_signal(sig: libc::c_int) {
     }
 }
 
-fn install_handlers(wake: &OwnedFd) {
-    WAKE_FD.store(wake.as_raw_fd(), Ordering::Relaxed);
-    for sig in [libc::SIGWINCH, libc::SIGTERM, libc::SIGHUP] {
-        // SAFETY: the handler only writes to a pipe.
-        unsafe {
-            let mut sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = on_signal as *const () as usize;
-            sa.sa_flags = libc::SA_RESTART;
-            libc::sigemptyset(&mut sa.sa_mask);
-            libc::sigaction(sig, &sa, std::ptr::null_mut());
+/// Signals that end the attach, besides SIGWINCH which resizes. SIGINT
+/// and SIGQUIT come only from outside (raw mode sends Ctrl+C and Ctrl+\
+/// to the program as bytes), and must not leave the terminal raw either.
+const SIGNALS: [libc::c_int; 5] = [
+    libc::SIGWINCH,
+    libc::SIGTERM,
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+];
+
+/// The attach's signal handlers, until dropped: then the ones before are
+/// back, and nothing writes to the wake pipe, which may be closed after.
+struct Handlers {
+    before: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+impl Handlers {
+    fn install(wake: &OwnedFd) -> Handlers {
+        WAKE_FD.store(wake.as_raw_fd(), Ordering::Relaxed);
+        let mut before = Vec::new();
+        for sig in SIGNALS {
+            // SAFETY: the handler only writes to a pipe; `old` is filled by
+            // sigaction.
+            unsafe {
+                let mut sa: libc::sigaction = std::mem::zeroed();
+                sa.sa_sigaction = on_signal as *const () as usize;
+                sa.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&mut sa.sa_mask);
+                let mut old: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, &sa, &mut old) == 0 {
+                    before.push((sig, old));
+                }
+            }
         }
+        Handlers { before }
+    }
+}
+
+impl Drop for Handlers {
+    fn drop(&mut self) {
+        for (sig, old) in &self.before {
+            // SAFETY: puts back what sigaction returned.
+            unsafe {
+                libc::sigaction(*sig, old, std::ptr::null_mut());
+            }
+        }
+        WAKE_FD.store(-1, Ordering::Relaxed);
     }
 }
 
@@ -83,7 +120,8 @@ fn readable(fds: &mut [PollFd<'_>], i: usize) -> bool {
         .is_some_and(|r| r.intersects(PollFlags::POLLIN | PollFlags::POLLHUP | PollFlags::POLLERR))
 }
 
-/// Returns the exit code: 0 when the session ended or stdin closed.
+/// Returns the exit code: 0 when the session ended, stdin closed or a
+/// signal ended the attach.
 pub fn run(name: &str) -> Result<u8, CliError> {
     let mut conn = client::holder(name)?;
     conn.set_timeout(None)?;
@@ -96,7 +134,9 @@ pub fn run(name: &str) -> Result<u8, CliError> {
     let mut reader = conn.stream().try_clone()?;
     let (wake_r, wake_w) = nix::unistd::pipe().map_err(io::Error::from)?;
     let (done_r, done_w) = nix::unistd::pipe().map_err(io::Error::from)?;
-    install_handlers(&wake_w);
+    // Dropped before the pipes (declared after them): no handler writes
+    // to a closed descriptor, or one reused since.
+    let handlers = Handlers::install(&wake_w);
     let raw = RawMode::enable()?;
 
     // Output and the session's end arrive on their own thread, so a full
@@ -126,6 +166,27 @@ pub fn run(name: &str) -> Result<u8, CliError> {
         status
     });
 
+    let stopped = keyboard(&mut writer, &wake_r, &done_r);
+    // Ends the output thread if it is still waiting, and waits for it, so
+    // nothing reaches the terminal once it is back to how it was.
+    let _ = writer.shutdown(std::net::Shutdown::Both);
+    let status = output.join().unwrap_or(None);
+    drop(raw);
+    drop(handlers);
+    stopped?;
+    if let Some(status) = status {
+        eprintln!("\r\n[session {name} ended: status {status}]");
+    }
+    Ok(0)
+}
+
+/// Sends keystrokes and resizes until stdin closes, a signal ends the
+/// attach, or the output side stops.
+fn keyboard(
+    writer: &mut std::os::unix::net::UnixStream,
+    wake_r: &OwnedFd,
+    done_r: &OwnedFd,
+) -> Result<(), CliError> {
     let stdin = io::stdin();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -141,34 +202,26 @@ pub fn run(name: &str) -> Result<u8, CliError> {
             Err(e) => return Err(io::Error::from(e).into()),
         }
         if readable(&mut fds, 1) {
-            break;
+            return Ok(());
         }
         if readable(&mut fds, 0) {
             let mut wake = [0u8; 64];
-            let n = nix::unistd::read(&wake_r, &mut wake).unwrap_or(0);
+            let n = nix::unistd::read(wake_r, &mut wake).unwrap_or(0);
             if wake[..n].contains(&WAKE_QUIT) {
-                break;
+                return Ok(());
             }
             if let Some((cols, rows)) = terminal_size() {
-                write_frame(&mut writer, &Frame::Control(Msg::Resize { cols, rows }))?;
+                write_frame(writer, &Frame::Control(Msg::Resize { cols, rows }))?;
             }
         }
         if readable(&mut fds, 2) {
             match stdin.lock().read(&mut buf) {
                 // stdin closed: the attach ends, the session carries on.
-                Ok(0) => break,
-                Ok(n) => write_frame(&mut writer, &Frame::Input(buf[..n].to_vec()))?,
+                Ok(0) => return Ok(()),
+                Ok(n) => write_frame(writer, &Frame::Input(buf[..n].to_vec()))?,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e.into()),
             }
         }
     }
-    // Ends the output thread if it is still waiting.
-    let _ = writer.shutdown(std::net::Shutdown::Both);
-    let status = output.join().unwrap_or(None);
-    drop(raw);
-    if let Some(status) = status {
-        eprintln!("\r\n[session {name} ended: status {status}]");
-    }
-    Ok(0)
 }

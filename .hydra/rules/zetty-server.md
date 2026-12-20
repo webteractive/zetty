@@ -431,6 +431,11 @@ here too). How each is carried out:
   Linux. `ZETTY_SERVER_DIR` overrides it; tests use short dirs under `/tmp`.
 - **No detach key.** Every byte, Ctrl+\ included, goes to the program
   (zmx's Ctrl+\ problem).
+- **An attach puts the terminal back however it ends**: the session's
+  end, stdin closing, or SIGTERM, SIGHUP, SIGINT or SIGQUIT from outside
+  (raw mode sends Ctrl+C as a byte, so those come only from `kill`), and
+  only once its output thread has stopped writing. Its handlers are put
+  back before the wake pipe closes.
 - **`send --enter` is two writes**, the `\r` 50 ms after the text (the lesson
   in `agent-pane-refresh.md`).
 

@@ -251,3 +251,97 @@ fn a_relative_cwd_is_taken_from_where_the_command_runs() {
         info.cwd
     );
 }
+
+/// `zetty-rs session attach NAME` on a pty of its own: the child, the
+/// pty's master (non-blocking), its slave, and the slave's settings before.
+fn attach_on_a_pty(
+    s: &Server,
+    name: &str,
+) -> (
+    std::process::Child,
+    std::fs::File,
+    OwnedFd,
+    nix::sys::termios::Termios,
+) {
+    let pty = nix::pty::openpty(None, None).unwrap();
+    let slave: OwnedFd = pty.slave;
+    let before = nix::sys::termios::tcgetattr(&slave).unwrap();
+    let child = s
+        .cli()
+        .args(["session", "attach", name])
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stdout(Stdio::from(slave.try_clone().unwrap()))
+        .stderr(Stdio::from(slave.try_clone().unwrap()))
+        .spawn()
+        .unwrap();
+    let master_fd = pty.master;
+    unsafe {
+        let fl = libc::fcntl(master_fd.as_raw_fd(), libc::F_GETFL);
+        libc::fcntl(master_fd.as_raw_fd(), libc::F_SETFL, fl | libc::O_NONBLOCK);
+    }
+    (child, std::fs::File::from(master_fd), slave, before)
+}
+
+/// Waits for the attach to exit, draining its pty meanwhile.
+fn attach_exit(
+    child: &mut std::process::Child,
+    master: &mut std::fs::File,
+    seen: &mut String,
+) -> std::process::ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = master.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            return st;
+        }
+        assert!(Instant::now() < deadline, "attach did not exit");
+        let mut buf = [0u8; 4096];
+        if let Ok(n) = master.read(&mut buf) {
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn assert_not_raw(slave: &OwnedFd, before: &nix::sys::termios::Termios) {
+    let after = nix::sys::termios::tcgetattr(slave).unwrap();
+    let pendin = nix::sys::termios::LocalFlags::PENDIN;
+    assert_eq!(
+        after.local_flags - pendin,
+        before.local_flags - pendin,
+        "terminal left in raw mode"
+    );
+    assert_eq!(
+        after.input_flags, before.input_flags,
+        "terminal left in raw mode"
+    );
+}
+
+#[test]
+fn an_attach_interrupted_from_outside_restores_the_terminal() {
+    let s = Server::start();
+    ok(s.run(&[
+        "session",
+        "new",
+        "--name",
+        "i",
+        "--",
+        "sh",
+        "-c",
+        "echo attached-here; sleep 60",
+    ]));
+    for sig in [libc::SIGINT, libc::SIGQUIT] {
+        let (mut child, mut master, slave, before) = attach_on_a_pty(&s, "i");
+        let mut seen = String::new();
+        read_until(&mut master, "attached-here", &mut seen);
+        unsafe { libc::kill(child.id() as i32, sig) };
+        attach_exit(&mut child, &mut master, &mut seen);
+        assert_not_raw(&slave, &before);
+    }
+}
