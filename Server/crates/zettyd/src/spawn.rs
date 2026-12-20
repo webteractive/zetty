@@ -25,6 +25,32 @@ const READY_FD: i32 = 3;
 /// its own account, set through `--env`, or the harness's default login.
 const NOT_PASSED_ON: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
 
+/// Variables zettyd set for itself (the Tailscale node's tuning, `TS_*`),
+/// each with the value it had before, which a holder gets instead (None:
+/// left out). A pane's own tsnet program or `tailscale` must not run
+/// with the server's knobs.
+static OWN_SETTINGS: std::sync::OnceLock<Vec<(OsString, Option<OsString>)>> =
+    std::sync::OnceLock::new();
+
+/// Records what setting zettyd's own environment changed: `before` is each
+/// changed variable with its earlier value.
+pub fn keep_from_holders(before: Vec<(OsString, Option<OsString>)>) {
+    let _ = OWN_SETTINGS.set(before);
+}
+
+/// The environment a holder starts with.
+fn holder_env() -> impl Iterator<Item = (OsString, OsString)> {
+    let own = OWN_SETTINGS.get().map(Vec::as_slice).unwrap_or(&[]);
+    std::env::vars_os()
+        .filter(|(k, _)| !NOT_PASSED_ON.iter().any(|n| k.as_bytes() == n.as_bytes()))
+        .filter_map(
+            move |(k, v)| match own.iter().find(|(name, _)| *name == k) {
+                Some((_, before)) => before.clone().map(|b| (k, b)),
+                None => Some((k, v)),
+            },
+        )
+}
+
 #[cfg(target_os = "macos")]
 const POSIX_SPAWN_SETSID: libc::c_short = 0x0400; // <sys/spawn.h>
 #[cfg(not(target_os = "macos"))]
@@ -102,8 +128,7 @@ pub fn spawn_disclaimed(holder_exe: &Path, args: &[OsString]) -> io::Result<(i32
     let mut argv: Vec<*mut libc::c_char> =
         argv_owned.iter().map(|c| c.as_ptr().cast_mut()).collect();
     argv.push(ptr::null_mut());
-    let env_owned: Vec<CString> = std::env::vars_os()
-        .filter(|(k, _)| !NOT_PASSED_ON.iter().any(|n| k.as_bytes() == n.as_bytes()))
+    let env_owned: Vec<CString> = holder_env()
         .filter_map(|(k, v)| {
             let mut kv = k.as_bytes().to_vec();
             kv.push(b'=');

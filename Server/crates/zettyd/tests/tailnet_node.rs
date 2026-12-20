@@ -148,3 +148,62 @@ fn a_corrupt_saved_sign_in_is_reported_and_forgotten_on_sign_out() {
     let (_, out, _) = zettyd(d.path(), &["tailnet", "status"]);
     assert_eq!(out.trim(), "signed out of Tailscale");
 }
+
+/// What a new pane of `s` prints for `line`.
+fn pane_prints(s: &Server, line: &str, expect: &str) -> String {
+    use zetty_proto::{Frame, Msg};
+    let mut c = s.conn();
+    let edit = |c: &mut zettyd::client::Conn, e: serde_json::Value| match c
+        .request(Msg::Edit { edit: e })
+        .unwrap()
+    {
+        Msg::Edited { applied, .. } => applied,
+        other => panic!("{other:?}"),
+    };
+    let a = edit(
+        &mut c,
+        serde_json::json!({"type": "new_project", "name": "p", "root": "/tmp", "preserve": true}),
+    );
+    let a = edit(
+        &mut c,
+        serde_json::json!({"type": "new_tab", "project": a["project"], "cwd": "/tmp", "owner": "server"}),
+    );
+    let session = a["created"][0]["session"].as_str().unwrap().to_owned();
+    let socket = match c
+        .request(Msg::Resolve {
+            name: session.clone(),
+        })
+        .unwrap()
+    {
+        Msg::Resolved { socket } => socket,
+        other => panic!("{other:?}"),
+    };
+    let mut h = zettyd::client::Conn::connect(Path::new(&socket), "test").unwrap();
+    h.send(&Frame::Input(line.as_bytes().to_vec())).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let to = Msg::To {
+            name: session.clone(),
+            msg: Box::new(Msg::Capture { vt: false }),
+        };
+        if let Msg::Captured { text } = c.request(to).unwrap()
+            && text.contains(expect)
+        {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "never saw {expect:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn panes_do_not_inherit_the_nodes_tuning() {
+    let d = server_dir();
+    let s = Server::start(d.path());
+    let text = pane_prints(
+        &s,
+        "echo \"ts\"\"=${TS_NO_LOGS_NO_SUPPORT-unset}/${TS_NETSTACK_KEEPALIVE_IDLE-unset}/${TS_NETSTACK_KEEPALIVE_INTERVAL-unset}.\"\r",
+        "ts=",
+    );
+    assert!(text.contains("ts=unset/unset/unset."), "{text}");
+}

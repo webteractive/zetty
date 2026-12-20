@@ -832,7 +832,10 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   `<state>/tailnet-state` (0600) on Linux. The device is
   `zetty-<machine>-server` (`ZETTY_TAILNET_NAME` overrides with any `zetty-`
   name); Glen ruled (2026-12-19) it stays the server's own device: the
-  app's device and Keychain item are never moved. The app ships zettyd
+  app's device and Keychain item are never moved. The node's `TS_*`
+  tuning (`prepare_env`, set first thing in `main`) never reaches a pane:
+  holders get a value the user had set before, or none
+  (`panes_do_not_inherit_the_nodes_tuning`). The app ships zettyd
   with the feature (7m: `build-server.sh` passes `--features
   zettyd/tailnet`, its stamp covers `Bridge/tailnet`; `build.rs` gives
   cgo `CC="xcrun --sdk macosx clang -arch …"` on macOS, without which the

@@ -2,7 +2,8 @@
 //! `tailnet` feature. The bridge holds one node per process; this is its
 //! `Transport`. Its C API is `Bridge/tailnet/include/zetty_tailnet.h`.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::collections::HashMap;
+use std::ffi::{CStr, CString, OsString, c_char, c_int};
 use std::io;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -58,9 +59,48 @@ const LOGIN_WAIT: Duration = Duration::from_secs(15);
 
 /// Sets the environment the node needs (no logs leave the machine, quick
 /// keepalives). First thing in `main`, before any thread: it calls setenv.
+/// Holders get the environment without them (`spawn::keep_from_holders`).
 pub fn prepare_env() {
+    let before: HashMap<OsString, OsString> = std::env::vars_os().collect();
     // SAFETY: no other thread runs yet.
     unsafe { zt_prepare_env() }
+    let after: HashMap<OsString, OsString> = std::env::vars_os().collect();
+    crate::spawn::keep_from_holders(set_aside(&before, &after));
+}
+
+/// What `zt_prepare_env` sets (`Bridge/tailnet/bridge.go`; keep in step).
+const NODE_TUNING: [&str; 3] = [
+    "TS_NO_LOGS_NO_SUPPORT",
+    "TS_NETSTACK_KEEPALIVE_IDLE",
+    "TS_NETSTACK_KEEPALIVE_INTERVAL",
+];
+
+/// Each variable the node's setup set or changed, with the value a holder
+/// gets instead: the one before, when it differed, else none. A knob with
+/// the same value before came from the app's own setup (a server started
+/// from a Zetty pane) and is left out too.
+fn set_aside(
+    before: &HashMap<OsString, OsString>,
+    after: &HashMap<OsString, OsString>,
+) -> Vec<(OsString, Option<OsString>)> {
+    let changed = after
+        .iter()
+        .filter(|(k, v)| before.get(*k) != Some(*v))
+        .map(|(k, _)| k.clone());
+    let mut names: Vec<OsString> = NODE_TUNING.iter().map(OsString::from).collect();
+    names.extend(changed);
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|k| {
+            let was = before
+                .get(&k)
+                .filter(|b| after.get(&k) != Some(*b))
+                .cloned();
+            (k, was)
+        })
+        .collect()
 }
 
 /// The last state the node reported: `{"state","authURL","error","browse"}`.
@@ -410,5 +450,38 @@ impl Transport for Node {
     fn logout(&self) -> io::Result<()> {
         // SAFETY: err is ours to read.
         call(|err| unsafe { zt_logout(err) }).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> HashMap<OsString, OsString> {
+        pairs
+            .iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect()
+    }
+
+    #[test]
+    fn holders_get_the_users_own_value_back_and_never_the_nodes() {
+        let before = env(&[
+            ("TS_NETSTACK_KEEPALIVE_IDLE", "1m"),
+            ("TS_NO_LOGS_NO_SUPPORT", "true"),
+            ("HOME", "/Users/me"),
+        ]);
+        let after = env(&[
+            ("TS_NETSTACK_KEEPALIVE_IDLE", "10s"),
+            ("TS_NETSTACK_KEEPALIVE_INTERVAL", "3s"),
+            ("TS_NO_LOGS_NO_SUPPORT", "true"),
+            ("HOME", "/Users/me"),
+        ]);
+        let aside: HashMap<_, _> = set_aside(&before, &after).into_iter().collect();
+        let get = |k: &str| aside.get(&OsString::from(k)).cloned();
+        assert_eq!(get("TS_NETSTACK_KEEPALIVE_IDLE"), Some(Some("1m".into())));
+        assert_eq!(get("TS_NETSTACK_KEEPALIVE_INTERVAL"), Some(None));
+        assert_eq!(get("TS_NO_LOGS_NO_SUPPORT"), Some(None));
+        assert_eq!(get("HOME"), None);
     }
 }

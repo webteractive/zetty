@@ -94,6 +94,9 @@ func zt_prepare_env() {
 	// out from under it. zt_start used to set them on a background queue at
 	// launch, racing the first pane; the laptop crashed in
 	// ghostty_surface_new when the pane won.
+	//
+	// zettyd keeps these out of its panes: keep its list (NODE_TUNING in
+	// tailnet.rs) in step.
 	envknob.SetNoLogsNoSupport()
 	envknob.Setenv("TS_NETSTACK_KEEPALIVE_IDLE", "10s")
 	envknob.Setenv("TS_NETSTACK_KEEPALIVE_INTERVAL", "3s")
