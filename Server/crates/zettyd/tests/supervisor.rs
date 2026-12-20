@@ -520,3 +520,45 @@ fn a_session_with_no_command_runs_the_login_shell_from_the_password_database() {
     };
     assert_eq!(info.command, [passwd_shell(), "-l".to_owned()]);
 }
+
+/// The list gives a session's size now, not the size it started at: a
+/// client resizes it through its holder, which zettyd never sees.
+#[test]
+fn the_list_gives_a_resized_sessions_size() {
+    let tmp = server_dir();
+    let s = Server::start(tmp.path());
+    let mut c = s.conn();
+    created(&mut c, Some("sized"), "exec cat");
+    let socket = match c
+        .request(Msg::Resolve {
+            name: "sized".into(),
+        })
+        .unwrap()
+    {
+        Msg::Resolved { socket } => socket,
+        other => panic!("not resolved: {other:?}"),
+    };
+    let mut a = Conn::connect(Path::new(&socket), "test").unwrap();
+    assert!(matches!(
+        a.request(Msg::Attach {
+            cols: 184,
+            rows: 50
+        })
+        .unwrap(),
+        Msg::Attached { .. }
+    ));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let listed = list(&mut c);
+        if (listed[0].cols, listed[0].rows) == (184, 50) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "listed {}x{}",
+            listed[0].cols,
+            listed[0].rows
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

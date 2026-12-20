@@ -139,9 +139,20 @@ impl Registry {
     }
 
     /// Every live session, sorted by name.
+    /// Every live session, at its size now: a resize goes straight to the
+    /// holder, which writes it to its meta file, so that is read here.
     pub fn list(&self) -> Vec<SessionInfo> {
         self.prune();
-        self.lock().values().cloned().collect()
+        let mut sessions: Vec<SessionInfo> = self.lock().values().cloned().collect();
+        for info in &mut sessions {
+            if let Ok(bytes) = std::fs::read(meta_path(&self.holders, &info.name))
+                && let Ok(now) = serde_json::from_slice::<SessionInfo>(&bytes)
+                && now.holder_pid == info.holder_pid
+            {
+                (info.cols, info.rows) = (now.cols, now.rows);
+            }
+        }
+        sessions
     }
 
     /// Drops sessions whose holder has exited (it removes its own files).
