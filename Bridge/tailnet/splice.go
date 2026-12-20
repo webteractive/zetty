@@ -10,8 +10,11 @@ import (
 )
 
 // splice joins a tsnet connection to one end of a Unix socketpair and
-// returns the other end's descriptor for Swift, which keeps its fd-based
-// socket code. Either side closing closes both.
+// returns the other end's descriptor for Swift (or zettyd), which keeps its
+// fd-based socket code. The remote closing its sending side is passed on as
+// a half-close of the local side, so a client that sends its last request
+// and waits still gets every reply; the local side ending, or either side
+// failing, closes both.
 func splice(conn net.Conn) (int, error) {
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	if err != nil {
@@ -50,7 +53,15 @@ func splice(conn net.Conn) (int, error) {
 	go func() {
 		_, err := io.Copy(localConn, conn)
 		report("from", err)
-		closeBoth()
+		if err != nil {
+			closeBoth()
+			return
+		}
+		// The remote's end of input: the local side reads its end and
+		// answers on; its closing ends the other copy, and both.
+		if uc, ok := localConn.(*net.UnixConn); !ok || uc.CloseWrite() != nil {
+			closeBoth()
+		}
 	}()
 	return fds[1], nil
 }

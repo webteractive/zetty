@@ -84,7 +84,8 @@ build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
   universal for releases) and imported as `ZettyTailnet`. Connections cross
   into Swift as **file descriptors**: one end of a socketpair the bridge
   splices to the tsnet connection, so the server, client and relay keep their
-  fd code. It is built with `ts_omit_peerapiserver`: on macOS, tsnet's peer
+  fd code. The remote closing its sending side reaches the fd as a
+  half-close (replies still flow back); the fd's side ending closes both. It is built with `ts_omit_peerapiserver`: on macOS, tsnet's peer
   API otherwise opens a TCP listener on **every interface** (`*:<port>`, found
   2026-11-10 with `lsof -a -p <pid> -iTCP -sTCP:LISTEN`), and Zetty needs none
   of it (Taildrop, peer DNS). Its WireGuard UDP socket is the only other
