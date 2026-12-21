@@ -1184,7 +1184,10 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   apt (`gcc-x86-64-linux-gnu libc6-dev-amd64-cross`), its Rust target,
   libghostty-vt from `fetch-ghostty.sh <arch>-linux`, and `TARGET_CC`,
   which zettyd's `build.rs` hands to cgo. The version comes from `cargo
-  pkgid`, since a cross-built zettyd does not run there. Copying the tree
+  pkgid`, since a cross-built zettyd does not run there, and is the app's
+  (`releasing.md`); `--version X.Y.Z` builds at another one for a local
+  release (through `set-version.sh`, with `Cargo.toml` and `Cargo.lock`
+  put back afterwards). Copying the tree
   into the VM from macOS needs `COPYFILE_DISABLE=1 tar`, or `._*` files
   land in the tarball. The release attaches both; if the app's release
   already has a `SHA256SUMS`, the server's line goes into that one file.

@@ -131,12 +131,6 @@ if [ "$LOCAL" -eq 0 ]; then
   gh auth status >/dev/null 2>&1 || die "gh is not authenticated — run: gh auth login"
 else
   command -v tailscale >/dev/null 2>&1 || die "tailscale (its CLI) is required to share a local release"
-  # Only the tarballs SHA256SUMS lists, each checked: the folder also
-  # keeps earlier versions' (scripts/local-release-assets.sh).
-  LINUX_ASSETS=
-  if [ -n "$LINUX_DIR" ]; then
-    LINUX_ASSETS=$(./scripts/local-release-assets.sh "$LINUX_DIR") || die "the server tarballs in $LINUX_DIR are not ready"
-  fi
 fi
 
 [ -z "$(git status --porcelain)" ] || die "working tree is dirty — commit or stash first"
@@ -175,6 +169,14 @@ case "$LEVEL" in
 esac
 TAG="v$VERSION"
 
+# Only the tarballs SHA256SUMS lists, each checked, and each of this
+# release's version: the server's moves with the app's, and the folder also
+# keeps earlier versions' (scripts/local-release-assets.sh).
+LINUX_ASSETS=
+if [ "$LOCAL" -eq 1 ] && [ -n "$LINUX_DIR" ]; then
+  LINUX_ASSETS=$(./scripts/local-release-assets.sh "$LINUX_DIR" "$VERSION") || die "the server tarballs in $LINUX_DIR are not ready"
+fi
+
 # A tag that already exists means someone (or some earlier half-run) got here
 # first; resolving that is a judgement call, not something to paper over.
 if [ "$LOCAL" -eq 0 ]; then
@@ -195,7 +197,7 @@ if [ "$LOCAL" -eq 1 ]; then
   BASE="https://$DNS$SERVE_PATH"
   cat <<PLAN
 Local release plan (nothing is committed, tagged, pushed or published)
-  version      $CURRENT -> $VERSION   (Project.swift, put back afterwards)
+  version      $CURRENT -> $VERSION   (Project.swift and Server/, put back afterwards)
   assets       $DMG
                $SHA
 $(for a in $LINUX_ASSETS; do printf '               %s\n' "$LINUX_DIR/$a"; done)
@@ -206,7 +208,7 @@ PLAN
 else
 cat <<PLAN
 Release plan
-  version      $CURRENT -> $VERSION   (Project.swift: $PLIST_KEY)
+  version      $CURRENT -> $VERSION   (Project.swift: $PLIST_KEY, and the server's in Server/)
   commit       chore(release): $TAG
   tag          $TAG (annotated, on the release commit)
   assets       $DMG
@@ -234,15 +236,18 @@ mise exec -- swift test >/dev/null || die "tests failed — not releasing"
 
 # --- Bump + commit -----------------------------------------------------------
 echo "==> bumping $PLIST_KEY to $VERSION"
-# A local release puts Project.swift back however the script ends, and the
-# project generated from it: package.sh generated it at the new version, and
-# the generated Info.plists are not tracked, so later builds said they were it.
-[ "$LOCAL" -eq 0 ] || trap 'git checkout --quiet -- Project.swift && { mise exec -- tuist generate --no-open >/dev/null 2>&1 || echo "warning: run mise exec -- tuist generate --no-open: the generated project still carries $VERSION" >&2; }' EXIT
+# A local release puts the version files back however the script ends, and
+# the project generated from them: package.sh generated it at the new
+# version, and the generated Info.plists are not tracked, so later builds
+# said they were it.
+[ "$LOCAL" -eq 0 ] || trap 'git checkout --quiet -- Project.swift Server/Cargo.toml Server/Cargo.lock && { mise exec -- tuist generate --no-open >/dev/null 2>&1 || echo "warning: run mise exec -- tuist generate --no-open: the generated project still carries $VERSION" >&2; }' EXIT
 sed -i '' "s/\"$PLIST_KEY\": \"$CURRENT\"/\"$PLIST_KEY\": \"$VERSION\"/" Project.swift
 git diff --quiet -- Project.swift && die "version bump changed nothing — check Project.swift"
+# The server's version is the app's (theServerMovesWithTheAppsVersion).
+Server/scripts/set-version.sh "$VERSION" || die "could not set the server's version to $VERSION"
 
 if [ "$LOCAL" -eq 0 ]; then
-  git add Project.swift
+  git add Project.swift Server/Cargo.toml Server/Cargo.lock
   git commit -m "chore(release): $TAG"
   RELEASE_COMMIT=$(git rev-parse HEAD)
   git push "$REMOTE" "$BRANCH"

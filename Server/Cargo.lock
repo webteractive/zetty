@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "zetty-cli"
-version = "0.1.1"
+version = "0.1.64"
 dependencies = [
  "clap",
  "libc",
@@ -550,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "zetty-client"
-version = "0.1.1"
+version = "0.1.64"
 dependencies = [
  "libc",
  "serde_json",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "zetty-holder"
-version = "0.1.1"
+version = "0.1.64"
 dependencies = [
  "libc",
  "libghostty-vt",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "zetty-model"
-version = "0.1.1"
+version = "0.1.64"
 dependencies = [
  "serde",
  "serde_json",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "zetty-proto"
-version = "0.1.1"
+version = "0.1.64"
 dependencies = [
  "libc",
  "serde",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "zettyd"
-version = "0.1.1"
+version = "0.1.64"
 dependencies = [
  "libc",
  "nix",

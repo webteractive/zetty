@@ -294,7 +294,9 @@ set, or through its gated test (`ZETTY_E2E_SERVICE=1 cargo test -p zettyd
 On Linux, `Server/scripts/package-linux.sh` builds the server tarball and
 its `SHA256SUMS` into `Server/dist/` for that machine, or with `x86_64` /
 `aarch64` cross-builds the other one (it names the apt packages and Rust
-target it needs; the arm64 VM builds x86_64 this way); unpacked, its `install.sh` installs
+target it needs; the arm64 VM builds x86_64 this way; `--version X.Y.Z`
+builds at a local release's version, as the server's moves with the app's);
+unpacked, its `install.sh` installs
 it for the user (versions under `~/.local/share/zetty`, a systemd user
 service, `zettyd setup`), and `zettyd update --from <tarball>` (with
 `SHA256SUMS` beside it) moves an install to another build. Try both in the

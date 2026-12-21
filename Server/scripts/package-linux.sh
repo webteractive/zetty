@@ -7,24 +7,60 @@
 # The release attaches both; `zettyd update` checks one against the other.
 # SHA256SUMS lists every tarball of this version in dist/.
 #
-# Usage: package-linux.sh [x86_64 | aarch64]   (default: this machine's)
+# Usage: package-linux.sh [--version X.Y.Z] [x86_64 | aarch64]   (default: this machine's)
 # The other architecture is cross-built: it needs that target's gcc and
 # libc (apt) and Rust target (rustup), and says which when one is missing.
+# --version builds at that version instead of Cargo.toml's and puts
+# Cargo.toml and Cargo.lock back afterwards: a local release's bump is not
+# committed, and the server's version moves with the app's.
 set -eu
 server=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$server/.." && pwd)
+want=
+arch_arg=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --version) [ $# -ge 2 ] && [ -n "$2" ] || { echo "package-linux.sh: --version needs X.Y.Z" >&2; exit 1; }
+                   want=$2; shift 2 ;;
+        --version=*) want=${1#--version=}
+                     [ -n "$want" ] || { echo "package-linux.sh: --version needs X.Y.Z" >&2; exit 1; }
+                     shift ;;
+        *) arch_arg=$1; shift ;;
+    esac
+done
+case "$want" in
+    "") ;;
+    *[!0-9.]*|.*|*.|*..*|*.*.*.*) echo "package-linux.sh: not a version: $want (X.Y.Z, digits only)" >&2; exit 1 ;;
+    *.*.*) ;;
+    *) echo "package-linux.sh: not a version: $want (X.Y.Z, digits only)" >&2; exit 1 ;;
+esac
 if [ "$(uname -s)" != Linux ]; then
     echo "package-linux.sh: build this on Linux (macOS gets the server inside the app)" >&2
     exit 1
 fi
 cd "$server"
 host=$(uname -m)
-arch=${1:-$host}
+arch=${arch_arg:-$host}
 case "$arch" in
     x86_64 | aarch64) ;;
     *) echo "package-linux.sh: build for x86_64 or aarch64, not $arch" >&2; exit 1 ;;
 esac
 triple="$arch-unknown-linux-gnu"
+stage=
+saved=
+cleanup() {
+    [ -z "$stage" ] || rm -rf "$stage"
+    if [ -n "$saved" ]; then
+        cp "$saved/Cargo.toml" "$saved/Cargo.lock" "$server/"
+        rm -rf "$saved"
+    fi
+}
+trap cleanup EXIT
+if [ -n "$want" ]; then
+    saved=$(mktemp -d)
+    cp "$server/Cargo.toml" "$server/Cargo.lock" "$saved/"
+    sh scripts/set-version.sh "$want" "$server"
+fi
 if [ "$arch" = "$host" ]; then
     sh scripts/fetch-ghostty.sh
     target=
@@ -66,7 +102,6 @@ done
 version=$(cargo pkgid -p zettyd | sed 's/.*[#@]//')
 name="zetty-server-$version"
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
 top="$stage/$name"
 mkdir -p "$top/bin" "$top/share/zetty/mods"
 cp "$out/zettyd" "$out/zetty-holder" "$out/zetty-rs" "$top/bin/"

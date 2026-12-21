@@ -194,3 +194,91 @@ private func stubTailscale(serveStatus: String = "{}") throws -> (path: String, 
     #expect(regen != nil && put != nil && put!.upperBound <= regen!.lowerBound,
             "the trap must regenerate after putting Project.swift back: \(line)")
 }
+
+private let server = scripts.deletingLastPathComponent().appendingPathComponent("Server")
+
+/// Server/Cargo.toml and Server/Cargo.lock copied into a fresh folder.
+private func serverManifests() throws -> URL {
+    let dir = try tempDir()
+    for name in ["Cargo.toml", "Cargo.lock"] {
+        try FileManager.default.copyItem(at: server.appendingPathComponent(name), to: dir.appendingPathComponent(name))
+    }
+    return dir
+}
+
+private func runServerScript(_ script: String, _ args: [String]) throws -> Run {
+    try run("../Server/scripts/\(script)", args)
+}
+
+/// Each workspace crate's version in a Cargo.lock: the packages with no `source`.
+private func ownCrates(_ lock: String) -> [String: String] {
+    var found: [String: String] = [:]
+    for block in lock.components(separatedBy: "[[package]]").dropFirst() {
+        guard !block.contains("\nsource = "),
+              let name = block.firstMatch(of: /\nname = "([^"]+)"/)?.output.1,
+              let version = block.firstMatch(of: /\nversion = "([^"]+)"/)?.output.1 else { continue }
+        found[String(name)] = String(version)
+    }
+    return found
+}
+
+// The server's version moves with the app's (Glen, 2026-12-21): one script
+// sets it in Cargo.toml and in the lock's lines for our own crates, which
+// `cargo build --locked` would otherwise refuse.
+@Test func setVersionMovesTheServerAndOnlyItsOwnCrates() throws {
+    let dir = try serverManifests()
+    let lockBefore = try String(contentsOf: dir.appendingPathComponent("Cargo.lock"), encoding: .utf8)
+    let r = try runServerScript("set-version.sh", ["9.8.7", dir.path])
+    #expect(r.status == 0, "\(r.err)")
+    let toml = try String(contentsOf: dir.appendingPathComponent("Cargo.toml"), encoding: .utf8)
+    #expect(toml.contains("[workspace.package]\nversion = \"9.8.7\"\n"))
+    let lock = try String(contentsOf: dir.appendingPathComponent("Cargo.lock"), encoding: .utf8)
+    let own = ownCrates(lock)
+    #expect(own.count == 6 && own.values.allSatisfy { $0 == "9.8.7" }, "\(own)")
+    let before = lockBefore.split(separator: "\n", omittingEmptySubsequences: false)
+    let after = lock.split(separator: "\n", omittingEmptySubsequences: false)
+    #expect(before.count == after.count)
+    #expect(zip(before, after).filter { $0 != $1 }.count == 6, "only our six crates' version lines change")
+}
+
+@Test func setVersionRefusesWhatIsNotXYZ() throws {
+    let dir = try serverManifests()
+    for version in ["1.2", "1.2.3.4", "1.2.3/x", "v1.2.3", ""] {
+        let r = try runServerScript("set-version.sh", [version, dir.path])
+        #expect(r.status != 0, "\(version)")
+    }
+    let toml = try String(contentsOf: dir.appendingPathComponent("Cargo.toml"), encoding: .utf8)
+    #expect(!toml.contains("1.2.3"))
+}
+
+// A local release's bump is not committed, so its tarballs are built with
+// `package-linux.sh --version <the release's>`; ones built at any other
+// version would never reach a box that has the previous release.
+@Test func aLocalReleaseRefusesTarballsOfAnotherVersion() throws {
+    let names = ["zetty-server-0.1.0-linux-aarch64.tar.gz", "zetty-server-0.1.0-linux-x86_64.tar.gz"]
+    let dir = try dist(listed: names, stale: [])
+    let wrong = try run("local-release-assets.sh", [dir.path, "0.2.0"])
+    #expect(wrong.status != 0)
+    #expect(wrong.err.contains("0.1.0") && wrong.err.contains("package-linux.sh --version 0.2.0"), "\(wrong.err)")
+    let right = try run("local-release-assets.sh", [dir.path, "0.1.0"])
+    #expect(right.status == 0, "\(right.err)")
+    #expect(right.out.split(separator: "\n").map(String.init) == names)
+}
+
+@Test func aReleaseMovesTheServersVersionWithTheApps() throws {
+    let script = try String(contentsOf: scripts.appendingPathComponent("release.sh"), encoding: .utf8)
+    let lines = script.split(separator: "\n").map(String.init)
+    #expect(lines.contains { $0.contains("Server/scripts/set-version.sh \"$VERSION\"") }, "release.sh must set the server's version")
+    let add = lines.first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("git add Project.swift") } ?? ""
+    #expect(add.contains("Server/Cargo.toml") && add.contains("Server/Cargo.lock"), "the release commit: \(add)")
+    let trap = lines.first { $0.contains("trap ") && $0.contains("git checkout --quiet --") } ?? ""
+    #expect(trap.contains("Server/Cargo.toml") && trap.contains("Server/Cargo.lock"), "a local release puts them back: \(trap)")
+    let linux = lines.first { $0.contains("local-release-assets.sh \"$LINUX_DIR\"") } ?? ""
+    #expect(linux.contains("\"$VERSION\""), "a local release checks its tarballs' version: \(linux)")
+}
+
+@Test func packageLinuxRefusesABadVersionBeforeBuilding() throws {
+    let r = try runServerScript("package-linux.sh", ["--version", "1.2"])
+    #expect(r.status != 0)
+    #expect(r.err.contains("not a version"), "\(r.err)")
+}

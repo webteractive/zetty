@@ -166,3 +166,17 @@ private func codeLines(_ text: String) -> [String] {
         }
     }
 }
+
+@Test func theServerMovesWithTheAppsVersion() throws {
+    // Glen's ruling (2026-12-21): the server's version is the app's, so a
+    // release's tarballs and bundled zettyd say which Zetty they came with,
+    // and every release reaches boxes that compare versions (`zettyd update`
+    // answers "already at" otherwise). scripts/release.sh moves both through
+    // Server/scripts/set-version.sh.
+    let project = try String(contentsOf: repo.appendingPathComponent("Project.swift"), encoding: .utf8)
+    let cargo = try String(contentsOf: repo.appendingPathComponent("Server/Cargo.toml"), encoding: .utf8)
+    let app = project.firstMatch(of: /"CFBundleShortVersionString": "([0-9.]+)"/)?.output.1
+    let server = cargo.firstMatch(of: /\[workspace\.package\]\s*\nversion = "([0-9.]+)"/)?.output.1
+    #expect(app != nil && server != nil)
+    #expect(app.map(String.init) == server.map(String.init), "Project.swift is \(app ?? "?"), Server/Cargo.toml is \(server ?? "?")")
+}

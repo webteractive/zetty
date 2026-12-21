@@ -175,12 +175,16 @@ to Zetty's own server ships, each release attaches
 `Server/scripts/package-linux.sh`, the other arch with `x86_64`/`aarch64`
 as a cross build) with their lines in the release's
 `SHA256SUMS`, which `zettyd update` checks before it changes anything.
-**A release that changes the server moves its version** (`[workspace.package]`
-in `Server/Cargo.toml`, apart from the app's): `install.sh` leaves an
-install of the same version as it is and `zettyd update` answers "already
-at", so a tarball that kept it would reach no box that has the previous
-one (0.1.1, 2026-12-21, over the 0.1.0 dev builds on the test boxes). Not
-wired into `release.sh`; `zetty-server.md` has the layout.
+**The server's version is the app's** (Glen, 2026-12-21): `[workspace.package]`
+in `Server/Cargo.toml` always equals `Project.swift`'s version
+(`theServerMovesWithTheAppsVersion`). `release.sh` sets both, the server's
+through `Server/scripts/set-version.sh X.Y.Z` (Cargo.toml and our six
+crates' lines in Cargo.lock, so `--locked` builds take it), and commits
+`Project.swift`, `Server/Cargo.toml` and `Server/Cargo.lock` together. So
+every release reaches the boxes: `install.sh` leaves an install of the same
+version as it is and `zettyd update` answers "already at", which is why a
+server version that stood still once reached no test box (the 0.1.1 dev
+builds, 2026-12-21, before this ruling). `zetty-server.md` has the layout.
 
 ## Local release (`release.sh --local`, 2026-12-20)
 
@@ -202,7 +206,10 @@ uncommitted.
   newest. **Only the tarballs `SHA256SUMS` lists ship**, each checked
   against its sum (`scripts/local-release-assets.sh`): package-linux.sh
   never empties `dist/`, and an earlier version's tarball beside the new
-  one sorted first, so `zettyd update` took it.
+  one sorted first, so `zettyd update` took it. **Each must be the
+  release's version**: the bump is not committed, so build them with
+  `Server/scripts/package-linux.sh --version <the release's version>`,
+  which sets it for the build and puts `Cargo.toml` and `Cargo.lock` back.
 - `scripts/serve-local-releases.sh start` (which `--local` runs) shares the
   root on the tailnet only: Tailscale's macOS app cannot serve a folder (its
   sandbox, "Path serving is not supported on macOS"), so a Python file
