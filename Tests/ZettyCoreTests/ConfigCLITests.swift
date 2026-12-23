@@ -123,3 +123,16 @@ private let report = ConfigReport(scope: "app", settings: [
     #expect(ControlCLI.renderConfig(one, json: false, action: .get).contains("zetty config get --json appearance"))
     #expect(ControlCLI.renderConfig(report, json: false, action: .list).contains("zetty config list --json"))
 }
+
+/// A word the shell kept together stays one word when the stored command
+/// line runs later: anything beyond plain characters is quoted, not only
+/// spaces (`a;b` would otherwise run `b`).
+@Test func aWordWithShellCharactersStaysQuoted() {
+    for word in ["a;b", "$(id)", "`id`", "a|b", "a&b", "it's", "a\tb", "*", "~/x", "a>b", "#x", "!x"] {
+        let value = parsed(["set", "--project", "web", "agent.claude", "claude", "--flag", word])?.value
+        #expect(value == "claude --flag " + "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'",
+                "\(word)")
+    }
+    #expect(parsed(["set", "--project", "web", "agent.claude", "claude", "--model=opus-4", "a/b.c,d@e%f+g:h"])?.value
+        == "claude --model=opus-4 a/b.c,d@e%f+g:h")
+}

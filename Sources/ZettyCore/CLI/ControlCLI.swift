@@ -1589,12 +1589,18 @@ public enum ControlCLI {
         return words.map(shellWord).joined(separator: " ")
     }
 
-    /// `word` as the shell would need it typed: single-quoted when it is
-    /// empty or holds a space.
+    /// `word` as the shell would need it typed to stay one plain word: as it
+    /// is when every character is in `plainShellCharacters`, else
+    /// single-quoted. An allowlist, so `;`, `$(…)`, backticks, `|`, `&` and
+    /// globs the caller's shell kept quoted stay quoted when the stored
+    /// command line runs later.
     static func shellWord(_ word: String) -> String {
-        guard word.isEmpty || word.contains(where: \.isWhitespace) else { return word }
+        if !word.isEmpty, word.unicodeScalars.allSatisfy(plainShellCharacters.contains) { return word }
         return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
+
+    private static let plainShellCharacters = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-")
 
     /// The human or JSON form of a config report. Pure, so it is testable.
     public static func renderConfig(_ report: ConfigReport, json: Bool,
