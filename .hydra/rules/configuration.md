@@ -54,6 +54,13 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   `onConfigSaved` so `AppDelegate` reloads at once: its in-memory `appConfig`
   is otherwise stale until the 1s file poll, and an `AppDelegate` save in that
   window would overwrite the Settings write.
+- **Every config key has a descriptor in `AppSettingKeys`** too (2026-12-23):
+  its kind, group, default, and how `zetty config` reads, checks and writes
+  it (`SettingDescriptor`). The parser stays lenient for hand edits; the
+  descriptor refuses what Settings could not have written (`ture`, an
+  unknown scheme, an ssh host starting with `-`).
+  `everyParsedKeyHasADescriptor` reads `AppConfig.parse`'s `case` labels and
+  fails on a key without one.
 - **`preserve-sessions = true|false`** (default true since 2026-11-13, when
   zmx started shipping inside the app; an existing `false` line is left
   alone) — panes run inside zmx sessions so they survive quit/relaunch. The reattach,
