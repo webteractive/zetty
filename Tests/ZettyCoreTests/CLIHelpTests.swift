@@ -11,7 +11,10 @@ import Testing
 /// fails `everyVerbHasRealisticArguments`.
 private let actingArguments: [String: [String]] = [
     "status": ["--json"],
-    "config": ["set", "zetty-server", "true"],
+    // Everything after `config`'s key is the value, `-h` included (see
+    // `helpFlagsAfterTheKeyBelongToTheValue`), so its acting form stops
+    // before the key.
+    "config": ["set", "--project", "web"],
     "ls": [],
     "send": ["--pane", "abcd1234", "echo", "hi", "--enter"],
     "capture": ["--pane", "abcd1234", "--lines", "5"],

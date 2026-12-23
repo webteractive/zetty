@@ -121,8 +121,10 @@ tuist test ZettyServerTests --no-selective-testing
 
 `tuist test` rewrites the Xcode project for its test targets (without the
 build-stamp phase); run `tuist generate` again before the next build. A
-`scripts/build.sh` straight after `tuist test` reports success while
-compiling nothing, and leaves the last app in DerivedData.
+`tuist test <scheme>` also keeps only that scheme's, and `-scheme zetty` then
+builds the Swift package's `zetty` CLI instead of the app, says BUILD
+SUCCEEDED, and leaves the last app in DerivedData; `scripts/build.sh` refuses
+to build while the app's scheme is missing (2026-12-23).
 
 ## An isolated test instance
 

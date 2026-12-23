@@ -110,3 +110,41 @@ private let keybinds = AppConfig.parse("keybind = a=b\nfont-size = 13\nkeybind =
     let c = try JSONDecoder().decode(ConfigCommand.self, from: Data(#"{"action":"list"}"#.utf8))
     #expect(c == ConfigCommand(action: .list, key: nil, value: nil, add: false, all: false, project: nil))
 }
+
+// MARK: - Final review
+
+/// A line break would write a second line, which the next load reads as a
+/// key of its own (a Ghostty line libghostty may reject, dropping them all).
+@Test func aLineBreakInAnyValueIsRefused() {
+    for (key, value) in [("zetty-file-tree-ignore", "node_modules\nfont-size = banana"),
+                         ("editor", "code\r\n--wait"),
+                         ("ghostty.font-family", "Menlo\r\nfont-size = banana"),
+                         ("bind", "x close-pane\u{2028}y split-vertical")] {
+        #expect(refusal(cmd(.set, key, value)) == "\(key): a value is one line", "\(key)")
+    }
+}
+
+/// The file's own forms: "2h", and "off" for none.
+@Test func durationsTakeHoursAndOff() throws {
+    #expect(try apply(cmd(.set, "hibernate-after", "2h")).config.hibernateAfter == 7200)
+    let on = try apply(cmd(.set, "hibernate-after", "60m")).config
+    #expect(try apply(cmd(.set, "hibernate-after", "off"), to: on).config.hibernateAfter == 0)
+}
+
+/// What the file would read back differently is refused, not saved as
+/// something else (0.5 seconds is written "0", which is off).
+@Test func aValueTheFileCannotHoldIsRefused() {
+    #expect(refusal(cmd(.set, "hibernate-after", "0.5"))
+        == "hibernate-after: \"0.5\" would be saved as 0")
+    #expect(refusal(cmd(.set, "zetty-file-tree-width", "0.4"))
+        == "zetty-file-tree-width: \"0.4\" would be saved as 220")
+}
+
+@Test func unsetRemovesARetiredKey() throws {
+    let config = AppConfig.parse("zetty-retired-thing = 1\n")
+    #expect(config.unsupportedKeys == ["zetty-retired-thing"])
+    let r = try apply(cmd(.unset, "zetty-retired-thing"), to: config)
+    #expect(r.config.unsupportedKeys.isEmpty)
+    #expect(r.message == "zetty-retired-thing removed")
+    #expect(refusal(cmd(.unset, "zetty-retired-thing")) == "zetty-retired-thing is not set")
+}

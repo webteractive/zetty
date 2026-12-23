@@ -299,3 +299,16 @@ import Testing
     #expect(!on.ghostty.contains { $0.key == "zetty-server" })
     #expect(AppConfig.parse(on.rendered()).serverEnabled)
 }
+
+/// `zetty config` must not say "saved" when the file could not be written.
+@Test func configStoreSaveCheckedThrowsWhenItCannotWrite() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zetty-ro-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        try? FileManager.default.removeItem(at: dir)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+    let store = ConfigStore(fileURL: dir.appendingPathComponent("config"))
+    #expect(throws: (any Error).self) { try store.saveChecked(AppConfig()) }
+}

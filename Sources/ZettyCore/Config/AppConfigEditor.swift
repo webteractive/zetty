@@ -23,6 +23,13 @@ public enum AppConfigEditor {
             throw SettingRefusal("which setting? zetty config \(command.action.rawValue) <key>")
         }
         let key = rawKey.lowercased()
+        if let value = command.value { try SettingCheck.oneLine(key, value) }
+        if command.action == .unset, AppConfig.isReservedButUnsupported(key), AppSettingKeys.descriptor(key) == nil {
+            guard config.unsupportedKeys.contains(key) else { throw SettingRefusal("\(key) is not set") }
+            var next = config
+            next.unsupportedKeys.removeAll { $0 == key }
+            return (next, "\(key) removed", false)
+        }
         if key.hasPrefix(ghosttyPrefix) {
             return try applyGhostty(command, String(rawKey.dropFirst(ghosttyPrefix.count)), config)
         }
@@ -39,6 +46,12 @@ public enum AppConfigEditor {
                 next = try AppSettingKeys.settingBindings(config, key, values)
             } else {
                 try descriptor.write(&next, raw, context)
+            }
+            // What the file would read back differently (0.5 seconds is
+            // written "0", which is off) is refused, not saved as that.
+            let saved = descriptor.read(AppConfig.parse(next.rendered()))
+            if saved != descriptor.read(next) {
+                throw SettingRefusal("\(key): \"\(raw)\" would be saved as \(saved.display)")
             }
             let shown = descriptor.read(next).display
             let message = next == config ? "\(key) is already \(shown)" : "\(key) = \(shown)"

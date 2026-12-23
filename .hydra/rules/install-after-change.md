@@ -40,7 +40,9 @@ open -a /Applications/zetty.app
   bundle whose `ZettyBuildCommit` does not match HEAD. Verify the two are
   equal rather than assuming; they are the only evidence the copy is current.
 - **Regenerate first if `tuist test` ran** — it rewrites the xcodeproj without
-  the script phases, so the stamp silently does not run at all.
+  the script phases, so the stamp silently does not run at all, and
+  `tuist test <scheme>` drops the app's scheme, so `-scheme zetty` builds the
+  package's CLI instead (`scripts/build.sh` refuses then, 2026-12-23).
 - **Restarting is part of it.** The live process keeps executing the OLD
   in-memory code until it is relaunched, so an install without a restart looks
   exactly like an install that did not happen. `preserve-sessions` reattaches

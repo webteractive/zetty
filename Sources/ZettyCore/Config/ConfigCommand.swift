@@ -58,6 +58,12 @@ public struct ConfigReport: Codable, Equatable, Sendable {
         public let group: String
         public let applies: SettingApplies
 
+        /// The same entry offering `choices`.
+        func offering(_ choices: [String]) -> Entry {
+            Entry(key: key, value: value, effective: effective, default: `default`, isDefault: isDefault,
+                  kind: kind, choices: choices, group: group, applies: applies)
+        }
+
         public init(key: String, value: SettingValue, effective: SettingValue, default: SettingValue,
                     isDefault: Bool, kind: String, choices: [String]?, group: String, applies: SettingApplies) {
             self.key = key

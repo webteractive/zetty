@@ -7,8 +7,18 @@ public enum ProjectConfigEditor {
     /// How `list` shows an env value; `get env.<NAME>` prints it.
     public static let masked = "••••"
 
+    /// `palette`: the ids `color` takes, listed as its choices.
     public static func report(_ state: ProjectConfigState, project: ConfigReport.ProjectRef, all: Bool,
-                              key: String?) throws(SettingRefusal) -> ConfigReport {
+                              key: String?, palette: [String] = []) throws(SettingRefusal) -> ConfigReport {
+        let report = try plainReport(state, project: project, all: all, key: key)
+        guard !palette.isEmpty else { return report }
+        var withPalette = report
+        withPalette.settings = report.settings.map { $0.key == "color" ? $0.offering(palette) : $0 }
+        return withPalette
+    }
+
+    private static func plainReport(_ state: ProjectConfigState, project: ConfigReport.ProjectRef, all: Bool,
+                                    key: String?) throws(SettingRefusal) -> ConfigReport {
         if let key {
             let descriptor = try descriptor(key)
             return ConfigReport(scope: "project", project: project,
@@ -43,6 +53,7 @@ public enum ProjectConfigEditor {
             throw SettingRefusal("\(command.action.rawValue) changes nothing; ask for set or unset")
         }
         let raw = command.action == .set ? try value(command, key) : nil
+        if let raw { try SettingCheck.oneLine(key, raw) }
 
         if ProjectSettingKeys.actionKeys.contains(key) {
             return (state.settings, try action(key, raw, state, context), actionMessage(key, raw, state))
@@ -71,8 +82,16 @@ public enum ProjectConfigEditor {
                                _ context: SettingContext) throws(SettingRefusal) -> ProjectAction? {
         switch key {
         case "layout":
-            guard let raw else { return .clearLayout }
-            return try SettingCheck.choice("layout", raw, ["capture", "clear"]) == "capture" ? .captureLayout : .clearLayout
+            let capture = try raw.map { raw throws(SettingRefusal) in
+                try SettingCheck.choice("layout", raw, ["capture", "clear"]) == "capture"
+            } ?? false
+            if capture { return .captureLayout }
+            // Only the repo file's layout is the project's; the global
+            // default is Settings' to change.
+            guard state.layout.hasPrefix(repoLayoutPrefix) else {
+                throw SettingRefusal("\(state.projectName) has no layout in .zetty/project.json to clear")
+            }
+            return .clearLayout
         case "server-panes":
             guard let current = state.serverPanes else {
                 throw SettingRefusal("server-panes needs zetty-server on (and not a scratch project)")
@@ -80,6 +99,10 @@ public enum ProjectConfigEditor {
             let on = try raw.map { raw throws(SettingRefusal) in try SettingCheck.bool(key, raw) } ?? false
             return on == current ? nil : .serverPanes(on)
         default:   // server-project
+            if state.serverSwitching {
+                throw SettingRefusal("\(state.projectName) is switching to or from Zetty's server: wait for it "
+                    + "(zetty config get --project \(ControlCLI.shellWord(state.projectName)) server-project)")
+            }
             guard let current = state.serverProject else {
                 throw SettingRefusal("server-project needs zetty-server on (and not Home or a scratch project)")
             }
@@ -94,7 +117,7 @@ public enum ProjectConfigEditor {
         switch key {
         case "layout":
             return raw?.lowercased() == "capture" ? "\(name): layout captured into .zetty/project.json"
-                : "\(name): layout cleared"
+                : "\(name): layout cleared from .zetty/project.json"
         case "server-panes":
             return state.serverPanes == on ? "\(name): server-panes is already \(on)" : "\(name): server-panes = \(on)"
         default:
@@ -104,6 +127,10 @@ public enum ProjectConfigEditor {
     }
 
     // MARK: - Helpers
+
+    /// How the layout row begins when the repo file holds the layout
+    /// (`AppDelegate.layoutStatus(for:)`).
+    public static let repoLayoutPrefix = "Repo file"
 
     private static func descriptor(_ rawKey: String) throws(SettingRefusal) -> SettingDescriptor<ProjectConfigState> {
         if let descriptor = ProjectSettingKeys.descriptor(rawKey) { return descriptor }

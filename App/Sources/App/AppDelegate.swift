@@ -83,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let serverAppLink = ServerAppLinkRunner()
     /// Sends switched projects' layouts to the server (`Project.serverOwned`).
     private lazy var serverProjects = ServerProjectSync(directory: appSupportDirectory)
+    /// Projects whose server-project switch has started and not finished
+    /// (main only): `zetty config` reports them as switching.
+    private(set) var serverSwitchesRunning: Set<UUID> = []
     private(set) var appConfig = AppConfig()
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
@@ -1302,10 +1305,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         try? projectSettingsStore.save(projectSettings)
     }
 
-    func updateProjectSettings(_ new: ProjectSettings, for project: ProjectRuntime) {
+    /// The save's error, for a caller that reports it (`zetty config`).
+    @discardableResult
+    func updateProjectSettings(_ new: ProjectSettings, for project: ProjectRuntime) -> Error? {
         projectSettings.set(new, for: project.settingsKey)
-        try? projectSettingsStore.save(projectSettings)
-        guard let tvc = terminalViewController else { return }
+        var saveError: Error?
+        do { try projectSettingsStore.save(projectSettings) } catch { saveError = error }
+        guard let tvc = terminalViewController else { return saveError }
         if let index = tvc.workspace.projects.firstIndex(where: { $0 === project }) {
             tvc.workspace.rename(projectAt: index, to: resolvedSettings(for: project).name)
         }
@@ -1316,6 +1322,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tvc.refreshSidebar()
         tvc.refreshTabBar()
         scheduleSave()   // runtime name persists via the workspace snapshot
+        return saveError
+    }
+
+    /// `add-project --name`: the name is stored as the project's own, as the
+    /// sheet's Name field does. Left only on the live project, the next save
+    /// of its settings, or the next launch, renamed it back to its folder.
+    private func keepAddedName(_ name: String?, root path: String, in tvc: TerminalViewController) {
+        guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return }
+        let root = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+        guard let index = tvc.workspace.projectIndex(forRoot: root) else { return }
+        let project = tvc.workspace.projects[index]
+        var settings = projectSettings.settings(for: project.settingsKey) ?? ProjectSettings()
+        guard settings.name == nil, name != resolvedSettings(for: project).name else { return }
+        settings.name = name
+        updateProjectSettings(settings, for: project)
     }
 
     /// What the Project Settings sheet's Layout row says (and `zetty config
@@ -1868,6 +1889,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !showing else { return toggleSessionsMode() }
         appConfig.sessionsView = mode
         saveConfig()
+    }
+
+    /// After a config save that changed where Sessions or the Tile Manager
+    /// opens (`zetty config`, already reloaded): one on screen moves to the
+    /// new form at once, as its Settings control does. The toggle moves from
+    /// the form shown, so it starts from `old`'s.
+    @MainActor func moveShownViews(from old: AppConfig) {
+        let new = appConfig
+        if new.sessionsView != old.sessionsView,
+           terminalViewController?.isSessionsDrawerVisible == true
+            || taskManagerWindowController?.window?.isVisible == true {
+            appConfig.sessionsView = old.sessionsView
+            toggleSessionsMode()
+        }
+        if new.tileManagerView != old.tileManagerView,
+           terminalViewController?.isTileManagerDrawerVisible == true
+            || tileManagerWindowController?.window?.isVisible == true {
+            appConfig.tileManagerView = old.tileManagerView
+            toggleTileManagerMode()
+        }
     }
 
     /// Settings → Appearance: the same choice for the tile manager.
@@ -2965,7 +3006,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         case .addProject(let path, let name, let space, let focus):
             switch tvc.addProject(path: path, name: name, space: space, focus: focus) {
-            case .success(let pane): return .pane(pane)
+            case .success(let pane):
+                keepAddedName(name, root: path, in: tvc)
+                return .pane(pane)
             case .failure(let error): return .error(error.localizedDescription)
             }
         case .newSpace(let name, let colorID, let glyph):
@@ -3405,6 +3448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let socket = serverPanes.socket
         let finish: @MainActor (Error?) -> Void = { [weak self] error in
             guard let self else { return }
+            self.serverSwitchesRunning.remove(project.id)
             defer { self.serverProjects.settle(project.id) }
             if let error {
                 let alert = NSAlert()
@@ -3428,9 +3472,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if on {
             guard let copy = serverCopy(of: project, in: tvc) else { return }
             let live = Set(ServerPane.holderPIDs(socket: socket).keys)
+            serverSwitchesRunning.insert(project.id)
             serverProjects.switchOn(socket: socket, project: copy,
                                     elsewhere: serverMarks(for: copy, serverLive: live), done: finish)
         } else {
+            serverSwitchesRunning.insert(project.id)
             serverProjects.switchOff(socket: socket, project: project.id, done: finish)
         }
     }

@@ -36,7 +36,8 @@ mise exec -- tuist generate --no-open
 scripts/build.sh      # xcodebuild, signed with the Developer ID so macOS keeps Zetty's permissions
 ```
 
-Tests: `mise exec -- tuist test` runs the app test target. The pure `ZettyCore`
+Tests: `mise exec -- tuist test` runs the app test target (then `tuist generate`
+again before `scripts/build.sh`, which refuses until you do). The pure `ZettyCore`
 suite is faster via SwiftPM — `mise exec -- swift test` — and a single test with
 `--filter`, e.g. `mise exec -- swift test --filter moveProjectRejectsCrossGroupMove`.
 

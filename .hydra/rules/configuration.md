@@ -61,6 +61,25 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   unknown scheme, an ssh host starting with `-`).
   `everyParsedKeyHasADescriptor` reads `AppConfig.parse`'s `case` labels and
   fails on a key without one.
+- **`zetty config` saves the way Settings does** (`AppDelegate+ConfigCommand`):
+  `ConfigStore.save`, `reloadConfiguration`, `configWatcher.markSaved()`,
+  then `refresh()` on an open Settings window. A change to Ghostty lines is
+  first loaded into a throwaway libghostty config (`GhosttyConfigCheck`, the
+  C API: a `TerminalController` needs a resource bundle only the app has) and
+  refused on any diagnostic, since one bad line drops every custom directive.
+  `theme-dark` takes only dark schemes and `theme-light` only light ones, as
+  Settings' popups do. `prefix`/`bind`/`copy-bind` and `ghostty.*` are refused
+  while Settings' editor for them holds unapplied text (named: Keys or
+  Terminal). It never shows a dialog: it runs inside the control socket's
+  main-thread handler. A value with a line break of any kind is refused (it
+  would write a second line, read back as a key of its own), and so is one
+  the file would read back differently (`hibernate-after 0.5` is written
+  `0`, which is off). Durations take the file's forms: `off`, `90`, `90s`,
+  `15m`, `2h`. A failed write is an error, not "saved". A change to
+  `zetty-sessions-view` or `zetty-tile-manager-view` moves an open one at
+  once (`moveShownViews`), as the Settings control does. The rejected-Ghostty
+  alert (`presentGhosttyConfigRejectedAlertOnce`) is still a `runModal`: a hand
+  edit libghostty rejects holds every `zetty` command until it is dismissed.
 - **`preserve-sessions = true|false`** (default true since 2026-11-13, when
   zmx started shipping inside the app; an existing `false` line is left
   alone) — panes run inside zmx sessions so they survive quit/relaunch. The reattach,

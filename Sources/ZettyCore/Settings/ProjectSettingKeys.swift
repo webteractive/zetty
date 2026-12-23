@@ -14,6 +14,8 @@ public struct ProjectConfigState: Equatable, Sendable {
     public var serverProject: Bool?
     /// The app's settings, which an override that follows falls back to.
     public var global: AppConfig
+    /// A server-project switch this project started is still running.
+    public var serverSwitching = false
 
     public init(projectName: String, settings: ProjectSettings, layout: String, serverPanes: Bool?,
                 serverProject: Bool?, global: AppConfig) {
@@ -110,7 +112,12 @@ public enum ProjectSettingKeys {
           write: { _, raw, _ throws(SettingRefusal) in _ = try SettingCheck.choice("layout", raw, ["capture", "clear"]) },
           reset: { _ in }),
         server("server-panes", get: { $0.serverPanes }),
-        server("server-project", get: { $0.serverProject }),
+        D(key: "server-project", kind: .bool, group: "Server", defaultValue: .bool(false),
+          read: { state in
+              state.serverSwitching ? .string("switching") : state.serverProject.map(SettingValue.bool) ?? .null
+          },
+          write: { _, raw, _ throws(SettingRefusal) in _ = try SettingCheck.bool("server-project", raw) },
+          reset: { _ in }),
     ]
 
     /// The key's descriptor, the `env.` and `agent.` families included.
@@ -183,7 +190,7 @@ public enum ProjectSettingKeys {
         return D(key: "env.\(name)", kind: .text, group: "Environment", applies: .newPanes, defaultValue: .null,
                  read: { optional($0.settings.env?[name]) },
                  write: { state, raw, _ throws(SettingRefusal) in
-                     guard !raw.contains("\n") else { throw SettingRefusal("env.\(name): a value is one line") }
+                     try SettingCheck.oneLine("env.\(name)", raw)
                      state.settings.env = (state.settings.env ?? [:]).merging([name: raw]) { $1 }
                  },
                  reset: { state in

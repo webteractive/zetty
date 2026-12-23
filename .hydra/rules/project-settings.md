@@ -120,7 +120,11 @@ these settings through the running app, saving through
 action keys the app carries out: `layout capture|clear` (the sheet's
 buttons), `server-panes` and `server-project` (offered only where the sheet
 shows them). `follow` (or `unset`) clears an override. `list` masks env
-values (`••••`); only `get env.<NAME>` prints one. A project's sheet open
+values (`••••`); only `get env.<NAME>` prints one; `--json` lists the
+palette as `color`'s choices. `layout clear` clears only the repo file's
+layout (the global default is Settings'). `server-project` reads
+`switching` while a switch the app started runs, and another `set` is refused
+until it ends (`AppDelegate.serverSwitchesRunning`). A project's sheet open
 refuses changes to it, so neither the sheet's Save nor the CLI silently
 undoes the other. `ProjectFile.startupCommand`/`envNames` have no keys:
 nothing reads them. A name two projects share is refused with each one's

@@ -17,6 +17,15 @@
 #                                                 extra arguments go to xcodebuild
 set -eu
 cd "$(dirname "$0")/.."
+
+# `tuist test <scheme>` regenerates the project with only that test's schemes.
+# Without the app's own, `-scheme zetty` quietly builds the Swift package's
+# `zetty` CLI instead, says BUILD SUCCEEDED, and leaves zetty.app as it was
+# (2026-12-23: a whole fix pass never reached the test app).
+if [ ! -f zetty.xcodeproj/xcshareddata/xcschemes/zetty.xcscheme ]; then
+  echo "build: zetty.xcodeproj has no zetty app scheme (a tuist test regenerates it with its own only); run: mise exec -- tuist generate --no-open" >&2
+  exit 1
+fi
 . scripts/signing-identity.sh
 
 status=0

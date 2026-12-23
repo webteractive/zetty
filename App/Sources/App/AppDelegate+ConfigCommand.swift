@@ -33,11 +33,15 @@ extension AppDelegate {
                 throw SettingRefusal("\(command.key ?? "ghostty"): Ghostty refused it: \(issue)")
             }
             if result.config != current {
-                configStore.save(result.config)
-                // What Settings' own save does (`onConfigSaved`), then show it there.
+                do { try configStore.saveChecked(result.config) } catch {
+                    throw SettingRefusal("could not save \(configStore.fileURL.path): \(error.localizedDescription)")
+                }
+                // What Settings' own save does (`onConfigSaved`), then show it
+                // there, minimized or not: its editors keep typed text.
                 reloadConfiguration(nil)
                 configWatcher?.markSaved()
-                if settingsWindowController?.window?.isVisible == true { settingsWindowController?.refresh() }
+                settingsWindowController?.refresh()
+                MainActor.assumeIsolated { moveShownViews(from: current) }   // the socket handler runs on main
             }
             return ConfigReport(scope: "app", settings: [], message: result.message)
         }
@@ -49,10 +53,10 @@ extension AppDelegate {
         guard let pending = settingsWindowController?.unappliedEditorText else { return }
         let key = rawKey.lowercased()
         if pending.bindings, ["prefix", "bind", "copy-bind"].contains(key) {
-            throw SettingRefusal("Settings has unapplied key bindings text: apply or revert it first")
+            throw SettingRefusal("Settings → Keys has key bindings typed and not applied: apply or undo them first")
         }
         if pending.ghostty, key.hasPrefix(AppConfigEditor.ghosttyPrefix) {
-            throw SettingRefusal("Settings has unapplied Ghostty text: apply or revert it first")
+            throw SettingRefusal("Settings → Terminal has Ghostty lines typed and not applied: apply or undo them first")
         }
     }
 
@@ -62,7 +66,7 @@ extension AppDelegate {
         guard let tvc = terminalViewController else { throw SettingRefusal("Zetty is still starting up") }
         let project = try tvc.workspace.project(matching: query).get()
         let ref = ConfigReport.ProjectRef(id: WorkspaceModel.shortID(project), name: project.name)
-        let state = ProjectConfigState(
+        var state = ProjectConfigState(
             projectName: project.name,
             settings: projectSettings.settings(for: project.settingsKey) ?? ProjectSettings(),
             layout: layoutStatus(for: project),
@@ -70,17 +74,22 @@ extension AppDelegate {
             serverProject: appConfig.serverEnabled && !project.isScratch && !project.isHome
                 ? project.serverOwned : nil,
             global: appConfig)
+        state.serverSwitching = serverSwitchesRunning.contains(project.id)
         switch command.action {
         case .list:
-            return try ProjectConfigEditor.report(state, project: ref, all: command.all, key: nil)
+            return try ProjectConfigEditor.report(state, project: ref, all: command.all, key: nil,
+                                                  palette: ZTheme.projectPalette.map(\.id))
         case .get:
-            return try ProjectConfigEditor.report(state, project: ref, all: false, key: command.key)
+            return try ProjectConfigEditor.report(state, project: ref, all: false, key: command.key,
+                                                  palette: ZTheme.projectPalette.map(\.id))
         case .set, .unset:
             if ProjectSettingsSheet.isOpen(for: project.id) {
                 throw SettingRefusal("Project Settings for \(project.name) is open: save or close it first")
             }
             let result = try ProjectConfigEditor.apply(command, to: state, context: settingContext())
-            if result.settings != state.settings { updateProjectSettings(result.settings, for: project) }
+            if result.settings != state.settings, let error = updateProjectSettings(result.settings, for: project) {
+                throw SettingRefusal("could not save \(project.name)'s settings: \(error.localizedDescription)")
+            }
             if let action = result.action { try perform(action, on: project, tvc) }
             return ConfigReport(scope: "project", project: ref, settings: [], message: result.message)
         }

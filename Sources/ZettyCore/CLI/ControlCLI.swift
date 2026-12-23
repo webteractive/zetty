@@ -469,8 +469,19 @@ public enum ControlCLI {
     /// True when `--help`/`-h` appears among a verb's own arguments. For `run`
     /// only the word right after the verb counts: everything after the account
     /// name is the harness's, so `zetty run work --help` asks the HARNESS.
-    private static func asksForHelp(_ verb: String, _ arguments: [String]) -> Bool {
+    static func asksForHelp(_ verb: String, _ arguments: [String]) -> Bool {
         let isHelp: (String) -> Bool = { $0 == "--help" || $0 == "-h" }
+        // `config` takes everything after its key as the value: only a flag
+        // before the key asks (`--project` takes a value).
+        if verb == "config" {
+            if arguments.first.map(isHelp) == true { return true }
+            var rest = arguments.dropFirst()
+            while let next = rest.first, next.hasPrefix("-") {
+                if isHelp(next) { return true }
+                rest = rest.dropFirst(next == "--project" ? 2 : 1)
+            }
+            return false
+        }
         // `zmx migrate` is Zetty's own, so its flags are Zetty's too.
         if verb == "zmx", arguments.first == "migrate" { return arguments.contains(where: isHelp) }
         if verb == "run" || verb == "zmx" { return arguments.first.map(isHelp) ?? false }
@@ -1512,7 +1523,7 @@ public enum ControlCLI {
             if let message = report.message, !invocation.json {
                 print(message)
             } else {
-                print(renderConfig(report, json: invocation.json))
+                print(renderConfig(report, json: invocation.json, action: invocation.command.action))
             }
             return 0
         case .error(let message): return failure(message)
@@ -1565,20 +1576,36 @@ public enum ControlCLI {
             guard rest.count > 1 else {
                 return usage("zetty config set \(key) needs a value (zetty config unset \(key) for the default)")
             }
-            command.value = rest.dropFirst().joined(separator: " ")
+            command.value = joinedValue(Array(rest.dropFirst()))
         }
         return .success((command, json))
     }
 
+    /// The words after the key as one value. One word is taken as it is; of
+    /// several, one the shell kept together around a space is single-quoted,
+    /// so a command line (`agent.claude claude --flag "two words"`) keeps it.
+    static func joinedValue(_ words: [String]) -> String {
+        guard words.count > 1 else { return words.first ?? "" }
+        return words.map(shellWord).joined(separator: " ")
+    }
+
+    /// `word` as the shell would need it typed: single-quoted when it is
+    /// empty or holds a space.
+    static func shellWord(_ word: String) -> String {
+        guard word.isEmpty || word.contains(where: \.isWhitespace) else { return word }
+        return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     /// The human or JSON form of a config report. Pure, so it is testable.
-    public static func renderConfig(_ report: ConfigReport, json: Bool) -> String {
+    public static func renderConfig(_ report: ConfigReport, json: Bool,
+                                    action: ConfigCommand.Action = .list) -> String {
         if json {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             return (try? encoder.encode(report)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         }
+        let project = report.project.map { " --project \(shellWord($0.name))" } ?? ""
         guard !report.settings.isEmpty else {
-            let project = report.project.map { " --project \($0.name)" } ?? ""
             return "Every setting is at its default. See them all: zetty config list\(project) --all"
         }
         var lines: [String] = []
@@ -1596,7 +1623,10 @@ public enum ControlCLI {
                 lines.append("  " + entry.key.padding(toLength: width, withPad: " ", startingAt: 0) + shown)
             }
         }
-        lines += ["", "For agents and scripts: zetty config list --json"]
+        let key = report.settings.first?.key ?? ""
+        lines += ["", action == .get
+            ? "For agents and scripts: zetty config get\(project) --json \(key)"
+            : "For agents and scripts: zetty config list\(project) --json"]
         return lines.joined(separator: "\n")
     }
 

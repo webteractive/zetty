@@ -41,9 +41,15 @@ public struct ConfigStore {
     /// Persists `config` to disk in the documented format (best-effort). Used
     /// when the app changes a setting at runtime (e.g. the scheme switcher).
     public func save(_ config: AppConfig) {
+        try? saveChecked(config)
+    }
+
+    /// `save` that says when the file could not be written, for a caller
+    /// that reports the save (`zetty config`).
+    public func saveChecked(_ config: AppConfig) throws {
         let dir = fileURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? config.rendered().write(to: fileURL, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try config.rendered().write(to: fileURL, atomically: true, encoding: .utf8)
     }
 
     /// Writes the starter config only when no file exists yet. Errors (sandbox,

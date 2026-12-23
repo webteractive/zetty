@@ -337,7 +337,8 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   `reload`, `config`, `quit`, the Space verbs, `scratch`, `scratch-clear` and
   `handoff` send `AppRequest { verb, args: {"argv": [...]} }` with the
   arguments as typed (the app parses them; `--help`/`-h` anywhere before
-  `--` prints the verb's help here and sends nothing) and print
+  `--` prints the verb's help here and sends nothing, except for `config`,
+  where only a flag before the key does: after it, it is the value's) and print
   the app's `AppDone.output`. With no app attached the server refuses them
   ("no Zetty app is attached to this server", exit 1).
 - **`attach MACHINE:PANE` is `--server MACHINE attach PANE`** and `remote run

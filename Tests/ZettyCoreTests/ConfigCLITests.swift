@@ -100,3 +100,26 @@ private let report = ConfigReport(scope: "app", settings: [
         == "config stays on each Mac; run it on m itself")
     #expect(RemoteRunPolicy.refusal(.config(ConfigCommand(action: .get, key: "env.X", project: "p")), machine: "m") != nil)
 }
+
+// MARK: - Final review
+
+/// `-h` after the key is part of the value, as every other flag is.
+@Test func helpFlagsAfterTheKeyBelongToTheValue() {
+    #expect(ControlCLI.asksForHelp("config", ["set", "agent.claude", "claude", "-h"]) == false)
+    #expect(ControlCLI.asksForHelp("config", ["--help"]) == true)
+    #expect(ControlCLI.asksForHelp("config", ["set", "--project", "web", "-h"]) == true)
+}
+
+/// Several words after the key are joined; one the shell kept together
+/// (it held a space) is quoted, so a command line survives.
+@Test func aQuotedWordInTheValueStaysQuoted() {
+    #expect(parsed(["set", "--project", "web", "agent.claude", "claude", "--append-system-prompt", "be brief"])?.value
+        == "claude --append-system-prompt 'be brief'")
+    #expect(parsed(["set", "--project", "web", "name", "My Project"])?.value == "My Project")
+}
+
+@Test func getPointsAtItsOwnJSONForm() {
+    let one = ConfigReport(scope: "app", settings: [report.settings[0]])
+    #expect(ControlCLI.renderConfig(one, json: false, action: .get).contains("zetty config get --json appearance"))
+    #expect(ControlCLI.renderConfig(report, json: false, action: .list).contains("zetty config list --json"))
+}

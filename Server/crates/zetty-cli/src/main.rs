@@ -860,11 +860,7 @@ fn main() -> ExitCode {
 /// `--` (the app must never take a help request for the verb itself), else
 /// sent to the app.
 fn app_verb(verb: &str, args: &[String]) -> Result<(), CliError> {
-    let asks_help = args
-        .iter()
-        .take_while(|a| *a != "--")
-        .any(|a| a == "--help" || a == "-h");
-    if asks_help {
+    if asks_help(verb, args) {
         let mut cli = <Cli as clap::CommandFactory>::command();
         // Built, so the verb's usage line names the binary as clap's own does.
         cli.build();
@@ -874,6 +870,32 @@ fn app_verb(verb: &str, args: &[String]) -> Result<(), CliError> {
         }
     }
     window::app(verb, args)
+}
+
+/// Whether `args` ask for the verb's help. `config` takes everything after
+/// its key as the value, so only a flag before the key counts there (its
+/// `--project` takes a value), as `zetty config` reads it.
+fn asks_help(verb: &str, args: &[String]) -> bool {
+    let is_help = |a: &String| a == "--help" || a == "-h";
+    if verb != "config" {
+        return args.iter().take_while(|a| *a != "--").any(is_help);
+    }
+    let mut rest = args.iter();
+    if rest.next().is_some_and(is_help) {
+        return true;
+    }
+    while let Some(arg) = rest.next() {
+        if is_help(arg) {
+            return true;
+        }
+        if !arg.starts_with('-') {
+            return false;
+        }
+        if arg == "--project" {
+            rest.next();
+        }
+    }
+    false
 }
 
 fn fail(e: &CliError) -> ExitCode {

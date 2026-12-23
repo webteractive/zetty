@@ -91,12 +91,15 @@ public enum SettingKind: Equatable, Sendable {
         }
     }
 
-    /// `0`, `<n>`, `<n>s` or `<n>m` (seconds); nil for anything else, where
-    /// the file parser would quietly read 0.
+    /// `off`, `<n>`, `<n>s`, `<n>m` or `<n>h` (seconds), the forms the file
+    /// takes; nil for anything else, where the file parser would quietly
+    /// read 0.
     public static func parseDuration(_ raw: String) -> TimeInterval? {
         var text = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        if text == "off" { return 0 }
         var scale = 1.0
-        if text.hasSuffix("m") { scale = 60; text.removeLast() }
+        if text.hasSuffix("h") { scale = 3600; text.removeLast() }
+        else if text.hasSuffix("m") { scale = 60; text.removeLast() }
         else if text.hasSuffix("s") { text.removeLast() }
         guard let value = Double(text), value >= 0, value.isFinite else { return nil }
         return value * scale
@@ -204,7 +207,7 @@ enum SettingCheck {
 
     static func duration(_ key: String, _ raw: String) throws(SettingRefusal) -> TimeInterval {
         guard let value = SettingKind.parseDuration(raw) else {
-            throw SettingRefusal("\(key): \"\(raw)\" is not a duration (0, 90, 90s or 15m)")
+            throw SettingRefusal("\(key): \"\(raw)\" is not a duration (off, 90, 90s, 15m or 2h)")
         }
         return value
     }
@@ -219,8 +222,17 @@ enum SettingCheck {
     static func text(_ key: String, _ raw: String) throws(SettingRefusal) -> String {
         let value = raw.trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { throw SettingRefusal("\(key): needs a value (zetty config unset \(key) for the default)") }
-        guard !value.contains("\n") else { throw SettingRefusal("\(key): a value is one line") }
+        try oneLine(key, value)
         return value
+    }
+
+    /// Refuses a line break of any kind (`\r\n` is one Swift Character, so
+    /// this looks at scalars): the file is one setting per line, and a second
+    /// line would be read as a key of its own.
+    static func oneLine(_ key: String, _ raw: String) throws(SettingRefusal) {
+        guard !raw.unicodeScalars.contains(where: CharacterSet.newlines.contains) else {
+            throw SettingRefusal("\(key): a value is one line")
+        }
     }
 
     static func items(_ raw: String) -> [String] {

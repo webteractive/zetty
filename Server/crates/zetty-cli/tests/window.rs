@@ -258,3 +258,41 @@ fn an_app_usage_error_exits_2() {
     );
     app.join().unwrap();
 }
+
+/// `zetty config` takes everything after the key as the value, `-h`
+/// included: only a help flag before the key asks for help.
+#[test]
+fn config_keeps_a_help_flag_after_the_key_in_the_value() {
+    let s = plain();
+    let app = stand_in_app(
+        &s,
+        ("web: agent.claude = claude -h\n", None, None),
+        Duration::ZERO,
+    );
+    let o = s.run(&[
+        "config",
+        "set",
+        "--project",
+        "web",
+        "agent.claude",
+        "claude",
+        "-h",
+    ]);
+    assert_eq!(ok(o), "web: agent.claude = claude -h\n");
+    let (verb, args) = app.join().unwrap();
+    assert_eq!(verb, "config");
+    assert_eq!(
+        args["argv"],
+        serde_json::json!(["set", "--project", "web", "agent.claude", "claude", "-h"])
+    );
+    for asks in [
+        &["config", "--help"][..],
+        &["config", "set", "--project", "web", "-h"],
+    ] {
+        let o = s.run(asks);
+        assert!(
+            stdout(&o).contains("Usage: zetty-rs config"),
+            "{asks:?}: {o:?}"
+        );
+    }
+}

@@ -150,3 +150,40 @@ private func entry(_ s: ProjectConfigState, _ key: String) throws(SettingRefusal
                                           to: state(), context: .test)
     #expect(r.message == "web: appearance already follows the app's setting (system)")
 }
+
+// MARK: - Final review
+
+@Test func aLineBreakInAProjectValueIsRefused() {
+    #expect(refusal("name", "web\napi") == "name: a value is one line")
+    #expect(refusal("env.TOKEN", "a\r\nb") == "env.TOKEN: a value is one line")
+}
+
+/// The switch is asynchronous: while it runs, `get` says so and another
+/// `set` is refused rather than answered from the old value.
+@Test func aRunningServerSwitchShowsAndRefuses() throws {
+    var s = state(server: true)
+    s.serverSwitching = true
+    #expect(refusal("server-project", "false", s)
+        == "web is switching to or from Zetty's server: wait for it (zetty config get --project web server-project)")
+    let entry = try ProjectConfigEditor.report(s, project: .init(id: "a1b2c3d4", name: "web"),
+                                               all: false, key: "server-project").settings.first
+    #expect(entry?.value == .string("switching"))
+}
+
+/// Only a layout in the repo file can be cleared; the global default is
+/// Settings' to change.
+@Test func clearingALayoutThatIsNotThereSaysSo() throws {
+    #expect(refusal("layout", "clear") == "web has no layout in .zetty/project.json to clear")
+    var s = state()
+    s.layout = "Repo file — 2 tabs"
+    let r = try set("layout", "clear", s)
+    #expect(r.action == .clearLayout)
+    #expect(r.message == "web: layout cleared from .zetty/project.json")
+}
+
+/// An agent reading `--json` sees the palette `color` takes.
+@Test func colorListsThePaletteItTakes() throws {
+    let entry = try ProjectConfigEditor.report(state(), project: .init(id: "a1b2c3d4", name: "web"),
+                                               all: false, key: "color", palette: ["sky", "rose"]).settings.first
+    #expect(entry?.choices == ["sky", "rose"])
+}

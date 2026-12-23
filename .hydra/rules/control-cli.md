@@ -52,7 +52,9 @@ Commands (see `zetty --help` for full grammar and agent notes):
   agent can reshape the workspace mid-type); `--focus` switches to the
   result. All print the new pane's bare id for command substitution.
 - `add-project <path> [--name <name>]` — add a directory as a project
-  (name defaults to the directory name) and make it active; the CLI
+  (name defaults to the directory name; `--name` is stored as the project's
+  own, like the sheet's Name field, so a settings save or relaunch keeps it)
+  and make it active; the CLI
   resolves relative paths against its own cwd, and the path must be an
   existing directory not already used by a project. Prints the new
   project's first pane id.
