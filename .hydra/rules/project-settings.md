@@ -107,3 +107,21 @@ v2/v3 additions (same design doc):
   (`SurfaceRegistry.surfaceEnvironment` → `config.custom("env", "K=V")`).
   New panes only — a preserved zmx session captures env at first creation.
   Sheet editor: KEY=VALUE lines.
+
+## From the CLI (`zetty config --project`, 2026-12-23)
+
+`zetty config set|unset|get|list --project <name or id>` reads and changes
+these settings through the running app, saving through
+`updateProjectSettings` like the sheet. Keys (`ProjectSettingKeys`): `name`,
+`color` (a palette id), `icon` (an SF Symbol that exists), `appearance`,
+`theme-dark`, `theme-light`, `preserve-sessions`, `notifications`,
+`auto-hibernate`, `account` (id or name), `prompt-agent`, `broadcast`,
+`env.<NAME>`, `agent.<id>` (an id in `SpawnableAgent.catalog`), and three
+action keys the app carries out: `layout capture|clear` (the sheet's
+buttons), `server-panes` and `server-project` (offered only where the sheet
+shows them). `follow` (or `unset`) clears an override. `list` masks env
+values (`••••`); only `get env.<NAME>` prints one. A project's sheet open
+refuses changes to it, so neither the sheet's Save nor the CLI silently
+undoes the other. `ProjectFile.startupCommand`/`envNames` have no keys:
+nothing reads them. A name two projects share is refused with each one's
+short id (`WorkspaceModel.project(matching:)`).

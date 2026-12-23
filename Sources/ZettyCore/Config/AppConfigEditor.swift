@@ -97,6 +97,9 @@ public enum AppConfigEditor {
 
     private static func descriptor(_ key: String) throws(SettingRefusal) -> SettingDescriptor<AppConfig> {
         if let descriptor = AppSettingKeys.descriptor(key) { return descriptor }
+        if ProjectSettingKeys.descriptor(key) != nil || ProjectSettingKeys.isFamilyKey(key) {
+            throw SettingRefusal("\(key) is a project setting: add --project <name>")
+        }
         if AppConfig.isReservedButUnsupported(key) {
             throw SettingRefusal("\(key): not a setting this Zetty has")
         }

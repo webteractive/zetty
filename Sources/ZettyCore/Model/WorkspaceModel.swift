@@ -152,6 +152,30 @@ public final class WorkspaceModel {
         return holding.count == 1 ? holding : matches
     }
 
+    /// The project `query` names: its name (case ignored), or a unique prefix
+    /// of at least 4 characters of its id. Several of one name are refused
+    /// with each one's short id, never guessed between (`zetty config`).
+    public func project(matching query: String) -> Result<ProjectRuntime, SettingRefusal> {
+        let wanted = query.trimmingCharacters(in: .whitespaces)
+        let named = projects(named: wanted)
+        if named.count == 1 { return .success(named[0]) }
+        if named.count > 1 {
+            let listed = named.map { "\($0.name) (\(Self.shortID($0)))" }.joined(separator: ", ")
+            return .failure(SettingRefusal("\(named.count) projects named \"\(wanted)\": \(listed) — use the id"))
+        }
+        let prefix = wanted.lowercased()
+        if prefix.count >= 4 {
+            let byID = projects.filter { $0.id.uuidString.lowercased().hasPrefix(prefix) }
+            if byID.count == 1 { return .success(byID[0]) }
+        }
+        return .failure(SettingRefusal("no project named \"\(wanted)\""))
+    }
+
+    /// The first 8 characters of a project's id, as `zetty config` shows it.
+    public static func shortID(_ project: ProjectRuntime) -> String {
+        String(project.id.uuidString.lowercased().prefix(8))
+    }
+
     @discardableResult
     /// Adds a project. `makeActive` (default true) switches to it; pass false to
     /// add it in the background, leaving the current active project selected.
