@@ -1198,6 +1198,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   --bin-dir <data>/zetty/current/bin` (setup first: the service's first
   start repeats it, and two at once race on the same files). A setup step
   failing still installs the service, then exits 1 naming `zettyd setup`.
+- `--help`, `-h` or `help`, after any verb or none, prints the usage on
+  stdout and exits 0 (2026-12-23; `zettyd update --help` was "unknown
+  argument"). An unknown argument still exits 1 with the usage.
 - `zettyd update [--from TARBALL] [--check]` reads the app's releases,
   newest first, and takes the newest with a `zetty-server-<v>-linux-<arch>`
   tarball and a `SHA256SUMS`: releases are tagged with the app's version,

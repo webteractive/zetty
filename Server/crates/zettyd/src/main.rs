@@ -34,6 +34,14 @@ fn main() -> ExitCode {
     #[cfg(feature = "tailnet")]
     zettyd::tailnet::prepare_env();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A help flag after any verb answers with the usage, rather than reaching
+    // that verb's parser as an unknown argument. No verb takes a value that
+    // starts with "-h".
+    if args.first().is_some_and(|a| a == "help") || args.iter().any(|a| a == "--help" || a == "-h")
+    {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let mut holder: Option<PathBuf> = None;
     match args.first().map(String::as_str) {
         Some("--version" | "-V" | "version") => {
