@@ -21,6 +21,8 @@ fn window_verbs_say_no_app_is_attached() {
         &["tiles", "attach"],
         &["edit"],
         &["reload"],
+        &["config", "list"],
+        &["config", "set", "--project", "web", "env.A", "x y"],
         &["quit"],
         &["new-space", "Client Acme", "--color", "sky"],
         &["rename-space", "A", "B"],

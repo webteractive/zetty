@@ -14,7 +14,7 @@ public enum ServerAppCalls {
 
     /// The verbs `zetty-rs` sends to the app (`AppRequest`).
     public static let verbs: Set<String> = [
-        "view", "focus", "tiles", "edit", "reload", "quit", "new-space", "rename-space",
+        "view", "focus", "tiles", "edit", "reload", "config", "quit", "new-space", "rename-space",
         "remove-space", "move-to-space", "scratch", "scratch-clear", "handoff",
     ]
 

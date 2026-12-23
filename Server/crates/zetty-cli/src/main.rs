@@ -225,6 +225,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// List, read, set or unset settings (the Zetty app's; refused until one is attached)
+    Config {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Quit the app (the Zetty app's; refused until one is attached)
     Quit {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -548,6 +553,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         Command::Tiles { args } => app_verb("tiles", &args)?,
         Command::Edit { args } => app_verb("edit", &args)?,
         Command::Reload { args } => app_verb("reload", &args)?,
+        Command::Config { args } => app_verb("config", &args)?,
         Command::Quit { args } => app_verb("quit", &args)?,
         Command::NewSpace { args } => app_verb("new-space", &args)?,
         Command::RenameSpace { args } => app_verb("rename-space", &args)?,

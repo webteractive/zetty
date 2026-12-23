@@ -42,3 +42,11 @@ import Testing
     #expect(ServerAppCalls.errorText(stderr: "  plain words \n") == "plain words")
     #expect(ServerAppCalls.errorText(stderr: "\n") == nil)
 }
+
+/// `zetty config` goes through untouched: options before the key, the value
+/// verbatim, so the app's own parser sees what the caller typed.
+@Test func configRunsWithItsArgumentsUntouched() {
+    #expect(ServerAppCalls.plan(verb: "config", argv: ["set", "--project", "web", "agent.claude", "claude --resume"],
+                                cwd: nil, origin: "local")
+        == .run(arguments: ["config", "set", "--project", "web", "agent.claude", "claude --resume"], cwd: nil))
+}

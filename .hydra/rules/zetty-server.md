@@ -334,7 +334,7 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   `Dir::Vertical`). `--focus` on the pane verbs is an `AppRequest`; without
   an app it is a warning and the verb still succeeds.
 - **Window verbs are the app's**: `view`, `focus`, `tiles`, `edit`,
-  `reload`, `quit`, the Space verbs, `scratch`, `scratch-clear` and
+  `reload`, `config`, `quit`, the Space verbs, `scratch`, `scratch-clear` and
   `handoff` send `AppRequest { verb, args: {"argv": [...]} }` with the
   arguments as typed (the app parses them; `--help`/`-h` anywhere before
   `--` prints the verb's help here and sends nothing) and print
@@ -366,7 +366,7 @@ here too). How each is carried out:
 | `permissions [--request KIND]` | `GetPermissions`, `RequestPermission` | the holder identity's Full Disk Access, Accessibility and Screen Recording, read (and asked for) by a holder zettyd starts disclaimed; `--request` may show macOS's prompt |
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
 | `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
-| `view`, `focus`, `tiles`, `edit`, `reload`, `quit`, Space verbs, `scratch`, `scratch-clear`, `handoff` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one |
+| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs, `scratch`, `scratch-clear`, `handoff` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one |
 
 - **The window verbs go to the app** because they act on its window or
   view state (focus, tiles, Spaces, the viewer), or need its handoff writer
