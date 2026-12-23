@@ -67,6 +67,25 @@ Commands (see `zetty --help` for full grammar and agent notes):
   (rooted at home, never persisted) in the Scratch section, in
   the BACKGROUND by default; `--focus` switches to it. Prints the new pane
   id. `scratch-clear` closes and clears every scratch terminal at once.
+- `config list|get|set|unset [--project <name|id>] …` (2026-12-23) — read and
+  change settings through the running app: the config file's keys (one
+  `SettingDescriptor` each in `AppSettingKeys`), `ghostty.<key>`,
+  `bind`/`copy-bind`, and with `--project` a project's (`ProjectSettingKeys`,
+  `project-settings.md`). **Options come before the key; everything after the
+  key is the value, flags included** (`parseConfig`), so an agent command
+  keeps its own `--resume`. `set` with no value is usage (2); a refusal is 1
+  with one line naming the key; `set` to the current value says "already".
+  `--add` appends a line of a repeatable key, `set` replaces them all,
+  `unset` removes them (or gives a key its default). JSON (`--json`, the
+  `ConfigReport` shape): `{scope, project?{id,name}, settings[{key, value,
+  effective, default, isDefault, kind, choices?, group, applies}],
+  message?}`; `value` is what is stored (null: an override that follows),
+  `effective` what is in force. `list` masks env values; `get env.<NAME>`
+  prints one. **Remote run refuses every `config` request**, `list` and
+  `get` included (Glen, 2026-12-22): settings, agent commands and env values
+  stay each Mac's. The app refuses changes a window holds unapplied (an open
+  Project Settings sheet, the Settings bindings or Ghostty editor's
+  unapplied text), and checks Ghostty lines with libghostty before saving.
 - `tiles [--on|--off] [--profile <name>]` toggles the grid. `tiles list|open|
   new|rename|duplicate|delete` manage the saved views, and `tiles attach|
   detach|split` edit one. Those three work on the active view (or `--view

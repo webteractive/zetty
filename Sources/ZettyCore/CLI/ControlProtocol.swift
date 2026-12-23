@@ -13,6 +13,9 @@ public enum ControlRequest: Equatable, Sendable {
     /// opt-in rather than the default.
     case accounts(probe: Bool)
     case reload
+    /// `zetty config`: list, read, set or unset an app or project setting.
+    /// Response `.config`; a refusal is `.error`. Never shows a dialog.
+    case config(ConfigCommand)
     /// Toggle the grid of running sessions. nil toggles; true/false set it
     /// explicitly, so a script can be idempotent. `profile` opens a saved tile
     /// view by name — an unknown name is an ERROR listing the known ones, the
@@ -292,7 +295,7 @@ extension ControlRequest {
 
 extension ControlRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background, pane
+        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background, pane, config
     }
 
     public init(from decoder: Decoder) throws {
@@ -320,6 +323,7 @@ extension ControlRequest: Codable {
                 surface: try container.decode(String.self, forKey: .surface),
                 account: try container.decode(String.self, forKey: .account))
         case "reload": self = .reload
+        case "config": self = .config(try container.decode(ConfigCommand.self, forKey: .config))
         case "remote-list": self = .remoteList
         case "remote-open":
             self = .remoteOpen(machine: try container.decode(String.self, forKey: .machine),
@@ -514,6 +518,9 @@ extension ControlRequest: Codable {
             try container.encode(account, forKey: .account)
         case .reload:
             try container.encode("reload", forKey: .command)
+        case .config(let command):
+            try container.encode("config", forKey: .command)
+            try container.encode(command, forKey: .config)
         case .remoteList:
             try container.encode("remote-list", forKey: .command)
         case .remoteOpen(let machine, let project):
@@ -721,6 +728,8 @@ public enum ControlResponse: Equatable, Sendable {
     case signIn(RemoteSignInReport)
     /// What `zetty zmx migrate` moves and leaves.
     case zmxMigration(ZmxMigrationReport)
+    /// What `zetty config` answers.
+    case config(ConfigReport)
     case error(String)
 }
 
@@ -836,7 +845,7 @@ public struct AccountsSnapshot: Codable, Equatable, Sendable {
 
 extension ControlResponse: Codable {
     private enum CodingKeys: String, CodingKey {
-        case ok, status, pane, text, error, accounts, remote, signIn, zmxMigration
+        case ok, status, pane, text, error, accounts, remote, signIn, zmxMigration, config
     }
 
     public init(from decoder: Decoder) throws {
@@ -857,6 +866,8 @@ extension ControlResponse: Codable {
             self = .signIn(report)
         } else if let report = try container.decodeIfPresent(ZmxMigrationReport.self, forKey: .zmxMigration) {
             self = .zmxMigration(report)
+        } else if let report = try container.decodeIfPresent(ConfigReport.self, forKey: .config) {
+            self = .config(report)
         } else {
             self = .ok
         }
@@ -888,6 +899,9 @@ extension ControlResponse: Codable {
         case .zmxMigration(let report):
             try container.encode(true, forKey: .ok)
             try container.encode(report, forKey: .zmxMigration)
+        case .config(let report):
+            try container.encode(true, forKey: .ok)
+            try container.encode(report, forKey: .config)
         case .error(let message):
             try container.encode(false, forKey: .ok)
             try container.encode(message, forKey: .error)

@@ -537,6 +537,8 @@ zetty remote open mini api               # show another Mac's project here (remo
 zetty remote sign-in                     # sign this Mac in to Tailscale from a phone (QR code)
 zetty remote run mini new-tab --project api   # any zetty command, on another Mac
 zetty reload                             # same as ⇧⌘,
+zetty config set zetty-server true       # change a setting (list, get, unset; --json for scripts)
+zetty config set --project api color sky   # a project's setting; follow clears an override
 zetty quit --kill-sessions               # quit and end preserved sessions
 zetty quit --simulate-power-loss         # testing aid: end every session as a power cut would
 ```

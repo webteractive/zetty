@@ -54,6 +54,7 @@ enum ControlRequestSamples {
         .remoteSignIn,
         .remoteRun(machine: "mini", request: .focus(target: .pane("ab12cd34"))),
         .zmxMigrate(pane: "ab12cd34", force: true),
+        .config(ConfigCommand(action: .set, key: "color", value: "sky", add: true, all: true, project: "web")),
     ]
 
     /// Each case's place in `all`. No `default`: a new case stops this
@@ -108,8 +109,9 @@ enum ControlRequestSamples {
         case .remoteSignIn: 45
         case .remoteRun: 46
         case .zmxMigrate: 47
+        case .config: 48
         }
     }
 
-    static let caseCount = 48
+    static let caseCount = 49
 }

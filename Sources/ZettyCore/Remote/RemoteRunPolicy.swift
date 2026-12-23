@@ -27,6 +27,9 @@ public enum RemoteRunPolicy {
             return "remote commands go one hop only; run it on \(machine) itself"
         case .accountRunning:
             return "that request is internal to this Mac"
+        case .config:
+            // Settings, agent commands and env values stay this Mac's (Glen, 2026-12-22).
+            return "config stays on each Mac; run it on \(machine) itself"
         case .zmxMigrate:
             // `zmx` runs on this Mac only, as the CLI says before sending.
             return "zmx migrate runs on this Mac only; run it on \(machine) itself"
@@ -160,7 +163,7 @@ public enum RemoteRunPolicy {
              .tileDetach, .tileSplit, .scratch, .scratchClear, .newTab, .cloneProject, .updateClone,
              .mergeClone, .pushClone, .removeProject, .hibernateProject, .wakeProject, .newSpace,
              .renameSpace, .removeSpace, .moveToSpace, .hibernateSpace, .wakeSpace, .quit,
-             .accountRunning, .remoteList, .remoteOpen, .remoteClose, .remoteConnect, .remoteSignIn,
+             .accountRunning, .config, .remoteList, .remoteOpen, .remoteClose, .remoteConnect, .remoteSignIn,
              .remoteRun, .zmxMigrate:
             return request
         }

@@ -11,6 +11,7 @@ import Testing
 /// fails `everyVerbHasRealisticArguments`.
 private let actingArguments: [String: [String]] = [
     "status": ["--json"],
+    "config": ["set", "zetty-server", "true"],
     "ls": [],
     "send": ["--pane", "abcd1234", "echo", "hi", "--enter"],
     "capture": ["--pane", "abcd1234", "--lines", "5"],

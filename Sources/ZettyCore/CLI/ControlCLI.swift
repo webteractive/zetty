@@ -156,6 +156,10 @@ public enum ControlCLI {
                                               open the pane's project in your
                                               configured editor (Finder without one)
       zetty reload                          reload zetty config (⇧⌘, equivalent)
+      zetty config list [--project <p>] [--all] [--json]
+      zetty config get|set|unset [--project <p>] <key> [<value>]
+                                            read and change app or project
+                                            settings (zetty config --help)
       zetty tiles [--on|--off] [--profile <name>]
                                             toggle the grid of running sessions (⇧⌘G);
                                             --profile opens a saved tile view by name
@@ -259,7 +263,7 @@ public enum ControlCLI {
         "status", "ls", "send", "capture", "view", "new-tab", "add-project", "new-project",
         "clone", "update-clone", "merge-clone", "push-clone",
         "remove-project", "hibernate", "wake", "split", "break", "focus", "close",
-        "restart-agent", "handoff", "edit", "reload", "tiles",
+        "restart-agent", "handoff", "edit", "reload", "config", "tiles",
         "scratch", "scratch-clear", "quit", "accounts", "run",
         "new-space", "rename-space", "remove-space", "move-to-space",
         "attach", "remote", "zmx",
@@ -432,6 +436,8 @@ public enum ControlCLI {
             return runEdit(arguments)
         case "reload":
             return expectOK(.reload, success: "reloaded")
+        case "config":
+            return runConfig(arguments)
         case "tiles":
             return runTiles(arguments)
         case "scratch":
@@ -844,6 +850,40 @@ public enum ControlCLI {
         every live pane (⇧⌘, equivalent).
 
         Destroys nothing.
+        """,
+        "config": """
+        usage: zetty config list  [--project <name|id>] [--all] [--json]
+               zetty config get   [--project <name|id>] [--json] <key>
+               zetty config set   [--project <name|id>] [--add] <key> <value…>
+               zetty config unset [--project <name|id>] <key>
+
+        Read and change Zetty's settings, as the Settings window and Project
+        Settings do; a change applies at once. Without --project: the app's
+        settings (~/.config/zetty/config). With it: that project's. Needs the
+        running app.
+
+        Options go before the key: everything after the key is the value,
+        flags included (zetty config set --project web agent.claude claude --resume).
+
+        Keys: the config file's own (zetty config list --all shows them),
+        ghostty.<key> for a Ghostty setting, bind and copy-bind for key
+        bindings; per project: name, color, icon, appearance, theme-dark,
+        theme-light, preserve-sessions, notifications, auto-hibernate,
+        account, prompt-agent, broadcast, env.<NAME>, agent.<id>, layout
+        (capture | clear), server-panes, server-project.
+
+          --project <p>  a project's name, or its id when names repeat
+          --all          list every setting, not only those changed
+          --json         the report as JSON (for agents and scripts)
+          --add          another line of bind, copy-bind or ghostty.<key>
+                         (set replaces them all; unset removes them all)
+
+        A project override set to follow (or unset) follows the app's setting.
+        list shows env values as ••••; get env.<NAME> prints one. Other Macs
+        cannot use it (zetty remote run refuses config).
+
+        CHANGES SETTINGS: set and unset save at once; server-project also moves
+        the project's panes to or from Zetty's server.
         """,
         "tiles": """
         usage: zetty tiles [--on | --off] [--profile <name>]
@@ -1455,6 +1495,109 @@ public enum ControlCLI {
         case .error(let message): return failure(message)
         default: return failure("unexpected response")
         }
+    }
+
+    // MARK: - config
+
+    private static func runConfig(_ arguments: [String]) -> Int32 {
+        let invocation: (command: ConfigCommand, json: Bool)
+        switch parseConfigInvocation(arguments) {
+        case .success(let parsed): invocation = parsed
+        case .failure(let usage):
+            FileHandle.standardError.write(Data("Zetty: \(usage.message)\n".utf8))
+            return 2
+        }
+        switch roundTrip(.config(invocation.command)) {
+        case .config(let report):
+            if let message = report.message, !invocation.json {
+                print(message)
+            } else {
+                print(renderConfig(report, json: invocation.json))
+            }
+            return 0
+        case .error(let message): return failure(message)
+        default: return failure("unexpected response")
+        }
+    }
+
+    /// `zetty config`'s arguments as a command. Options come before the key;
+    /// everything after it is the value, flags included. `list` has no key,
+    /// so its options go anywhere. The failure is the usage error to print.
+    public static func parseConfig(_ arguments: [String]) -> Result<ConfigCommand, SettingRefusal> {
+        parseConfigInvocation(arguments).map { $0.command }
+    }
+
+    private static func parseConfigInvocation(_ arguments: [String])
+        -> Result<(command: ConfigCommand, json: Bool), SettingRefusal> {
+        let usage = { (message: String) -> Result<(command: ConfigCommand, json: Bool), SettingRefusal> in
+            .failure(SettingRefusal(message))
+        }
+        let subVerbs = "list, get, set, unset"
+        guard let first = arguments.first, let action = ConfigCommand.Action(rawValue: first) else {
+            return usage("zetty config takes \(subVerbs) (zetty config --help)")
+        }
+        var command = ConfigCommand(action: action)
+        var json = false
+        var rest = Array(arguments.dropFirst())
+        // Options until the key.
+        while let next = rest.first, next.hasPrefix("--") {
+            rest.removeFirst()
+            switch next {
+            case "--project":
+                guard let name = rest.first else { return usage("--project needs a project's name or id") }
+                command.project = name
+                rest.removeFirst()
+            case "--json" where action != .set && action != .unset: json = true
+            case "--all" where action == .list: command.all = true
+            case "--add" where action == .set: command.add = true
+            default: return usage("zetty config \(first): unexpected option \(next)")
+            }
+        }
+        switch action {
+        case .list:
+            guard rest.isEmpty else { return usage("zetty config list takes no key (zetty config get <key>)") }
+        case .get, .unset:
+            guard rest.count == 1 else { return usage("zetty config \(first) takes one key: zetty config \(first) <key>") }
+            command.key = rest[0]
+        case .set:
+            guard let key = rest.first else { return usage("zetty config set <key> <value>") }
+            command.key = key
+            guard rest.count > 1 else {
+                return usage("zetty config set \(key) needs a value (zetty config unset \(key) for the default)")
+            }
+            command.value = rest.dropFirst().joined(separator: " ")
+        }
+        return .success((command, json))
+    }
+
+    /// The human or JSON form of a config report. Pure, so it is testable.
+    public static func renderConfig(_ report: ConfigReport, json: Bool) -> String {
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            return (try? encoder.encode(report)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        }
+        guard !report.settings.isEmpty else {
+            let project = report.project.map { " --project \($0.name)" } ?? ""
+            return "Every setting is at its default. See them all: zetty config list\(project) --all"
+        }
+        var lines: [String] = []
+        if let project = report.project { lines += ["\(project.name) (\(project.id))", ""] }
+        let width = (report.settings.map(\.key.count).max() ?? 0) + 2
+        var groups: [String] = []
+        for entry in report.settings where !groups.contains(entry.group) { groups.append(entry.group) }
+        for (index, group) in groups.enumerated() {
+            if index > 0 { lines.append("") }
+            lines.append(group)
+            for entry in report.settings where entry.group == group {
+                var shown = entry.value.display
+                if entry.value == .null, entry.effective != .null { shown = "follows: \(entry.effective.display)" }
+                if entry.isDefault { shown += "  (default)" }
+                lines.append("  " + entry.key.padding(toLength: width, withPad: " ", startingAt: 0) + shown)
+            }
+        }
+        lines += ["", "For agents and scripts: zetty config list --json"]
+        return lines.joined(separator: "\n")
     }
 
     /// The human-readable `zmx migrate` answer. Pure, so it is testable.
