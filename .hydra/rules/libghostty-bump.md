@@ -31,7 +31,7 @@ the pin only moves when somebody looks.
   v1.20.0 Tailscale v1.104.7 asks for (GO-2026-6865, 2026-11-15); Go keeps
   the higher of the two, so a bump never lowers it. `golang.org/x/net` has
   the same kind of floor, v0.64.0 (GO-2026-7051, 2026-12-20: IDNA
-  processing in net/http can spin the CPU; Tailscale v1.106.7 still asks
+  processing in net/http can spin the CPU; Tailscale v1.106.8 still asks
   for v0.62.0), which moves `golang.org/x/crypto` to v0.60.0 with it. Run
   govulncheck after a bump (`releasing.md`, step 3).
   `go.mod` also carries `toolchain go1.27.5` (2026-12-10: its security fixes
