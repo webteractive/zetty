@@ -6,7 +6,7 @@ import Foundation
 public struct ProjectConfigState: Equatable, Sendable {
     public var projectName: String
     public var settings: ProjectSettings
-    /// What the sheet's Layout row says: "repo file, 2 tabs", "global default, 1 tab" or "none".
+    /// What the sheet's Layout row says: "Repo file — 2 tabs", "Global default — 1 tab" or "None".
     public var layout: String
     /// Server Panes; nil while `zetty-server` is off, or for a scratch project.
     public var serverPanes: Bool?
@@ -105,7 +105,7 @@ public enum ProjectSettingKeys {
           },
           reset: { $0.settings.broadcastScope = nil }),
         // Shared and Server: actions, read here, carried out by the app.
-        D(key: "layout", kind: .choice(["capture", "clear"]), group: "Shared", defaultValue: .string("none"),
+        D(key: "layout", kind: .choice(["capture", "clear"]), group: "Shared", defaultValue: .string("None"),
           read: { .string($0.layout) },
           write: { _, raw, _ throws(SettingRefusal) in _ = try SettingCheck.choice("layout", raw, ["capture", "clear"]) },
           reset: { _ in }),

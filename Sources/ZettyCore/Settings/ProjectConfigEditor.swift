@@ -52,10 +52,16 @@ public enum ProjectConfigEditor {
         if let raw { try descriptor.write(&next, raw, context) } else { descriptor.reset(&next) }
         let value = descriptor.read(next)
         let secret = key.hasPrefix("env.")
-        let shown = value == .null ? "unset" : (secret ? "set" : value.display)
-        let message = next.settings == state.settings
-            ? "\(name): \(key) is already \(shown)"
-            : (value == .null || secret ? "\(name): \(key) \(shown)" : "\(name): \(key) = \(shown)")
+        let global = globalValue(key, state.global)
+        var shown = value == .null ? "unset" : (secret ? "set" : value.display)
+        if value == .null, global != .null { shown = "follows the app's setting (\(global.display))" }
+        let following = value == .null && global != .null
+        let message: String
+        if next.settings == state.settings {
+            message = following ? "\(name): \(key) already \(shown)" : "\(name): \(key) is already \(shown)"
+        } else {
+            message = value == .null || secret ? "\(name): \(key) \(shown)" : "\(name): \(key) = \(shown)"
+        }
         return (next.settings, nil, message)
     }
 

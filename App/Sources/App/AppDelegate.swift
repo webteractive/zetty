@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// `applicationWillTerminate` (the window — and thus its contentViewController —
     /// is released on last-window-close, BEFORE terminate; a weak ref would be nil
     /// at save time and the workspace would never persist).
-    private var terminalViewController: TerminalViewController?
+    private(set) var terminalViewController: TerminalViewController?
 
     // MARK: - ssh:// URL handover
     //
@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var updateTimer: Timer?
 
     /// User config (`~/.config/zetty/config`) and its store.
-    private let configStore = ConfigStore()
+    let configStore = ConfigStore()
     /// The bundled server's LaunchAgent, kept in step with `zetty-server`.
     let serverService = ServerServiceRunner()
     /// Panes on Zetty's own server (`Surface.onServer`). Idle, with no
@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let serverAppLink = ServerAppLinkRunner()
     /// Sends switched projects' layouts to the server (`Project.serverOwned`).
     private lazy var serverProjects = ServerProjectSync(directory: appSupportDirectory)
-    private var appConfig = AppConfig()
+    private(set) var appConfig = AppConfig()
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
 
@@ -95,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var sigtermSource: DispatchSourceSignal?
 
     /// Watches the config file for external edits (auto-reload).
-    private var configWatcher: ConfigFileWatcher?
+    private(set) var configWatcher: ConfigFileWatcher?
 
     /// Installs/removes agent hooks in each harness's config.
     private let hookInstaller = HookInstaller()
@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Global default layout template (hand-editable; a project's repo file
     /// wins when it carries its own).
-    private lazy var layoutTemplateStore = LayoutTemplateStore(directory: appSupportDirectory)
+    private(set) lazy var layoutTemplateStore = LayoutTemplateStore(directory: appSupportDirectory)
 
     /// Repo startup commands the user agreed to run, per project.
     private lazy var startupCommandTrustStore = StartupCommandTrustStore(directory: appSupportDirectory)
@@ -1318,6 +1318,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         scheduleSave()   // runtime name persists via the workspace snapshot
     }
 
+    /// What the Project Settings sheet's Layout row says (and `zetty config
+    /// get --project <p> layout`): the repo file's template, the global
+    /// default, or "None".
+    func layoutStatus(for project: ProjectRuntime) -> String {
+        if let template = ProjectFileIO.load(projectRoot: project.rootPath)?.layoutTemplate {
+            return "Repo file — \(template.tabs.count) tab\(template.tabs.count == 1 ? "" : "s")"
+        }
+        if let template = layoutTemplateStore.load() {
+            return "Global default — \(template.tabs.count) tab\(template.tabs.count == 1 ? "" : "s")"
+        }
+        return "None"
+    }
+
     /// Project menu / ⌥⌘, — opens the ACTIVE project's settings sheet.
     @objc func openActiveProjectSettings(_ sender: Any?) {
         guard let project = terminalViewController?.workspace.activeProject else { return }
@@ -1328,18 +1341,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func presentProjectSettings(_ project: ProjectRuntime, initialTab: String? = nil) {
         guard let window = terminalViewController?.view.window else { return }
 
-        let layoutStatus: () -> String = { [weak self] in
-            if let template = ProjectFileIO.load(projectRoot: project.rootPath)?.layoutTemplate {
-                return "Repo file — \(template.tabs.count) tab\(template.tabs.count == 1 ? "" : "s")"
-            }
-            if let template = self?.layoutTemplateStore.load() {
-                return "Global default — \(template.tabs.count) tab\(template.tabs.count == 1 ? "" : "s")"
-            }
-            return "None"
-        }
+        let layoutStatus: () -> String = { [weak self] in self?.layoutStatus(for: project) ?? "None" }
 
         ProjectSettingsSheet.present(
             for: project.name,
+            projectID: project.id,
             current: projectSettings.settings(for: project.settingsKey) ?? ProjectSettings(),
             fallbackName: (project.rootPath as NSString).lastPathComponent,
             layoutStatus: layoutStatus,
@@ -1876,7 +1882,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: - Settings
 
-    private var settingsWindowController: SettingsWindowController?
+    private(set) var settingsWindowController: SettingsWindowController?
 
     /// Shows Settings and jumps to one of its panes — the status-bar account
     /// chip and the palette's per-pane entries both arrive here.
@@ -2882,6 +2888,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .reload:
             self.reloadConfiguration(nil)
             return .ok
+        case .config(let command):
+            return handleConfigCommand(command)
         case .remoteList:
             return .remote(tvc.remoteReport(listing: remoteMachinesClient != nil,
                                             serving: appConfig.serveRemote && remoteServer != nil))
@@ -3334,7 +3342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Schedule a debounced autosave. Multiple changes within the window collapse
     /// to a single disk write.
-    private func scheduleSave() {
+    func scheduleSave() {
         pendingSave?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.saveWorkspace() }
         pendingSave = work
@@ -3386,7 +3394,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Switches `project` onto the server, or back, from Project Settings.
     /// Nothing changes unless the server agrees. `panesChoice`: the Server
     /// Panes choice made in the same save, kept over the switch's default.
-    private func setServerOwned(_ on: Bool, _ project: ProjectRuntime, panesChoice: Bool? = nil) {
+    /// How a failed switch is reported: the sheet's own path waits on a modal
+    /// alert; one `zetty config` started attaches it to the window, since a
+    /// modal on the main thread would hold every later `zetty` command.
+    enum SwitchFailureReport { case modal, windowSheet }
+
+    func setServerOwned(_ on: Bool, _ project: ProjectRuntime, panesChoice: Bool? = nil,
+                        reportFailure: SwitchFailureReport = .modal) {
         guard let tvc = terminalViewController else { return }
         let socket = serverPanes.socket
         let finish: @MainActor (Error?) -> Void = { [weak self] error in
@@ -3397,7 +3411,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 alert.messageText = on ? "Couldn't switch “\(project.name)” to Zetty's server"
                                        : "Couldn't take “\(project.name)” back from Zetty's server"
                 alert.informativeText = "\(error)"
-                alert.runModal()
+                if reportFailure == .windowSheet, let window = self.terminalViewController?.view.window {
+                    alert.beginSheetModal(for: window, completionHandler: nil)
+                } else {
+                    alert.runModal()
+                }
                 return
             }
             project.serverOwned = on

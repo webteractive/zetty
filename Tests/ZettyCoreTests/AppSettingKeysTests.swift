@@ -52,6 +52,12 @@ private func written(_ name: String, _ raw: String, to config: AppConfig = AppCo
     #expect(key("theme-dark").read(try written("theme-dark", "zetty dark")) == .string("Zetty Dark"))
 }
 
+@Test func eachThemeTakesOnlyItsOwnAxis() {
+    var c = AppConfig()
+    #expect(throws: SettingRefusal.self) { try key("theme-dark").write(&c, "Zetty Light", .test) }
+    #expect(throws: SettingRefusal.self) { try key("theme-light").write(&c, "Zetty Dark", .test) }
+}
+
 @Test func durationParses() throws {
     #expect(key("hibernate-after").read(try written("hibernate-after", "15m")) == .number(900))
     var c = AppConfig()

@@ -121,14 +121,17 @@ public struct SettingContext: Sendable {
         }
     }
 
-    public var schemeNames: [String]
+    /// The schemes Settings offers for `theme-dark` and `theme-light`.
+    public var darkSchemeNames: [String]
+    public var lightSchemeNames: [String]
     public var paletteIDs: [String]
     public var accounts: [Account]
     public var symbolExists: @Sendable (String) -> Bool
 
-    public init(schemeNames: [String], paletteIDs: [String], accounts: [Account],
-                symbolExists: @escaping @Sendable (String) -> Bool) {
-        self.schemeNames = schemeNames
+    public init(darkSchemeNames: [String], lightSchemeNames: [String], paletteIDs: [String],
+                accounts: [Account], symbolExists: @escaping @Sendable (String) -> Bool) {
+        self.darkSchemeNames = darkSchemeNames
+        self.lightSchemeNames = lightSchemeNames
         self.paletteIDs = paletteIDs
         self.accounts = accounts
         self.symbolExists = symbolExists
@@ -188,11 +191,13 @@ enum SettingCheck {
         return match
     }
 
-    /// The scheme's own name (case ignored on input).
+    /// The scheme's own name (case ignored on input), from the axis `key`
+    /// sets: theme-dark takes a dark scheme, theme-light a light one.
     static func scheme(_ key: String, _ raw: String, _ context: SettingContext) throws(SettingRefusal) -> String {
+        let names = key == "theme-light" ? context.lightSchemeNames : context.darkSchemeNames
         let wanted = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        guard let match = context.schemeNames.first(where: { $0.lowercased() == wanted }) else {
-            throw SettingRefusal("\(key): no color scheme \"\(raw)\" (schemes: \(context.schemeNames.joined(separator: ", ")))")
+        guard let match = names.first(where: { $0.lowercased() == wanted }) else {
+            throw SettingRefusal("\(key): no such scheme \"\(raw)\" (\(names.joined(separator: ", ")))")
         }
         return match
     }

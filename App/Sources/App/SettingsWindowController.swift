@@ -143,6 +143,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// a tab switch.
     private var loadedBindingsText = ""
     private var loadedGhosttyText = ""
+
+    /// Text typed into the bindings or Ghostty editor and not applied:
+    /// `zetty config` leaves those keys alone until it is applied or reverted.
+    var unappliedEditorText: (bindings: Bool, ghostty: Bool) {
+        (bindingsTextView.string != loadedBindingsText, ghosttyTextView.string != loadedGhosttyText)
+    }
     private let loginItemSwitch = NSSwitch()
     private let loginItemNote = NSTextField(wrappingLabelWithString:
         "Registers this copy of Zetty as a login item. Turn it on from the copy in /Applications — "

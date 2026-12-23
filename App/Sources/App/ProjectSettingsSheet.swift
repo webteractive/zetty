@@ -10,6 +10,12 @@ final class ProjectSettingsSheet: NSObject {
     /// Keeps the active sheet (controls + closures) alive until it ends.
     private static var active: ProjectSettingsSheet?
 
+    /// True while the sheet is open for that project: `zetty config` refuses
+    /// to change it then, so neither the sheet's Save nor the CLI silently
+    /// undoes the other.
+    static func isOpen(for projectID: UUID) -> Bool { active?.projectID == projectID }
+    private var projectID: UUID?
+
     private let panel: NSWindow
     private let hostWindow: NSWindow
     private let onSave: (ProjectSettings) -> Void
@@ -76,6 +82,7 @@ final class ProjectSettingsSheet: NSObject {
 
     static func present(
         for projectName: String,
+        projectID: UUID? = nil,
         current: ProjectSettings,
         fallbackName: String,
         layoutStatus: @escaping () -> String,
@@ -102,6 +109,7 @@ final class ProjectSettingsSheet: NSObject {
             onSaveHomeDirectory: onSaveHomeDirectory,
             serverPanes: serverPanes, onSaveServerPanes: onSaveServerPanes,
             serverOwned: serverOwned, onSaveServerOwned: onSaveServerOwned, onSave: onSave)
+        sheet.projectID = projectID
         active = sheet
         window.beginSheet(sheet.panel)
     }

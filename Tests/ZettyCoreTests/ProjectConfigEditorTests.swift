@@ -4,7 +4,7 @@ import Testing
 
 private func state(_ settings: ProjectSettings = ProjectSettings(), server: Bool = false,
                    global: AppConfig = AppConfig()) -> ProjectConfigState {
-    ProjectConfigState(projectName: "web", settings: settings, layout: "none",
+    ProjectConfigState(projectName: "web", settings: settings, layout: "None",
                        serverPanes: server ? false : nil, serverProject: server ? false : nil, global: global)
 }
 
@@ -134,4 +134,19 @@ private func entry(_ s: ProjectConfigState, _ key: String) throws(SettingRefusal
     let b = model.addProject(name: "web", rootPath: "/Users/me/b")
     let prefix = String(b.id.uuidString.lowercased().prefix(8))
     #expect(try model.project(matching: prefix).get() === b)
+}
+
+@Test func followSaysWhatItFollows() throws {
+    var global = AppConfig()
+    global.appearance = .light
+    let s = state(ProjectSettings(appearanceOverride: "dark"), global: global)
+    let r = try ProjectConfigEditor.apply(ConfigCommand(action: .set, key: "appearance", value: "follow", project: "web"),
+                                          to: s, context: .test)
+    #expect(r.message == "web: appearance follows the app's setting (light)")
+}
+
+@Test func followingAlreadyReadsPlainly() throws {
+    let r = try ProjectConfigEditor.apply(ConfigCommand(action: .unset, key: "appearance", project: "web"),
+                                          to: state(), context: .test)
+    #expect(r.message == "web: appearance already follows the app's setting (system)")
 }
