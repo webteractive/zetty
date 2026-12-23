@@ -173,6 +173,13 @@ clicks in the Zetty window. It happened: the morning ritual's cleanup ran
 `scratch-clear` while its own claude was still busy, `closeAllScratchTerminals`
 raised `confirmClosingBusyPanes`, and the CLI froze for everyone.
 
+- **An alert nobody asked for is a sheet, not a modal (2026-12-23).** A
+  check that fails on its own while a request builds a pane (libghostty
+  rejecting the config, the bundled zmx missing) goes through
+  `AppDelegate.presentUnattendedAlert`, a sheet on the terminal window. With
+  no window yet it stays unshown and the next check tries again. The
+  rejected-config alert was a `runModal` until then, and a hand-edited
+  Ghostty line hung `zetty status` behind it.
 - **Destructive verbs refuse busy panes instead.** `close`, `remove-project`,
   `hibernate` (and `--space`), `scratch-clear`, and `quit` when it ends sessions
   (`--kill-sessions`, `--simulate-restart`, `--simulate-power-loss`, any

@@ -1731,9 +1731,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ghosttyConfigRejectedAlertShown = true
         let unsupported = appConfig.unsupportedKeys
         let configPath = ConfigStore().fileURL.path
-        // Deferred: this fires while a pane's surface is being built, and a modal
-        // must not run inside that.
-        DispatchQueue.main.async {
+        // Deferred: this fires while a pane's surface is being built, and an
+        // alert must not start inside that.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
             let cause = issue ?? (unsupported.isEmpty
                 ? "Check for a misspelled key."
                 : "Unrecognized Zetty keys: \(unsupported.joined(separator: ", ")).")
@@ -1751,17 +1752,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
             Panes still run normally — session preservation is unaffected.
             """
-            alert.runModal()
+            // No window yet: the next pane built is rejected the same way and
+            // tries again.
+            if !self.presentUnattendedAlert(alert) { self.ghosttyConfigRejectedAlertShown = false }
         }
+    }
+
+    /// An alert nobody asked for (a check that failed on its own) goes on the
+    /// terminal window as a sheet. `runModal` held the main thread until it
+    /// was dismissed, and with it every `zetty` command: a hand-edited Ghostty
+    /// line libghostty rejects hung `zetty status`. False when there is no
+    /// window to attach it to yet; AppKit queues a sheet behind one already open.
+    @discardableResult
+    private func presentUnattendedAlert(_ alert: NSAlert) -> Bool {
+        guard let window = terminalViewController?.view.window else { return false }
+        alert.beginSheetModal(for: window, completionHandler: nil)
+        return true
     }
 
     /// One-time notice when preservation is on but the zmx inside the app is
     /// missing or broken, which only a damaged bundle does.
+    private var zmxMissingAlertQueued = false
+
     private func presentZmxMissingAlertOnce() {
         let key = "Zetty.bundledZmxMissingAlertShown"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        DispatchQueue.main.async {
+        guard !UserDefaults.standard.bool(forKey: key), !zmxMissingAlertQueued else { return }
+        zmxMissingAlertQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
             let alert = NSAlert()
             // Leads with the consequence, not the config key, and matches the
             // wording Settings uses for the same condition ("Session
@@ -1773,7 +1791,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
             Reinstall Zetty to restore it.
             """
-            alert.runModal()
+            // Marked shown only once it is: with no window yet, the next check says it.
+            if self.presentUnattendedAlert(alert) { UserDefaults.standard.set(true, forKey: key) }
+            else { self.zmxMissingAlertQueued = false }
         }
     }
 

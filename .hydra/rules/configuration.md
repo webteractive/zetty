@@ -78,8 +78,10 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   `15m`, `2h`. A failed write is an error, not "saved". A change to
   `zetty-sessions-view` or `zetty-tile-manager-view` moves an open one at
   once (`moveShownViews`), as the Settings control does. The rejected-Ghostty
-  alert (`presentGhosttyConfigRejectedAlertOnce`) is still a `runModal`: a hand
-  edit libghostty rejects holds every `zetty` command until it is dismissed.
+  alert (`presentGhosttyConfigRejectedAlertOnce`) is a sheet on the terminal
+  window (2026-12-23); as a `runModal` it held every `zetty` command until it
+  was dismissed, which a hand edit libghostty rejects (`font-size = banana`)
+  showed in the isolated test app.
 - **`preserve-sessions = true|false`** (default true since 2026-11-13, when
   zmx started shipping inside the app; an existing `false` line is left
   alone) — panes run inside zmx sessions so they survive quit/relaunch. The reattach,
