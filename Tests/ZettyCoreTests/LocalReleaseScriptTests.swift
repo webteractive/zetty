@@ -282,3 +282,95 @@ private func ownCrates(_ lock: String) -> [String: String] {
     #expect(r.status != 0)
     #expect(r.err.contains("not a version"), "\(r.err)")
 }
+
+// MARK: - Cutting a local release in a throwaway repo
+
+/// A throwaway repo holding the real release.sh, with stand-ins for what it
+/// runs: package.sh passes its preflight and fails to package (so the run
+/// ends at the exit trap), set-version.sh writes the version where the real
+/// one does, and `mise` and `tailscale` on PATH succeed.
+private func releaseRepo(version: String = "0.1.64") throws -> (dir: URL, path: String) {
+    let dir = try tempDir()
+    let fm = FileManager.default
+    for sub in ["scripts", "Server/scripts"] {
+        try fm.createDirectory(at: dir.appendingPathComponent(sub), withIntermediateDirectories: true)
+    }
+    try fm.copyItem(at: scripts.appendingPathComponent("release.sh"), to: dir.appendingPathComponent("scripts/release.sh"))
+    try write("""
+        #!/bin/sh
+        [ "${1:-}" = --preflight ] && exit 0
+        echo "package.sh stand-in: not packaging" >&2; exit 1
+        """, dir.appendingPathComponent("scripts/package.sh"))
+    try write("""
+        #!/bin/sh
+        printf 'version = "%s"\\n' "$1" > Server/Cargo.toml
+        printf 'lock %s\\n' "$1" > Server/Cargo.lock
+        """, dir.appendingPathComponent("Server/scripts/set-version.sh"))
+    try write("\"CFBundleShortVersionString\": \"\(version)\",\n", dir.appendingPathComponent("Project.swift"))
+    try write("version = \"\(version)\"\n", dir.appendingPathComponent("Server/Cargo.toml"))
+    try write("lock \(version)\n", dir.appendingPathComponent("Server/Cargo.lock"))
+    for script in ["scripts/release.sh", "scripts/package.sh", "Server/scripts/set-version.sh"] {
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.appendingPathComponent(script).path)
+    }
+    let tailscale = try stubTailscale()
+    let bin = URL(fileURLWithPath: String(tailscale.path.split(separator: ":")[0]))
+    try write("#!/bin/sh\nexit 0\n", bin.appendingPathComponent("mise"))
+    try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("mise").path)
+    for args in [["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init"]] {
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = args
+        git.currentDirectoryURL = dir
+        try git.run()
+        git.waitUntilExit()
+    }
+    return (dir, tailscale.path)
+}
+
+private func release(in repo: (dir: URL, path: String), _ args: [String], localRoot: URL) throws -> Run {
+    let notes = try tempDir().appendingPathComponent("notes.md")   // outside the repo: only what a test adds is dirty
+    try write("Notes.\n", notes)
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = [repo.dir.appendingPathComponent("scripts/release.sh").path, "--local", "--notes", notes.path] + args
+    p.currentDirectoryURL = repo.dir
+    p.environment = ["PATH": repo.path, "HOME": NSTemporaryDirectory(), "ZETTY_LOCAL_RELEASES": localRoot.path]
+    let out = Pipe(), err = Pipe()
+    p.standardOutput = out
+    p.standardError = err
+    try p.run()
+    let o = out.fileHandleForReading.readDataToEndOfFile()
+    let e = err.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return Run(status: p.terminationStatus, out: String(decoding: o, as: UTF8.self), err: String(decoding: e, as: UTF8.self))
+}
+
+// A local release is cut from a commit (Glen, 2026-12-24: "commit all then
+// local release"): the build stamp names it, and the exit trap's
+// `git checkout` of the version files would throw away edits in them.
+@Test func aLocalReleaseStillRefusesADirtyWorkingTree() throws {
+    let repo = try releaseRepo()
+    try write("uncommitted\n", repo.dir.appendingPathComponent("wip.txt"))
+    let r = try release(in: repo, ["patch", "--dry-run"], localRoot: try tempDir())
+    #expect(r.status != 0)
+    #expect(r.err.contains("working tree is dirty"), "\(r.err)")
+}
+
+// Project.swift keeps the public version (the bump is never committed), so
+// `patch` counts from the newest local release when that is ahead.
+@Test func aLocalPatchCountsFromTheNewestLocalRelease() throws {
+    let repo = try releaseRepo()
+    let root = try tempDir()
+    try write(#"{"tag_name": "v0.1.65", "assets": []}"#, root.appendingPathComponent("release.json"))
+    let r = try release(in: repo, ["patch", "--dry-run"], localRoot: root)
+    #expect(r.status == 0, "\(r.err)")
+    #expect(r.out.contains("0.1.64 -> 0.1.66"), "\(r.out)")
+}
+
+@Test func aLocalPatchWithNoLocalReleaseCountsFromProjectSwift() throws {
+    let repo = try releaseRepo()
+    let r = try release(in: repo, ["patch", "--dry-run"], localRoot: try tempDir())
+    #expect(r.status == 0, "\(r.err)")
+    #expect(r.out.contains("0.1.64 -> 0.1.65"), "\(r.out)")
+}

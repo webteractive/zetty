@@ -64,7 +64,9 @@ usage: scripts/release.sh --notes <file> --review <file> (patch | minor | major 
   --local         a local release: build and sign it as above, keep it in
                   $ZETTY_LOCAL_RELEASES (~/.zetty/local-releases) and share it
                   on the tailnet (scripts/serve-local-releases.sh); nothing is committed,
-                  tagged, pushed or published, and --review is not needed
+                  tagged, pushed or published, and --review is not needed;
+                  a bump level counts from the newest local release when it
+                  is ahead of Project.swift
   --linux <dir>   (--local) also ship the server tarballs in <dir>
                   (Server/scripts/package-linux.sh's dist/, with SHA256SUMS)
 USAGE
@@ -153,11 +155,21 @@ PLIST_KEY=CFBundleShortVersionString
 CURRENT=$(sed -n "s/.*\"$PLIST_KEY\": \"\([0-9][0-9.]*\)\".*/\1/p" Project.swift | head -1)
 [ -n "$CURRENT" ] || die "could not read $PLIST_KEY from Project.swift"
 
+# A local release's bump is never committed, so Project.swift keeps the
+# public version: count from the newest local release when it is ahead, or
+# every cut after the first would be the same version.
+FROM=$CURRENT
+if [ "$LOCAL" -eq 1 ]; then
+  LOCAL_ROOT=${ZETTY_LOCAL_RELEASES:-$HOME/.zetty/local-releases}
+  newest=$(sed -n 's/.*"tag_name": *"v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$LOCAL_ROOT/release.json" 2>/dev/null | head -1)
+  [ -z "$newest" ] || FROM=$(printf '%s\n%s\n' "$CURRENT" "$newest" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+fi
+
 case "$LEVEL" in
   patch|minor|major)
-    MAJOR=$(printf '%s' "$CURRENT" | cut -d. -f1)
-    MINOR=$(printf '%s' "$CURRENT" | cut -d. -f2)
-    PATCH=$(printf '%s' "$CURRENT" | cut -d. -f3)
+    MAJOR=$(printf '%s' "$FROM" | cut -d. -f1)
+    MINOR=$(printf '%s' "$FROM" | cut -d. -f2)
+    PATCH=$(printf '%s' "$FROM" | cut -d. -f3)
     case "$LEVEL" in
       patch) PATCH=$((PATCH + 1)) ;;
       minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
@@ -189,7 +201,6 @@ DMG="dist/Zetty-$VERSION.dmg"
 SHA="$DMG.sha256"
 
 if [ "$LOCAL" -eq 1 ]; then
-  LOCAL_ROOT=${ZETTY_LOCAL_RELEASES:-$HOME/.zetty/local-releases}
   # The tailnet name of this Mac, for the download links in release.json.
   DNS=$(tailscale status --json 2>/dev/null | plutil -extract Self.DNSName raw -o - - 2>/dev/null || true)
   DNS=${DNS%.}

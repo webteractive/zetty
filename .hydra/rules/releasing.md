@@ -199,6 +199,19 @@ it was the version cut locally; `aLocalReleasePutsTheGeneratedProjectBackToo`). 
 same commits still does. The build stamp reads `<sha>*`, the bump being
 uncommitted.
 
+- **It is what Glen runs (2026-12-24).** Until he says he is satisfied there
+  is no public release; every change is committed and then cut as a local
+  release, and that build is the one in `/Applications`
+  (`install-after-change.md`). It still refuses a dirty tree: the stamp
+  names a commit, and the trap's `git checkout` of the version files would
+  throw away edits in them (`aLocalReleaseStillRefusesADirtyWorkingTree`).
+- **A bump level counts from the newest local release** when the root's
+  `release.json` is ahead of `Project.swift`, which keeps the public version
+  since the bump is never committed: otherwise every cut after the first was
+  the same version, which no updater takes as new
+  (`aLocalPatchCountsFromTheNewestLocalRelease`). An explicit `X.Y.Z` is
+  taken as given.
+
 - Its files go to `$ZETTY_LOCAL_RELEASES` (default
   `~/.zetty/local-releases`)`/<version>/`: the DMG, its `.sha256`,
   `notes.md`, the server tarballs and `SHA256SUMS` with `--linux <dir>`,
