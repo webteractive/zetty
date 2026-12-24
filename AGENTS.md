@@ -55,8 +55,8 @@ suite is faster via SwiftPM — `mise exec -- swift test` — and a single test 
   `/Applications/zetty.app`.
 - **After the commit, cut a local release and install it, without asking**
   (`install-after-change.md`): `scripts/release.sh --local … patch` from the
-  commit, then its DMG goes into `/Applications` by a detached swap, once
-  this session's surface is confirmed tracked. No public release until Glen
+  commit, then its DMG's app is synced over `/Applications/zetty.app` while
+  Zetty runs and relaunched, once this session's surface is confirmed tracked. No public release until Glen
   says so (`releasing.md`).
 - **UI follows the design rules** (`design-rules.md`, visual spec in
   [`DESIGN.md`](DESIGN.md)): never hardcode a color; chrome uses
@@ -138,7 +138,7 @@ Rule files are in `.hydra/rules`.
 | changing the file viewer peek or cmd-click path handling · the file viewer shows a blank panel · opening files from terminal output | `Sources/ZettyCore/Viewer/**` · `Sources/ZettyCore/Diagnostics/**` · `App/Sources/App/FileViewerLoader.swift` · `App/Sources/App/FileViewerOverlay.swift` · `App/Sources/App/PathHoverTracker.swift` · `App/Sources/App/ZettyLog.swift` · `zetty view` | file-viewer.md |
 | changing hibernation handoffs or hibernate-after eligibility · a hibernated pane wakes without its handoff, or into the wrong conversation · a project with an idle agent is not auto-hibernated, or a busy one is | `Sources/ZettyCore/Hibernation/**` · `App/Sources/App/Handoff*.swift` · `App/Sources/App/AgentTranscript.swift` · `App/Sources/App/TerminalViewController+Handoffs.swift` · `zetty hibernate` · `zetty wake` | hibernation-handoffs.md |
 | changing the Home project or zetty-home-path · removing, hibernating, or restoring projects | — | home-project.md |
-| finishing a committed feature, fix or dependency bump · installing a build into /Applications/zetty.app · cutting a local release to run | `ditto ` · `release.sh --local` · `open -a /Applications/zetty.app` · `zetty quit` | install-after-change.md |
+| finishing a committed feature, fix or dependency bump · installing a build into /Applications/zetty.app · cutting a local release to run | `ditto ` · `release.sh --local` · `rsync ` · `open -a /Applications/zetty.app` · `zetty quit` | install-after-change.md |
 | verifying a change in the running app before it is committed · driving the app to check a feature or a fix (/verify, prepare-for-release) · trying anything that quits, hibernates, closes panes or ends sessions | `zetty quit` · `ditto ` · `open -a /Applications/zetty.app` | isolated-test-app.md |
 | changing prefix keys, key bindings, or copy mode · adding a keyboard shortcut | `Sources/ZettyCore/Keybindings/**` · `App/Sources/App/KeyInterceptor.swift` · `App/Sources/App/CopyModeController.swift` | keybindings-copy-mode.md |
 | check-libghostty reports a newer libghostty than the pin · bumping the libghostty-spm pin in Project.swift | `.package.resolved` · `scripts/check-libghostty.sh` | libghostty-bump.md |

@@ -2,6 +2,7 @@
 commands:
     - "ditto "
     - "release.sh --local"
+    - "rsync "
     - "open -a /Applications/zetty.app"
     - "zetty quit"
 triggers:
@@ -32,12 +33,15 @@ scripts/release.sh --local --notes <notes.md> --linux <dist> patch --yes
 # 2. Stage the app from the DMG it kept, outside /Applications and ~/Downloads
 hdiutil attach -nobrowse -readonly -mountpoint <mnt> ~/.zetty/local-releases/<version>/Zetty-<version>.dmg
 ditto <mnt>/zetty.app ~/.zetty-stage/zetty.app && hdiutil detach <mnt>
-# 3. One detached script (nohup, with a log): zetty quit, wait until
-#    `pgrep -x zetty` finds nothing, Finder's move with replacing, open
-osascript -e 'tell application "Finder" to move (POSIX file "<home>/.zetty-stage/zetty.app" as alias) to (POSIX file "/Applications" as alias) with replacing'
+# 3. While Zetty still runs, make the installed bundle the staged one
+#    (--delete drops what the new build does not have)
+rsync -a --delete ~/.zetty-stage/zetty.app/ /Applications/zetty.app/
 # 4. Check the installed copy
 codesign --verify --deep --strict /Applications/zetty.app && spctl -a -t exec /Applications/zetty.app
-zetty version    # the new version, and the commit with a `*` (the bump is uncommitted)
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :ZettyBuildCommit' /Applications/zetty.app/Contents/Info.plist
+# 5. Relaunch, once this session's surface is in `zetty status`
+nohup sh -c 'zetty quit; while pgrep -x zetty >/dev/null; do sleep 1; done; open -a /Applications/zetty.app' &
+zetty --version    # afterwards: the new version, and the commit with a `*` (the bump is uncommitted)
 ```
 
 - **`patch` counts from the newest local release** (`releasing.md`), so each
@@ -50,17 +54,24 @@ zetty version    # the new version, and the commit with a `*` (the bump is uncom
 - **Developer ID signed and notarized** (`package.sh`): macOS keeps Zetty's
   grants and the Keychain item for the Tailscale sign-in. A plain
   `xcodebuild` is ad-hoc signed, a new app to macOS each time.
-- **Swap the whole bundle, never `ditto` over the installed one.** `ditto`
-  merges, so files the new build dropped stay behind and break the seal (a
-  Debug build's `zetty.debug.dylib` would, under a Release build). Finder's
-  move replaces it in one call; `rm` then `mv` fails once the app has quit,
-  the orphaned shell losing App Management rights, after the `rm` already
-  ran (the global releases rule, 2026-11-23). Never `rm -rf` the running
-  bundle either: `ZettyGhostty.framework` is lazy-loaded, so the live process
-  dies with a `DYLD library missing` SIGABRT — a self-inflicted install race,
-  not a defect in the new build.
-- **If the quit times out, leave `/Applications` untouched**, relaunch the
-  old copy and report it.
+- **Sync the whole bundle while Zetty runs: `rsync -a --delete`, not
+  `ditto`, not Finder.** `ditto` merges, so files the new build dropped stay
+  behind and break the seal (a Debug build's `zetty.debug.dylib` and
+  `__preview.dylib` did, under the first Release build). rsync writes each
+  file beside the old one and renames it in, so the running process keeps
+  what it mapped; `rsync -an --delete --itemize-changes` first shows what
+  would go. Done while Zetty runs, the pane's shell still has Zetty's App
+  Management right to its own bundle. The global rule's Finder `move … with
+  replacing` from a detached script hung after the quit (2026-12-24,
+  0.1.66: osascript never returned, most likely on a prompt nobody could
+  see, and Zetty stayed down until it was killed), and `rm` then `mv` fails
+  once the app has quit. Never `rm -rf` the running bundle:
+  `ZettyGhostty.framework` is lazy-loaded, so the live process dies with a
+  `DYLD library missing` SIGABRT — a self-inflicted install race, not a
+  defect in the new build.
+- **Check the installed copy before the quit** (`codesign --verify --deep
+  --strict`, `spctl`, the version in its Info.plist): until the relaunch,
+  the old process still runs, so a bad copy can still be fixed.
 - **Before `zetty quit`, confirm this session's own surface is in
   `zetty status`** (`${ZMX_SESSION#zetty-}`). The startup reap kills every
   `zetty-*` session no restored surface owns, so an untracked one is killed on
