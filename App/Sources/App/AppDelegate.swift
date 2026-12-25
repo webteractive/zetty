@@ -2349,12 +2349,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// the tailnet only through it. The app link carries Other Macs callers
     /// as well as window verbs, so it follows the same rule.
     private func applyServerService() {
-        let wanted = appConfig.serverEnabled || appConfig.serveRemote || appConfig.showRemoteMachines
+        let wanted = deviceWanted
+        sharingForCallers.value = appConfig.serveRemote
         if serverAppLink.onIncoming == nil {
             let callers = remoteServerForCallers
+            let sharing = sharingForCallers
             let machine = thisMachineName
             serverAppLink.onIncoming = { incoming, socket in
-                Self.takeCaller(incoming, socket: socket, server: callers.value, machine: machine)
+                Self.takeCaller(incoming, socket: socket, server: callers.value, sharing: sharing.value,
+                                machine: machine)
             }
         }
         serverService.apply(enabled: wanted, socket: wanted ? serverPanes.socket : "",
@@ -2406,7 +2409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// An Other Macs caller zettyd took on the machine's device: taken, and
     /// served, or told this Mac isn't sharing. Off main (it blocks).
     nonisolated private static func takeCaller(_ incoming: ServerAppLink.Incoming, socket: String,
-                                               server: RemoteServer?, machine: String) {
+                                               server: RemoteServer?, sharing: Bool, machine: String) {
         let fd: Int32
         do {
             fd = try ServerRawStream.takeIncoming(socket: socket, id: incoming.id)
@@ -2418,7 +2421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let server {
             server.accept(fd: fd, address: incoming.address, peer: peer)
         } else {
-            RemoteServer.refuse(fd: fd, reason: RemoteServing.refusal(serving: false, machine: machine) ?? "")
+            RemoteServer.refuse(fd: fd, reason: RemoteServing.callerRefusal(sharing: sharing, machine: machine))
         }
     }
     private let tailnetNotifier = TailnetNotifier()
@@ -2435,6 +2438,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The same server for the app link's queue, which takes Other Macs
     /// callers off main.
     private let remoteServerForCallers = LockedBox<RemoteServer>()
+    /// `zetty-serve` for the same queue: a caller with no server yet hears
+    /// this Mac is starting, not that it isn't sharing.
+    private let sharingForCallers = LockedValue<Bool>(false)
     /// Exists only while `zetty-remote-machines` is on.
     private var remoteMachinesClient: RemoteMachinesClient? {
         didSet { relayClient.value = remoteMachinesClient }
@@ -2473,8 +2479,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Starts or stops everything the two remote keys control. Safe to call
     /// repeatedly: launch, every config reload, every Settings toggle.
+    /// The Mac's one Zetty device: zettyd runs and the app shows its sign-in.
+    private var deviceWanted: Bool {
+        RemoteServing.deviceWanted(server: appConfig.serverEnabled, serve: appConfig.serveRemote,
+                                   showMachines: appConfig.showRemoteMachines)
+    }
+
     func applyRemoteConfig() {
-        if appConfig.serveRemote || appConfig.showRemoteMachines {
+        if deviceWanted {
             tailnet.start(hostname: tailnetDeviceName)
             deleteOldPairingKeyOnce()
         } else {
@@ -2511,8 +2523,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let state = tailnetStateForSocket.value
         switch state {
         case .off:
-            return .error("Other Macs is off: turn on zetty-remote-machines or zetty-serve "
-                          + "(Settings → Remote)")
+            return .error("Zetty isn't on Tailscale: turn on zetty-remote-machines, zetty-serve "
+                          + "or zetty-server (Settings → Remote)")
         case .starting: return .error("Zetty is still connecting to Tailscale: try again in a moment")
         case .failed(let message): return .error(message)
         case .needsApproval: return .signIn(.init(state: .needsApproval))
@@ -2522,8 +2534,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let page = SignInPage()
             // Tailnet.login hops to its own queue; no main hop needed.
             guard let node = tailnetForSocket.value else {
-                return .error("Other Macs is off: turn on zetty-remote-machines or zetty-serve "
-                              + "(Settings → Remote)")
+                return .error("Zetty isn't on Tailscale: turn on zetty-remote-machines, zetty-serve "
+                              + "or zetty-server (Settings → Remote)")
             }
             node.login { page.deliver($0) }
             guard let url = page.wait(seconds: 10) else {
@@ -3038,8 +3050,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .config(let command):
             return handleConfigCommand(command)
         case .remoteList:
-            return .remote(tvc.remoteReport(listing: remoteMachinesClient != nil,
-                                            serving: appConfig.serveRemote && remoteServer != nil))
+            var report = tvc.remoteReport(listing: remoteMachinesClient != nil,
+                                          serving: appConfig.serveRemote && remoteServer != nil)
+            report.problem = deviceWanted ? RemoteServing.problem(tailnetState) : nil
+            return .remote(report)
         case .remoteOpen(let machine, let project):
             guard remoteMachinesClient != nil else {
                 return .error("Other Macs is off: turn on zetty-remote-machines (Settings → Remote)")

@@ -88,10 +88,19 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<Adoption
         .map_err(|e| error(ErrorCode::Internal, e.to_string()))?;
     let root = state.state_root.clone();
     let owned = name.to_owned();
+    // The name first: until the sign-in is saved, nothing is given up.
+    // Once it is, the move is done: resuming the old device would leave
+    // the saved sign-in and the running device apart, and a retry would
+    // then sign out the adopted one. So a fingerprint that can't be kept
+    // is only logged (a retry then signs the restarted device out and in
+    // again, on the same sign-in).
     let saved = tokio::task::spawn_blocking(move || {
-        transport::save_state(&root, &blob)?;
         transport::save_name(&root, &owned)?;
-        crate::durable::write(&marker, print.as_bytes())
+        transport::save_state(&root, &blob)?;
+        if let Err(e) = crate::durable::write(&marker, print.as_bytes()) {
+            eprintln!("zettyd: could not keep the adopted sign-in's fingerprint: {e}");
+        }
+        Ok::<(), std::io::Error>(())
     })
     .await;
     let failed = match saved {

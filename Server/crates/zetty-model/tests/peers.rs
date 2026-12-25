@@ -12,6 +12,7 @@ fn node(id: &str, host: &str, user: i64, os: &str, tags: &[&str]) -> Node {
         tags: tags.iter().map(|t| t.to_string()).collect(),
         addresses: vec!["192.0.2.16".into()],
         online: true,
+        last_seen: None,
     }
 }
 
@@ -214,4 +215,27 @@ fn an_online_device_beats_an_offline_one_of_the_same_name() {
     status.peers[0].online = true;
     status.peers[1].online = false;
     assert_eq!(find(&status, "zetty-two").unwrap().stable_id, "n-8");
+}
+
+/// An offline peer's last sighting comes through, so the sidebar can say
+/// "seen 2h ago"; Tailscale's zero time (never seen) is no sighting.
+#[test]
+fn a_peers_last_sighting_is_kept() {
+    let json = r#"{"BackendState":"Running",
+        "Self":{"ID":"n-me","HostName":"zetty-mini","UserID":7},
+        "Peer":{
+          "k1":{"ID":"n-1","HostName":"zetty-box","UserID":7,"Online":false,"LastSeen":"2026-12-26T01:02:03Z"},
+          "k2":{"ID":"n-2","HostName":"zetty-new","UserID":7,"Online":false,"LastSeen":"0001-01-01T00:00:00Z"}
+        }}"#;
+    let st = parse_status(json.as_bytes()).unwrap();
+    let seen = |host: &str| {
+        st.peers
+            .iter()
+            .find(|p| p.host_name == host)
+            .unwrap()
+            .last_seen
+            .clone()
+    };
+    assert_eq!(seen("zetty-box").as_deref(), Some("2026-12-26T01:02:03Z"));
+    assert_eq!(seen("zetty-new"), None);
 }

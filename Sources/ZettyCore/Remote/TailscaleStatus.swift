@@ -95,10 +95,12 @@ private struct ServerNode: Decodable {
     let tags: [String]
     let addresses: [String]
     let online: Bool
+    let last_seen: String?
 
     var node: TailscaleNode {
         TailscaleNode(stableID: stable_id, hostName: host_name, dnsName: trimDot(dns_name), os: os,
-                      userID: user_id, tags: tags, addresses: addresses, online: online, lastSeen: nil)
+                      userID: user_id, tags: tags, addresses: addresses, online: online,
+                      lastSeen: last_seen.flatMap { ISO8601DateFormatter().date(from: $0) })
     }
 }
 

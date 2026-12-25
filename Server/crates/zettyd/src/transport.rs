@@ -220,7 +220,6 @@ pub fn is_keychain_locked(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|r| r.is::<KeychainLocked>())
 }
 
-/// Forgets the node's saved sign-in (after a start that could not use it).
 /// Lets the node's own saves of its sign-in be stopped for good, waiting
 /// for one under way: an adoption writes the app's sign-in after, and no
 /// late save of the old device (signed out on its way) may overwrite it.
@@ -297,6 +296,7 @@ pub fn save_state(state_root: &Path, blob: &[u8]) -> io::Result<()> {
     }
 }
 
+/// Forgets the node's saved sign-in (after a start that could not use it).
 pub fn forget(state_root: &Path) -> io::Result<()> {
     #[cfg(feature = "tailnet")]
     {

@@ -204,7 +204,6 @@ fn service_command(args: &[String]) -> ExitCode {
     }
 }
 
-/// `zettyd tailnet status|login|logout`: asks the running server.
 /// `serving --server on|off --app on|off`: writes the choice where zettyd
 /// reads it at its start. The app runs it before it installs, restarts or
 /// removes the service, so zettyd never serves on a default nobody chose;
@@ -236,6 +235,7 @@ fn serving_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// `zettyd tailnet status|login|logout`: asks the running server.
 fn tailnet_command(verb: Option<&str>) -> ExitCode {
     let request = match verb {
         Some("status") => Msg::GetTailnet,

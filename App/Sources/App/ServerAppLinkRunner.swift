@@ -22,12 +22,17 @@ final class ServerAppLinkRunner: @unchecked Sendable {
         queue.maxConcurrentOperationCount = 4
         return queue
     }()
+    /// Other Macs callers, apart from the calls: a take is a quick local
+    /// connect that must land inside zettyd's window, never behind app verbs
+    /// that may run for most of a minute.
+    private let callers = DispatchQueue(label: "co.webteractive.zetty.app-callers", qos: .userInitiated,
+                                        attributes: .concurrent)
     /// How long to wait before attaching again (no server, another app).
     private static let retry: TimeInterval = 5
     /// Under the server's own wait for the app (60 s).
     private static let callLimit: TimeInterval = 55
     /// An Other Macs caller zettyd took on the machine's device, with the
-    /// socket to take it from; on the calls queue (taking it blocks). Set
+    /// socket to take it from; on the callers queue (taking it blocks). Set
     /// before the first `apply`.
     var onIncoming: (@Sendable (ServerAppLink.Incoming, String) -> Void)?
 
@@ -77,7 +82,7 @@ final class ServerAppLinkRunner: @unchecked Sendable {
                     // Not taken (no handler): zettyd refuses it once its
                     // window passes.
                     guard let onIncoming else { break }
-                    calls.addOperation { onIncoming(incoming, socket) }
+                    callers.async { onIncoming(incoming, socket) }
                 }
             }
             lock.lock()

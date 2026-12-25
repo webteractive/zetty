@@ -49,3 +49,24 @@ private func hello(features: [String]?) -> RemoteHello {
     #expect(!FeedLiveness.resendIsDue(lastSent: start, now: start.addingTimeInterval(FeedLiveness.resendInterval - 1)))
     #expect(FeedLiveness.resendIsDue(lastSent: start, now: start.addingTimeInterval(FeedLiveness.resendInterval)))
 }
+
+/// A shown pane's link: a serving Mac that offers `paneHeartbeat` writes an
+/// empty data frame after `resendInterval` of quiet, so a relay whose link
+/// outlived the other end (zettyd restarted, the Mac slept) drops it after
+/// `silenceLimit` and connects again, instead of waiting for a keystroke.
+@Test func aSilentPaneLinkIsDeadOnlyWhenTheServerHeartbeats() {
+    let start = Date(timeIntervalSince1970: 0)
+    let later = start.addingTimeInterval(FeedLiveness.silenceLimit + 1)
+    let beats = FeedLiveness(paneServer: hello(features: [RemoteFeature.paneHeartbeat]), at: start)
+    #expect(beats.isDead(at: later))
+    let older = FeedLiveness(paneServer: hello(features: [RemoteFeature.feedHeartbeat]), at: start)
+    #expect(!older.isDead(at: later))
+    #expect(RemoteFeature.all.contains(RemoteFeature.paneHeartbeat))
+}
+
+/// The heartbeat is an empty data frame: every relay decodes it, and an
+/// older one writes nothing for it.
+@Test func aPaneHeartbeatIsAnEmptyDataFrame() throws {
+    var decoder = TerminalFrameDecoder()
+    #expect(try decoder.push(TerminalFrame.heartbeat.encode()) == [.data(Data())])
+}

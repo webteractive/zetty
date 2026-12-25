@@ -22,6 +22,9 @@ pub struct Node {
     /// Bare addresses (whois's prefix lengths stripped).
     pub addresses: Vec<String>,
     pub online: bool,
+    /// When Tailscale last saw it (RFC 3339), if ever: "seen 2h ago".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<String>,
 }
 
 /// Why a peer may not connect.
@@ -195,6 +198,7 @@ struct RawPeer {
     Tags: Option<Vec<String>>,
     TailscaleIPs: Option<Vec<String>>,
     Online: Option<bool>,
+    LastSeen: Option<String>,
 }
 
 impl RawPeer {
@@ -209,6 +213,8 @@ impl RawPeer {
             tags: self.Tags.unwrap_or_default(),
             addresses: self.TailscaleIPs.unwrap_or_default(),
             online: self.Online.unwrap_or(false),
+            // Go's zero time is "never".
+            last_seen: self.LastSeen.filter(|t| !t.starts_with("0001-")),
         })
     }
 }
@@ -298,5 +304,6 @@ pub fn parse_whois(json: &[u8]) -> Option<Node> {
             .map(|a| a.split('/').next().unwrap_or(&a).to_owned())
             .collect(),
         online: true,
+        last_seen: None,
     })
 }

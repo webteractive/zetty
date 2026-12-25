@@ -159,7 +159,8 @@ public enum RemoteRelay {
     private static let readSize = 64 * 1024
 
     private enum Attempt {
-        case attached(fd: Int32, decoder: TerminalFrameDecoder, marksAttach: Bool, takesVisibility: Bool)
+        case attached(fd: Int32, decoder: TerminalFrameDecoder, marksAttach: Bool, takesVisibility: Bool,
+                      liveness: FeedLiveness)
         case failed(RelayPolicy.Event)
     }
 
@@ -182,12 +183,12 @@ public enum RemoteRelay {
             case .failed(let event):
                 let step = policy.next(event)
                 guard proceed(step) else { return 0 }
-            case .attached(let fd, let decoder, let marksAttach, let takesVisibility):
+            case .attached(let fd, let decoder, let marksAttach, let takesVisibility, let liveness):
                 let first = policy.scrollback
                 _ = policy.next(.attached)
                 driver.expectsAttachMarker = marksAttach
                 driver.sendsVisibility = takesVisibility
-                let end = pipe(fd, decoder: decoder, driver: &driver, first: first)
+                let end = pipe(fd, decoder: decoder, driver: &driver, first: first, liveness: liveness)
                 Darwin.close(fd)
                 switch end {
                 case .stdinClosed:
@@ -252,6 +253,7 @@ public enum RemoteRelay {
         var decoder = RemoteFrameDecoder()
         var marksAttach = false
         var takesVisibility = false
+        var heartbeats = false
 
         // The server speaks first: its hello, or a refusal of this Mac.
         switch readMessage(fd, &decoder, until: deadline) {
@@ -262,6 +264,7 @@ public enum RemoteRelay {
             }
             marksAttach = theirs.offers(RemoteFeature.attachMarker)
             takesVisibility = theirs.offers(RemoteFeature.viewVisibility)
+            heartbeats = theirs.offers(RemoteFeature.paneHeartbeat)
         case .refused(let reason)?:
             Darwin.close(fd)
             return .failed(.refused(RemoteText.displayable(reason)))
@@ -286,7 +289,8 @@ public enum RemoteRelay {
         switch readMessage(fd, &decoder, until: deadline) {
         case .attached?:
             return .attached(fd: fd, decoder: TerminalFrameDecoder(seed: decoder.takeRemainder()),
-                             marksAttach: marksAttach, takesVisibility: takesVisibility)
+                             marksAttach: marksAttach, takesVisibility: takesVisibility,
+                             liveness: FeedLiveness(watched: heartbeats, at: Date()))
         case .refused(let reason)?:
             Darwin.close(fd)
             return .failed(.refused(RemoteText.displayable(reason)))
@@ -322,10 +326,13 @@ public enum RemoteRelay {
     // MARK: - Piping
 
     /// `driver` decides when this screen takes the session's size
-    /// (`RelaySizeDriver`); `first` is the relay's first attach.
+    /// (`RelaySizeDriver`); `first` is the relay's first attach. A link
+    /// silent past `FeedLiveness.silenceLimit` from a server that
+    /// heartbeats is dropped (and dialled again).
     private static func pipe(_ fd: Int32, decoder: TerminalFrameDecoder,
-                             driver: inout RelaySizeDriver, first: Bool) -> PipeEnd {
+                             driver: inout RelaySizeDriver, first: Bool, liveness: FeedLiveness) -> PipeEnd {
         var decoder = decoder
+        var liveness = liveness
         var sent = windowSize()
         var buffer = [UInt8](repeating: 0, count: readSize)
 
@@ -345,6 +352,7 @@ public enum RemoteRelay {
                 guard writeAll(fd, TerminalFrame.resize(rows: now.rows, cols: now.cols).encode()) else { return .dropped }
             }
             guard send(driver.due(now: Date())) else { return .dropped }
+            if liveness.isDead(at: Date()) { return .dropped }
             var fds = [pollfd(fd: 0, events: Int16(POLLIN), revents: 0),
                        pollfd(fd: fd, events: Int16(POLLIN), revents: 0)]
             guard poll(&fds, 2, pollMillis) > 0 else { continue }
@@ -358,6 +366,7 @@ public enum RemoteRelay {
                 let n = read(fd, &buffer, buffer.count)
                 if n < 0 && (errno == EAGAIN || errno == EINTR) { continue }
                 guard n > 0 else { return .dropped }
+                liveness.heard(at: Date())
                 guard let frames = try? decoder.push(Data(buffer[0 ..< n])) else { return .dropped }
                 if let end = deliver(frames, driver: &driver) { return end }
             }

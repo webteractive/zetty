@@ -600,6 +600,43 @@ else
     fail "a command with no pane or a relative path is refused and changes nothing"
 fi
 
+echo "== this Mac's zettyd restarts"
+# An update, a sign-in move or a crash restarts zettyd, which ends every
+# Other Macs connection without a word to the peer (its netstack dies).
+# A shown pane's relay must let go of that dead link by itself (the pane
+# heartbeat) rather than wait for a keystroke; it then dials again, which
+# reaches a real Mac's device at its same address. This copy's device
+# lives in memory (an auth key), so it comes back at a new one: what is
+# checked here is the letting go. (Panes kept out of view end with any
+# outage, as when this Mac goes; reopening reconnects.)
+test_label() {
+    launchctl list 2>/dev/null | awk '/co\.webteractive\.zetty\.server\.home-/{print $3}' | while read -r l; do
+        launchctl print "gui/$(id -u)/$l" 2>/dev/null | grep -q "path = /private$ROOT/\|path = $ROOT/" && echo "$l"
+    done | head -1
+}
+# A relay's link: the unix sockets it holds (from the peer's zettyd).
+relay_links() {
+    [ -n "$1" ] || return 0
+    peer "lsof -a -p $(printf '%s' "$1" | tr -s ' ' ',' | sed 's/,$//') -U -F d 2>/dev/null | grep '^d' | sort -u | tr '\n' ' '"
+}
+peer_iz remote open "$LOCAL_ID" e2e-work >/dev/null 2>&1
+sleep 2
+shown_relays=$(peer_relay_pids)
+links=$(relay_links "$shown_relays")
+label=$(test_label)
+if [ -n "$links" ] && [ -n "$label" ]; then
+    launchctl kickstart -k "gui/$(id -u)/$label"
+    let_go() {
+        local now l; now=" $(relay_links "$shown_relays") "
+        for l in $links; do case "$now" in *" $l "*) return 1 ;; esac; done
+    }
+    t=$(wait_for 75 let_go) && pass "a shown pane lets go of its dead link after this Mac's zettyd restarts (${t}s)" \
+        || fail "a shown pane lets go of its dead link after this Mac's zettyd restarts (links $links -> $(relay_links "$shown_relays"))"
+    peer_iz remote close >/dev/null 2>&1
+else
+    fail "a shown pane lets go of its dead link after this Mac's zettyd restarts (links: ${links:-none}, label: ${label:-none})"
+fi
+
 if [ "$KEEP" = 1 ]; then
     # --keep leaves both copies up, so the last section (which quits this
     # one) is skipped.

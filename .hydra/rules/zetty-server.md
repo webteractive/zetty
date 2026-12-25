@@ -1060,10 +1060,18 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   Zetty device: `ZETTY_TAILNET_NAME` (any `zetty-` name) if set, else the
   name the app gave (`RenameTailnet`, kept as `<state>/tailnet-name`), else
   `zetty-<host name>`. The app's old sign-in moves here once
-  (`AdoptTailnet`: saved before the old device is signed out, then zettyd
-  exits for launchd to restart it on it; `Adopted {restarting}`; a
-  fingerprint in `tailnet-adopted` makes a repeat harmless), Local-only, as
-  are `RenameTailnet` and `SetServing`. Tailscale's log lines reach
+  (`AdoptTailnet`: the name is saved first, then the sign-in, and only
+  then is the old device signed out, so a failed save gives nothing up;
+  once the sign-in is saved the move finishes even if its fingerprint
+  can't be kept, since resuming the old device would leave the saved
+  sign-in and the running device apart and a retry would sign the adopted
+  one out. zettyd then exits for launchd to restart it on it;
+  `Adopted {restarting}`; the fingerprint in `tailnet-adopted` makes a
+  repeat harmless), Local-only, as are `RenameTailnet` and `SetServing`.
+  A tailnet peer is also refused `TailnetLogin`, `TailnetLogout` and
+  `GetTailnetStatus` (the device carries this machine's Other Macs as
+  well as its server); an SSH-relayed client, the owner, may still sign
+  it in from afar. Tailscale's log lines reach
   `zettyd.log` with links blanked (`transport::tailscale_log_line`). The node's `TS_*`
   tuning (`prepare_env`, set first thing in `main`) never reaches a pane:
   `zt_prepare_env` sets it in Go's copy of the environment and puts libc's

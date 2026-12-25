@@ -601,3 +601,24 @@ fn set_serving_is_local_only() {
         }
     ));
 }
+
+/// The device carries this Mac's Other Macs and its server: only this
+/// machine signs it in or out, or reads its whole view of the tailnet.
+#[test]
+fn signing_in_out_and_the_full_status_are_local_only() {
+    let (_d, _s, net) = server();
+    let mut c = Conn::over(dial_as(&net, "192.0.2.11"), "peer", Duration::from_secs(10)).unwrap();
+    for msg in [Msg::TailnetLogin, Msg::TailnetLogout, Msg::GetTailnetStatus] {
+        let reply = c.request(msg.clone()).unwrap();
+        assert!(
+            matches!(
+                reply,
+                Msg::Error {
+                    code: ErrorCode::Refused,
+                    ..
+                }
+            ),
+            "{msg:?} answered a peer: {reply:?}"
+        );
+    }
+}

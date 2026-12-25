@@ -24,6 +24,17 @@ public struct FeedLiveness {
         lastHeard = now
     }
 
+    /// A relay's pane link: watched when its serving Mac offers
+    /// `RemoteFeature.paneHeartbeat`.
+    public init(paneServer: RemoteHello, at now: Date) {
+        self.init(watched: paneServer.offers(RemoteFeature.paneHeartbeat), at: now)
+    }
+
+    public init(watched: Bool, at now: Date) {
+        self.watched = watched
+        lastHeard = now
+    }
+
     /// A frame arrived.
     public mutating func heard(at now: Date) {
         lastHeard = now

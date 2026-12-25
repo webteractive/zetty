@@ -1011,7 +1011,9 @@ public enum ControlCLI {
         list    each other Mac this Zetty lists: its state (online, offline,
                 connecting, needs-update, refused), the sidebar's summary, its
                 address and when it was last seen, then the other Mac's project
-                the window shows, if any. --json adds every Mac's projects,
+                the window shows, if any. First, if this Mac's Zetty device is
+                down (signed out, its server not running), why ("Tailscale:
+                …", `problem` in --json). --json adds every Mac's projects,
                 tabs and pane ids.
         open    show that Mac's project in the window, as clicking it in the
                 sidebar does. <machine> is its name or Tailscale node id,
@@ -1024,7 +1026,8 @@ public enum ControlCLI {
                 it with a QR code (in a terminal), so a Mac you reach over SSH
                 or screen sharing can be signed in from your phone or another
                 computer. Zetty carries on by itself once you approve. Says so
-                when it's already signed in; fails while Other Macs is off.
+                when it's already signed in; fails while Other Macs and the
+                server are all off.
                 Anyone who opens the page can sign this Mac in to their own
                 Tailscale account, so don't share it. --json gives state, url,
                 account and device.
@@ -1363,7 +1366,8 @@ public enum ControlCLI {
         guard report.listing else {
             return ["Other Macs is off: turn on zetty-remote-machines (Settings → Remote)"]
         }
-        var lines = report.machines.isEmpty ? ["no other Macs yet"] : []
+        var lines = report.problem.map { ["Tailscale: " + $0] } ?? []
+        if report.machines.isEmpty { lines.append("no other Macs yet") }
         let width = report.machines.map(\.name.count).max() ?? 0
         for machine in report.machines {
             let mark = machine.state == "online" ? "●" : "○"

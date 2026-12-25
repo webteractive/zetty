@@ -202,8 +202,12 @@ fn an_untaken_caller_is_dropped_after_the_window() {
     ));
 }
 
+/// A server-protocol client on the app port is refused and closed, in
+/// Other Macs framing: an old `zetty-rs` reads that as an unknown frame
+/// kind, never a served session. (It only gets here when pointed at the
+/// new device by hand: it looks for `-server` names.)
 #[test]
-fn a_server_hello_on_the_app_port_is_refused() {
+fn a_server_hello_on_the_app_port_is_refused_and_closed() {
     let (_d, _s, net) = server(&[]);
     let mut caller = call_as(&net, "192.0.2.11");
     let mut hello = Vec::new();

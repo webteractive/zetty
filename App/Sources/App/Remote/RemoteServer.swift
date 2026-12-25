@@ -428,6 +428,7 @@ final class RemoteServer {
             guard let connection, let stream else { return }
             let output = connection.sizing.output(output)
             guard !output.isEmpty else { return }
+            connection.lastSent = Date()
             connection.enqueue(TerminalFrame.data(output).encode())
             if connection.pendingBytes > Self.pauseAbove { stream.pauseOutput() }
         }
@@ -552,13 +553,17 @@ final class RemoteServer {
     }
 
     /// A feed whose viewer is gone fills its outbox with these and is
-    /// dropped by `send`, like any reader that stopped reading.
+    /// dropped by `send`, like any reader that stopped reading. A quiet pane
+    /// gets `TerminalFrame.heartbeat` (`RemoteFeature.paneHeartbeat`).
     private func resendToQuietFeeds() {
-        guard let latestFrame else { return }
         let now = Date()
         for connection in connections.values
-        where connection.phase == .streaming && FeedLiveness.resendIsDue(lastSent: connection.lastSent, now: now) {
-            send(latestFrame, on: connection)
+        where FeedLiveness.resendIsDue(lastSent: connection.lastSent, now: now) {
+            switch connection.phase {
+            case .streaming: if let latestFrame { send(latestFrame, on: connection) }
+            case .terminal: send(TerminalFrame.heartbeat.encode(), on: connection)
+            default: break
+            }
         }
     }
 

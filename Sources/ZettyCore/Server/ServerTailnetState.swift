@@ -14,7 +14,9 @@ public struct ServerTailnetSnapshot: Equatable, Sendable {
     }
 }
 
-/// The machine's Zetty device, held by zettyd, as the app's `TailnetState`.
+/// The machine's Zetty device, held by zettyd, as the app's `TailnetState`,
+/// while Other Macs or the server wants it (`Tailnet` reports `.off` itself
+/// otherwise).
 public enum ServerTailnetState {
     public static func from(info: ServerTailnetSnapshot?, status: TailscaleStatus?) -> TailnetState {
         guard let info else { return .failed("Zetty's server isn't running") }
@@ -26,7 +28,10 @@ public enum ServerTailnetState {
         case "KeychainLocked", "Starting": return .starting
         default:
             if let error = info.error, !error.isEmpty { return .failed(error) }
-            return .off
+            // Asked only while the device is wanted: zettyd starts no node
+            // until there is a sign-in, so "Off" is a Mac to sign in, and
+            // Sign In… (`TailnetLogin`) starts it.
+            return .needsLogin(nil)
         }
     }
 }

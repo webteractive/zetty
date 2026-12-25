@@ -53,25 +53,35 @@ pub fn refuse(mut s: UnixStream, reason: &str) {
 #[derive(Default)]
 pub struct Callers {
     next: AtomicU64,
-    waiting: Mutex<HashMap<u64, (UnixStream, String)>>,
+    waiting: Mutex<HashMap<u64, Waiting>>,
 }
 
+/// A parked caller, its refusal should the app leave, and the sender
+/// whose drop (taken, refused or expired) ends its wait.
+type Waiting = (UnixStream, String, tokio::sync::oneshot::Sender<()>);
+
 impl Callers {
-    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<u64, (UnixStream, String)>> {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Waiting>> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Holds `caller` for the app; `if_gone` is its refusal should the app
-    /// leave before taking it.
-    pub fn park(&self, caller: UnixStream, if_gone: String) -> u64 {
+    /// leave before taking it. The receiver resolves once it is no longer
+    /// waiting (taken, refused or expired).
+    pub fn park(
+        &self,
+        caller: UnixStream,
+        if_gone: String,
+    ) -> (u64, tokio::sync::oneshot::Receiver<()>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.waiting().insert(id, (caller, if_gone));
-        id
+        let (done, wait) = tokio::sync::oneshot::channel();
+        self.waiting().insert(id, (caller, if_gone, done));
+        (id, wait)
     }
 
     /// Caller `id`, once: None if it was taken, expired or refused.
     pub fn take(&self, id: u64) -> Option<UnixStream> {
-        self.waiting().remove(&id).map(|(s, _)| s)
+        self.waiting().remove(&id).map(|(s, _, _)| s)
     }
 
     /// Caller `id`'s window has passed: refused if still waiting.
@@ -83,8 +93,8 @@ impl Callers {
 
     /// The app has gone: every caller still waiting is told so.
     pub fn refuse_all(&self) {
-        let gone: Vec<(UnixStream, String)> = self.waiting().drain().map(|(_, v)| v).collect();
-        for (s, why) in gone {
+        let gone: Vec<Waiting> = self.waiting().drain().map(|(_, v)| v).collect();
+        for (s, why, _) in gone {
             refuse(s, &why);
         }
     }
@@ -107,8 +117,23 @@ mod tests {
     fn a_caller_is_taken_once() {
         let callers = Callers::default();
         let (a, _b) = UnixStream::pair().unwrap();
-        let id = callers.park(a, "gone".into());
+        let (id, _) = callers.park(a, "gone".into());
         assert!(callers.take(id).is_some());
         assert!(callers.take(id).is_none());
+    }
+
+    /// The wait for a caller ends when it is taken, not at its window's
+    /// end: until then it holds one of zettyd's peer slots.
+    #[tokio::test]
+    async fn the_wait_ends_when_the_caller_is_taken() {
+        let callers = Callers::default();
+        let (a, _b) = UnixStream::pair().unwrap();
+        let (id, done) = callers.park(a, "gone".into());
+        assert!(callers.take(id).is_some());
+        // Err(RecvError): the sender went with the take.
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(1), done)
+            .await
+            .expect("the wait went on after the take");
+        assert!(ended.is_err());
     }
 }

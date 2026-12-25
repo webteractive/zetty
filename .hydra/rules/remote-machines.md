@@ -33,7 +33,7 @@ still not there.
 
 - **Never block main on the network or the node.** Every request to zettyd
   about the device (status, rename, sign-in, dial, a caller taken) runs on
-  `Tailnet`'s queues, the app link's calls queue, or the control socket's
+  `Tailnet`'s queues, the app link's calls and callers queues, or the control socket's
   remote queue. Sockets live on `co.webteractive.zetty.remote-server`
   / `.remote-client`. Main only ever receives `async` hops. No `main.sync`,
   anywhere: the control socket reads the client through a `LockedBox`.
@@ -105,6 +105,22 @@ sign-ins and two rows per Mac. The Tailscale app is never touched or needed.
   while running, 2 s otherwise: `TailnetPoll`). Sign In…, Sign Out and the
   rename go to zettyd too. Settings has one sign-in, under Other Macs; the
   server's section shows the same device read only (`ServerTailnetLine`).
+  The device is wanted (zettyd running, `Tailnet` polling, Sign In… offered)
+  while any of `zetty-server`, `zetty-serve`, `zetty-remote-machines` is on
+  (`RemoteServing.deviceWanted`), so a server-only Mac signs in there too.
+  zettyd starts no node until a Mac has a sign-in, so its "Off" (no error)
+  reads as `needsLogin(nil)`: Sign In… (`TailnetLogin`) starts it. Before,
+  a new Mac read as off and could not sign in from the app at all. The name
+  is sent each poll until zettyd has taken it (`TailnetPoll.nameToSend`).
+  `zetty remote list` prints why the device is down first (`Tailscale: …`,
+  `RemoteServing.problem`, the report's `problem`). Peer's last sightings
+  come from Tailscale's `LastSeen` (zetty-model `Node.last_seen`).
+- **Callers are taken on their own queue** (`ServerAppLinkRunner.callers`),
+  never behind app verbs that may run 55 s, and zettyd frees a caller's peer
+  slot as soon as it is taken (`Callers::park` hands back a oneshot). One
+  handed over before this Mac's server is up, with sharing on, hears
+  "Zetty on <Mac> is still starting" (`RemoteServing.callerRefusal`), not
+  "isn't sharing".
 - **The old sign-in moves once** (`TailnetAdoptionRunner`, after zettyd has
   answered `SetServing`): the app reads its old Keychain item
   (`TailnetStateStore`: service `co.webteractive.zetty.tailscale-state`,
@@ -283,6 +299,16 @@ the Settings status line.
   only silence. The laptop kept the mini "online" with a snapshot two days
   old, missing the projects added since (2026-11-24). An older server, without the
   feature, is never dropped for silence: it sends nothing while unchanged.
+- **Pane heartbeat** (`RemoteFeature.paneHeartbeat`, `pane-heartbeat`; no
+  protocol bump). The same timer writes `TerminalFrame.heartbeat` (an empty
+  data frame, which every relay already ignores) to a served pane quiet for
+  15s, and a relay whose server offered it drops a link silent for 45s
+  (`FeedLiveness(paneServer:)`) and dials again in-process ("disconnected …,
+  reconnecting…"). Since one zettyd holds the device, a zettyd restart (an
+  update, the sign-in move, a crash) ends every Other Macs link with no word
+  to the peer; before this, a shown pane sat on the dead link until someone
+  typed (whole-branch review, 2026-12-26). Kept-out-of-view panes are freed
+  with any outage instead (`RemotePaneRetention`: the Mac isn't online).
   Older viewers just take the resends as snapshots. A resend also fills a
   dead reader's outbox, so the server drops it by the 8-frame limit.
 - `Tailnet` refreshes the node's status every 10s and on every state event,
@@ -736,10 +762,15 @@ through `setNeedsChromeRefresh`, since a feed can tick as fast as a title.
   (Commands from another Mac), ending with a `quit` from the peer; the relay
   pids must end once that copy quits, while its zettyd keeps the device up
   and the peer is told "Zetty isn't open on …". Teardown turns all three
-  settings off on both copies and unloads any test LaunchAgent left. Wrong-protocol and
+  settings off on both copies and unloads any test LaunchAgent left. Before
+  that, "this Mac's zettyd restarts" kickstarts the test zettyd with a view
+  shown on the peer and checks its relay lets go of the dead link by itself
+  (about 43s, the pane heartbeat). An auth-key device lives in memory, so the
+  restarted one has a new address the old relay can't reach; a real Mac's
+  device keeps its address and the relay's retry reaches it. Wrong-protocol and
   impostor stand-ins are gone: a stand-in would now have to be a Zetty device
   on Glen's account. `RemoteText` and admission are unit-tested. Last run
-  2026-12-26, Mac mini → laptop (its installed app on 0.1.64): 42/42, 0
+  2026-12-26, Mac mini → laptop (its installed app on 0.1.64): 43/43, 0
   failed. Run it with the laptop's
   Tailscale address as `--peer` (`<user>@<its 100.x address>`): its sshd
   refused the test key over the LAN that day. On 2026-11-10, over a DERP

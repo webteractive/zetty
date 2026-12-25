@@ -82,16 +82,21 @@ public struct RemoteMachinesReport: Codable, Equatable, Sendable {
     public var port: Int
     public var machines: [Machine]
     public var shown: Shown?
+    /// Why this Mac's Zetty device isn't up (zettyd not running, signed
+    /// out, failed), if it isn't: other Macs can't be reached meanwhile.
+    public var problem: String?
 
-    public init(listing: Bool, serving: Bool, port: Int, machines: [Machine], shown: Shown? = nil) {
+    public init(listing: Bool, serving: Bool, port: Int, machines: [Machine], shown: Shown? = nil,
+                problem: String? = nil) {
         self.listing = listing
         self.serving = serving
         self.port = port
         self.machines = machines
         self.shown = shown
+        self.problem = problem
     }
 
-    private enum CodingKeys: String, CodingKey { case listing, serving, port, machines, shown }
+    private enum CodingKeys: String, CodingKey { case listing, serving, port, machines, shown, problem }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -100,6 +105,7 @@ public struct RemoteMachinesReport: Codable, Equatable, Sendable {
         port = try c.decodeIfPresent(Int.self, forKey: .port) ?? Int(RemoteProtocol.defaultPort)
         machines = try c.decode([Machine].self, forKey: .machines)
         shown = try c.decodeIfPresent(Shown.self, forKey: .shown)
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
     }
 
     /// Finds `query` among the machines by name (case-insensitive) or id.

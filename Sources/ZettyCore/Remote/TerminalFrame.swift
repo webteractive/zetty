@@ -9,6 +9,9 @@ import Foundation
 /// shown. A build before visibility drops the connection on kind 5, so it
 /// goes only to a server that offers `RemoteFeature.viewVisibility`.
 public enum TerminalFrame: Equatable, Sendable {
+    /// A served pane's keepalive (`RemoteFeature.paneHeartbeat`): no bytes.
+    public static let heartbeat = TerminalFrame.data(Data())
+
     /// Bytes for the pty: keystrokes one way, output the other.
     case data(Data)
     /// The relay's window size changed.

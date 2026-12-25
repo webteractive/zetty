@@ -41,8 +41,12 @@ private func state(_ s: String, url: String? = nil, error: String? = nil,
     #expect(state("Off", error: "no network") == .failed("no network"))
 }
 
-@Test func anOffServerIsOff() {
-    #expect(state("Off") == .off)
+/// zettyd starts no node until a Mac has a sign-in, so "Off" (with no
+/// error) is a Mac to sign in: Sign In… must be offered, which starts it
+/// (`TailnetLogin`). Before, it read as off and no sign-in was possible.
+@Test func aServerWithNoSignInOffersOne() {
+    #expect(state("Off") == .needsLogin(nil))
+    #expect(state("Stopped") == .needsLogin(nil))
 }
 
 /// zettyd's GetTailnetStatus: zetty-model's Status, snake_case.
@@ -71,4 +75,11 @@ private func state(_ s: String, url: String? = nil, error: String? = nil,
     #expect(state("NeedsLogin", url: "file:///etc/passwd") == .needsLogin(nil))
     #expect(state("NeedsLogin", url: "https://evil.example/a") == .needsLogin(nil))
     #expect(state("NeedsLogin", url: "http://login.tailscale.com/a/x") == .needsLogin(nil))
+}
+
+/// zettyd's peers carry Tailscale's last sighting, as the sidebar's "seen …".
+@Test func aPeersLastSightingIsRead() throws {
+    let json = #"{"backend":"Running","me":null,"login_name":null,"peers":[{"stable_id":"n1","host_name":"zetty-box","dns_name":"","os":"macOS","user_id":7,"tags":[],"addresses":[],"online":false,"last_seen":"2026-12-26T01:02:03Z"}]}"#
+    let status = try #require(TailscaleStatus.parseServer(Data(json.utf8)))
+    #expect(status.peers.first?.lastSeen == ISO8601DateFormatter().date(from: "2026-12-26T01:02:03Z"))
 }

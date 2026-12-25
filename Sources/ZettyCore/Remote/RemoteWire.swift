@@ -149,8 +149,12 @@ public enum RemoteFeature {
     /// older build drops the connection on): a server pane's session takes
     /// the smallest size among the views shown.
     public static let viewVisibility = "view-visibility"
+    /// Its served panes write an empty data frame (`TerminalFrame.heartbeat`)
+    /// after `FeedLiveness.resendInterval` of quiet, so a relay can take a
+    /// silent pane for a dead link (the other Mac's zettyd restarted).
+    public static let paneHeartbeat = "pane-heartbeat"
     /// Everything this build offers.
-    public static let all = [attachMarker, feedHeartbeat, remoteControl, viewVisibility]
+    public static let all = [attachMarker, feedHeartbeat, remoteControl, viewVisibility, paneHeartbeat]
 }
 
 /// Everything that crosses a remote-machines connection.

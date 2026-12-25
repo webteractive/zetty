@@ -460,7 +460,7 @@ pub async fn serve_app_caller(
         return;
     }
     let closed = format!("Zetty isn't open on {}", me.host_name);
-    let id = state.callers.park(stream, closed.clone());
+    let (id, taken) = state.callers.park(stream, closed.clone());
     let told = state.app.push(Msg::AppIncoming {
         id,
         address: addr,
@@ -472,7 +472,14 @@ pub async fn serve_app_caller(
         }
         return;
     }
-    tokio::time::sleep(crate::incoming::take_window()).await;
+    // Its peer slot is held until it is taken (or refused), not for the
+    // whole window.
+    if tokio::time::timeout(crate::incoming::take_window(), taken)
+        .await
+        .is_ok()
+    {
+        return;
+    }
     let _ = tokio::task::spawn_blocking({
         let state = state.clone();
         move || state.callers.expire(id)
@@ -673,6 +680,16 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                                 "only this machine's Zetty app can hand over its sign-in",
                             )
                         }
+                        // The device carries this machine's Other Macs and
+                        // its server: a tailnet peer never signs it in or
+                        // out, or reads its whole view of the tailnet. (An
+                        // SSH-relayed client is the owner, logged in there.)
+                        Frame::Control(
+                            Msg::TailnetLogin | Msg::TailnetLogout | Msg::GetTailnetStatus,
+                        ) if origin == Origin::Peer => error(
+                            ErrorCode::Refused,
+                            "only this machine signs its Zetty device in or out",
+                        ),
                         // What the machine serves is its own user's choice.
                         Frame::Control(Msg::SetServing { .. }) if origin != Origin::Local => error(
                             ErrorCode::Refused,

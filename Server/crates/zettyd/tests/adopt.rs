@@ -188,6 +188,38 @@ fn a_failed_save_answers_an_error_and_keeps_running() {
     ));
 }
 
+/// The name is written before the sign-in: a name that can't be saved
+/// gives nothing up, the sign-in included.
+#[test]
+fn a_name_that_cannot_be_saved_saves_nothing() {
+    let s = setup();
+    let mut server = start(&s);
+    std::fs::create_dir_all(s.state.join("tailnet-name")).unwrap();
+    let (reply, _) = adopt(&server, BLOB, "zetty-desk");
+    assert!(matches!(reply, Msg::Error { .. }), "{reply:?}");
+    assert!(saved(&s.state).is_empty(), "the sign-in was saved anyway");
+    assert!(!s.net.join("logouts").exists());
+    assert_eq!(exits_within(&mut server, Duration::from_secs(1)), None);
+}
+
+/// Once the sign-in is saved the move is done, even if its fingerprint
+/// can't be kept: resuming the old device would leave the saved sign-in
+/// and the running device apart, and a retry would then sign out the
+/// adopted one.
+#[test]
+fn a_fingerprint_that_cannot_be_kept_still_finishes_the_move() {
+    let s = setup();
+    let mut server = start(&s);
+    std::fs::create_dir_all(s.state.join("tailnet-adopted")).unwrap();
+    let (reply, _) = adopt(&server, BLOB, "zetty-desk");
+    assert!(
+        matches!(reply, Msg::Adopted { restarting: true }),
+        "{reply:?}"
+    );
+    assert_eq!(saved(&s.state), BLOB);
+    assert_eq!(exits_within(&mut server, Duration::from_secs(3)), Some(0));
+}
+
 #[test]
 fn a_name_that_is_not_zettys_is_refused() {
     let s = setup();

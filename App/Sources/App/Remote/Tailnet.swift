@@ -23,6 +23,8 @@ final class Tailnet: @unchecked Sendable {
     // Confined to `queue`.
     private var wanted = false
     private var hostname: String?
+    /// The name zettyd last took (`RenameTailnet` answered), nil until then.
+    private var nameTaken: String?
     private var poll: DispatchWorkItem?
     private var lastState: TailnetState?
     /// The last status read, kept through one slow or failed read so a
@@ -43,10 +45,8 @@ final class Tailnet: @unchecked Sendable {
     /// call on every config reload.
     func start(hostname: String) {
         queue.async { [self] in
-            if hostname != self.hostname {
-                self.hostname = hostname
-                sendName(hostname)
-            }
+            self.hostname = hostname
+            sendNameIfNeeded()
             guard !wanted else { return }
             wanted = true
             refresh()
@@ -57,7 +57,8 @@ final class Tailnet: @unchecked Sendable {
     func retry() {
         queue.async { [self] in
             guard wanted else { return }
-            if let hostname { sendName(hostname) }
+            nameTaken = nil
+            sendNameIfNeeded()
             refresh()
         }
     }
@@ -118,7 +119,7 @@ final class Tailnet: @unchecked Sendable {
     func rename(_ name: String) {
         queue.async { [self] in
             hostname = name
-            sendName(name)
+            sendNameIfNeeded()
             refresh()
         }
     }
@@ -149,19 +150,29 @@ final class Tailnet: @unchecked Sendable {
     // MARK: - State
 
     /// On `queue`.
-    private func sendName(_ name: String) {
-        guard let socket = socket() else { return }
+    /// On `queue`: names the device until zettyd has taken the name; each
+    /// poll tries again, logging a failure once per name.
+    private func sendNameIfNeeded() {
+        guard let name = TailnetPoll.nameToSend(wanted: hostname, taken: nameTaken),
+              let socket = socket() else { return }
         do {
             _ = try ServerTailnet.rename(socket: socket, name: name, timeout: Self.timeout)
+            nameTaken = name
+            nameFailureLogged = nil
         } catch {
+            guard nameFailureLogged != name else { return }
+            nameFailureLogged = name
             ZettyLog.remote.error("tailnet: rename failed: \(String(describing: error))")
         }
     }
+
+    private var nameFailureLogged: String?
 
     /// On `queue`: reads the device now, then again after its interval.
     private func refresh() {
         cancelPoll()
         guard wanted else { return }
+        sendNameIfNeeded()
         let state = read()
         publish(state)
         let work = DispatchWorkItem { [weak self] in self?.refresh() }

@@ -1706,14 +1706,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         TailnetSignInSheet.present(over: window, url: url, modules: modules)
     }
 
-    /// The status line under the Other Macs switches, and which of Sign In…
-    /// and Sign Out applies.
     /// Why the old sign-in didn't move this launch, or nil to hide it.
     func showAdoptionNote(_ note: String?) {
         adoptionNoteLabel.stringValue = note ?? ""
         adoptionNoteLabel.isHidden = note == nil
     }
 
+    /// The status line under the Other Macs switches, and which of Sign In…
+    /// and Sign Out applies.
     func showTailnetState(_ state: TailnetState) {
         tailscaleStatusLabel.stringValue = Self.tailnetStatusText(state)
         if case .needsLogin = state {
@@ -1747,7 +1747,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     static func tailnetStatusText(_ state: TailnetState) -> String {
         switch state {
-        case .off: return "Off. Turn on either switch above to connect to your other Macs."
+        case .off: return "Off. Turn on either switch above, or Zetty's session server, to put this Mac on Tailscale."
         case .starting: return "Connecting to Tailscale…"
         case .needsLogin: return "Sign in to Tailscale to connect to your other Macs."
         case .needsApproval: return "Signed in. Waiting for your tailnet's admin to approve this Mac in Tailscale."

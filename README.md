@@ -386,7 +386,8 @@ as its own device.
 With `zetty-server` on as well, a machine whose Zetty app isn't open (a
 Linux box, or a Mac with Zetty closed) still shows, once, through its
 server: its projects show and its panes open in the window, reached
-through this Mac's server on the same device. You see and type into their panes; editing their layout from
+through this Mac's server on the same device. With only `zetty-server` on,
+sign the Mac in the same way, under Settings → Remote. You see and type into their panes; editing their layout from
 the window comes later. Servers you reach over SSH show there too: name
 them under Settings → Sessions → **SSH servers** (`web1, me@box`, from your
 ssh config). Each must log in without a prompt (a key in ssh-agent) and
@@ -536,7 +537,7 @@ zetty run personal                       # run that account's agent here
 zetty zmx list                           # Zetty's own zmx: list its sessions
 zetty zmx migrate --all                  # move panes still on an older zmx now (--force: busy ones too)
 zetty attach mini:1a2b3c4d               # another Mac's pane in this terminal
-zetty remote list                        # your other Macs, their state and projects
+zetty remote list                        # your other Macs, their state and projects (and why, if Tailscale is down)
 zetty remote open mini api               # show another Mac's project here (remote close: back)
 zetty remote sign-in                     # sign this Mac in to Tailscale from a phone (QR code)
 zetty remote run mini new-tab --project api   # any zetty command, on another Mac
