@@ -114,6 +114,34 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
     /// A session that goes away under an attached pane without its "exited"
     /// reaching it (a holder killed, or a client dropped before its last
     /// frames) ends the pane; the reattach never starts a new shell in it.
+    /// Another Mac's screen opened the pane at its own size (the holder takes
+    /// the size of the last attach or resize); `reclaim` attaches again at
+    /// this pane's size, onto a clean screen, and the pane keeps working.
+    @Test func reclaimTakesTheSizeBackFromAnotherClient() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let name = "p-787878787878"
+        let (link, term) = link(s.serverSocket, name)
+        defer { link.end(kill: true) }
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { (try? ServerPane.sessions(socket: s.serverSocket))?.contains(name) == true })
+        #expect(term.wait { !term.text.isEmpty })
+        let other = try ServerPane.open(socket: s.serverSocket, name: name, cwd: "/tmp", env: [:],
+                                        cols: 120, rows: 40, create: false) { _ in }
+        defer { other.close() }
+        link.input(Data("stty size\r".utf8))
+        #expect(term.wait { term.text.contains("40 120") }, "\(term.text)")
+
+        link.reclaim()
+        #expect(term.wait { term.text.contains("\u{1b}[H\u{1b}[2J\u{1b}[3J") }, "a reclaim repaints onto a clean screen")
+        link.input(Data("stty size\r".utf8))
+        #expect(term.wait { term.text.contains("24 80") }, "\(term.text)")
+        // The old stream's end must not take the new one down (a reattach is
+        // a second later): the pane still answers after it.
+        usleep(1_500_000)
+        link.input(Data("echo still-$((4+4))\r".utf8))
+        #expect(term.wait { term.text.contains("still-8") }, "\(term.text)")
+    }
+
     @Test func aSessionGoneUnderAnAttachedPaneEndsIt() throws {
         let s = try ServerFixture(); defer { s.stop() }
         let name = "p-565656565656"

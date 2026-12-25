@@ -25,6 +25,9 @@ public final class ServerPaneLink: @unchecked Sendable {
     private let lock = NSLock()
     private var stream: ServerStream?
     private var ended = false
+    /// Bumped when `reclaim` lets go of a stream: what that stream still
+    /// delivers (late output, its end) belongs to no one.
+    private var streamGeneration = 0
 
     private var size: (cols: UInt16, rows: UInt16)?
     private var pending: [Data] = []
@@ -110,6 +113,28 @@ public final class ServerPaneLink: @unchecked Sendable {
         }
     }
 
+    /// Attaches again at this pane's size, onto a clean screen: the holder
+    /// takes the size of the last attach or resize, so this takes it back
+    /// from another client (another Mac's screen, `remote-machines.md`) and
+    /// redraws what was drawn for that screen. Does nothing before the
+    /// first open or once the pane has ended.
+    public func reclaim() {
+        queue.async { [self] in
+            lock.lock()
+            let old = stream
+            if old != nil {
+                stream = nil
+                streamGeneration += 1
+            }
+            lock.unlock()
+            guard let old else { return }
+            DispatchQueue.global(qos: .userInitiated).async { old.close() }
+            guard !isEnded, !exited else { return }
+            retries = 0
+            reattach()
+        }
+    }
+
     /// Bytes typed and held for the first open (tests).
     var pendingBytes: Int { queue.sync { pending.reduce(0) { $0 + $1.count } } }
 
@@ -134,10 +159,13 @@ public final class ServerPaneLink: @unchecked Sendable {
             // Once attached, the pane only ever comes back to its session:
             // one that has ended (its "exited" lost with the connection, or
             // its holder killed) ends the pane, never starts a new shell.
+            lock.lock()
+            let generation = streamGeneration
+            lock.unlock()
             let opened = try ServerPane.open(
                 socket: socket, name: name, cwd: cwd, command: command, env: env,
                 cols: size.cols, rows: size.rows, create: !attachedOnce
-            ) { [weak self] event in self?.handle(event) }
+            ) { [weak self] event in self?.handle(event, generation: generation) }
             lock.lock()
             if ended {
                 lock.unlock()
@@ -196,7 +224,13 @@ public final class ServerPaneLink: @unchecked Sendable {
 
     /// On the stream's reader thread: output goes straight to the terminal
     /// (its own queue keeps the order); the rest hops onto `queue`.
-    private func handle(_ event: ServerEvent) {
+    private func handle(_ event: ServerEvent, generation: Int) {
+        lock.lock()
+        let stale = generation != streamGeneration
+        lock.unlock()
+        // A stream `reclaim` let go of: its output would land on the clean
+        // screen, and its end would close the stream that replaced it.
+        guard !stale else { return }
         switch event {
         case .output(let data):
             terminal?.receive(data)
@@ -216,6 +250,7 @@ public final class ServerPaneLink: @unchecked Sendable {
         case .end:
             queue.async { [self] in
                 lock.lock()
+                guard generation == streamGeneration else { lock.unlock(); return }
                 let lost = stream
                 stream = nil
                 lock.unlock()

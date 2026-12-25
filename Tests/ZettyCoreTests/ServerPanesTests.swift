@@ -396,3 +396,14 @@ private func launch(_ shell: String, app extra: [String: String] = [:], surface 
     let marks = ServerPanes.elsewhere(of: project, zmx: { _ in nil }, held: { $0 == held })
     #expect(marks == [unopened.uuidString: ["kind": "app"]])
 }
+
+// A served session's name says which path opened it: the server's
+// `p-<12 hex>`, or zmx's `zetty-<8 hex>` (remote-machines.md).
+@Test func aServerSessionNameIsToldFromAZmxOne() {
+    let id = UUID()
+    #expect(ServerPanes.isSessionName(ServerPanes.sessionName(for: id)))
+    #expect(!ServerPanes.isSessionName(SessionPersistence.sessionName(for: id)))
+    #expect(!ServerPanes.isSessionName("p-12345"))
+    #expect(!ServerPanes.isSessionName("p-ABCDEF123456"))
+    #expect(!ServerPanes.isSessionName("p-abcdef1234567"))
+}

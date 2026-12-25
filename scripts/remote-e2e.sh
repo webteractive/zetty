@@ -152,6 +152,16 @@ teardown() {
         log "--keep: both test apps are still running (iz/peer_iz as in this script)"
     else
         log "tearing down both test apps"
+        # Its own server's LaunchAgent goes with the setting (a label of the
+        # test copy's own, never the installed app's).
+        iz config set zetty-server false >/dev/null 2>&1
+        # The app's unload may not have run before the quit below: unload
+        # what is left whose plist is under $ROOT (only a test copy's is).
+        local label
+        for label in $(launchctl list 2>/dev/null | awk '/co\.webteractive\.zetty\.server\.home-/{print $3}'); do
+            launchctl print "gui/$(id -u)/$label" 2>/dev/null | grep -q "path = /private$ROOT/\|path = $ROOT/" \
+                && launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1
+        done
         peer_iz quit --kill-sessions --force >/dev/null 2>&1
         iz quit --kill-sessions --force >/dev/null 2>&1
         sleep 2
@@ -343,6 +353,46 @@ t=$(wait_for 8 size_is "24 80") && pass "opening the pane on the peer gives it t
     || fail "opening the pane on the peer gives it the peer's size (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
 wait "$RELAY_PID"
 wait_for 5 peer_relays_are 0 >/dev/null
+
+echo "== a pane on Zetty's own server"
+# A project's new tab starts on this copy's own server (its own folders
+# under $ROOT, ServerService.identity); the peer opens it through the
+# server's attach, which sizes the session to the last attach or resize.
+SERVER_RS=$TEST_APP/Contents/Helpers/zetty-rs
+server_sessions() { ZETTY_SERVER_DIR=$ROOT/zs "$SERVER_RS" session list --json 2>/dev/null; }
+mkdir -p "$ROOT/srv"
+iz config set zetty-server true >/dev/null 2>&1
+server_up() { server_sessions >/dev/null; }
+if t=$(wait_for 20 server_up); then
+    log "this copy's server answers (${t}s)"
+    iz add-project "$ROOT/srv" --name e2e-server >/dev/null
+    iz config set --project e2e-server server-panes true >/dev/null 2>&1
+    PS=$(iz new-tab --project e2e-server)
+    on_server() { server_sessions | grep -q "\"p-$PS"; }
+    t=$(wait_for 10 on_server) && pass "a new tab of a server-panes project starts on the server ($PS, ${t}s)" \
+        || fail "a new tab of a server-panes project starts on the server ($PS: $(server_sessions | head -c 200))"
+    wait_for 10 peer_sees_pane "$LOCAL_ID" "$PS" >/dev/null
+    MARK=$((RANDOM * 7 + 1000))
+    OUT=$(peer "CFFIXED_USER_HOME=$ROOT python3 -I - $TEST_BIN attach $LOCAL_IP:$PS 'echo \$(($MARK+1))zre'" <<<"$RELAY_PY")
+    if printf '%s' "$OUT" | grep -q "$((MARK + 1))zre"; then pass "the peer's relay runs a command in this Mac's server pane"
+    else fail "the peer's relay runs a command in this Mac's server pane (relay printed: $(printf '%s' "$OUT" | tr -d '\r' | tail -3 | tr '\n' ' '))"; fi
+    wait_for 5 peer_relays_are 0 >/dev/null
+    SIZE_FILE=$ROOT/winch-size-server
+    iz send --pane "$PS" --enter "trap 'stty size > $SIZE_FILE' WINCH" >/dev/null 2>&1
+    sleep 1
+    rm -f "$SIZE_FILE"
+    peer "CFFIXED_USER_HOME=$ROOT python3 -I - $TEST_BIN attach $LOCAL_IP:$PS ''" <<<"$RELAY_PY" >/dev/null &
+    RELAY_PID=$!
+    t=$(wait_for 8 size_is "24 80") && pass "opening the server pane on the peer gives it the peer's size (${t}s)" \
+        || fail "opening the server pane on the peer gives it the peer's size (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
+    wait "$RELAY_PID"
+    wait_for 5 peer_relays_are 0 >/dev/null
+    size_back() { [ -s "$SIZE_FILE" ] && ! size_is "24 80"; }
+    t=$(wait_for 8 size_back) && pass "once the peer lets go, the server pane is this Mac's size again ($(cat "$SIZE_FILE"), ${t}s)" \
+        || fail "once the peer lets go, the server pane is this Mac's size again (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
+else
+    fail "this copy's server starts (zetty-server)"
+fi
 
 echo "== who may connect"
 # relay_refused <name> <home> <expected words>: the relay is turned away

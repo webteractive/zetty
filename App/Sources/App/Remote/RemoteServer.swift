@@ -13,6 +13,10 @@ struct RemoteAttachPlan {
     /// The same run with the full scrollback first, for a repaint
     /// (`RemoteSizeHandoff`).
     let repaintArguments: [String]
+    /// The session takes the size of its last attach or resize (a server
+    /// pane's holder), not of whoever typed last (zmx): the attach takes the
+    /// size, and taking it over later resizes the attach (SIGWINCH).
+    var sizeByResize = false
 }
 
 /// Why a pane can't be opened, in plain words for the other Mac's pane.
@@ -403,6 +407,8 @@ final class RemoteServer {
         connection.terminalDecoder = TerminalFrameDecoder(seed: connection.decoder.takeRemainder())
         connection.phase = .terminal
         start(PaneStream(pty: pty, session: plan.session, queue: queue), on: connection)
+        // Its attach just resized the session to this screen.
+        if plan.sizeByResize { tookSize(connection) }
     }
 
     /// Pipes `stream` to the relay on `connection`.
@@ -452,6 +458,10 @@ final class RemoteServer {
         let previous = drivers[session]
         guard previous != id else { return }
         drivers[session] = id
+        // Typing moves nothing there: the attach sends its size again.
+        if connection.plan?.sizeByResize == true, let pid = connection.stream?.pty.pid {
+            kill(pid, SIGWINCH)
+        }
         tellRelays(of: session, except: connection)
         if previous == nil { terminalHost?.remoteTookSize(session: session) }
     }

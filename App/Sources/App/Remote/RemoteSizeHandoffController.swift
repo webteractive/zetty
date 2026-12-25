@@ -17,7 +17,10 @@ import ZettyCore
 /// - A local pane that another Mac's screen drives (`remoteTookSize`) gets
 ///   the claim keys before the user's own key, the server tells the other
 ///   Mac's relay, and once the program has redrawn, the pane's attach wrapper
-///   repaints it from zmx's copy (`SessionPersistence.repaintSignal`).
+///   repaints it from zmx's copy (`SessionPersistence.repaintSignal`). A
+///   server pane (Zetty's own server) reattaches instead
+///   (`ServerPaneLink.reclaim`): its holder sizes the session to the last
+///   attach or resize, and the reattach redraws it from the server's copy.
 @MainActor
 final class RemoteSizeHandoffController {
     weak var viewController: TerminalViewController?
@@ -85,6 +88,15 @@ final class RemoteSizeHandoffController {
             return
         }
         guard !remoteDriven.isEmpty, let surface = viewController.localSurface(containing: responder) else { return }
+        // A server pane's session is the server's (`p-…`), and its size goes
+        // to whoever attached or resized last: it reattaches here instead.
+        if let host = viewController.serverPanes, host.contains(surface.id) {
+            let session = ServerPanes.sessionName(for: surface.id)
+            guard remoteDriven.remove(session) != nil else { return }
+            onLocalTakeover?(session)
+            host.reclaim(session: session)
+            return
+        }
         let session = SessionPersistence.sessionName(for: surface.id)
         guard remoteDriven.remove(session) != nil else { return }
         viewController.typeRaw(RemoteSizeHandoff.claim, into: surface)
@@ -97,11 +109,16 @@ final class RemoteSizeHandoffController {
         remoteDriven.insert(session)
     }
 
-    /// The Mac that drove `session` let go. Its size is already back here
-    /// (`RemoteTerminalHost.detached`); the view still shows what was drawn
-    /// for the other screen.
+    /// The Mac that drove `session` let go. A zmx pane's size is already
+    /// back here (`RemoteTerminalHost.detached`) and the view still shows
+    /// what was drawn for the other screen; a server pane reattaches here,
+    /// which does both.
     func remoteLetGo(session: String) {
         guard remoteDriven.remove(session) != nil else { return }
+        if ServerPanes.isSessionName(session) {
+            viewController?.serverPanes?.reclaim(session: session)
+            return
+        }
         Self.repaint(session)
     }
 

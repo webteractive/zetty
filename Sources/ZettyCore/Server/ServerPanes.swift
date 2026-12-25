@@ -20,6 +20,14 @@ public enum ServerPanes {
         return "p-" + hex.prefix(12)
     }
 
+    /// Whether `name` is a server session's (`sessionName(for:)`'s shape),
+    /// not a zmx one's.
+    public static func isSessionName(_ name: String) -> Bool {
+        guard name.hasPrefix("p-") else { return false }
+        let hex = name.dropFirst(2)
+        return hex.count == 12 && hex.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+
     /// Which path a pane spawns on. A pane already on the server stays there
     /// even with the setting off (never silently a zmx pane); one whose zmx
     /// session is alive stays on zmx; otherwise an opted-in project's pane

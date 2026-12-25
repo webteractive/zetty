@@ -141,6 +141,48 @@ private func runServedAttach(scrollback: Bool, clearing: Bool = false,
         == RemoteSizeHandoff.clearScreen + "SCREEN" + mark)
 }
 
+/// Runs the serving side's attach script for a server pane against a fake
+/// zetty-rs that logs its arguments. Returns the calls and what was printed.
+private func runServedServerAttach(clearing: Bool) throws -> (calls: [String], printed: String) {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let log = dir.appendingPathComponent("calls").path
+    let out = dir.appendingPathComponent("out").path
+    let zettyRS = dir.appendingPathComponent("zetty-rs").path
+    try """
+    #!/bin/sh
+    echo "$*" >> \(log)
+    exit 0
+    """.write(toFile: zettyRS, atomically: true, encoding: .utf8)
+    chmod(zettyRS, 0o755)
+    FileManager.default.createFile(atPath: out, contents: nil)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = RemoteServedAttach.serverArguments(zettyRS: zettyRS, session: "p-ab12cd34ef56", clearing: clearing)
+    process.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
+    try process.run()
+    process.waitUntilExit()
+    let calls = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    return (calls, (try? String(contentsOfFile: out, encoding: .utf8)) ?? "")
+}
+
+// A server pane (Zetty's own server) is opened from another Mac through the
+// server's attach, which sends the screen and scrollback itself: no replay
+// of its own, and it never creates a session.
+@Test func servedServerAttachRunsTheServersOwnAttach() throws {
+    #expect(try runServedServerAttach(clearing: false).calls == ["session attach p-ab12cd34ef56"])
+    #expect(try runServedServerAttach(clearing: false).printed == RemoteSizeHandoff.attachMarker)
+}
+
+// A repaint clears first: the attach's snapshot does not, and would land
+// below what was drawn for the other screen.
+@Test func servedServerAttachRepaintClearsBeforeTheAttach() throws {
+    let repaint = try runServedServerAttach(clearing: true)
+    #expect(repaint.calls == ["session attach p-ab12cd34ef56"])
+    #expect(repaint.printed == RemoteSizeHandoff.clearScreen + RemoteSizeHandoff.attachMarker)
+}
+
 @Test func numericTextOfAnIPv4AddressHasNoTrailingNul() {
     var address = sockaddr_in()
     address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)

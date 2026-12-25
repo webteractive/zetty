@@ -5903,7 +5903,8 @@ final class TerminalViewController: NSViewController {
     }
 
     /// Gets a pane ready for another Mac to open (`RemoteTerminalHost`): it must
-    /// exist, be awake, keep a zmx session, and be live. Never moves this Mac's
+    /// exist, be awake, keep a zmx session or run on Zetty's own server, and
+    /// be live. Never moves this Mac's
     /// view: a dead pane is spawned offscreen, never by selecting its tab.
     /// `pane` is an exact 8-hex short id. Main only.
     func prepareRemoteAttach(pane: String, machine: String) -> RemoteAttachPreparation {
@@ -5914,10 +5915,12 @@ final class TerminalViewController: NSViewController {
         if project.isHibernated {
             return .refused("\(project.name) is hibernated on \(machine)")
         }
-        // A server pane has no zmx session for this path to attach to.
-        if serverPanes?.contains(location.surfaceID) == true {
-            return .refused("that pane runs on Zetty's own session server on \(machine), "
-                            + "which can't be opened from another Mac yet")
+        // A server pane is opened through the server's own attach.
+        if let host = serverPanes, host.contains(location.surfaceID) {
+            if !registry.isLive(location.surfaceID), !spawnOffscreen(location.surfaceID) {
+                return .refused("couldn't start that pane on \(machine)")
+            }
+            return .readyOnServer(session: ServerPanes.sessionName(for: location.surfaceID))
         }
         guard sessionCommandProvider?(location.surfaceID) != nil else {
             return .refused("\(project.name) on \(machine) doesn't keep sessions, so it can't be opened from "

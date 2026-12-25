@@ -1,10 +1,13 @@
 import Darwin
 import Foundation
 import ZettyCore
+import ZettyServer
 
 /// What `TerminalViewController.prepareRemoteAttach` found.
 enum RemoteAttachPreparation {
     case ready(surfaceID: UUID)
+    /// A pane on Zetty's own server: its session, `p-<12 hex>`.
+    case readyOnServer(session: String)
     /// Plain words for the other Mac's pane.
     case refused(String)
 }
@@ -44,6 +47,8 @@ final class RemoteTerminalHost: RemoteTerminalHosting {
             case .ready(let surfaceID):
                 let session = SessionPersistence.sessionName(for: surfaceID)
                 self.work.async { self.waitForSession(session, request: request, completion: completion) }
+            case .readyOnServer(let session):
+                self.work.async { self.waitForServerSession(session, completion: completion) }
             }
         }
     }
@@ -72,6 +77,44 @@ final class RemoteTerminalHost: RemoteTerminalHosting {
         completion(.success(Self.plan(session: session, zmx: binary, scrollback: request.scrollback)))
     }
 
+    /// Off main: waits until the server has the pane's session (a pane just
+    /// started offscreen opens it at its first size), then plans its attach.
+    private func waitForServerSession(_ session: String,
+                                      completion: @escaping (Result<RemoteAttachPlan, RemoteAttachRefusal>) -> Void) {
+        let socket = ServerPanes.socketPath(serverDir: ServerServiceRunner.serverDir, uid: getuid())
+        let deadline = Date().addingTimeInterval(Self.sessionWait)
+        while (try? ServerPane.sessions(socket: socket))?.contains(session) != true {
+            guard Date() < deadline else {
+                completion(.failure(RemoteAttachRefusal(message: "that pane's session didn't start on \(machineName)")))
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        let zettyRS = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/zetty-rs").path
+        guard FileManager.default.isExecutableFile(atPath: zettyRS) else {
+            completion(.failure(RemoteAttachRefusal(message: "Zetty's zetty-rs is missing on \(machineName); reinstall Zetty there")))
+            return
+        }
+        completion(.success(Self.serverPlan(session: session, zettyRS: zettyRS,
+                                            serverDir: ServerServiceRunner.serverDir)))
+    }
+
+    /// A server pane's attach (`RemoteServedAttach.serverArguments`). The
+    /// holder gives the session the size of the last attach or resize, so
+    /// the screen that takes the size over is resized to, not typed at.
+    static func serverPlan(session: String, zettyRS: String, serverDir: String?) -> RemoteAttachPlan {
+        var environment = ProcessInfo.processInfo.environment
+        environment["ZMX_SESSION"] = nil
+        environment["TERM"] = "xterm-256color"
+        if let serverDir { environment["ZETTY_SERVER_DIR"] = serverDir }
+        return RemoteAttachPlan(executable: "/bin/sh",
+                                arguments: RemoteServedAttach.serverArguments(zettyRS: zettyRS, session: session),
+                                environment: environment, session: session,
+                                repaintArguments: RemoteServedAttach.serverArguments(zettyRS: zettyRS, session: session,
+                                                                                     clearing: true),
+                                sizeByResize: true)
+    }
+
     /// Scrollback first on a first attach, then the attach, through
     /// `RemoteServedAttach`, which never creates a session that has gone.
     /// `ZMX_SESSION` is stripped: inherited, `zmx attach` would end that
@@ -98,10 +141,14 @@ final class RemoteTerminalHost: RemoteTerminalHosting {
     /// it had the size, this Mac's view was drawn for the other screen, so it
     /// is repainted too, once the program has redrawn.
     func detached(session: String, wasDriving: Bool) {
-        work.async {
-            guard let ps = ZmxRunner.psSnapshot(timeout: 2) else { return }
-            for pid in ZmxAttachProcesses.pids(attaching: session, psOutput: ps) {
-                kill(pid, SIGWINCH)
+        // A server pane gets its size back from its own reattach
+        // (`remoteLetGo`, `ServerPaneLink.reclaim`); there are no zmx clients.
+        if !ServerPanes.isSessionName(session) {
+            work.async {
+                guard let ps = ZmxRunner.psSnapshot(timeout: 2) else { return }
+                for pid in ZmxAttachProcesses.pids(attaching: session, psOutput: ps) {
+                    kill(pid, SIGWINCH)
+                }
             }
         }
         guard wasDriving else { return }

@@ -319,13 +319,33 @@ the Settings status line.
   so a `cat` of a huge file arrives whole and slowly.
 - **Refusals**, each shown in the pane as `[…]` and not retried: not a pane
   id; the Mac isn't set up to open panes; that pane is gone; the project is
-  hibernated; its project doesn't keep sessions; Zetty's zmx is missing (a
-  damaged bundle); the session runs a zmx that is gone; the session didn't
-  start; the Mac is shutting down; couldn't start the pane.
+  hibernated; its project doesn't keep sessions; Zetty's zmx, or for a
+  server pane its zetty-rs, is missing (a damaged bundle); the session runs
+  a zmx that is gone; the session didn't start (a server pane's too, within
+  3s); the Mac is shutting down; couldn't start the pane.
   Another protocol version says to update both Macs.
 - **Reconnects.** A failed connect or a drop retries after 1, 2, 5, then
   10s, and says so once in the pane. No hello asks for scrollback: the first
   attach's takeover repaint replays it, and a reconnect never duplicates it.
+- **Server panes** (Zetty's own server, `zetty-server.md`; 2026-12-25,
+  when sipra moved there and the laptop could no longer open it). The plan
+  (`RemoteTerminalHost.serverPlan`) runs `RemoteServedAttach.serverArguments`:
+  the attach marker, then `exec <app>/Contents/Helpers/zetty-rs session
+  attach p-<12 hex>` with the app's `ZETTY_SERVER_DIR`. The server's attach
+  sends the screen and scrollback itself and never creates a session, so
+  there is no replay or check of its own; a repaint clears first, as its
+  snapshot does not. The holder gives the session the size of the **last
+  attach or resize**, not of whoever typed last, so the plan says
+  `sizeByResize`: the attach takes the size at once (`tookSize` when it
+  starts), a relay taking it over later sends SIGWINCH to its attach, which
+  resizes again (its claim keys still go in and cancel out), and the
+  serving Mac takes it back by reattaching its own pane
+  (`ServerPaneLink.reclaim`, at its size, onto a clean screen, which is
+  also its repaint) from `RemoteSizeHandoffController`, on the user coming
+  to the pane or the driving relay letting go (`detached` sends no
+  SIGWINCH to zmx clients for a `p-` session). The viewing Mac needs
+  nothing new. `scripts/remote-e2e.sh` checks it ("a pane on Zetty's own
+  server").
 - **Sizes.** zmx gives the session to whichever client typed last (below).
   The screen in use takes it and is repainted (Taking the size back, below).
   When a relay detaches, `RemoteTerminalHost.detached` sends SIGWINCH to

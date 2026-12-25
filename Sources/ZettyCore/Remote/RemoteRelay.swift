@@ -461,6 +461,22 @@ public enum RemoteServedAttach {
     public static func arguments(zmx: String, session: String, scrollback: Bool, clearing: Bool = false) -> [String] {
         ["-c", script, "zetty-attach", zmx, session, clearing ? "2" : scrollback ? "1" : "0"]
     }
+
+    /// A server pane's (Zetty's own server, `p-<12 hex>`): the server's
+    /// attach sends the screen and scrollback itself and never creates a
+    /// session, so there is no replay or check of its own. Its snapshot does
+    /// not clear, so a repaint (`$3` = 1) clears first.
+    static let serverScript = """
+    [ "$3" = 1 ] && printf '\(SessionPersistence.clearScreenEscaped)'
+    printf '\(RemoteSizeHandoff.attachMarkerEscaped)'
+    exec "$1" session attach "$2"
+    """
+
+    /// Arguments for `/bin/sh` to open server session `session` with
+    /// `zettyRS` (the bundled `zetty-rs`). `clearing`: a repaint.
+    public static func serverArguments(zettyRS: String, session: String, clearing: Bool = false) -> [String] {
+        ["-c", serverScript, "zetty-attach", zettyRS, session, clearing ? "1" : "0"]
+    }
 }
 
 /// How the app answers a relay's `remote-connect` when it can't dial: a

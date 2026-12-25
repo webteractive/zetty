@@ -115,6 +115,14 @@ final class ServerPaneHost {
         ZmxRunner.servers.forget(zmxNames: ids.map(SessionPersistence.sessionName(for:)))
     }
 
+    /// Takes server session `name`'s size back for its pane here and redraws
+    /// it (`ServerPaneLink.reclaim`), once another Mac's screen let go of it
+    /// or the user came back to it here. Nothing for a pane not built.
+    func reclaim(session name: String) {
+        guard let id = known.first(where: { ServerPanes.sessionName(for: $0) == name }) else { return }
+        links[id]?.reclaim()
+    }
+
     /// The pane's visible screen, read from its own terminal: no server call,
     /// so copy mode and path hover can ask on main.
     func viewportText(_ id: UUID) -> String? {
