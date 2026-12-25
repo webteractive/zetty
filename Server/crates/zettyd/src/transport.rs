@@ -78,6 +78,13 @@ pub trait Transport: Send + Sync {
             "this node cannot sign out",
         ))
     }
+    /// Renames the running node's device.
+    fn rename(&self, _name: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this node cannot be renamed",
+        ))
+    }
 }
 
 /// What a status says about the node.
@@ -94,6 +101,45 @@ pub fn info_from(status: &Status) -> TailnetInfo {
     }
 }
 
+/// Where the name the app gave the device is kept, under the state root.
+pub const NAME_FILE: &str = "tailnet-name";
+
+/// The device's name: `ZETTY_TAILNET_NAME` when it is a Zetty name, else
+/// the name the app gave it (`RenameTailnet`), else `zetty-<machine>`.
+/// One device per machine: the app's and the server's are the same one.
+pub fn device_name(state_root: &Path) -> String {
+    let named = |n: &str| zetty_model::peers::is_zetty(n).then(|| n.to_owned());
+    if let Some(name) = std::env::var("ZETTY_TAILNET_NAME")
+        .ok()
+        .as_deref()
+        .and_then(named)
+    {
+        return name;
+    }
+    if let Some(name) = std::fs::read_to_string(state_root.join(NAME_FILE))
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        .and_then(named)
+    {
+        return name;
+    }
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most the buffer's length.
+    let host = if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(0);
+        String::from_utf8_lossy(&buf[..end]).into_owned()
+    } else {
+        String::new()
+    };
+    zetty_model::peers::device_name(host.split('.').next().unwrap_or_default())
+}
+
+/// Keeps `name` for the node's next starts.
+pub fn save_name(state_root: &Path, name: &str) -> io::Result<()> {
+    crate::durable::write(&state_root.join(NAME_FILE), name.as_bytes())
+}
+
 pub trait Listener: Send {
     /// The next connection and its peer's address; blocks.
     fn accept(&self) -> io::Result<(UnixStream, String)>;
@@ -106,7 +152,7 @@ pub trait Listener: Send {
 /// was never signed in opens no network connection.
 pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Arc<dyn Transport>>> {
     #[cfg(debug_assertions)]
-    if let Some(t) = crate::loopback::from_env(signing_in)? {
+    if let Some(t) = crate::loopback::from_env(signing_in, &device_name(state_root))? {
         return Ok(Some(Arc::new(t)));
     }
     #[cfg(feature = "tailnet")]

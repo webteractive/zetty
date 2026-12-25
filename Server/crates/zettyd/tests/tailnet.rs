@@ -405,3 +405,118 @@ fn a_locked_keychain_starts_the_node_once_unlocked() {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+/// The names the stand-in's node was started with, oldest first.
+fn start_names(net: &Path) -> Vec<String> {
+    std::fs::read_to_string(net.join("starts"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.strip_prefix("start ").unwrap_or("").to_owned())
+        .collect()
+}
+
+/// Waits for the node's first start to be recorded.
+fn wait_started(net: &Path, at_least: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while starts(net) < at_least {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the node never started"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_device_is_named_without_the_server_suffix() {
+    let (_d, _s, net) = server();
+    wait_started(&net, 1);
+    let name = start_names(&net).pop().unwrap();
+    assert!(name.starts_with("zetty-"), "{name}");
+    assert!(!name.ends_with("-server"), "{name}");
+}
+
+#[test]
+fn a_name_the_app_gave_is_used_after_a_restart() {
+    let (dir, s, net) = server();
+    wait_started(&net, 1);
+    let mut c = s.conn();
+    match c
+        .request(Msg::RenameTailnet {
+            name: "zetty-desk".into(),
+        })
+        .unwrap()
+    {
+        Msg::Tailnet { .. } => {}
+        other => panic!("not renamed: {other:?}"),
+    }
+    assert_eq!(
+        std::fs::read_to_string(net.join(format!("{ME}.name"))).unwrap(),
+        "zetty-desk"
+    );
+    drop(c);
+    drop(s);
+    let net_str = net.display().to_string();
+    let _again = Server::start_env(
+        &dir.path().join("srv"),
+        &[
+            ("ZETTY_TEST_TAILNET", net_str.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+        ],
+    );
+    wait_started(&net, 2);
+    assert_eq!(start_names(&net).pop().unwrap(), "zetty-desk");
+}
+
+#[test]
+fn a_name_that_is_not_zettys_is_refused() {
+    let (_d, s, _net) = server();
+    let mut c = s.conn();
+    assert!(matches!(
+        c.request(Msg::RenameTailnet {
+            name: "desk".into()
+        })
+        .unwrap(),
+        Msg::Error {
+            code: ErrorCode::BadName,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn rename_is_local_only() {
+    let (_d, _s, net) = server();
+    let mut c = Conn::over(dial_as(&net, "192.0.2.11"), "peer", Duration::from_secs(10)).unwrap();
+    assert!(matches!(
+        c.request(Msg::RenameTailnet {
+            name: "zetty-hijack".into()
+        })
+        .unwrap(),
+        Msg::Error {
+            code: ErrorCode::Refused,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn the_full_status_carries_every_peer() {
+    let (_d, s, net) = server();
+    wait_started(&net, 1);
+    let mut c = s.conn();
+    let status = match c.request(Msg::GetTailnetStatus).unwrap() {
+        Msg::TailnetStatus { status } => status,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(status["backend"], "Running");
+    assert_eq!(status["me"]["host_name"], "zetty-one");
+    let two = status["peers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["host_name"] == "zetty-two")
+        .expect("zetty-two listed");
+    assert_eq!(two["user_id"], 7);
+    assert_eq!(two["addresses"][0], "192.0.2.11");
+}

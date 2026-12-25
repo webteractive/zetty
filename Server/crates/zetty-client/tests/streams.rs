@@ -252,7 +252,10 @@ fn a_hidden_view_sizes_the_session_once_it_is_shown() {
     // machine may answer the first `stty` before it.
     let deadline = Instant::now() + Duration::from_secs(10);
     while !Seen::output(&seen.events.lock().unwrap()).contains("20 60") {
-        assert!(Instant::now() < deadline, "timed out waiting for the smaller size");
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the smaller size"
+        );
         type_in(st, "stty size\r");
         std::thread::sleep(Duration::from_millis(300));
     }

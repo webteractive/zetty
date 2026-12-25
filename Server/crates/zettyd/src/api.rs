@@ -304,6 +304,38 @@ async fn tailnet_login(state: &Arc<State>) -> Msg {
     }
 }
 
+/// Names the device: kept for every start, and given to the node now if it
+/// runs. Answered with the node's info.
+async fn rename_tailnet(state: &Arc<State>, name: String) -> Msg {
+    let name = name.trim().to_owned();
+    if !peers::is_zetty(&name) {
+        return error(
+            ErrorCode::BadName,
+            format!("{name:?} is not a Zetty device name (zetty-…)"),
+        );
+    }
+    let root = state.state_root.clone();
+    let saved = {
+        let name = name.clone();
+        blocking(move || transport::save_name(&root, &name)).await
+    };
+    match saved {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return io_error(e),
+        Err(e) => return e,
+    }
+    match settled_node(state).await {
+        None => Msg::Tailnet {
+            tailnet: TailnetInfo::off(),
+        },
+        Some(t) => match blocking(move || t.rename(&name).map(|()| t.info())).await {
+            Ok(Ok(tailnet)) => Msg::Tailnet { tailnet },
+            Ok(Err(e)) => io_error(e),
+            Err(e) => e,
+        },
+    }
+}
+
 /// Listens on the transport's node: the server protocol's port, whose
 /// admitted peers are served here, and Other Macs' port, whose admitted
 /// callers go to the attached app. Both share one cap on peers.
@@ -607,6 +639,13 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             ErrorCode::Refused,
                             "only this machine's Zetty app can attach",
                         ),
+                        // The device's name is the machine's own to set.
+                        Frame::Control(Msg::RenameTailnet { .. }) if origin != Origin::Local => {
+                            error(
+                                ErrorCode::Refused,
+                                "only this machine can rename its Zetty device",
+                            )
+                        }
                         // A prompt shows on this Mac's screen: only its
                         // own user may make one appear.
                         Frame::Control(Msg::RequestPermission { .. }) if origin != Origin::Local => {
@@ -970,6 +1009,19 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             Some(t) => match blocking(move || t.status()).await {
                 Ok(Ok(status)) => Msg::PeerList {
                     peers: peer_list(&status),
+                },
+                Ok(Err(e)) => io_error(e),
+                Err(e) => e,
+            },
+        },
+        Msg::RenameTailnet { name } => rename_tailnet(state, name).await,
+        Msg::GetTailnetStatus => match settled_node(state).await {
+            None => Msg::TailnetStatus {
+                status: serde_json::Value::Null,
+            },
+            Some(t) => match blocking(move || t.status()).await {
+                Ok(Ok(status)) => Msg::TailnetStatus {
+                    status: serde_json::to_value(&status).unwrap_or_default(),
                 },
                 Ok(Err(e)) => io_error(e),
                 Err(e) => e,

@@ -110,7 +110,7 @@ pub fn admit(me: &Node, peer: Option<&Node>) -> Result<(), Refusal> {
 }
 
 /// Tailscale's status, reduced to what the server needs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Status {
     /// `Running`, `NeedsLogin`, `Stopped`, … as Tailscale reports it.
     pub backend: String,

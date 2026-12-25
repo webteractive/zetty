@@ -285,6 +285,19 @@ pub enum Msg {
     Tailnet {
         tailnet: TailnetInfo,
     },
+    /// Names the machine's Zetty device (a `zetty-` name), now if the node
+    /// runs and at every start after; this machine's own clients only.
+    /// Answered `Tailnet`.
+    RenameTailnet {
+        name: String,
+    },
+    /// The node's whole view of the tailnet: `{backend, me, peers,
+    /// login_name}`, each node `{stable_id, host_name, dns_name, os,
+    /// user_id, tags, addresses, online}`; `null` with no node.
+    GetTailnetStatus,
+    TailnetStatus {
+        status: serde_json::Value,
+    },
     /// Quits the pane's agent and resumes its conversation in the same
     /// pane, keeping the session and its scrollback. Answered with
     /// `Restarted` once the resume line is typed.

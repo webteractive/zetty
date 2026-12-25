@@ -41,6 +41,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn zt_login(err: *mut *mut c_char) -> c_int;
     fn zt_logout(err: *mut *mut c_char) -> c_int;
+    fn zt_set_hostname(name: *mut c_char, err: *mut *mut c_char) -> c_int;
     fn zt_status_json() -> *mut c_char;
     fn zt_whois_json(addr: *mut c_char) -> *mut c_char;
     fn zt_listen(port: u16, err: *mut *mut c_char) -> c_int;
@@ -52,8 +53,6 @@ unsafe extern "C" {
 /// `ZETTY_TAILSCALE_AUTH_KEY_FILE`: an unattended test server enrolls with
 /// that auth key as an ephemeral node whose state lives only in memory.
 pub const AUTH_KEY_FILE: &str = "ZETTY_TAILSCALE_AUTH_KEY_FILE";
-/// `ZETTY_TAILNET_NAME`: the device name, when it is a Zetty one.
-pub const NAME: &str = "ZETTY_TAILNET_NAME";
 /// How long `login` waits for Tailscale's sign-in page.
 const LOGIN_WAIT: Duration = Duration::from_secs(15);
 
@@ -189,27 +188,6 @@ fn log(line: std::fmt::Arguments) {
     let _ = writeln!(io::stderr().lock(), "{line}");
 }
 
-/// The device name: `ZETTY_TAILNET_NAME` when it is a Zetty name, else
-/// `zetty-<machine>-server`, apart from the app's own `zetty-<machine>`
-/// until the server takes that device over.
-pub fn device_name() -> String {
-    if let Ok(name) = std::env::var(NAME)
-        && peers::is_zetty(&name)
-    {
-        return name;
-    }
-    let mut buf = [0u8; 256];
-    // SAFETY: gethostname writes at most the buffer's length.
-    let host = if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
-        let end = buf.iter().position(|&b| b == 0).unwrap_or(0);
-        String::from_utf8_lossy(&buf[..end]).into_owned()
-    } else {
-        String::new()
-    };
-    let host = host.split('.').next().unwrap_or_default();
-    peers::device_name(&format!("{host} server"))
-}
-
 /// The auth key in `path`, which must be a regular file of this user's
 /// that only they can read.
 fn read_auth_key(path: &Path) -> io::Result<String> {
@@ -272,7 +250,7 @@ pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Node>> {
         let _ = SAVER.set(Mutex::new(tx));
     }
     let dir = cstring(&dir.to_string_lossy())?;
-    let host = cstring(&device_name())?;
+    let host = cstring(&crate::transport::device_name(state_root))?;
     let key = key.as_deref().map(cstring).transpose()?;
     let mut blob = blob;
     call(|err| {
@@ -432,6 +410,12 @@ impl Transport for Node {
             info.auth_url = page;
         }
         Ok(info)
+    }
+
+    fn rename(&self, name: &str) -> io::Result<()> {
+        let name = cstring(name)?;
+        // SAFETY: the bridge copies the name before returning.
+        call(|err| unsafe { zt_set_hostname(name.as_ptr().cast_mut(), err) }).map(|_| ())
     }
 
     fn logout(&self) -> io::Result<()> {

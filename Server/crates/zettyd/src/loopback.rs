@@ -7,7 +7,8 @@
 //! peer's address. `ZETTY_TEST_TAILNET_SIGNED_OUT=1` starts the node only
 //! to sign in, `ZETTY_TEST_TAILNET_START_SECS` makes a start take that
 //! long, `ZETTY_TEST_TAILNET_START_ERROR` makes it fail with that text,
-//! and each start adds a line to `<dir>/starts`.
+//! and each start adds a line `start <device name>` to `<dir>/starts`; a
+//! rename writes the name to `<dir>/<addr>.name`.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -25,7 +26,7 @@ pub struct Loopback {
     me: String,
 }
 
-pub fn from_env(signing_in: bool) -> io::Result<Option<Loopback>> {
+pub fn from_env(signing_in: bool, name: &str) -> io::Result<Option<Loopback>> {
     let Some(dir) = std::env::var_os("ZETTY_TEST_TAILNET").filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
@@ -44,7 +45,7 @@ pub fn from_env(signing_in: bool) -> io::Result<Option<Loopback>> {
         .create(true)
         .append(true)
         .open(dir.join("starts"))?
-        .write_all(b"start\n")?;
+        .write_all(format!("start {name}\n").as_bytes())?;
     if let Some(secs) = set("ZETTY_TEST_TAILNET_START_SECS").and_then(|v| v.parse().ok()) {
         std::thread::sleep(Duration::from_secs(secs));
     }
@@ -115,6 +116,10 @@ impl Transport for Loopback {
         writeln!(s, "{}", self.me)?;
         s.set_write_timeout(None)?;
         Ok(s)
+    }
+
+    fn rename(&self, name: &str) -> io::Result<()> {
+        std::fs::write(self.dir.join(format!("{}.name", self.me)), name)
     }
 
     fn status(&self) -> io::Result<Status> {
