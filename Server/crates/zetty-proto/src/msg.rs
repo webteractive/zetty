@@ -312,7 +312,12 @@ pub enum Msg {
         state: String,
         name: String,
     },
-    Adopted,
+    /// `restarting`: zettyd exits to start on the adopted sign-in (false
+    /// when it was adopted already and nothing changed).
+    Adopted {
+        #[serde(default)]
+        restarting: bool,
+    },
     /// The node's whole view of the tailnet: `{backend, me, peers,
     /// login_name}`, each node `{stable_id, host_name, dns_name, os,
     /// user_id, tags, addresses, online}`; `null` with no node.

@@ -1071,9 +1071,9 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             match crate::adopt::adopt(state, &hex, &name).await {
                 Ok(crate::adopt::Adoption::Done) => {
                     crate::adopt::exit_soon();
-                    Msg::Adopted
+                    Msg::Adopted { restarting: true }
                 }
-                Ok(crate::adopt::Adoption::Already) => Msg::Adopted,
+                Ok(crate::adopt::Adoption::Already) => Msg::Adopted { restarting: false },
                 Err(refusal) => refusal,
             }
         }

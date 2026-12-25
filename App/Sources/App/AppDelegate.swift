@@ -1995,6 +1995,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         settingsWindowController = controller
         controller.refresh()
+        controller.showAdoptionNote(adoptionNote)
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -2364,7 +2365,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                             server: appConfig.serverEnabled, app: appConfig.serveRemote)
     }
 
-    private let servingSender = ServerServingSender()
+    private lazy var servingSender: ServerServingSender = {
+        let sender = ServerServingSender()
+        // zettyd is up and has what this Mac serves: only now may the
+        // app's old sign-in move to it.
+        sender.onSent = { [weak self] socket in
+            DispatchQueue.main.async { self?.adoptOldSignInOnce(socket: socket) }
+        }
+        return sender
+    }()
+
+    private var adoptionTried = false
+    /// Why the old sign-in didn't move this launch (Settings shows it).
+    private var adoptionNote: String?
+
+    /// Moves the app's own Tailscale sign-in from before zettyd held the
+    /// device to zettyd, once per launch, off main (the Keychain may ask).
+    private func adoptOldSignInOnce(socket: String) {
+        guard !adoptionTried else { return }
+        adoptionTried = true
+        let name = tailnetDeviceName
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let outcome = TailnetAdoptionRunner.run(socket: socket, name: name)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch outcome {
+                case .nothing: return
+                case .moved:
+                    ZettyLog.remote.log("tailnet: the old sign-in moved to Zetty's server")
+                    self.adoptionNote = nil
+                case .kept(let why), .failed(let why):
+                    ZettyLog.remote.error("tailnet: \(why)")
+                    self.adoptionNote = why
+                }
+                self.settingsWindowController?.showAdoptionNote(self.adoptionNote)
+            }
+        }
+    }
 
     /// An Other Macs caller zettyd took on the machine's device: taken, and
     /// served, or told this Mac isn't sharing. Off main (it blocks).

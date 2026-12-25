@@ -2,12 +2,12 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Where Zetty's Tailscale node keeps its state (its private keys among it):
-/// one generic password in the login Keychain, per home folder (the isolated
-/// test app has its own) and per Mac (`RemoteMachineID.stateAccount`: a
-/// Keychain migrated to another Mac never gives it this Mac's device). Never a file: Lima and Colima mount the
-/// home folder into their VMs, and whoever reads the node key *is* this
-/// Zetty on the user's tailnet. A VM only sees the encrypted Keychain.
+/// Where the app's own Tailscale node kept its state (its private keys
+/// among it) before zettyd held this Mac's one Zetty device: one generic
+/// password in the login Keychain, per home folder (the isolated test app
+/// has its own) and per Mac (`RemoteMachineID.stateAccount`). It is only
+/// read now, to move it to zettyd once (`TailnetAdoptionRunner`), and then
+/// deleted; nothing writes it any more.
 ///
 /// macOS ties the item to the app that made it, so an ad-hoc build is asked
 /// at every new build; a Developer ID build (releases, scripts/build.sh) keeps
@@ -49,18 +49,6 @@ struct TailnetStateStore {
         default:
             return .unreadable(status)
         }
-    }
-
-    @discardableResult
-    func save(_ blob: Data) -> Bool {
-        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: blob] as CFDictionary)
-        if update == errSecSuccess { return true }
-        guard update == errSecItemNotFound else { return false }
-        var add = query
-        add[kSecValueData as String] = blob
-        add[kSecAttrLabel as String] = "Zetty Tailscale sign-in"
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     @discardableResult

@@ -91,7 +91,7 @@ fn an_adopted_state_is_saved_and_named() {
     let s = setup();
     let mut server = start(&s);
     let (reply, _) = adopt(&server, BLOB, "zetty-desk");
-    assert!(matches!(reply, Msg::Adopted), "{reply:?}");
+    assert!(matches!(reply, Msg::Adopted { .. }), "{reply:?}");
     assert_eq!(saved(&s.state), BLOB);
     assert_eq!(
         std::fs::read_to_string(s.state.join("tailnet-name")).unwrap(),
@@ -105,7 +105,7 @@ fn the_old_node_is_signed_out_once_the_new_one_is_saved() {
     let s = setup();
     let mut server = start(&s);
     let (reply, _) = adopt(&server, BLOB, "zetty-desk");
-    assert!(matches!(reply, Msg::Adopted), "{reply:?}");
+    assert!(matches!(reply, Msg::Adopted { .. }), "{reply:?}");
     let logouts = std::fs::read_to_string(s.net.join("logouts")).unwrap_or_default();
     assert_eq!(logouts.lines().count(), 1, "{logouts:?}");
     let _ = exits_within(&mut server, Duration::from_secs(3));
@@ -128,10 +128,17 @@ fn adopt_never_answers_with_the_state() {
 fn a_repeated_adopt_changes_nothing() {
     let s = setup();
     let mut first = start(&s);
-    assert!(matches!(adopt(&first, BLOB, "zetty-desk").0, Msg::Adopted));
+    assert!(matches!(
+        adopt(&first, BLOB, "zetty-desk").0,
+        Msg::Adopted { restarting: true }
+    ));
     assert_eq!(exits_within(&mut first, Duration::from_secs(3)), Some(0));
     let mut second = start(&s);
-    assert!(matches!(adopt(&second, BLOB, "zetty-desk").0, Msg::Adopted));
+    // The app is told no restart comes, so it doesn't wait for one.
+    assert!(matches!(
+        adopt(&second, BLOB, "zetty-desk").0,
+        Msg::Adopted { restarting: false }
+    ));
     assert_eq!(saved(&s.state), BLOB);
     assert_eq!(
         exits_within(&mut second, Duration::from_secs(1)),
@@ -147,12 +154,15 @@ fn a_repeated_adopt_changes_nothing() {
 fn a_different_sign_in_is_adopted_again() {
     let s = setup();
     let mut first = start(&s);
-    assert!(matches!(adopt(&first, BLOB, "zetty-desk").0, Msg::Adopted));
+    assert!(matches!(
+        adopt(&first, BLOB, "zetty-desk").0,
+        Msg::Adopted { .. }
+    ));
     assert_eq!(exits_within(&mut first, Duration::from_secs(3)), Some(0));
     let mut second = start(&s);
     assert!(matches!(
         adopt(&second, b"other", "zetty-desk").0,
-        Msg::Adopted
+        Msg::Adopted { .. }
     ));
     assert_eq!(saved(&s.state), b"other");
     assert_eq!(exits_within(&mut second, Duration::from_secs(3)), Some(0));
@@ -243,7 +253,10 @@ fn adopt_is_local_only() {
 fn the_app_port_comes_back_after_a_restart() {
     let s = setup();
     let mut first = start(&s);
-    assert!(matches!(adopt(&first, BLOB, "zetty-desk").0, Msg::Adopted));
+    assert!(matches!(
+        adopt(&first, BLOB, "zetty-desk").0,
+        Msg::Adopted { .. }
+    ));
     assert_eq!(exits_within(&mut first, Duration::from_secs(3)), Some(0));
     for port in [47391, 47392] {
         let _ = std::fs::remove_file(s.net.join(format!("{ME}-{port}.sock")));

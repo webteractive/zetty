@@ -51,6 +51,21 @@ import Testing
 
     /// A name zettyd refuses never touches the sign-in (tests never write
     /// the Keychain: only the refusal is exercised here).
+    /// After an adoption the old zettyd exits: the wait ends once the
+    /// connection to it does, so its last moments never read as "back up".
+    @Test func theWaitEndsWhenTheServerGoes() throws {
+        let s = try ServerFixture()
+        let conn = try ServerConnection(socket: s.serverSocket, client: "test", timeout: 5)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { s.stop() }
+        #expect(ServerTailnet.waitUntilGone(conn, within: 5))
+    }
+
+    @Test func aServerThatStaysIsNotGone() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let conn = try ServerConnection(socket: s.serverSocket, client: "test", timeout: 5)
+        #expect(!ServerTailnet.waitUntilGone(conn, within: 0.5))
+    }
+
     @Test func adoptingUnderANameThatIsNotZettysIsRefused() throws {
         let s = try ServerFixture(); defer { s.stop() }
         #expect(throws: ServerError.self) {

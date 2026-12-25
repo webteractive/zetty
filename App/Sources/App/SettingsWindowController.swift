@@ -88,6 +88,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let serveRemoteSwitch = NSSwitch()
     private let showRemoteSwitch = NSSwitch()
     private let tailscaleStatusLabel = NSTextField(wrappingLabelWithString: "")
+    /// Why the app's old Tailscale sign-in didn't move to zettyd this
+    /// launch (it is tried again next launch); hidden otherwise.
+    private let adoptionNoteLabel = NSTextField(wrappingLabelWithString: "")
     private let deviceNameField = NSTextField(string: "")
     private lazy var signInButton = NSButton(title: "Sign In…", target: self, action: #selector(signInToTailscale(_:)))
     private lazy var signOutButton = NSButton(title: "Sign Out", target: self, action: #selector(signOutOfTailscale(_:)))
@@ -583,9 +586,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         deviceRow.orientation = .horizontal
         deviceRow.spacing = 6
         addFullWidth(deviceRow, to: stack)
+        adoptionNoteLabel.font = ZTheme.chromeFont(size: 11)
+        adoptionNoteLabel.textColor = ZTheme.current.fg3Color
+        adoptionNoteLabel.isHidden = true
+        addFullWidth(adoptionNoteLabel, to: stack)
         stack.addArrangedSubview(caption(
-            "Zetty joins your tailnet as its own device, so the Tailscale app isn't needed. "
-            + "Sign in once on each Mac with the same Tailscale account. Only devices named "
+            "Each Mac joins your tailnet as one Zetty device, held by Zetty's server, "
+            + "so the Tailscale app isn't needed. Sign in once on each Mac with the same Tailscale account. Only devices named "
             + "zetty-… on your account can connect, never your Macs' own Tailscale devices. "
             + "Signing in a Mac over screen sharing? Show QR Code… lets you approve it on your phone, "
             + "and over SSH, zetty remote sign-in prints the page and its code."
@@ -1701,6 +1708,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     /// The status line under the Other Macs switches, and which of Sign In…
     /// and Sign Out applies.
+    /// Why the old sign-in didn't move this launch, or nil to hide it.
+    func showAdoptionNote(_ note: String?) {
+        adoptionNoteLabel.stringValue = note ?? ""
+        adoptionNoteLabel.isHidden = note == nil
+    }
+
     func showTailnetState(_ state: TailnetState) {
         tailscaleStatusLabel.stringValue = Self.tailnetStatusText(state)
         if case .needsLogin = state {

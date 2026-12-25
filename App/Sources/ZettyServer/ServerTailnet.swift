@@ -84,13 +84,36 @@ public enum ServerTailnet {
 
     /// Hands the app's own sign-in (`state`, Tailscale's saved state) to
     /// zettyd once, under the device `name`. zettyd saves it, signs out the
-    /// device it had and restarts on it: a connection that ends with no
-    /// answer is not yet a failure; the caller judges by zettyd coming back.
-    public static func adopt(socket: String, state: Data, name: String, timeout: TimeInterval) throws {
+    /// device it had and restarts on it: then this returns `true` only once
+    /// the old zettyd is gone (it throws if it stays past `timeout`), so the
+    /// caller's next look at zettyd sees the new one. `false`: that sign-in
+    /// was adopted already, and nothing restarts.
+    public static func adopt(socket: String, state: Data, name: String, timeout: TimeInterval) throws -> Bool {
         let hex = state.map { String(format: "%02x", $0) }.joined()
-        let reply = try ServerConnection.once(socket: socket, client: client,
-                                              ["type": "adopt_tailnet", "state": hex, "name": name], timeout: timeout)
+        let conn = try ServerConnection(socket: socket, client: client, timeout: timeout)
+        let reply = try conn.request(["type": "adopt_tailnet", "state": hex, "name": name])
         guard reply["type"] as? String == "adopted" else { throw refusal(reply) }
+        guard reply["restarting"] as? Bool == true else { return false }
+        guard waitUntilGone(conn, within: timeout) else {
+            throw ServerError(message: "Zetty's server took the sign-in but didn't restart on it")
+        }
+        return true
+    }
+
+    /// Whether the zettyd behind `conn` exits within `seconds`: asked
+    /// about its tailnet every 100 ms until a request fails.
+    public static func waitUntilGone(_ conn: ServerConnection, within seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        _ = conn.setTimeout(1)
+        while Date() < deadline {
+            do {
+                _ = try conn.request(["type": "get_tailnet"])
+            } catch {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return false
     }
 
     private static func ask(_ socket: String, _ type: String, _ timeout: TimeInterval) throws -> ServerTailnetInfo {

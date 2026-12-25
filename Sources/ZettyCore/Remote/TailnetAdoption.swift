@@ -27,6 +27,53 @@ public enum TailnetAdoption {
         }
     }
 
+    /// How zettyd answered `AdoptTailnet`.
+    public enum Reply: Equatable, Sendable {
+        case adopted
+        /// zettyd said no, and why.
+        case refused(String)
+        /// The connection ended with no answer: whether zettyd took the
+        /// sign-in is not known.
+        case ended
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        /// No old sign-in: nothing to move.
+        case nothing
+        /// zettyd holds the sign-in and is up again; the old item is gone.
+        case moved
+        /// The old item can't be read, so it stays; nothing was sent.
+        case kept(String)
+        /// Not moved this time; the item stays for the next launch.
+        case failed(String)
+    }
+
+    /// The move, in its one safe order: send the sign-in, see zettyd come
+    /// back up on it, and only then delete the old item. Anything less
+    /// keeps the item (zettyd takes the same sign-in again harmlessly).
+    public static func run(load: Load,
+                           adopt: (Data) -> Reply,
+                           waitUntilUp: () -> Bool,
+                           delete: () -> Void) -> Outcome {
+        switch step(for: load) {
+        case .nothing: return .nothing
+        case .keep(let why): return .kept(why)
+        case .send(let blob):
+            switch adopt(blob) {
+            case .refused(let why):
+                return .failed("Zetty's server didn't take the old Tailscale sign-in: \(why)")
+            case .ended:
+                return .failed("Zetty's server didn't answer about the old Tailscale sign-in; it's tried again next launch")
+            case .adopted:
+                guard waitUntilUp() else {
+                    return .failed("Zetty's server didn't come back after taking the old Tailscale sign-in; it's tried again next launch")
+                }
+                delete()
+                return .moved
+            }
+        }
+    }
+
     /// The sign-in as `AdoptTailnet` carries it.
     public static func hex(_ data: Data) -> String {
         data.map { String(format: "%02x", $0) }.joined()
