@@ -365,6 +365,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         transport: OnceLock::new(),
         node_start: Default::default(),
         state_root: state_dirs.root.clone(),
+        callers: Default::default(),
     });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

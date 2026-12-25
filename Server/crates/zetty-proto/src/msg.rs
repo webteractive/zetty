@@ -185,6 +185,22 @@ pub enum Msg {
         args: serde_json::Value,
         origin: String,
     },
+    /// A caller on Other Macs' port (47391) for the attached app: zettyd
+    /// admitted it (`peer` is its WhoIs node, `address` its `ip:port`) and
+    /// holds it until the app takes it with `TakeIncoming`. Not answered.
+    AppIncoming {
+        id: u64,
+        address: String,
+        #[serde(default)]
+        peer: serde_json::Value,
+    },
+    /// Sent by this machine's app on a new local connection: hand caller
+    /// `id` to this connection. Answered `Taken`, after which the
+    /// connection carries the caller's raw bytes both ways.
+    TakeIncoming {
+        id: u64,
+    },
+    Taken,
     /// The app's answer to `AppCall` `id`: what the verb prints, or why it
     /// failed, and the app's `zetty` exit status for a failure (2 is a
     /// usage error, which the caller gets as `ErrorCode::Usage`). Not

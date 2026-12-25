@@ -69,7 +69,9 @@ pub unsafe extern "C" fn zc_app_link_open(
 }
 
 /// Blocks for the next call and returns it as JSON (`{"type":"app_call",
-/// "id","verb","args","origin"}`). NULL with `*error` once the link has
+/// "id","verb","args","origin"}`), or the next Other Macs caller
+/// (`{"type":"app_incoming","id","address","peer"}`, taken with
+/// `zc_take_incoming`). NULL with `*error` once the link has
 /// ended: the server went away, or `zc_app_link_interrupt`.
 ///
 /// # Safety
@@ -90,7 +92,7 @@ pub unsafe extern "C" fn zc_app_link_next(
     let mut conn = link.reader.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         match conn.recv() {
-            Ok(Some(Frame::Control(call @ Msg::AppCall { .. }))) => {
+            Ok(Some(Frame::Control(call @ (Msg::AppCall { .. } | Msg::AppIncoming { .. })))) => {
                 return match serde_json::to_string(&call) {
                     Ok(json) => c_string(&json),
                     Err(e) => error.fail(&e.to_string()),

@@ -50,6 +50,8 @@ pub struct State {
     pub start_locked: std::sync::atomic::AtomicBool,
     /// The state directory, where the node keeps its working files.
     pub state_root: PathBuf,
+    /// Other Macs callers waiting for the app to take them.
+    pub callers: crate::incoming::Callers,
 }
 
 /// Numbers each connection, for the app link.
@@ -63,7 +65,11 @@ struct AppGuard {
 
 impl Drop for AppGuard {
     fn drop(&mut self) {
+        let was_app = self.state.app.is_app(self.conn);
         self.state.app.detach(self.conn);
+        if was_app {
+            self.state.callers.refuse_all();
+        }
     }
 }
 
@@ -298,11 +304,36 @@ async fn tailnet_login(state: &Arc<State>) -> Msg {
     }
 }
 
-/// Listens on the transport's node and serves each peer it admits.
+/// Listens on the transport's node: the server protocol's port, whose
+/// admitted peers are served here, and Other Macs' port, whose admitted
+/// callers go to the attached app. Both share one cap on peers.
 pub fn listen_on(state: Arc<State>, transport: Arc<dyn Transport>) -> io::Result<()> {
-    let listener = transport.listen(transport::server_port())?;
-    let runtime = tokio::runtime::Handle::current();
+    let server = transport.listen(transport::server_port())?;
     let slots = Arc::new(Semaphore::new(MAX_PEERS));
+    accept_loop(
+        server,
+        false,
+        slots.clone(),
+        state.clone(),
+        transport.clone(),
+    );
+    match transport.listen(transport::app_port()) {
+        Ok(app) => accept_loop(app, true, slots, state, transport),
+        Err(e) => eprintln!("zettyd: not listening for Other Macs: {e}"),
+    }
+    Ok(())
+}
+
+/// Accepts on `listener` on its own thread, serving each peer as the
+/// server protocol's or, with `app`, as an Other Macs caller.
+fn accept_loop(
+    listener: Box<dyn transport::Listener>,
+    app: bool,
+    slots: Arc<Semaphore>,
+    state: Arc<State>,
+    transport: Arc<dyn Transport>,
+) {
+    let runtime = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
         loop {
             match listener.accept() {
@@ -317,7 +348,11 @@ pub fn listen_on(state: Arc<State>, transport: Arc<dyn Transport>) -> io::Result
                     };
                     let (transport, state) = (transport.clone(), state.clone());
                     runtime.spawn(async move {
-                        serve_peer(stream, addr, transport, state).await;
+                        if app {
+                            serve_app_caller(stream, addr, transport, state).await;
+                        } else {
+                            serve_peer(stream, addr, transport, state).await;
+                        }
                         drop(slot);
                     });
                 }
@@ -328,7 +363,78 @@ pub fn listen_on(state: Arc<State>, transport: Arc<dyn Transport>) -> io::Result
             }
         }
     });
-    Ok(())
+}
+
+/// Who is at `addr`, asked before a byte it sent is read: this node and
+/// the admitted peer, or why the peer is not admitted.
+async fn admitted(
+    addr: &str,
+    transport: Arc<dyn Transport>,
+) -> Result<(peers::Node, peers::Node), String> {
+    let asked = addr.to_owned();
+    let verdict = tokio::time::timeout(
+        transport::WHOIS_TIMEOUT,
+        tokio::task::spawn_blocking(move || {
+            Ok::<_, io::Error>((transport.me()?, transport.whois(&asked)?))
+        }),
+    )
+    .await;
+    match verdict {
+        Ok(Ok(Ok((me, peer)))) => match peers::admit(&me, peer.as_ref()) {
+            Ok(()) => peer
+                .map(|p| (me, p))
+                .ok_or_else(|| format!("Tailscale could not say who {addr} is")),
+            Err(r) => {
+                let name = peer
+                    .map(|p| p.host_name)
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| addr.to_owned());
+                Err(r.message(&name))
+            }
+        },
+        Ok(Ok(Err(e))) => Err(format!("Tailscale could not say who {addr} is: {e}")),
+        _ => Err(format!("Tailscale did not say who {addr} is in time")),
+    }
+}
+
+/// An Other Macs caller: admitted, then held for the attached app (told
+/// of it with `AppIncoming`) until the app takes it or the window passes;
+/// with no app, or not admitted, told why in Other Macs' framing.
+pub async fn serve_app_caller(
+    stream: std::os::unix::net::UnixStream,
+    addr: String,
+    transport: Arc<dyn Transport>,
+    state: Arc<State>,
+) {
+    let refuse = |stream, why: String| {
+        tokio::task::spawn_blocking(move || crate::incoming::refuse(stream, &why))
+    };
+    let (me, peer) = match admitted(&addr, transport).await {
+        Ok(found) => found,
+        Err(why) => {
+            let _ = refuse(stream, why).await;
+            return;
+        }
+    };
+    let closed = format!("Zetty isn't open on {}", me.host_name);
+    let id = state.callers.park(stream, closed.clone());
+    let told = state.app.push(Msg::AppIncoming {
+        id,
+        address: addr,
+        peer: serde_json::to_value(&peer).unwrap_or_default(),
+    });
+    if !told {
+        if let Some(stream) = state.callers.take(id) {
+            let _ = refuse(stream, closed).await;
+        }
+        return;
+    }
+    tokio::time::sleep(crate::incoming::take_window()).await;
+    let _ = tokio::task::spawn_blocking({
+        let state = state.clone();
+        move || state.callers.expire(id)
+    })
+    .await;
 }
 
 /// A tailnet peer: asked who it is before a byte it sent is read, then
@@ -339,25 +445,7 @@ pub async fn serve_peer(
     transport: Arc<dyn Transport>,
     state: Arc<State>,
 ) {
-    let asked = addr.clone();
-    let verdict = tokio::time::timeout(
-        transport::WHOIS_TIMEOUT,
-        tokio::task::spawn_blocking(move || {
-            Ok::<_, io::Error>((transport.me()?, transport.whois(&asked)?))
-        }),
-    )
-    .await;
-    let refusal = match verdict {
-        Ok(Ok(Ok((me, peer)))) => peers::admit(&me, peer.as_ref()).err().map(|r| {
-            let name = peer
-                .map(|p| p.host_name)
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| addr.clone());
-            r.message(&name)
-        }),
-        Ok(Ok(Err(e))) => Some(format!("Tailscale could not say who {addr} is: {e}")),
-        _ => Some(format!("Tailscale did not say who {addr} is in time")),
-    };
+    let refusal = admitted(&addr, transport).await.err();
     if stream.set_nonblocking(true).is_err() {
         return;
     }
@@ -590,6 +678,8 @@ enum Take {
     Join(String),
     /// A peer, and whether its app port (Other Macs) is wanted.
     Dial(String, bool),
+    /// An Other Macs caller, for the app.
+    Incoming(u64),
 }
 
 async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
@@ -601,6 +691,10 @@ async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
             }
             Frame::Control(Msg::Dial { peer, app }) => {
                 let _ = tx.send(Incoming::Take(Take::Dial(peer, app), rd)).await;
+                return;
+            }
+            Frame::Control(Msg::TakeIncoming { id }) => {
+                let _ = tx.send(Incoming::Take(Take::Incoming(id), rd)).await;
                 return;
             }
             frame => Incoming::Frame(frame),
@@ -621,6 +715,23 @@ async fn take_over(
     match take {
         Take::Join(name) => Ok((Msg::Joined, join(state, &name).await?)),
         Take::Dial(peer, app) => Ok((Msg::Dialed, dial(state, &peer, app, origin).await?)),
+        Take::Incoming(id) => {
+            if origin != Origin::Local {
+                return Err(error(
+                    ErrorCode::Refused,
+                    "only this machine's Zetty app takes Other Macs callers",
+                ));
+            }
+            let caller = state.callers.take(id).ok_or_else(|| {
+                error(
+                    ErrorCode::NotFound,
+                    format!("no Other Macs caller {id} is waiting"),
+                )
+            })?;
+            caller.set_nonblocking(true).map_err(io_error)?;
+            let caller = UnixStream::from_std(caller).map_err(io_error)?;
+            Ok((Msg::Taken, caller))
+        }
     }
 }
 

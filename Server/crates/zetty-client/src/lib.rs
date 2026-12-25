@@ -365,6 +365,49 @@ pub unsafe extern "C" fn zc_connect_peer(
     }
 }
 
+/// Other Macs caller `id` (from an `app_incoming` frame on the app link),
+/// taken from the server at `socket` over a new connection that then
+/// carries the caller's bytes both ways: its descriptor, owned by the
+/// caller of this function from now on. -1 with `*error` saying why (the
+/// caller already taken, gone, or waited past the server's window).
+///
+/// # Safety
+/// `socket` and `client` are NULL or NUL-terminated; `error` is NULL or
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_take_incoming(
+    socket: *const c_char,
+    client: *const c_char,
+    id: u64,
+    error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
+    let made = (|| {
+        let socket = unsafe { arg(socket, "socket path") }?;
+        let client = unsafe { arg(client, "client name") }?;
+        let mut conn = Conn::connect_within(Path::new(socket), client, REQUEST_TIMEOUT)
+            .map_err(|e| format!("cannot reach {socket}: {e}"))?;
+        match conn.request(Msg::TakeIncoming { id }) {
+            Ok(Msg::Taken) => {}
+            Ok(Msg::Error { message, .. }) => return Err(message),
+            Ok(other) => return Err(format!("unexpected reply {other:?}")),
+            Err(e) => return Err(e.to_string()),
+        }
+        let stream = conn.into_stream();
+        stream.set_read_timeout(None).map_err(|e| e.to_string())?;
+        stream.set_write_timeout(None).map_err(|e| e.to_string())?;
+        Ok(std::os::fd::IntoRawFd::into_raw_fd(stream))
+    })();
+    match made {
+        Ok(fd) => fd,
+        Err(why) => {
+            error.fail::<std::ffi::c_void>(&why);
+            -1
+        }
+    }
+}
+
 /// A server reached over SSH: runs `ssh -T -o BatchMode=yes -- <host> …
 /// zettyd relay` (as `zetty-rs --server ssh:<host>` does, but never
 /// prompting) and says hello through it; the connection owns that ssh and

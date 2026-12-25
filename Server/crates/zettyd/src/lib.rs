@@ -16,6 +16,7 @@ pub mod compact;
 pub mod dirs;
 pub mod durable;
 pub mod hibernate;
+pub mod incoming;
 #[cfg(debug_assertions)]
 pub mod loopback;
 #[cfg(feature = "tailnet")]

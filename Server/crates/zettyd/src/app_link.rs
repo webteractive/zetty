@@ -97,6 +97,13 @@ impl AppLink {
         }
     }
 
+    /// Pushes `msg` to the attached app; false with no app.
+    pub fn push(&self, msg: Msg) -> bool {
+        lock(&self.app)
+            .as_ref()
+            .is_some_and(|(_, tx)| tx.send(msg).is_ok())
+    }
+
     pub fn is_app(&self, conn: u64) -> bool {
         lock(&self.app).as_ref().is_some_and(|(c, _)| *c == conn)
     }

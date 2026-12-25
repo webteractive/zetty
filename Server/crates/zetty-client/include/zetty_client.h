@@ -61,6 +61,13 @@ bool zc_set_timeout(ZcConn *conn, uint64_t millis);
  * thread returns NULL at once. */
 bool zc_conn_interrupt(ZcConn *conn);
 
+/* Other Macs caller `id` (an app_incoming frame from zc_app_link_next),
+ * taken from the server at `socket` over a new connection that then carries
+ * the caller's bytes both ways: its descriptor, owned by the caller from
+ * now on. -1 with *error saying why (already taken, gone, or past the
+ * server's window). */
+int zc_take_incoming(const char *socket, const char *client, uint64_t id, char **error);
+
 /* Another server on the tailnet (`peer`, a name or address from Peers),
  * through the server at `socket`, which dials it (only peers it admits);
  * then this client says hello to the peer. `timeout_ms` bounds the hello
@@ -153,9 +160,10 @@ void zc_stream_close(ZcStream *stream);
 typedef struct ZcAppLink ZcAppLink;
 ZcAppLink *zc_app_link_open(const char *socket, const char *client, char **error);
 
-/* Blocks for the next call: {"type":"app_call","id","verb","args","origin"}.
- * NULL with *error once the link has ended (the server went, or
- * zc_app_link_interrupt). */
+/* Blocks for the next call: {"type":"app_call","id","verb","args","origin"},
+ * or the next Other Macs caller: {"type":"app_incoming","id","address",
+ * "peer"}, taken with zc_take_incoming. NULL with *error once the link has
+ * ended (the server went, or zc_app_link_interrupt). */
 char *zc_app_link_next(ZcAppLink *link, char **error);
 
 /* Answers call `id` with what the verb printed, or with `error_text` (NULL
