@@ -60,6 +60,17 @@ public enum ServerTailnet {
         try ask(socket, ["type": "rename_tailnet", "name": name], timeout)
     }
 
+    /// What this machine serves its tailnet peers (`SetServing`): the
+    /// server protocol (`zetty-server`) and Other Macs callers for the app
+    /// (`zetty-serve`). zettyd keeps it across restarts; turning one off
+    /// ends what it served.
+    public static func setServing(socket: String, server: Bool, app: Bool, timeout: TimeInterval) throws {
+        let reply = try ServerConnection.once(socket: socket, client: client,
+                                              ["type": "set_serving", "server": server, "app": app],
+                                              timeout: timeout)
+        guard reply["type"] as? String == "serving" else { throw refusal(reply) }
+    }
+
     /// The node's whole view of the tailnet (`GetTailnetStatus`): zetty-model's
     /// `Status` as JSON (`{backend, me, peers, login_name}`, snake_case
     /// nodes), for the app to read; nil while no node runs.

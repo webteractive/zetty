@@ -248,3 +248,32 @@ fn take_incoming_is_local_only() {
         }
     ));
 }
+
+/// With `zetty-serve` off, an Other Macs caller hears this Mac isn't
+/// sharing, and the app is never told of it.
+#[test]
+fn a_caller_is_refused_while_sharing_is_off() {
+    let (_d, s, net) = server(&[]);
+    let _app = app(&s);
+    match s
+        .conn()
+        .request(Msg::SetServing {
+            server: true,
+            app: false,
+        })
+        .unwrap()
+    {
+        Msg::Serving { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    let mut caller = call_as(&net, "192.0.2.11");
+    let frame = other_macs_frame(&mut caller);
+    assert_eq!(frame["type"], "refused", "{frame}");
+    assert!(
+        frame["reason"]
+            .as_str()
+            .unwrap()
+            .contains("isn't sharing its projects"),
+        "{frame}"
+    );
+}

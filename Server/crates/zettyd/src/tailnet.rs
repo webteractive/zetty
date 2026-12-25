@@ -181,7 +181,9 @@ extern "C" fn on_log(line: *const c_char) {
     }
     // SAFETY: as on_state.
     let line = unsafe { CStr::from_ptr(line) }.to_string_lossy();
-    log(format_args!("zettyd: tailscale: {line}"));
+    if let Some(line) = crate::transport::tailscale_log_line(&line) {
+        log(format_args!("zettyd: tailscale: {line}"));
+    }
 }
 
 /// A line to stderr that never panics: `eprintln!` panics when the write

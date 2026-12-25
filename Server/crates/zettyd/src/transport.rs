@@ -140,6 +140,31 @@ pub fn save_name(state_root: &Path, name: &str) -> io::Result<()> {
     crate::durable::write(&state_root.join(NAME_FILE), name.as_bytes())
 }
 
+/// One of Tailscale's log lines as zettyd's log takes it: every `http(s)://`
+/// link blanked (a sign-in link enrolls this machine's device in whoever's
+/// tailnet opens it, and the log is read and shared), and tsnet's sign-in
+/// hint, repeated every few seconds while signed out, dropped (None).
+pub fn tailscale_log_line(raw: &str) -> Option<String> {
+    if raw.starts_with("To start this tsnet server") {
+        return None;
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(at) = ["http://", "https://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..at]);
+        out.push_str("<link>");
+        let link = &rest[at..];
+        let end = link.find(char::is_whitespace).unwrap_or(link.len());
+        rest = &link[end..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 pub trait Listener: Send {
     /// The next connection and its peer's address; blocks.
     fn accept(&self) -> io::Result<(UnixStream, String)>;
@@ -347,5 +372,38 @@ mod save_gate_tests {
         gate.stop();
         assert_eq!(done.load(Ordering::SeqCst), 1, "stop returned mid-save");
         saving.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::tailscale_log_line;
+
+    /// A sign-in link enrolls this machine's device in whoever's tailnet
+    /// opens it, and the log is read and shared: links never reach it.
+    #[test]
+    fn links_are_blanked_from_tailscale_lines() {
+        assert_eq!(
+            tailscale_log_line("To authenticate, visit: https://login.tailscale.com/a/abc123 now")
+                .as_deref(),
+            Some("To authenticate, visit: <link> now")
+        );
+        assert_eq!(
+            tailscale_log_line("dial http://example.com:80/x failed").as_deref(),
+            Some("dial <link> failed")
+        );
+        assert_eq!(
+            tailscale_log_line("magicsock: ready").as_deref(),
+            Some("magicsock: ready")
+        );
+    }
+
+    /// tsnet repeats its sign-in hint every few seconds while signed out.
+    #[test]
+    fn the_repeated_sign_in_hint_is_dropped() {
+        assert_eq!(
+            tailscale_log_line("To start this tsnet server, restart with TS_AUTHKEY set"),
+            None
+        );
     }
 }

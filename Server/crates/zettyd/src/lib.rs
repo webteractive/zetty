@@ -31,6 +31,7 @@ pub mod recovery;
 pub mod registry;
 pub mod relay;
 pub mod service;
+pub mod serving;
 pub mod sessions;
 pub mod setup;
 pub mod spawn;

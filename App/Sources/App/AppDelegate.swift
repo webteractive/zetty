@@ -2358,7 +2358,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         serverService.apply(enabled: wanted, socket: wanted ? serverPanes.socket : "")
         serverAppLink.apply(socket: wanted ? serverPanes.socket : nil)
+        // zettyd serves its peers only what this Mac's settings say.
+        servingSender.apply(socket: wanted ? serverPanes.socket : nil,
+                            server: appConfig.serverEnabled, app: appConfig.serveRemote)
     }
+
+    private let servingSender = ServerServingSender()
 
     /// An Other Macs caller zettyd took on the machine's device: taken, and
     /// served, or told this Mac isn't sharing. Off main (it blocks).

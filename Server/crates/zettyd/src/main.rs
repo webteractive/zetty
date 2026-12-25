@@ -366,6 +366,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         node_start: Default::default(),
         state_root: state_dirs.root.clone(),
         callers: Default::default(),
+        serving: tokio::sync::watch::Sender::new(zettyd::serving::load(&state_dirs.root)),
     });
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

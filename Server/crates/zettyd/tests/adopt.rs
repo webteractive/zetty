@@ -121,8 +121,11 @@ fn adopt_never_answers_with_the_state() {
     let _ = exits_within(&mut server, Duration::from_secs(3));
 }
 
+/// The app tries again when it could not see zettyd come back (and keeps
+/// its item): the same sign-in again changes nothing, and above all never
+/// signs out the device it already is.
 #[test]
-fn a_second_adopt_is_harmless() {
+fn a_repeated_adopt_changes_nothing() {
     let s = setup();
     let mut first = start(&s);
     assert!(matches!(adopt(&first, BLOB, "zetty-desk").0, Msg::Adopted));
@@ -130,6 +133,28 @@ fn a_second_adopt_is_harmless() {
     let mut second = start(&s);
     assert!(matches!(adopt(&second, BLOB, "zetty-desk").0, Msg::Adopted));
     assert_eq!(saved(&s.state), BLOB);
+    assert_eq!(
+        exits_within(&mut second, Duration::from_secs(1)),
+        None,
+        "restarted for nothing"
+    );
+    let logouts = std::fs::read_to_string(s.net.join("logouts")).unwrap_or_default();
+    assert_eq!(logouts.lines().count(), 1, "signed out the adopted device");
+}
+
+/// Another sign-in after one was adopted is adopted in its turn.
+#[test]
+fn a_different_sign_in_is_adopted_again() {
+    let s = setup();
+    let mut first = start(&s);
+    assert!(matches!(adopt(&first, BLOB, "zetty-desk").0, Msg::Adopted));
+    assert_eq!(exits_within(&mut first, Duration::from_secs(3)), Some(0));
+    let mut second = start(&s);
+    assert!(matches!(
+        adopt(&second, b"other", "zetty-desk").0,
+        Msg::Adopted
+    ));
+    assert_eq!(saved(&s.state), b"other");
     assert_eq!(exits_within(&mut second, Duration::from_secs(3)), Some(0));
 }
 

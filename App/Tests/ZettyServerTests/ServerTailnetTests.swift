@@ -33,6 +33,16 @@ import Testing
         }
     }
 
+    /// What this machine serves its peers is kept by zettyd for its next
+    /// starts, the app closed or not.
+    @Test func servingIsSetAndKept() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        try ServerTailnet.setServing(socket: s.serverSocket, server: false, app: true, timeout: 5)
+        let data = try #require(FileManager.default.contents(atPath: s.dir + "/server/state/serving.json"))
+        let kept = try JSONSerialization.jsonObject(with: data) as? [String: Bool]
+        #expect(kept == ["server": false, "app": true])
+    }
+
     /// With no node there is no status to read.
     @Test func aFullStatusWithNoNodeIsNil() throws {
         let s = try ServerFixture(); defer { s.stop() }

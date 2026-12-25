@@ -52,6 +52,9 @@ pub struct State {
     pub state_root: PathBuf,
     /// Other Macs callers waiting for the app to take them.
     pub callers: crate::incoming::Callers,
+    /// What this machine serves its peers (`SetServing`), watched by every
+    /// peer connection so turning it off ends them.
+    pub serving: tokio::sync::watch::Sender<crate::serving::Serving>,
 }
 
 /// Numbers each connection, for the app link.
@@ -448,6 +451,14 @@ pub async fn serve_app_caller(
             return;
         }
     };
+    if !state.serving.borrow().app {
+        let _ = refuse(
+            stream,
+            format!("{} isn't sharing its projects", me.host_name),
+        )
+        .await;
+        return;
+    }
     let closed = format!("Zetty isn't open on {}", me.host_name);
     let id = state.callers.park(stream, closed.clone());
     let told = state.app.push(Msg::AppIncoming {
@@ -477,7 +488,12 @@ pub async fn serve_peer(
     transport: Arc<dyn Transport>,
     state: Arc<State>,
 ) {
-    let refusal = admitted(&addr, transport).await.err();
+    // Not served at all with the server off: no WhoIs, nothing read.
+    let refusal = if state.serving.borrow().server {
+        admitted(&addr, transport).await.err()
+    } else {
+        Some(NOT_SERVING.to_owned())
+    };
     if stream.set_nonblocking(true).is_err() {
         return;
     }
@@ -490,10 +506,20 @@ pub async fn serve_peer(
             let _ = s.shutdown().await;
         }
         None => {
-            let _ = serve_connection(s, &state, Origin::Peer).await;
+            // Turning the server off ends the connection, whatever it is
+            // doing.
+            let mut serving = state.serving.subscribe();
+            tokio::select! {
+                _ = serve_connection(s, &state, Origin::Peer) => {}
+                _ = serving.wait_for(|s| !s.server) => {}
+            }
         }
     }
 }
+
+/// What a peer hears while this machine serves no one the server protocol.
+const NOT_SERVING: &str =
+    "this machine isn't serving its sessions over the tailnet (zetty-server is off there)";
 
 /// Most of a frame read at once.
 const READ_CHUNK: usize = 64 * 1024;
@@ -647,6 +673,11 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                                 "only this machine's Zetty app can hand over its sign-in",
                             )
                         }
+                        // What the machine serves is its own user's choice.
+                        Frame::Control(Msg::SetServing { .. }) if origin != Origin::Local => error(
+                            ErrorCode::Refused,
+                            "only this machine chooses what it serves",
+                        ),
                         // The device's name is the machine's own to set.
                         Frame::Control(Msg::RenameTailnet { .. }) if origin != Origin::Local => {
                             error(
@@ -1024,12 +1055,25 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             },
         },
         Msg::RenameTailnet { name } => rename_tailnet(state, name).await,
+        Msg::SetServing { server, app } => {
+            let chosen = crate::serving::Serving { server, app };
+            let root = state.state_root.clone();
+            match blocking(move || crate::serving::save(&root, chosen)).await {
+                Ok(Ok(())) => {
+                    state.serving.send_replace(chosen);
+                    Msg::Serving { server, app }
+                }
+                Ok(Err(e)) => io_error(e),
+                Err(e) => e,
+            }
+        }
         Msg::AdoptTailnet { state: hex, name } => {
             match crate::adopt::adopt(state, &hex, &name).await {
-                Ok(()) => {
+                Ok(crate::adopt::Adoption::Done) => {
                     crate::adopt::exit_soon();
                     Msg::Adopted
                 }
+                Ok(crate::adopt::Adoption::Already) => Msg::Adopted,
                 Err(refusal) => refusal,
             }
         }

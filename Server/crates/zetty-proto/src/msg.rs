@@ -291,6 +291,18 @@ pub enum Msg {
     RenameTailnet {
         name: String,
     },
+    /// What this machine serves its tailnet peers: the server protocol
+    /// (`server`, `zetty-server`) and Other Macs callers for the app
+    /// (`app`, `zetty-serve`). Kept across restarts; turning one off ends
+    /// what it served. This machine's own clients only. Answered `Serving`.
+    SetServing {
+        server: bool,
+        app: bool,
+    },
+    Serving {
+        server: bool,
+        app: bool,
+    },
     /// This machine's app hands its Tailscale sign-in (`state`, hex) to the
     /// server once, with the device's `name`: the server signs out the
     /// device it had, saves this one, answers `Adopted` and exits, for its

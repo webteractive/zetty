@@ -520,3 +520,84 @@ fn the_full_status_carries_every_peer() {
     assert_eq!(two["user_id"], 7);
     assert_eq!(two["addresses"][0], "192.0.2.11");
 }
+
+fn set_serving(s: &Server, server: bool, app: bool) {
+    match s.conn().request(Msg::SetServing { server, app }).unwrap() {
+        Msg::Serving {
+            server: got,
+            app: got_app,
+        } => assert_eq!((got, got_app), (server, app)),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// With `zetty-server` off on this machine (only Other Macs on), its peers
+/// are not served the server protocol: told so, nothing they sent read.
+#[test]
+fn a_peer_is_refused_while_the_server_is_not_served() {
+    let (_d, s, net) = server();
+    set_serving(&s, false, true);
+    let err = Conn::over(dial_as(&net, "192.0.2.11"), "peer", Duration::from_secs(10))
+        .err()
+        .expect("served with the server off");
+    assert!(err.to_string().contains("isn't serving"), "{err}");
+}
+
+/// Turning the server off ends the peers' connections it was serving.
+#[test]
+fn turning_the_server_off_ends_its_peers() {
+    let (_d, s, net) = server();
+    let mut c = Conn::over(dial_as(&net, "192.0.2.11"), "peer", Duration::from_secs(10)).unwrap();
+    assert!(matches!(
+        c.request(Msg::GetWorkspace).unwrap(),
+        Msg::WorkspaceState { .. }
+    ));
+    set_serving(&s, false, true);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !matches!(c.request(Msg::GetWorkspace), Ok(Msg::WorkspaceState { .. })),
+        "still served after the server was turned off"
+    );
+}
+
+/// The choice is kept for the server's next start, the app closed or not.
+#[test]
+fn the_serving_choice_outlives_a_restart() {
+    let (dir, s, net) = server();
+    set_serving(&s, false, false);
+    drop(s);
+    let net_str = net.display().to_string();
+    let _again = Server::start_env(
+        &dir.path().join("srv"),
+        &[
+            ("ZETTY_TEST_TAILNET", net_str.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+        ],
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !net.join(format!("{ME}-47392.sock")).exists() {
+        assert!(std::time::Instant::now() < deadline, "no listener");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let err = Conn::over(dial_as(&net, "192.0.2.11"), "peer", Duration::from_secs(10))
+        .err()
+        .expect("served after a restart with the server off");
+    assert!(err.to_string().contains("isn't serving"), "{err}");
+}
+
+#[test]
+fn set_serving_is_local_only() {
+    let (_d, _s, net) = server();
+    let mut c = Conn::over(dial_as(&net, "192.0.2.11"), "peer", Duration::from_secs(10)).unwrap();
+    assert!(matches!(
+        c.request(Msg::SetServing {
+            server: true,
+            app: true
+        })
+        .unwrap(),
+        Msg::Error {
+            code: ErrorCode::Refused,
+            ..
+        }
+    ));
+}

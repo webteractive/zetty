@@ -37,10 +37,34 @@ pub fn from_hex(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// Where the fingerprint of the last adopted sign-in is kept (0600), so
+/// the same one again is known without keeping the sign-in twice.
+pub const ADOPTED_FILE: &str = "tailnet-adopted";
+
+/// What an adoption did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Adoption {
+    /// Saved, the old device signed out: the server exits to start on it.
+    Done,
+    /// That very sign-in was adopted already: nothing changed. (Doing it
+    /// again would sign out the device it now is.)
+    Already,
+}
+
+/// A stable fingerprint of `blob` (FNV-1a, 64 bits) for telling the same
+/// sign-in again; an equality check, not a secret.
+pub fn fingerprint(blob: &[u8]) -> String {
+    let hash = blob.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
 /// Saves `blob` as this server's sign-in under `name`, then signs out the
-/// device it had. `Ok` means the caller answers `Adopted` and the server
-/// exits; an error leaves everything running as it was.
-pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<(), Msg> {
+/// device it had. `Done` means the caller answers `Adopted` and the server
+/// exits; `Already`, it answers `Adopted` and goes on; an error leaves
+/// everything running as it was.
+pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<Adoption, Msg> {
     let name = name.trim();
     if !peers::is_zetty(name) {
         return Err(error(
@@ -51,6 +75,11 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<(), Msg>
     let blob = from_hex(hex)
         .filter(|b| !b.is_empty())
         .ok_or_else(|| error(ErrorCode::Usage, "the sign-in to adopt is empty or not hex"))?;
+    let print = fingerprint(&blob);
+    let marker = state.state_root.join(ADOPTED_FILE);
+    if std::fs::read_to_string(&marker).is_ok_and(|kept| kept.trim() == print) {
+        return Ok(Adoption::Already);
+    }
     // The old node's own saves stop first (waiting for one under way), so
     // nothing it persists later lands over the adopted sign-in. Then the
     // adopted one is saved; only once it is does the old device go.
@@ -61,7 +90,8 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<(), Msg>
     let owned = name.to_owned();
     let saved = tokio::task::spawn_blocking(move || {
         transport::save_state(&root, &blob)?;
-        transport::save_name(&root, &owned)
+        transport::save_name(&root, &owned)?;
+        crate::durable::write(&marker, print.as_bytes())
     })
     .await;
     let failed = match saved {
@@ -94,7 +124,7 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<(), Msg>
     {
         eprintln!("zettyd: could not delete the old sign-in's backup: {e}");
     }
-    Ok(())
+    Ok(Adoption::Done)
 }
 
 /// Exits the server once `Adopted` has had time to go out.
@@ -108,6 +138,14 @@ pub fn exit_soon() {
 #[cfg(test)]
 mod tests {
     use super::from_hex;
+
+    #[test]
+    fn the_fingerprint_is_stable() {
+        // FNV-1a's published test vectors: a fingerprint must never change
+        // between builds, or a retry would sign out the adopted device.
+        assert_eq!(super::fingerprint(b""), "cbf29ce484222325");
+        assert_eq!(super::fingerprint(b"a"), "af63dc4c8601ec8c");
+    }
 
     #[test]
     fn hex_reads_both_cases_and_refuses_the_rest() {
