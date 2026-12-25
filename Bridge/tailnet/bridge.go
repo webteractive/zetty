@@ -89,9 +89,10 @@ func zt_prepare_env() {
 	// dropped by keepalive in under a minute instead of two hours.
 	//
 	// These go through libc setenv, so they must run before the app's first
-	// pane: libghostty copies environ once in ghostty_init and reads that
-	// copy for every later pane, and a setenv afterwards can move the array
-	// out from under it. zt_start used to set them on a background queue at
+	// pane: libghostty copied environ once in ghostty_init (until
+	// libghostty-spm 2.2.2026122402; it reads it live now, still while
+	// building a pane), and a setenv afterwards could move the array out
+	// from under it. zt_start used to set them on a background queue at
 	// launch, racing the first pane; the laptop crashed in
 	// ghostty_surface_new when the pane won.
 	//

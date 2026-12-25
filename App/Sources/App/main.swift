@@ -61,8 +61,9 @@ LaunchEnvironment.clearInherited()
 
 // The embedded Tailscale node's tuning, set now whether or not Other
 // Macs is on: every process-environment change has to happen before the first
-// pane, because libghostty copies environ once in ghostty_init and keeps
-// reading that copy (zt_prepare_env in Bridge/tailnet/bridge.go). It leaves
+// pane. libghostty copied environ once in ghostty_init until libghostty-spm
+// 2.2.2026122402, and still reads it while building a pane on main
+// (zt_prepare_env in Bridge/tailnet/bridge.go). It leaves
 // the process's environment as it was, so panes never inherit the tuning.
 zt_prepare_env()
 

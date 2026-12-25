@@ -133,11 +133,14 @@ struct ModInstaller {
     /// Recomputes `paneEnvironment`. Never touches the process environment
     /// after the first call, and that call runs before any pane exists.
     ///
-    /// libghostty copies the `environ` pointer and its length once, in
-    /// `ghostty_init`, and walks that copy for every pane it builds later. A
-    /// `setenv` or `unsetenv` after that can move or shrink the array under it,
-    /// and the next pane reads freed memory: turning the mod off and reloading
-    /// crashed in `ghostty_config_finalize`, every time.
+    /// Until libghostty-spm 2.2.2026122402 libghostty copied the `environ`
+    /// pointer and its length once, in `ghostty_init`, and walked that copy for
+    /// every pane it built later: a `setenv` or `unsetenv` after that moved or
+    /// shrank the array under it, and turning the mod off and reloading
+    /// crashed in `ghostty_config_finalize`, every time. It reads `environ`
+    /// live now (the wrapper's patch 0024), but a change on another thread
+    /// while a pane is built still races, so the process environment still
+    /// changes only before the first pane.
     mutating func applyEnvironment(enabled: Bool, tools: Bool) {
         let variable = ModInstall.pluginDirsVariable
         if !inheritedPluginDirsRead {
