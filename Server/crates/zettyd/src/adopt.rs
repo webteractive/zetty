@@ -37,9 +37,9 @@ pub fn from_hex(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Saves `blob` as this server's sign-in under `name`, having signed out
-/// the device it had. `Ok` means the caller answers `Adopted` and the
-/// server exits; an error leaves everything running as it was.
+/// Saves `blob` as this server's sign-in under `name`, then signs out the
+/// device it had. `Ok` means the caller answers `Adopted` and the server
+/// exits; an error leaves everything running as it was.
 pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<(), Msg> {
     let name = name.trim();
     if !peers::is_zetty(name) {
@@ -51,16 +51,12 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<(), Msg>
     let blob = from_hex(hex)
         .filter(|b| !b.is_empty())
         .ok_or_else(|| error(ErrorCode::Usage, "the sign-in to adopt is empty or not hex"))?;
-    // The device the server had goes: its own saves stop first (waiting
-    // for one under way), so its signed-out state never lands over the
-    // adopted sign-in; then it is signed out (best effort: it may be
-    // signed out already, or never have run).
+    // The old node's own saves stop first (waiting for one under way), so
+    // nothing it persists later lands over the adopted sign-in. Then the
+    // adopted one is saved; only once it is does the old device go.
     tokio::task::spawn_blocking(transport::stop_saves)
         .await
         .map_err(|e| error(ErrorCode::Internal, e.to_string()))?;
-    if let Some(node) = crate::api::settled_node(state).await {
-        let _ = tokio::task::spawn_blocking(move || node.logout()).await;
-    }
     let root = state.state_root.clone();
     let owned = name.to_owned();
     let saved = tokio::task::spawn_blocking(move || {
@@ -68,14 +64,37 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<(), Msg>
         transport::save_name(&root, &owned)
     })
     .await;
-    match saved {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(error(
-            ErrorCode::Internal,
-            format!("could not save the sign-in: {e}"),
-        )),
-        Err(e) => Err(error(ErrorCode::Internal, e.to_string())),
+    let failed = match saved {
+        Ok(Ok(())) => None,
+        Ok(Err(e)) => Some(format!("could not save the sign-in: {e}")),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = failed {
+        // Nothing was given up: the old device stays, saving as before.
+        transport::resume_saves();
+        return Err(error(ErrorCode::Internal, why));
     }
+    // The old device is signed out. Its keys are kept nowhere now (the
+    // Keychain item holds the adopted sign-in; Linux's backup copy is
+    // deleted), so a sign-out that fails (offline) leaves a device nothing
+    // can use; the log says to remove it.
+    if let Some(node) = crate::api::settled_node(state).await {
+        match tokio::task::spawn_blocking(move || node.logout()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => eprintln!(
+                "zettyd: the old Tailscale device was not signed out ({e}); \
+                 remove it in the tailnet's admin console"
+            ),
+            Err(e) => eprintln!("zettyd: signing out the old Tailscale device failed: {e}"),
+        }
+    }
+    let root = state.state_root.clone();
+    if let Ok(Err(e)) =
+        tokio::task::spawn_blocking(move || transport::drop_state_backup(&root)).await
+    {
+        eprintln!("zettyd: could not delete the old sign-in's backup: {e}");
+    }
+    Ok(())
 }
 
 /// Exits the server once `Adopted` has had time to go out.

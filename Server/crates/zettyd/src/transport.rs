@@ -220,12 +220,34 @@ impl SaveGate {
             .store(true, std::sync::atomic::Ordering::SeqCst);
         drop(self.lock.lock().unwrap_or_else(|e| e.into_inner()));
     }
+
+    /// Saves run again (an adoption that failed before giving anything up).
+    pub fn resume(&self) {
+        self.stopped
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Stops the running node's saves of its sign-in (`SaveGate::stop`).
 pub fn stop_saves() {
     #[cfg(feature = "tailnet")]
     crate::tailnet::SAVES.stop();
+}
+
+/// Lets the running node save its sign-in again (`SaveGate::resume`).
+pub fn resume_saves() {
+    #[cfg(feature = "tailnet")]
+    crate::tailnet::SAVES.resume();
+}
+
+/// Deletes the backup a sign-in save leaves beside the state file (Linux),
+/// which holds the device given up in an adoption; none is not an error.
+pub fn drop_state_backup(state_root: &Path) -> io::Result<()> {
+    let backup = crate::durable::backup_path(&state_root.join("tailnet-state"))?;
+    match std::fs::remove_file(backup) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Saves `blob` as the node's sign-in, where the node's next start reads
@@ -290,6 +312,18 @@ mod save_gate_tests {
             saves.fetch_add(1, Ordering::SeqCst);
         });
         gate.stop();
+        gate.run(|| {
+            saves.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(saves.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_resumed_gate_saves_again() {
+        let gate = SaveGate::default();
+        let saves = AtomicUsize::new(0);
+        gate.stop();
+        gate.resume();
         gate.run(|| {
             saves.fetch_add(1, Ordering::SeqCst);
         });

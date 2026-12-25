@@ -101,7 +101,7 @@ fn an_adopted_state_is_saved_and_named() {
 }
 
 #[test]
-fn the_old_node_is_signed_out_first() {
+fn the_old_node_is_signed_out_once_the_new_one_is_saved() {
     let s = setup();
     let mut server = start(&s);
     let (reply, _) = adopt(&server, BLOB, "zetty-desk");
@@ -141,6 +141,11 @@ fn a_failed_save_answers_an_error_and_keeps_running() {
     std::fs::create_dir_all(s.state.join("tailnet-state")).unwrap();
     let (reply, _) = adopt(&server, BLOB, "zetty-desk");
     assert!(matches!(reply, Msg::Error { .. }), "{reply:?}");
+    // Nothing was given up: the old device is still signed in.
+    assert!(
+        !s.net.join("logouts").exists(),
+        "signed out before the save"
+    );
     assert_eq!(exits_within(&mut server, Duration::from_secs(1)), None);
     assert!(matches!(
         server.conn().request(Msg::GetStatus).unwrap(),
