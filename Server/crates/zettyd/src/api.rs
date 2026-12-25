@@ -254,7 +254,7 @@ async fn tailnet_info(state: &Arc<State>) -> Msg {
 /// launch, or a sign-in's) has ended, waiting at most `NODE_WAIT` for it:
 /// `Peers`, a `Dial` or a sign-out right after the server starts must not
 /// find it missing.
-async fn settled_node(state: &Arc<State>) -> Option<Arc<dyn Transport>> {
+pub(crate) async fn settled_node(state: &Arc<State>) -> Option<Arc<dyn Transport>> {
     if let Some(t) = state.transport.get() {
         return Some(t.clone());
     }
@@ -639,6 +639,14 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             ErrorCode::Refused,
                             "only this machine's Zetty app can attach",
                         ),
+                        // The device's sign-in only ever comes from this
+                        // machine's own app.
+                        Frame::Control(Msg::AdoptTailnet { .. }) if origin != Origin::Local => {
+                            error(
+                                ErrorCode::Refused,
+                                "only this machine's Zetty app can hand over its sign-in",
+                            )
+                        }
                         // The device's name is the machine's own to set.
                         Frame::Control(Msg::RenameTailnet { .. }) if origin != Origin::Local => {
                             error(
@@ -1015,6 +1023,15 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             },
         },
         Msg::RenameTailnet { name } => rename_tailnet(state, name).await,
+        Msg::AdoptTailnet { state: hex, name } => {
+            match crate::adopt::adopt(state, &hex, &name).await {
+                Ok(()) => {
+                    crate::adopt::exit_soon();
+                    Msg::Adopted
+                }
+                Err(refusal) => refusal,
+            }
+        }
         Msg::GetTailnetStatus => match settled_node(state).await {
             None => Msg::TailnetStatus {
                 status: serde_json::Value::Null,

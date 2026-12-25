@@ -3,6 +3,7 @@
 //! clients that want a list, a new session or a holder's socket.
 
 pub mod accounts;
+pub mod adopt;
 pub mod agents;
 pub mod api;
 pub mod app_link;

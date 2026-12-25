@@ -156,6 +156,10 @@ extern "C" fn on_state(json: *const c_char) {
     }
 }
 
+/// The node's saves of its sign-in; stopped for good by an adoption.
+pub static SAVES: std::sync::LazyLock<crate::transport::SaveGate> =
+    std::sync::LazyLock::new(Default::default);
+
 /// Called under the bridge's store lock: copies and queues, so saves reach
 /// the Keychain in order without holding Tailscale up.
 extern "C" fn on_persist(blob: *const u8, len: usize) {
@@ -240,11 +244,13 @@ pub fn start(state_root: &Path, signing_in: bool) -> io::Result<Option<Node>> {
             .name("tailnet-save".into())
             .spawn(move || {
                 for blob in rx {
-                    if let Err(e) = state.save(&blob) {
-                        log(format_args!(
-                            "zettyd: could not save the Tailscale sign-in: {e}"
-                        ));
-                    }
+                    SAVES.run(|| {
+                        if let Err(e) = state.save(&blob) {
+                            log(format_args!(
+                                "zettyd: could not save the Tailscale sign-in: {e}"
+                            ));
+                        }
+                    });
                 }
             })?;
         let _ = SAVER.set(Mutex::new(tx));

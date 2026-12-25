@@ -43,8 +43,11 @@ pub struct NodeState {
     /// machine never hands it this one's device.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     account: String,
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     file: PathBuf,
+    /// The test stand-in tailnet (debug builds): kept in the file on macOS
+    /// too, so no test writes the Keychain.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    test_file: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -81,12 +84,17 @@ impl NodeState {
         NodeState {
             account,
             file: state_root.join("tailnet-state"),
+            test_file: cfg!(debug_assertions)
+                && std::env::var_os("ZETTY_TEST_TAILNET").is_some_and(|v| !v.is_empty()),
         }
     }
 
     #[cfg(target_os = "macos")]
     pub fn load(&self) -> Saved {
         use security_framework::passwords::get_generic_password;
+        if self.test_file {
+            return self.load_file();
+        }
         match get_generic_password(SERVICE, &self.account) {
             Ok(blob) if blob.is_empty() => Saved::Nothing,
             Ok(blob) => Saved::Blob(blob),
@@ -96,6 +104,9 @@ impl NodeState {
 
     #[cfg(target_os = "macos")]
     pub fn save(&self, blob: &[u8]) -> io::Result<()> {
+        if self.test_file {
+            return self.save_file(blob);
+        }
         security_framework::passwords::set_generic_password(SERVICE, &self.account, blob)
             .map_err(io::Error::other)
     }
@@ -106,6 +117,9 @@ impl NodeState {
         use security_framework::passwords::delete_generic_password;
         // errSecItemNotFound
         const NOT_FOUND: i32 = -25300;
+        if self.test_file {
+            return self.clear_file();
+        }
         match delete_generic_password(SERVICE, &self.account) {
             Err(e) if e.code() != NOT_FOUND => Err(io::Error::other(e)),
             _ => Ok(()),
@@ -114,6 +128,10 @@ impl NodeState {
 
     #[cfg(not(target_os = "macos"))]
     pub fn clear(&self) -> io::Result<()> {
+        self.clear_file()
+    }
+
+    fn clear_file(&self) -> io::Result<()> {
         for path in [self.file.clone(), crate::durable::backup_path(&self.file)?] {
             match std::fs::remove_file(&path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -125,6 +143,10 @@ impl NodeState {
 
     #[cfg(not(target_os = "macos"))]
     pub fn load(&self) -> Saved {
+        self.load_file()
+    }
+
+    fn load_file(&self) -> Saved {
         match std::fs::read(&self.file) {
             Ok(blob) if blob.is_empty() => Saved::Nothing,
             Ok(blob) => Saved::Blob(blob),
@@ -135,6 +157,10 @@ impl NodeState {
 
     #[cfg(not(target_os = "macos"))]
     pub fn save(&self, blob: &[u8]) -> io::Result<()> {
+        self.save_file(blob)
+    }
+
+    fn save_file(&self, blob: &[u8]) -> io::Result<()> {
         // 0600, and its backup with it.
         crate::durable::write(&self.file, blob)
     }

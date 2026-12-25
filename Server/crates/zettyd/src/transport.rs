@@ -196,6 +196,60 @@ pub fn is_keychain_locked(e: &io::Error) -> bool {
 }
 
 /// Forgets the node's saved sign-in (after a start that could not use it).
+/// Lets the node's own saves of its sign-in be stopped for good, waiting
+/// for one under way: an adoption writes the app's sign-in after, and no
+/// late save of the old device (signed out on its way) may overwrite it.
+#[derive(Default)]
+pub struct SaveGate {
+    stopped: std::sync::atomic::AtomicBool,
+    lock: std::sync::Mutex<()>,
+}
+
+impl SaveGate {
+    /// Runs `save` unless the gate is stopped.
+    pub fn run(&self, save: impl FnOnce()) {
+        let _held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            save();
+        }
+    }
+
+    /// No save runs after this returns.
+    pub fn stop(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(self.lock.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
+/// Stops the running node's saves of its sign-in (`SaveGate::stop`).
+pub fn stop_saves() {
+    #[cfg(feature = "tailnet")]
+    crate::tailnet::SAVES.stop();
+}
+
+/// Saves `blob` as the node's sign-in, where the node's next start reads
+/// it: the Keychain item or state file with the `tailnet` feature; in a
+/// debug build without it, the stand-in's `<state>/tailnet-state`.
+pub fn save_state(state_root: &Path, blob: &[u8]) -> io::Result<()> {
+    #[cfg(feature = "tailnet")]
+    {
+        crate::node_state::NodeState::at(state_root).save(blob)
+    }
+    #[cfg(all(not(feature = "tailnet"), debug_assertions))]
+    {
+        crate::durable::write(&state_root.join("tailnet-state"), blob)
+    }
+    #[cfg(all(not(feature = "tailnet"), not(debug_assertions)))]
+    {
+        let _ = (state_root, blob);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this server has no Tailscale built in",
+        ))
+    }
+}
+
 pub fn forget(state_root: &Path) -> io::Result<()> {
     #[cfg(feature = "tailnet")]
     {
@@ -218,5 +272,46 @@ mod port_tests {
         assert_eq!(port_from(Some("80"), SERVER_PORT), 47392);
         assert_eq!(port_from(Some("x"), SERVER_PORT), 47392);
         assert_eq!(port_from(None, APP_PORT), 47391);
+    }
+}
+
+#[cfg(test)]
+mod save_gate_tests {
+    use super::SaveGate;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn a_stopped_gate_saves_nothing_more() {
+        let gate = SaveGate::default();
+        let saves = AtomicUsize::new(0);
+        gate.run(|| {
+            saves.fetch_add(1, Ordering::SeqCst);
+        });
+        gate.stop();
+        gate.run(|| {
+            saves.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(saves.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn stopping_waits_for_a_save_under_way() {
+        let gate = Arc::new(SaveGate::default());
+        let done = Arc::new(AtomicUsize::new(0));
+        let saving = {
+            let (gate, done) = (gate.clone(), done.clone());
+            std::thread::spawn(move || {
+                gate.run(|| {
+                    std::thread::sleep(Duration::from_millis(300));
+                    done.store(1, Ordering::SeqCst);
+                });
+            })
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        gate.stop();
+        assert_eq!(done.load(Ordering::SeqCst), 1, "stop returned mid-save");
+        saving.join().unwrap();
     }
 }

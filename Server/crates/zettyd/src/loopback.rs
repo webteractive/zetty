@@ -118,6 +118,20 @@ impl Transport for Loopback {
         Ok(s)
     }
 
+    /// Records the attempt in `<dir>/logouts`; the stand-in cannot sign
+    /// out, so it still says so.
+    fn logout(&self) -> io::Result<()> {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.dir.join("logouts"))?
+            .write_all(b"logout\n")?;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this node cannot sign out",
+        ))
+    }
+
     fn rename(&self, name: &str) -> io::Result<()> {
         std::fs::write(self.dir.join(format!("{}.name", self.me)), name)
     }

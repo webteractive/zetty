@@ -291,6 +291,16 @@ pub enum Msg {
     RenameTailnet {
         name: String,
     },
+    /// This machine's app hands its Tailscale sign-in (`state`, hex) to the
+    /// server once, with the device's `name`: the server signs out the
+    /// device it had, saves this one, answers `Adopted` and exits, for its
+    /// service manager to start it on the adopted sign-in. One way only:
+    /// nothing ever answers with a sign-in. This machine's own clients only.
+    AdoptTailnet {
+        state: String,
+        name: String,
+    },
+    Adopted,
     /// The node's whole view of the tailnet: `{backend, me, peers,
     /// login_name}`, each node `{stable_id, host_name, dns_name, os,
     /// user_id, tags, addresses, online}`; `null` with no node.
