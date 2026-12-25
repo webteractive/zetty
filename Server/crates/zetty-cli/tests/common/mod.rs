@@ -252,7 +252,7 @@ pub fn tailnet_pair(
         ("ZETTY_TEST_TAILNET", n.as_str()),
         ("ZETTY_TEST_TAILNET_ME", "192.0.2.11"),
     ]);
-    while !net.path().join("192.0.2.11-47391.sock").exists() {
+    while !net.path().join("192.0.2.11-47392.sock").exists() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     (net, one, two)

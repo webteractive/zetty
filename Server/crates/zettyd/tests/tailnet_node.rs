@@ -106,6 +106,7 @@ fn two_ephemeral_nodes_reach_each_other() {
         match c
             .request(Msg::Dial {
                 peer: "zetty-e2e-b".into(),
+                app: false,
             })
             .unwrap()
         {

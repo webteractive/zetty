@@ -13,16 +13,31 @@ use std::time::Duration;
 use zetty_model::peers::{Node, Status};
 use zetty_proto::TailnetInfo;
 
-/// The port every Zetty listens on, on its own tailnet node: the app's
-/// `RemoteProtocol.port`. `ZETTY_REMOTE_PORT` (1024–65535) moves it.
-pub const PORT: u16 = 47391;
+/// The server protocol's port on the machine's one Zetty device.
+/// `ZETTY_SERVER_PORT` (1024–65535) moves it.
+pub const SERVER_PORT: u16 = 47392;
+/// Other Macs' port on the same device (the app's `RemoteProtocol.port`):
+/// zettyd takes its callers and hands them to the app.
+/// `ZETTY_REMOTE_PORT` (1024–65535) moves it.
+pub const APP_PORT: u16 = 47391;
 
-pub fn port() -> u16 {
-    std::env::var("ZETTY_REMOTE_PORT")
-        .ok()
+pub fn server_port() -> u16 {
+    port_from(
+        std::env::var("ZETTY_SERVER_PORT").ok().as_deref(),
+        SERVER_PORT,
+    )
+}
+
+pub fn app_port() -> u16 {
+    port_from(std::env::var("ZETTY_REMOTE_PORT").ok().as_deref(), APP_PORT)
+}
+
+/// `value` as a port when it is a whole number from 1024 up, else `default`.
+fn port_from(value: Option<&str>, default: u16) -> u16 {
+    value
         .and_then(|v| v.parse::<u16>().ok())
         .filter(|p| *p >= 1024)
-        .unwrap_or(PORT)
+        .unwrap_or(default)
 }
 
 /// How long a peer's WhoIs may take before it is refused.
@@ -144,5 +159,18 @@ pub fn forget(state_root: &Path) -> io::Result<()> {
     {
         let _ = state_root;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn server_port_reads_its_variable_and_refuses_low_ports() {
+        assert_eq!(port_from(Some("50000"), SERVER_PORT), 50000);
+        assert_eq!(port_from(Some("80"), SERVER_PORT), 47392);
+        assert_eq!(port_from(Some("x"), SERVER_PORT), 47392);
+        assert_eq!(port_from(None, APP_PORT), 47391);
     }
 }

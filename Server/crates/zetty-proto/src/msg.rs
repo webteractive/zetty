@@ -250,6 +250,10 @@ pub enum Msg {
     /// clients: a tailnet or relayed connection is refused (no hopping).
     Dial {
         peer: String,
+        /// Reach the peer's Other Macs port (the app's protocol) instead of
+        /// its server; the client then speaks that protocol.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        app: bool,
     },
     Dialed,
     /// Sent by `zettyd relay` before its client's first byte: the

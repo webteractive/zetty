@@ -25,7 +25,7 @@ pub fn label() -> String {
 /// Variables the service is started with: what launchd and systemd do not
 /// give a service (`SHELL`, the user's `PATH` for pane shells' tools), and
 /// the server's own directories when set (tests, a second server).
-const PINNED: [&str; 7] = [
+const PINNED: [&str; 11] = [
     "SHELL",
     "PATH",
     "LANG",
@@ -33,6 +33,11 @@ const PINNED: [&str; 7] = [
     "ZETTY_STATE_DIR",
     "ZETTY_CLONES_DIR",
     "ZETTY_PROBE_SECS",
+    // The node's: a test copy's own auth key file and ports, and its name.
+    "ZETTY_TAILSCALE_AUTH_KEY_FILE",
+    "ZETTY_REMOTE_PORT",
+    "ZETTY_SERVER_PORT",
+    "ZETTY_TAILNET_NAME",
 ];
 
 fn pinned_env() -> Vec<(String, String)> {
@@ -377,4 +382,21 @@ pub fn status() -> Result<String, String> {
         }
     };
     Ok(format!("installed at {}, {state}", path.display()))
+}
+
+#[cfg(test)]
+mod pinned_tests {
+    use super::PINNED;
+
+    #[test]
+    fn the_plist_carries_the_network_variables() {
+        for name in [
+            "ZETTY_TAILSCALE_AUTH_KEY_FILE",
+            "ZETTY_REMOTE_PORT",
+            "ZETTY_SERVER_PORT",
+            "ZETTY_TAILNET_NAME",
+        ] {
+            assert!(PINNED.contains(&name), "{name} is not passed on");
+        }
+    }
 }

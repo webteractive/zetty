@@ -300,7 +300,7 @@ async fn tailnet_login(state: &Arc<State>) -> Msg {
 
 /// Listens on the transport's node and serves each peer it admits.
 pub fn listen_on(state: Arc<State>, transport: Arc<dyn Transport>) -> io::Result<()> {
-    let listener = transport.listen(transport::port())?;
+    let listener = transport.listen(transport::server_port())?;
     let runtime = tokio::runtime::Handle::current();
     let slots = Arc::new(Semaphore::new(MAX_PEERS));
     std::thread::spawn(move || {
@@ -588,7 +588,8 @@ enum Incoming {
 /// A request that hands the connection to someone else.
 enum Take {
     Join(String),
-    Dial(String),
+    /// A peer, and whether its app port (Other Macs) is wanted.
+    Dial(String, bool),
 }
 
 async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
@@ -598,8 +599,8 @@ async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
                 let _ = tx.send(Incoming::Take(Take::Join(name), rd)).await;
                 return;
             }
-            Frame::Control(Msg::Dial { peer }) => {
-                let _ = tx.send(Incoming::Take(Take::Dial(peer), rd)).await;
+            Frame::Control(Msg::Dial { peer, app }) => {
+                let _ = tx.send(Incoming::Take(Take::Dial(peer, app), rd)).await;
                 return;
             }
             frame => Incoming::Frame(frame),
@@ -619,13 +620,23 @@ async fn take_over(
 ) -> Result<(Msg, UnixStream), Msg> {
     match take {
         Take::Join(name) => Ok((Msg::Joined, join(state, &name).await?)),
-        Take::Dial(peer) => Ok((Msg::Dialed, dial(state, &peer, origin).await?)),
+        Take::Dial(peer, app) => Ok((Msg::Dialed, dial(state, &peer, app, origin).await?)),
     }
 }
 
 /// Opens a connection to another server on the tailnet, for `Dial`: only
 /// for this machine's own clients, and only to a peer it would admit.
-async fn dial(state: &Arc<State>, peer: &str, origin: Origin) -> Result<UnixStream, Msg> {
+async fn dial(
+    state: &Arc<State>,
+    peer: &str,
+    app: bool,
+    origin: Origin,
+) -> Result<UnixStream, Msg> {
+    let port = if app {
+        transport::app_port()
+    } else {
+        transport::server_port()
+    };
     if origin != Origin::Local {
         return Err(error(
             ErrorCode::Refused,
@@ -668,7 +679,7 @@ async fn dial(state: &Arc<State>, peer: &str, origin: Origin) -> Result<UnixStre
             )
         })?;
         transport
-            .dial(address, transport::port(), DIAL_TIMEOUT)
+            .dial(address, port, DIAL_TIMEOUT)
             .map_err(io_error)
     })
     .await??;

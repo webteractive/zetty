@@ -29,7 +29,7 @@ fn pair() -> (tempfile::TempDir, Server, Server) {
         ("ZETTY_TEST_TAILNET", &n),
         ("ZETTY_TEST_TAILNET_ME", "192.0.2.11"),
     ]);
-    while !net.path().join("192.0.2.11-47391.sock").exists() {
+    while !net.path().join("192.0.2.11-47392.sock").exists() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     (net, one, two)
@@ -87,7 +87,7 @@ fn an_unknown_peer_is_an_error_naming_it() {
 fn refusing_peer(net: &std::path::Path, addr: &str, min: u16, max: u16) {
     use zetty_proto::{Frame, Msg, read_frame, write_frame};
     let listener =
-        std::os::unix::net::UnixListener::bind(net.join(format!("{addr}-47391.sock"))).unwrap();
+        std::os::unix::net::UnixListener::bind(net.join(format!("{addr}-47392.sock"))).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { return };
@@ -174,7 +174,7 @@ fn a_slow_dial_outlasts_a_short_request_timeout() {
         ("ZETTY_TEST_TAILNET", &n),
         ("ZETTY_TEST_TAILNET_ME", "192.0.2.11"),
     ]);
-    while !net.path().join("192.0.2.11-47391.sock").exists() {
+    while !net.path().join("192.0.2.11-47392.sock").exists() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let mut theirs: u16 = 0;

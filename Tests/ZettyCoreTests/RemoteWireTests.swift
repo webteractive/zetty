@@ -149,6 +149,16 @@ private let attachRequest = RemoteAttachRequest(pane: "ab12cd34", rows: 30, cols
     }
 }
 
+@Test func serverPortDefaultsAndReadsItsVariable() {
+    #expect(RemoteProtocol.serverPortVariable == "ZETTY_SERVER_PORT")
+    #expect(RemoteProtocol.port(in: [:], variable: RemoteProtocol.serverPortVariable,
+                                default: RemoteProtocol.defaultServerPort) == 47_392)
+    #expect(RemoteProtocol.port(in: ["ZETTY_SERVER_PORT": "50000"], variable: RemoteProtocol.serverPortVariable,
+                                default: RemoteProtocol.defaultServerPort) == 50_000)
+    #expect(RemoteProtocol.port(in: ["ZETTY_SERVER_PORT": "80"], variable: RemoteProtocol.serverPortVariable,
+                                default: RemoteProtocol.defaultServerPort) == 47_392)
+}
+
 // MARK: - Protocol 5: the machine ID, no pairing key
 
 @Test func helloCarriesTheMachineID() throws {

@@ -120,7 +120,7 @@ fn list_on_a_tailnet_peer() {
     let one = start("192.0.2.10");
     let two = start("192.0.2.11");
     new_session(&two, "on-two");
-    let listener: PathBuf = net.path().join("192.0.2.11-47391.sock");
+    let listener: PathBuf = net.path().join("192.0.2.11-47392.sock");
     while !listener.exists() {
         std::thread::sleep(Duration::from_millis(20));
     }

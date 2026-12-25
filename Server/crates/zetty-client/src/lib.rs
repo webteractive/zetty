@@ -341,6 +341,7 @@ pub unsafe extern "C" fn zc_connect_peer(
             .map_err(|e| e.to_string())?;
         match conn.request(Msg::Dial {
             peer: peer.to_owned(),
+            app: false,
         }) {
             Ok(Msg::Dialed) => {}
             Ok(Msg::Error { message, .. }) => {

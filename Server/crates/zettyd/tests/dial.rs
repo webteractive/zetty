@@ -53,7 +53,7 @@ impl Net {
             ],
         );
         // Its listener is up once its socket is there.
-        let sock = self.net.join(format!("{me}-47391.sock"));
+        let sock = self.net.join(format!("{me}-47392.sock"));
         let deadline = std::time::Instant::now() + T;
         while !sock.exists() {
             assert!(
@@ -73,7 +73,13 @@ fn conn(srv: &Path) -> Conn {
 /// A connection to `peer`, dialled through `srv`, said hello to.
 fn dial(srv: &Path, peer: &str) -> Conn {
     let mut c = conn(srv);
-    match c.request(Msg::Dial { peer: peer.into() }).unwrap() {
+    match c
+        .request(Msg::Dial {
+            peer: peer.into(),
+            app: false,
+        })
+        .unwrap()
+    {
         Msg::Dialed => {}
         other => panic!("not dialled: {other:?}"),
     }
@@ -143,6 +149,7 @@ fn dial_refuses_a_peer_that_is_not_ours() {
     let why = refused(
         c.request(Msg::Dial {
             peer: "zetty-theirs".into(),
+            app: false,
         })
         .unwrap(),
     );
@@ -162,6 +169,7 @@ fn a_dialled_connection_cannot_dial_again() {
     let why = refused(
         two.request(Msg::Dial {
             peer: "zetty-one".into(),
+            app: false,
         })
         .unwrap(),
     );
@@ -199,6 +207,7 @@ fn a_relayed_connection_cannot_dial() {
     ));
     let why = refused(ask(Msg::Dial {
         peer: "zetty-two".into(),
+        app: false,
     }));
     assert!(why.contains("only from this machine"), "{why}");
     let _ = relay.kill();
@@ -359,4 +368,18 @@ fn a_peer_cannot_report_a_panes_agent() {
     let mut far = dial(&one, "zetty-two");
     let why = refused(far.request(Msg::AgentReport { report }).unwrap());
     assert!(why.contains("only this machine"), "{why}");
+}
+
+#[test]
+fn the_server_protocol_listens_on_its_own_port() {
+    let net = Net::new();
+    let (_one, _) = net.server(ONE);
+    assert!(net.net.join(format!("{ONE}-47392.sock")).exists());
+    let (_two, two) = net.server(TWO);
+    // Dialled through TWO, ONE answers the server protocol's hello.
+    let mut one = dial(&two, "zetty-one");
+    assert!(matches!(
+        one.request(Msg::GetStatus).unwrap(),
+        Msg::Status { .. }
+    ));
 }

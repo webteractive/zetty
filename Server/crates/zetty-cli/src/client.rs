@@ -214,6 +214,7 @@ fn dial(peer: &str) -> Result<Conn, CliError> {
     conn.set_timeout(Some(DIAL_WAIT))?;
     let answer = conn.request(Msg::Dial {
         peer: peer.to_owned(),
+        app: false,
     });
     match answer.map_err(|e| unreachable(&target, plain(&e)))? {
         Msg::Dialed => {

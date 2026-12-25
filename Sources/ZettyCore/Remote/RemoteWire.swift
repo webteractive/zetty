@@ -23,8 +23,19 @@ public enum RemoteProtocol {
     /// 1024 to 65535 is ignored, so a typo falls back to the default
     /// instead of serving on a privileged or random port.
     public static func port(in environment: [String: String]) -> UInt16 {
-        guard let raw = environment[portVariable], let value = UInt16(raw), value >= 1_024 else {
-            return defaultPort
+        port(in: environment, variable: portVariable, default: defaultPort)
+    }
+
+    /// The server protocol's port on the same device (zettyd's, 47392):
+    /// Other Macs keeps 47391, which zettyd hands to the app.
+    public static let defaultServerPort: UInt16 = 47_392
+    public static let serverPortVariable = "ZETTY_SERVER_PORT"
+
+    /// The port `variable` in `environment` asks for, else `fallback`.
+    public static func port(in environment: [String: String], variable: String,
+                            default fallback: UInt16) -> UInt16 {
+        guard let raw = environment[variable], let value = UInt16(raw), value >= 1_024 else {
+            return fallback
         }
         return value
     }

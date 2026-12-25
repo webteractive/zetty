@@ -15,7 +15,7 @@ use zetty_proto::{ErrorCode, Frame, Msg, read_frame, write_frame};
 use zettyd::client::Conn;
 
 pub const ME: &str = "192.0.2.10";
-const PORT: u16 = 47391;
+const PORT: u16 = 47392;
 
 fn node(id: &str, host: &str, user: i64, tags: &[&str]) -> Value {
     json!({"stable_id": id, "host_name": host, "dns_name": format!("{host}.tailnet.example"),
