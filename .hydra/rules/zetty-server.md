@@ -26,8 +26,10 @@ triggers:
 
 Phases 1 to 6 and 7a to 7p are built. The app carries the server, and new
 panes of a project opted in run on it; every other pane still uses zmx.
-With `zetty-server` off (the default) it runs no server code and starts
-nothing. Built: holders, the supervisor, the CLI, the workspace the server
+With `zetty-server`, `zetty-serve` and `zetty-remote-machines` all off (the
+default) it runs no server code and starts nothing; with only Other Macs on,
+zettyd runs to hold the Mac's Zetty device but serves no session protocol
+and no pane runs on it. Built: holders, the supervisor, the CLI, the workspace the server
 owns, crash-safe state, screen checkpoints and rebuilding panes after a
 reboot, client-owned panes, agents (hook reports, status, resume after a
 reboot, restart in place, accounts per server), and reach (SSH relay, a
@@ -49,11 +51,13 @@ projects" below), and the app answering `zetty-rs`'s window verbs (7k),
 and `zetty` being the bundled `zetty-rs` while the setting is on (7l,
 "The `zetty` command" below), and the app shipping the server with its
 Tailscale node and signing it in from Settings (7m), and other machines'
-servers in the sidebar, over the tailnet (7n) and SSH (7p). Not yet: Other
-Macs through the server. Glen's rulings
-(2026-12-19): the server keeps a tailnet node of its own (the app's device
-and Keychain item stay untouched); `zetty` is zetty-rs only while the
-setting is on; zmx stays bundled as the fallback whenever it is off.
+servers in the sidebar, over the tailnet (7n) and SSH (7p), and Other Macs
+through the server (2026-12-26: one device per machine, below). Glen's
+rulings: (2026-12-26, replacing 2026-12-19's "the server keeps a tailnet
+node of its own") the app and the server share ONE Zetty device per
+machine, held by zettyd, and the Tailscale app is never touched;
+(2026-12-19) `zetty` is zetty-rs only while the setting is on; zmx stays
+bundled as the fallback whenever it is off.
 
 ## The `zetty` command (7l)
 
@@ -138,12 +142,13 @@ setting is on; zmx stays bundled as the fallback whenever it is off.
   `Derived/server`. The app bundles `Contents/Helpers/zettyd`
   (`co.webteractive.zetty.server`) and `zetty-holder`
   (`co.webteractive.zetty.session`, with the app's privacy entitlements:
-  macOS charges a disclaimed pane program to it). `zetty-server`
-  (`configuration.md`) installs that `zettyd` as the LaunchAgent; a copy
+  macOS charges a disclaimed pane program to it). `zetty-server`, or
+  either Other Macs setting (`configuration.md`), installs that `zettyd` as
+  the LaunchAgent, after writing what it serves (`zettyd serving`); a copy
   run under another home (the isolated test app) gets a label and folders
   of its own (`ServerService.identity`, `isolated-test-app.md`), and with
-  the setting off only a unit running an app's helpers is removed, never
-  one installed by hand. With it on and the unit already running this app's
+  all three off only a unit running an app's helpers is removed (what it
+  serves written both off first), never one installed by hand. With it on and the unit already running this app's
   helpers, each launch and config reload asks the server its build
   (`GetVersion`, `zetty_proto::VERSION` with the commit) and compares it
   with the bundled `zettyd --version` (`ServerService.upkeep`): another
@@ -1006,8 +1011,14 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   (`ServerDirs::locate`).
 - **Transports** (`transport.rs`): a `Transport` is the server's tailnet
   node; every connection it brings is a Unix stream (the Go bridge splices
-  tsnet's to a socketpair), served like a local one once admitted. Port
-  47391 (`ZETTY_REMOTE_PORT`). Debug builds carry a loopback stand-in
+  tsnet's to a socketpair), served like a local one once admitted. The
+  server protocol is on **47392** (`transport::server_port`); Other Macs'
+  **47391** (`ZETTY_REMOTE_PORT`, `transport::app_port`) on the same device
+  is admitted the same way and handed to the attached app (`AppIncoming`,
+  taken with `TakeIncoming` within a few seconds, else refused in Other
+  Macs' framing: "Zetty isn't open on <device>"). What either port serves is
+  `serving.json` (`SetServing`, `zettyd serving`): `remote-machines.md` →
+  "One Zetty device per machine". Debug builds carry a loopback stand-in
   (`ZETTY_TEST_TAILNET=<dir>`, `ZETTY_TEST_TAILNET_ME=<addr>`: sockets
   `<addr>-<port>.sock`, `whois.json` says who each address is, a dialler's
   first line is its address; `ZETTY_TEST_TAILNET_SIGNED_OUT=1` starts it
@@ -1045,10 +1056,15 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   login-Keychain item on macOS (service
   `co.webteractive.zetty.server.tailscale-state`, account `<state dir> @
   <hardware uuid>`, so a test server never finds the real one) and
-  `<state>/tailnet-state` (0600) on Linux. The device is
-  `zetty-<machine>-server` (`ZETTY_TAILNET_NAME` overrides with any `zetty-`
-  name); Glen ruled (2026-12-19) it stays the server's own device: the
-  app's device and Keychain item are never moved. The node's `TS_*`
+  `<state>/tailnet-state` (0600) on Linux. The device is the machine's one
+  Zetty device: `ZETTY_TAILNET_NAME` (any `zetty-` name) if set, else the
+  name the app gave (`RenameTailnet`, kept as `<state>/tailnet-name`), else
+  `zetty-<host name>`. The app's old sign-in moves here once
+  (`AdoptTailnet`: saved before the old device is signed out, then zettyd
+  exits for launchd to restart it on it; `Adopted {restarting}`; a
+  fingerprint in `tailnet-adopted` makes a repeat harmless), Local-only, as
+  are `RenameTailnet` and `SetServing`. Tailscale's log lines reach
+  `zettyd.log` with links blanked (`transport::tailscale_log_line`). The node's `TS_*`
   tuning (`prepare_env`, set first thing in `main`) never reaches a pane:
   `zt_prepare_env` sets it in Go's copy of the environment and puts libc's
   back as it was (`the_node_setup_leaves_the_process_environment_as_it_was`),
@@ -1058,16 +1074,14 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   with the feature (7m: `build-server.sh` passes `--features
   zettyd/tailnet`, its stamp covers `Bridge/tailnet`; `build.rs` gives
   cgo `CC="xcrun --sdk macosx clang -arch …"` on macOS, without which the
-  Xcode build finds no SDK headers). Settings → the server's section shows
-  the device (`ServerTailnetView`, wording in `ServerTailnetLine`, client
-  `ServerTailnet`): Sign In… opens the page `TailnetLogin` answers (https
-  only) and polls every 2 s for 2 min, only while Settings shows
-  Sessions (`isOnScreen`, as the grants rows); Sign Out sends
-  `TailnetLogout`.
-  A node that failed to start (state `Off` with an `error`, such as an
-  unreadable saved sign-in) reads "Could not start (<why>)" and offers
-  Sign Out, not Sign In…: signing in would trip on the same saved
-  sign-in, and the logout forgets it.
+  Xcode build finds no SDK headers); since 2026-12-26 it is the only
+  binary that links the bridge. Settings → the server's section shows the
+  device read only (`ServerTailnetView`, wording in `ServerTailnetLine`,
+  client `ServerTailnet`), polled every 2 s only while Settings shows
+  Sessions (`isOnScreen`, as the grants rows); it is signed in and out
+  under Other Macs. A node that failed to start (state `Off` with an
+  `error`, such as an unreadable saved sign-in) reads "Could not start
+  (<why>)".
 - **`Join { name }`** turns a supervisor connection into one to that
   session's holder (`Joined`, then the holder's own protocol, starting with
   the client's `Hello`): for clients that cannot reach a holder's socket.
@@ -1102,9 +1116,8 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   user's text.
 - **Other servers in the app's sidebar (7n).** With `zetty-server` and
   `zetty-remote-machines` both on, `ServerPeersWatcher` asks this Mac's
-  server every 10 s, off main (`ServerPoller`), for `Peers`, keeps the
-  `zetty-…-server` devices (`ServerPeerMachines.isServer`: a Mac's app
-  device, `zetty-<mac>`, speaks Other Macs' protocol on the same port), and
+  server every 10 s, off main (`ServerPoller`), for `Peers` (every `zetty-`
+  device is a zettyd now, each with its `node` and `address`), and
   asks every admitted, online one for its `GetStatus` at once
   (`ServerPeers.statuses`: one slow peer never holds up the rest) through
   `zc_connect_peer` (local connect, `Dial`, then hello to the peer over the
@@ -1117,7 +1130,9 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   ago"). Switching either setting off empties the rows at once, and a
   poll in flight is dropped (`ServerPoller`'s generation). Each becomes a
   `RemoteMachine` keyed `server:<name>` with the peer's name as its
-  `address`, merged after the app's Other Macs list in `AppDelegate`. A
+  `address` and its `node`, and `MachineListing.oneRowPerMachine` merges
+  them with the app's Other Macs rows in `AppDelegate`: one row per device,
+  the app's while it answers, the server's otherwise. A
   pane's relay is `<app>/Contents/Helpers/zetty-rs --server <peer> attach
   --pane <id>` with `ZETTY_SERVER_DIR` set (`--server` keeps it with
   zetty-rs; a plain `attach` would go to the app's Other Macs), and
@@ -1128,12 +1143,12 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   whose relay never starts. Server machines are
   see-and-type only: `takesCommands` stays false, so no layout edits, and
   the disabled edits say it is a Zetty server (not "update it"); `zetty
-  remote run` naming one (`zetty-…-server`, `ssh:<host>`) says to use
-  `zetty --server` (`RemoteRunPolicy.serverHint`). The
+  remote run` naming one (a listed server row, `ssh:<host>`) says to use
+  `zetty --server` (`RemoteRunPolicy.serverHint(for:servers:)`). The
   release zettyd has no loopback tailnet (debug only), so the app is
   checked against two hand-run debug servers, one in the test app's
-  server directory, on a `ZETTY_TEST_TAILNET` with `zetty-one-server` and
-  `zetty-two-server` in its `whois.json`.
+  server directory, on a `ZETTY_TEST_TAILNET` with `zetty-one` and
+  `zetty-two` in its `whois.json`.
 - **SSH servers in the sidebar (7p).** `zetty-server-ssh-hosts` (Settings →
   Sessions, "SSH servers") names servers reached over SSH, listed while
   `zetty-server` is on, Other Macs or not; tailnet peers are asked only

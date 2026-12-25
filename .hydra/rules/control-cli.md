@@ -359,7 +359,8 @@ Two halves fix it, both regression-tested:
   anything incompatible needs a `RemoteProtocol.version` bump.
 - **`zetty attach <machine>:<pane>` is the one verb that opens a network
   connection**, and it can't dial it itself: the connection must go through
-  this Mac's Zetty's own Tailscale device, so it sends the app the internal
+  this Mac's Zetty device (zettyd's, which the app dials through), so it
+  sends the app the internal
   request `remote-connect` (not a CLI verb, like `account-running`) and gets
   the connected descriptor back with the reply (`FDPassing`, off the serial
   accept queue; `remote-machines.md`, "Terminal connections"). It then relays

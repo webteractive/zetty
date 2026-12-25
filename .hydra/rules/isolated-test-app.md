@@ -49,9 +49,11 @@ CFFIXED_USER_HOME=/tmp/zti zetty status  # "cannot reach zetty at /tmp/zti/.zett
 
 # 3. Launch it as a BACKGROUND TASK of the tool (run_in_background), not
 #    with `&` or nohup: a detached job dies when the tool call returns.
-#    No TERM, as from the Dock. With an Other Macs key on it is its own
-#    Tailscale device: sign it in from its Settings, or add
-#    ZETTY_TAILSCALE_AUTH_KEY_FILE=<0600 file> for an ephemeral one.
+#    No TERM, as from the Dock. With an Other Macs key on, its own zettyd
+#    (a LaunchAgent under a label of its own, below) is its own Tailscale
+#    device: sign it in from its Settings, or add
+#    ZETTY_TAILSCALE_AUTH_KEY_FILE=<0600 file> for an ephemeral one (pinned
+#    into that LaunchAgent).
 env -i HOME="$HOME" USER="$USER" SHELL=/bin/zsh TMPDIR="$TMPDIR" LANG=en_US.UTF-8 \
   PATH="/usr/bin:/bin:/opt/homebrew/bin:$HOME/.local/bin" \
   CFFIXED_USER_HOME=/tmp/zti ZMX_DIR=/tmp/zti/zmx \
@@ -65,13 +67,17 @@ iz send --pane "$P" --enter 'sleep 900'   # without --enter the text just sits
 
 # 5. Tear down, and prove the real sessions were never touched:
 zetty zmx list | grep -c zetty-               # note the count first
+for k in zetty-server zetty-serve zetty-remote-machines; do iz config set $k false; done   # its zettyd goes
 iz quit --kill-sessions --force
 zetty zmx list | grep -c zetty-               # same count
 rm -rf /tmp/zti                               # removes the link, not ~/.claude/projects
-# Signed in to Tailscale from its Settings, the test app keeps its device's
-# state in the login Keychain for home /tmp/zti on this Mac; it outlives the folder (and
-# the device stays in the admin console until removed or expired):
-security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/tmp/zti @ $(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}')" >/dev/null 2>&1
+# Signed in to Tailscale from its Settings, the test copy's zettyd keeps its
+# device's state in the login Keychain for its state folder on this Mac; it
+# outlives the folder (and the device stays in the admin console until
+# removed or expired). The second item is an older build's app node's:
+U=$(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}')
+security delete-generic-password -s co.webteractive.zetty.server.tailscale-state -a "/tmp/zti/zs-state @ $U" >/dev/null 2>&1
+security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/tmp/zti @ $U" >/dev/null 2>&1
 ```
 
 ## What is NOT isolated, and how to get around it

@@ -366,9 +366,12 @@ with its last known projects. Turn on **Let other Macs connect** on the Mac to
 watch and **Show other Macs in the sidebar** on the one you sit at, in Settings
 → Remote (`zetty-serve`, `zetty-remote-machines`). Then click
 **Sign In…** there and sign in to Tailscale in the browser, with the same
-account on each Mac. Zetty joins your tailnet as its own device, named
-`zetty-` and this Mac's name (edit it beside **Sign In…**), so you don't need
-the Tailscale app. Only Zetty devices on your own account can connect, never
+account on each Mac. Each Mac joins your tailnet as one Zetty device, named
+`zetty-` and this Mac's name (edit it beside **Sign In…**), held by Zetty's
+server, so you don't need the Tailscale app. That one sign-in serves Other
+Macs and the server alike, and the Mac stays on your tailnet with Zetty
+closed: the others then say Zetty isn't open there. A sign-in from before
+moves to the server by itself. Only Zetty devices on your own account can connect, never
 your Macs' own Tailscale devices or anyone else's. So your Tailscale account
 is what guards your panes: protect it with two-factor sign-in at your identity
 provider. To sign in a Mac you reach over screen sharing, click **Show QR
@@ -380,11 +383,10 @@ Keychain and click **Try Again**, or **Sign Out** to start over with a fresh one
 **Try Again** also restarts Other Macs when Tailscale reports an error. A Mac set up from another with Migration Assistant signs in
 as its own device.
 
-With `zetty-server` on as well, the sidebar also lists other machines'
-Zetty servers on your tailnet (`zetty-<machine>-server`, a Mac or a Linux
-box): their projects show and their panes open in the window, reached
-through this Mac's server, which signs in to Tailscale on its own (Settings
-→ Server). You see and type into their panes; editing their layout from
+With `zetty-server` on as well, a machine whose Zetty app isn't open (a
+Linux box, or a Mac with Zetty closed) still shows, once, through its
+server: its projects show and its panes open in the window, reached
+through this Mac's server on the same device. You see and type into their panes; editing their layout from
 the window comes later. Servers you reach over SSH show there too: name
 them under Settings → Sessions → **SSH servers** (`web1, me@box`, from your
 ssh config). Each must log in without a prompt (a key in ssh-agent) and
@@ -462,7 +464,7 @@ they couldn't use.
 | `zetty-restart-recovery` | `true` | Recover panes and agent conversations after a macOS restart or a power cut |
 | `zetty-zmx-auto-migrate` | `true` | After an update, move idle panes still on an older zmx onto the bundled one |
 | `zetty-server-ssh-hosts` | *(none)* | Zetty servers to list in the sidebar over SSH while `zetty-server` is on, comma-separated: names or `user@host` from your ssh config, each logging in without a prompt |
-| `zetty-server` | `false` | Preview: run Zetty's own session server in the background; a project opted in under Project Settings → Server Panes starts its new panes on it (other panes still use zmx), and Server Project hands it the whole project. The server's own command, `zetty-rs`, then runs its window verbs (`view`, `focus`, `tiles`, `quit`, …) in this app, and the installed `zetty` command becomes `zetty-rs`: every verb works as before, and it adds the server's own (`session`, `servers`, `permissions`, listed at the end of `zetty --help`) and `--server <machine>`. Settings then lists the macOS grants those panes' programs get (Full Disk Access, Accessibility, Screen Recording, given to `zetty-holder`), each with its status and a button that asks for it, and the server's own Tailscale device (`zetty-<this Mac>-server`, apart from the app's), with Sign In… and Sign Out. An app update restarts the server on the new build; panes keep running |
+| `zetty-server` | `false` | Preview: run Zetty's own session server in the background; a project opted in under Project Settings → Server Panes starts its new panes on it (other panes still use zmx), and Server Project hands it the whole project. The server's own command, `zetty-rs`, then runs its window verbs (`view`, `focus`, `tiles`, `quit`, …) in this app, and the installed `zetty` command becomes `zetty-rs`: every verb works as before, and it adds the server's own (`session`, `servers`, `permissions`, listed at the end of `zetty --help`) and `--server <machine>`. Settings then lists the macOS grants those panes' programs get (Full Disk Access, Accessibility, Screen Recording, given to `zetty-holder`), each with its status and a button that asks for it, and this Mac's Zetty device on Tailscale (the one Other Macs signs in; the server shares it). An app update restarts the server on the new build; panes keep running |
 | `hibernate-after` | `off` | Hibernate a project after it has been idle this long (e.g. `60m`, `2h`) |
 | `zetty-hibernate-handoffs` | `true` | Hibernating has each Claude or Codex pane leave a handoff, and waking starts a fresh agent from it (needs `preserve-sessions`) |
 | `check-updates` | `true` | Notify when a newer release is available |

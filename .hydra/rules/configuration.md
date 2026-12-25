@@ -99,15 +99,19 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   Zetty's own session server (preview)") — installs the bundled
   `Contents/Helpers/zettyd` as the user's LaunchAgent (`zettyd service
   install --bin-dir`), reinstalls it when the app's helpers moved, and
-  removes it when turned off; Settings shows `zettyd service status`.
+  removes it when turned off with `zetty-serve` and `zetty-remote-machines`
+  off too (either keeps zettyd running for the Mac's one Zetty device, which
+  then serves no session protocol); Settings shows `zettyd service status`.
   Applied at launch and on every reload (`ServerServiceRunner`, the decision
-  in `ServerService`). Off with nothing installed, it runs nothing at all.
+  in `ServerService`), each time after writing what zettyd serves its peers
+  (`zettyd serving`: this key and `zetty-serve`). All three off with nothing
+  installed, it runs nothing at all.
   While on, Project Settings shows **Server Panes**, which starts a
   project's new panes on the server, and **Server Project**, which switches
   the whole project over; every other pane still uses zmx. While on, it
   also points the installed `zetty` link at the bundled `zetty-rs` (7l),
-  and Settings shows the holder's grants and the server's own Tailscale
-  device with Sign In… / Sign Out (7m).
+  and Settings shows the holder's grants and the Mac's Zetty device, read
+  only (signed in under Other Macs).
 - **`zetty-server-ssh-hosts = a, me@b`** (default none; Settings →
   Sessions, "SSH servers", shown while `zetty-server` is on) — Zetty
   servers listed in the sidebar over SSH (7p). Parsing keeps only valid

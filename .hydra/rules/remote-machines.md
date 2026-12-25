@@ -10,8 +10,10 @@ triggers:
 
 > This file is authoritative: edit it here, then run `hydra sync`. The design
 > (all phases) is `docs/superpowers/specs/2026-11-01-remote-machines-design.md`,
-> and the built-in Tailscale node is
-> `docs/superpowers/specs/2026-11-10-built-in-tailscale-design.md`; both are
+> the built-in Tailscale node was
+> `docs/superpowers/specs/2026-11-10-built-in-tailscale-design.md`, and one
+> device per machine held by zettyd is
+> `docs/superpowers/specs/2026-12-26-one-tailnet-identity-design.md`; all are
 > gitignored, so they exist only on Glen's machine.
 
 Phase 1 ("See"): a Mac with `zetty-serve` publishes its workspace
@@ -29,16 +31,16 @@ still not there.
 
 ## Anti-goals: break one and the feature is wrong even if it "works"
 
-- **Never block main on the network or the node.** Every call into the
-  Tailscale bridge (start, status, whois, dial, accept) runs on `Tailnet`'s
-  queues or threads, the server's concurrent whois queue, or the control
-  socket's remote queue. Sockets live on `co.webteractive.zetty.remote-server`
+- **Never block main on the network or the node.** Every request to zettyd
+  about the device (status, rename, sign-in, dial, a caller taken) runs on
+  `Tailnet`'s queues, the app link's calls queue, or the control socket's
+  remote queue. Sockets live on `co.webteractive.zetty.remote-server`
   / `.remote-client`. Main only ever receives `async` hops. No `main.sync`,
   anywhere: the control socket reads the client through a `LockedBox`.
-- **Never listen outside Tailscale.** The server listens only through Zetty's
-  own node (`Tailnet.listen`, port 47391 on the node's tailnet address).
-  Nothing binds this Mac's interfaces: `lsof -nP -iTCP:47391 -sTCP:LISTEN`
-  shows nothing at all.
+- **Never listen outside Tailscale.** zettyd's device listens on 47391
+  (Other Macs) and 47392 (the server protocol) on its tailnet address only,
+  and the app listens on nothing. Nothing binds this Mac's interfaces:
+  `lsof -nP -iTCP:47391 -sTCP:LISTEN` shows nothing at all.
 - **Never a modal.** Every failure has a place to show: a machine header
   ("offline · seen 2h ago", "needs update", a refusal reason), the status
   line in Settings → Remote, a remote pane's own `[…]` line, or
@@ -69,79 +71,88 @@ still not there.
   space-free executable. Remote surfaces start in `/`; the peer's directory
   is only a label.
 
-## The built-in node (`Tailnet`, `Bridge/tailnet`)
+## One Zetty device per machine (zettyd's)
 
-Since 0.1.62 every Zetty joins the tailnet as **its own device** through
-Tailscale's embeddable node (tsnet), whether or not the Tailscale app is
-installed or running. The Tailscale app is never touched or needed.
+**Since 2026-12-26 each machine joins the tailnet as ONE Zetty device, held
+by Zetty's server (zettyd), and the app runs no Tailscale node of its own**
+(Glen: "Tailscale app is not to be touched -- not part of zetty. App and
+server should share the same identity"). It replaced 0.1.62's app node
+plus the server's own `zetty-<machine>-server` device, which made two
+sign-ins and two rows per Mac. The Tailscale app is never touched or needed.
 
-Zetty's own server (`Server/`, `zetty-server.md` → Reach) links the same
-bridge with its `tailnet` feature: a change to the bridge's C API must
-build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
+- **zettyd runs whenever any of `zetty-server`, `zetty-serve` or
+  `zetty-remote-machines` is on** (`applyServerService`), as the LaunchAgent
+  `zetty-server.md` describes; running zettyd does not mean the server is on.
+  Quitting the app leaves the device on the tailnet: callers then hear
+  "Zetty isn't open on <device>".
+- **What it serves is the Mac's choice, never a default it picked**:
+  `SetServing {server, app}` (the server protocol only with `zetty-server`,
+  Other Macs callers only with `zetty-serve`), kept in its state as
+  `serving.json`. The app writes it with `zettyd serving --server on|off --app
+  on|off` before it installs, restarts or keeps up the service, and both off
+  before it removes it (security review, 2026-12-26: a fresh zettyd served
+  both until the app's first message). Turning the server off ends the peers'
+  connections. A headless server with no file serves both.
+- **Other Macs callers on 47391** are admitted by zettyd (whois before a byte
+  is read, the same `peers::admit` rules) and handed to the app over the app
+  link (`AppIncoming`; the app takes the fd with `ServerRawStream.takeIncoming`
+  and runs `RemoteServer.accept`). With no app attached, or sharing off, zettyd
+  answers the refusal itself in Other Macs' framing. The app **dials** other
+  Macs through zettyd (`zc_dial_app` → `Dial{app:true}`), so connections still
+  cross as file descriptors and the relay and client keep their fd code.
+- **The app's view of the device** is `Tailnet` polling zettyd
+  (`GetTailnet` + `GetTailnetStatus`, `ServerTailnetState.from`, every 10 s
+  while running, 2 s otherwise: `TailnetPoll`). Sign In…, Sign Out and the
+  rename go to zettyd too. Settings has one sign-in, under Other Macs; the
+  server's section shows the same device read only (`ServerTailnetLine`).
+- **The old sign-in moves once** (`TailnetAdoptionRunner`, after zettyd has
+  answered `SetServing`): the app reads its old Keychain item
+  (`TailnetStateStore`: service `co.webteractive.zetty.tailscale-state`,
+  account `<home> @ <hardware UUID>`), sends it with `AdoptTailnet` under the
+  device name, and zettyd saves it, signs the device it had out, answers
+  `Adopted {restarting: true}` and exits for launchd to restart it. The app
+  waits on that same connection for the old zettyd to go, then for the new
+  one to answer (Running, NeedsLogin or NeedsMachineAuth, 30 s), and only
+  then deletes the item (`TailnetAdoption.run`). Anything less keeps it for
+  the next launch and Settings says why. zettyd keeps a fingerprint
+  (`tailnet-adopted`), so the same sign-in again answers `restarting: false`
+  and never signs out the device it now is. An unreadable item is never sent.
+  Nothing writes the item any more.
+- **State lives where zettyd keeps it**: the login Keychain on macOS
+  (`node_state`, never a file: Lima and Colima mount the home folder into VMs,
+  and whoever holds the node key *is* this Mac's Zetty), a 0600 file on Linux.
+- **One row per machine** (`MachineListing.oneRowPerMachine`): an app row
+  and a server row of the same device (`RemoteMachine.node`) are one machine;
+  an online app row wins, else an online server row (its projects over 47392
+  through this Mac's server, as `server:<name>` rows), else the app row.
+- **The bridge** (`Bridge/tailnet`, our Go module over `tailscale.com/tsnet`,
+  a C archive from `scripts/build-tailnet-bridge.sh`) is linked into zettyd
+  only (`--features zettyd/tailnet`). It is built with
+  `ts_omit_peerapiserver`: on macOS, tsnet's peer API otherwise opens a TCP
+  listener on **every interface** (`*:<port>`, found 2026-11-10), and Zetty
+  needs none of it. Its WireGuard UDP socket is the only other socket. It is
+  also built with `ts_omit_logtail` (the uploader's buffer file held the
+  sign-in link while signed out, 2026-11-10) and sets `TS_NO_LOGS_NO_SUPPORT`
+  and netstack keepalive 10s/3s (a vanished viewer is dropped in under a
+  minute). Links in Tailscale's log lines are blanked before zettyd's log
+  (`transport::tailscale_log_line`), and only an https page on
+  `tailscale.com` is ever opened (`TailnetState.loginURL`).
 
-- **The bridge** is our own Go module over `tailscale.com/tsnet`, built as a
-  C archive by `scripts/build-tailnet-bridge.sh` (an Xcode pre-build phase;
-  universal for releases) and imported as `ZettyTailnet`. Connections cross
-  into Swift as **file descriptors**: one end of a socketpair the bridge
-  splices to the tsnet connection, so the server, client and relay keep their
-  fd code. The remote closing its sending side reaches the fd as a
-  half-close (replies still flow back); the fd's side ending closes both. It is built with `ts_omit_peerapiserver`: on macOS, tsnet's peer
-  API otherwise opens a TCP listener on **every interface** (`*:<port>`, found
-  2026-11-10 with `lsof -a -p <pid> -iTCP -sTCP:LISTEN`), and Zetty needs none
-  of it (Taildrop, peer DNS). Its WireGuard UDP socket is the only other
-  socket, as for any Tailscale client. It is also built with
-  `ts_omit_logtail`: `TS_NO_LOGS_NO_SUPPORT` alone only stubs the upload,
-  and the uploader's buffer file under Caches still held the sign-in link
-  while signed out (final review, 2026-11-10). It sets `TS_NO_LOGS_NO_SUPPORT` too, and
-  netstack keepalive 10s/3s (a vanished viewer is dropped in under a minute;
-  gVisor's outgoing conns expose no keepalive, so the viewer's side relies on
-  the feed heartbeat under Wire and limits). Those three
-  variables are set by `zt_prepare_env`, called from `main.swift` before any
-  pane exists, never by `zt_start`: setting them while panes exist crashed
-  the laptop in `ghostty_surface_new` (`surfaces-and-memory.md`, 2026-11-13).
-  They are the node's alone: Tailscale reads them from Go's copy of the
-  environment, so `zt_prepare_env` puts libc's back as it was (a user's own
-  value, or unset) and panes never inherit them.
-- **State lives in the login Keychain** (`TailnetStateStore`: service
-  `co.webteractive.zetty.tailscale-state`, account `<home> @ <hardware UUID>`
-  from `RemoteMachineID.stateAccount`, so the isolated test app has its own
-  and a Keychain migrated to another Mac never hands it this Mac's device),
-  never a file: Lima and Colima mount the home folder into VMs, and whoever
-  holds the node key *is* this Zetty. An ad-hoc build is asked once at
-  launch; a Developer ID build (releases, `scripts/build.sh`) is asked once
-  and then keeps "Always Allow". An **unreadable** item (locked Keychain over SSH,
-  a denied prompt) stops the node with the reason in Settings: starting
-  empty would enroll a second device. **No failed start is tried again on
-  every config reload** (`TailnetLifecycle.failed`), which would read the
-  Keychain (and maybe prompt) and post "Other Macs stopped" each time: only
-  after **Try Again** (shown in Settings → Remote while the node is `.failed`;
-  `TailnetLifecycle.retry` → `Tailnet.retry`), Other Macs turned off and on,
-  or Sign Out. Try Again starts a node that failed to start, and restarts one
-  that runs but reports an error (it shows `.failed` too). It acts only while
-  the state is still `.failed`, so a double-click queued behind the first
-  click's Keychain prompt doesn't ask again after a Deny. An unreadable saved
-  state says to sign out (the bridge's words, shared with the server, whose
-  `tailnet logout` forgets it too), the only way out of it. Turning it off and on means turning off BOTH switches (Serve
-  and Remote Machines), since the node runs while either is on, which the
-  old message ("turn Other Macs off and on") did not say. tsnet's non-secret files go
-  in `~/Library/Caches/co.webteractive.zetty/tailscale`.
 - **Sign-in** is Settings → Remote → **Sign In…**: Tailscale's
-  login page in the browser. Every click asks Tailscale again and opens the
-  page it sends back (the bridge marks that event `"browse":true`;
-  `TailnetState.pageToOpen`), never the URL cached in the state: it expires
+  login page in the browser. Every click asks zettyd (`TailnetLogin`) and
+  opens the page Tailscale sends back, never a URL cached earlier: it expires
   after 7 days, and Tailscale itself decides whether the old one is still
   good. Only an https page on `tailscale.com` is ever opened
-  (`TailnetState.loginURL`). Links in Tailscale's log lines are blanked
-  before Zetty's log, since "Copy diagnostics" carries it and a sign-in link
-  would enroll this Zetty in whoever opens it. **Sign Out** logs a running
+  (`TailnetState.loginURL`). Links never reach a log, since "Copy
+  diagnostics" carries it and a sign-in link would enroll this Mac's Zetty
+  in whoever opens it. **Sign Out** logs a running
   device out and then sets its `zetty-` name again (`signOut` in
   `Bridge/tailnet/node.go`): Tailscale's Logout deletes the signed-in
   profile, and the fresh one has no hostname, so the next sign-in used to
   join under the Mac's own name (`hadefication-mini`), which every other
   Zetty refuses ("isn't a Zetty"). The bridge keeps the latest name (start,
   then each rename) for this. Every node start sets the name too, so a Mac
-  already in that state is fixed by turning Other Macs off and on, or
-  quitting Zetty. On a node that couldn't start (an unreadable item, a corrupt
+  already in that state is fixed by restarting zettyd. On a node that couldn't start (an unreadable item, a corrupt
   state) it deletes the saved sign-in and starts over as a new device that
   needs a sign-in, which is the reset from Settings. Notifications
   (`TailnetNotifier`) fire on entering needs-sign-in (once Tailscale has a
@@ -177,16 +188,13 @@ build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
   thread never logs another call's error.
 - **The device name** is always `zetty-…` (`ZettyDeviceName`): default from
   this Mac's name, edited after the prefix in Settings, kept per Mac in user
-  defaults (`ZettyTailnetDeviceName`), never the synced config. A reinstalled
+  defaults (`ZettyTailnetDeviceName`), never the synced config, and sent to
+  zettyd (`RenameTailnet`), which keeps it as `tailnet-name` and names the
+  device with it from its next start on. With no name from the app it is
+  `zetty-<host name>`, never the old `-server` suffix. A reinstalled
   Mac whose old device still exists gets a suffix in its MagicDNS name
   (`zetty-mac-mini-1.<tailnet>.ts.net`) until the old one expires or is
   removed; the host name Zetty reads stays the one it asked for.
-- **Sign Out keeps the machine key**: Tailscale's logout deletes the signed-in
-  profile and saves that through the store, so signing in again is the same
-  machine. Saves reach the Keychain in order (persisted under the store's
-  lock) and are flushed at quit. A failed status read while running keeps the
-  last good status, and a running status wins over a stale error, so neither
-  tears the server and the kept panes down.
 - **The machine ID** (`RemoteMachineID`, `~/.zetty/machine-id`) is in every
   hello. The sidebar keys Macs by it, so signing in again (a new node) stays
   one Mac. The file's second line is the hardware UUID (`MacHardware.uuid`)
@@ -194,9 +202,10 @@ build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
   Mac makes a new ID there (and the Keychain account differs too), so two
   Macs never share one identity. A clean reinstall or restore on the same
   Mac keeps both. A file without the second line is kept and bound.
-- **Test hook:** `ZETTY_TAILSCALE_AUTH_KEY_FILE` (env, trusted) enrolls with
+- **Test hook:** `ZETTY_TAILSCALE_AUTH_KEY_FILE` (env, trusted) in the app's
+  environment is pinned into its zettyd's LaunchAgent, and zettyd enrolls with
   that auth key as an **ephemeral node with an in-memory store** (no Keychain,
-  no file), which leaves the tailnet when it quits. The file must be a regular
+  no file), which leaves the tailnet once that zettyd stops. The file must be a regular
   file owned by the user with no group or other bits, not a symlink.
 - The pairing key (0.1.60–0.1.61) is gone; its Keychain item
   `co.webteractive.zetty.remote-key` is deleted at launch without a prompt
@@ -206,9 +215,10 @@ build for both (the app's Swift `Tailnet` and the server's `tailnet.rs`).
 
 `PeerAdmission.decide` checks in this order: no node from whois (unknown),
 **this node itself**, **tagged**, **another user**, **not a Zetty** (its
-Tailscale host name doesn't start with `zetty-`), then **not macOS**. The
-server asks the node's whois for every connection *before reading anything*
-and answers a refusal with a `refused` frame and a close. The client dials
+Tailscale host name doesn't start with `zetty-`), then **not macOS**. zettyd
+asks the node's whois for every connection *before reading anything*
+(`peers::admit`, the same rules) and answers a refusal with a `refused` frame
+and a close; the app decides again on the peer zettyd hands it. The client dials
 only candidates from the node's own status, and WireGuard binds the dialled
 address to that node, so it doesn't whois again.
 
@@ -225,20 +235,22 @@ gap, accepted by Glen:** a process that can set one of his devices' host name
 to `zetty-…` (`tailscale set --hostname` through that Mac's Tailscale) gets in.
 Otherwise spoofing a Zetty needs enrolling a device with Glen's Tailscale login.
 
-Another Zetty on the same Mac (the isolated test app, a second test copy) is
-its own node with its own sign-in, and is admitted like any other. Tagged
+Another Zetty on the same Mac (the isolated test app, a second test copy) has
+its own zettyd under a label of its own, so its own device with its own
+sign-in, and is admitted like any other. Tagged
 Zettys are listed with their refusal; other people's Macs are only counted, in
 the Settings status line.
 
 ## Wire and limits
 
-- Port **47391** (`RemoteProtocol.port`) on each Zetty's own node. A frame is
+- Port **47391** (`RemoteProtocol.port`) on each machine's Zetty device,
+  handed by zettyd to the app. A frame is
   a 4-byte big-endian length, then JSON (`RemoteMessage`: `hello`,
   `snapshot`, `refused`, `attached`). Protocol **5**: the hello carries
   `machineID`; there is no challenge or proof.
 - **`ZETTY_REMOTE_PORT` moves the port** (1024–65535, anything else is
   ignored), read once at launch, for serving, dialling and relays alike. Each
-  copy has its own node now, so it is rarely needed; it is not a config key on
+  copy has its own zettyd and device, so it is rarely needed; it is not a config key on
   purpose: a real pair on different ports would never find each other.
 - A frame over **8 MiB** closes the connection before its body is read.
 - The server sends `hello` first and waits 5s for the client's, then closes.
@@ -247,8 +259,9 @@ the Settings status line.
   update". Bump `RemoteProtocol.version` only for an incompatible message
   change.
 - The server drops a feed peer with more than 8 frames queued (a slow or
-  dead reader), and accepts at most 64 connections, since each one costs a
-  whois and every open remote pane is its own connection.
+  dead reader), and zettyd accepts at most 64 connections across both
+  ports, since each one costs a whois and every open remote pane is its own
+  connection.
 - Snapshots are `StatusSnapshot` (the `zetty status` model), offered from
   the end of `refreshSidebar()` and paced by `SnapshotThrottle` to **one a
   second**, the last one always delivered. The coalesced chrome refresh alone
@@ -706,23 +719,28 @@ through `setNeedsChromeRefresh`, since a feed can tick as fast as a title.
 - **`scripts/remote-e2e.sh --peer <user>@<lan-address>` runs the checklist
   below with nobody at either Mac** (`DEVELOPMENT.md` has the setup). This
   Mac serves and the peer views. Both run a copy of the build under
-  `/tmp/zre`, each enrolled as its own **ephemeral** Tailscale device with
+  `/tmp/zre`, each with its own zettyd (a LaunchAgent under a label of its
+  own) enrolled as its own **ephemeral** Tailscale device with
   `ZETTY_E2E_TAILSCALE_AUTH_KEY` (handed over in a 0600 file that teardown
   deletes), so the installed apps, their devices and their sessions are never
-  touched. The script reads state through `zetty remote list --json` and
+  touched; the peer's installed app is only read, for the mixed-version check
+  (it and this copy must list each other online). The script reads state through `zetty remote list --json` and
   drives the view with `remote open|close`. It types through a relay from a
   Python pty on the peer, then reads the result back with `capture`. It
-  checks that neither copy listens on its Mac's own interfaces, that a relay
+  checks that zettyd runs for Other Macs with `zetty-server` off, that
+  neither copy nor this copy's zettyd listens on its Mac's own interfaces, that a relay
   with no Zetty to dial for it says so, and that **a client through the peer
   Mac's own Tailscale device is refused** ("isn't a Zetty"): the container /
   VM / second-account case. Leaving the view and opening it again must keep
   the same relay pids. Then the peer drives this Mac's copy with `remote run`
   (Commands from another Mac), ending with a `quit` from the peer; the relay
-  pids must end once that copy quits, and it must leave the peer's sidebar
-  (it signs out as it quits). Wrong-protocol and
+  pids must end once that copy quits, while its zettyd keeps the device up
+  and the peer is told "Zetty isn't open on …". Teardown turns all three
+  settings off on both copies and unloads any test LaunchAgent left. Wrong-protocol and
   impostor stand-ins are gone: a stand-in would now have to be a Zetty device
   on Glen's account. `RemoteText` and admission are unit-tested. Last run
-  2026-11-29, Mac mini → laptop: 30/30, 0 failed. Run it with the laptop's
+  2026-12-26, Mac mini → laptop (its installed app on 0.1.64): 42/42, 0
+  failed. Run it with the laptop's
   Tailscale address as `--peer` (`<user>@<its 100.x address>`): its sshd
   refused the test key over the LAN that day. On 2026-11-10, over a DERP
   relay, the first relay attempt failed once before `FDPassing.handOver`
@@ -743,12 +761,15 @@ through `setNeedsChromeRefresh`, since a feed can tick as fast as a title.
   against it. That is how phase 1 was checked: hello, snapshot, refusal,
   version mismatch, hello timeout, oversized frame, slow reader, drop and
   backoff, cache round trip. `listen` is async, so wait briefly before dialling.
-- **The isolated test app is its own Zetty device** with its own sign-in
-  (its Keychain item is keyed by its home, `/tmp/zti @ <hardware UUID>`), so it and the
+- **The isolated test app is its own Zetty device**: its zettyd runs under a
+  label of its own (`isolated-test-app.md`), with its own state, so it and the
   installed app can both serve, and each lists the other. Sign it in from its
   Settings, or launch it with `ZETTY_TAILSCALE_AUTH_KEY_FILE` for an
-  ephemeral device. Remove its item afterwards with
-  `security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/tmp/zti @ $(ioreg -rd1 -c IOPlatformExpertDevice | awk -F'"' '/IOPlatformUUID/{print $4}')"`.
+  ephemeral device. It takes the device name from the real app's user
+  defaults (`cfprefsd` ignores `CFFIXED_USER_HOME`), so the two may share a
+  name; Tailscale gives the second a `-1` DNS name. A Keychain item an old
+  build's test app left for home `/tmp/zti` is moved to the test zettyd at its
+  first launch, as the real move would be (seen 2026-12-26).
 - **Watch relays with `pgrep -fl "zetty attach"`.** Two lines per open
   remote pane (the relay and its login parent, above), gone within about a
   second of the pane closing on either Mac.
@@ -758,8 +779,9 @@ through `setNeedsChromeRefresh`, since a feed can tick as fast as a title.
   reads offline within about 50s (the feed heartbeat) and online again after;
   a build with another `RemoteProtocol.version` reads "needs update"; no copy
   lists itself.
-- **A silent link, on one Mac** (checked 2026-11-24): two isolated copies,
-  each its own ephemeral device (`ZETTY_TAILSCALE_AUTH_KEY_FILE`), both
+- **A silent link, on one Mac** (checked 2026-11-24, before zettyd held the
+  device): two isolated copies, each its own ephemeral device
+  (`ZETTY_TAILSCALE_AUTH_KEY_FILE`), both
   serving and showing. `kill -STOP` the serving copy: the other lists it
   offline about 50s after its last frame, logs `sent nothing for 45s`, and
   reconnects at its next retry after `kill -CONT`. Peers on an older build

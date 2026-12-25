@@ -6,10 +6,12 @@
 #                         [--app <zetty.app>] [--no-build] [--keep]
 #
 # This Mac serves and the peer views. Both run a throwaway copy of the build
-# under /tmp/zre (own home, own zmx socket directory), each its own
-# ephemeral Tailscale device enrolled with a test auth key, so the installed
-# apps on both Macs keep their own devices and none of their sessions is
-# touched. Each check prints PASS or FAIL; the exit status is the number of
+# under /tmp/zre (own home, own zmx socket directory), each with its own
+# zettyd (a LaunchAgent under a label of the copy's own) that holds its own
+# ephemeral Tailscale device, enrolled with a test auth key, so the
+# installed apps on both Macs keep their own devices and none of their
+# sessions is touched. The peer's installed app is only read, for the
+# mixed-version check. Each check prints PASS or FAIL; the exit status is the number of
 # failures.
 #
 # --peer     SSH target for the other Mac (its LAN address). Also read from
@@ -152,16 +154,22 @@ teardown() {
         log "--keep: both test apps are still running (iz/peer_iz as in this script)"
     else
         log "tearing down both test apps"
-        # Its own server's LaunchAgent goes with the setting (a label of the
-        # test copy's own, never the installed app's).
-        iz config set zetty-server false >/dev/null 2>&1
-        # The app's unload may not have run before the quit below: unload
-        # what is left whose plist is under $ROOT (only a test copy's is).
-        local label
-        for label in $(launchctl list 2>/dev/null | awk '/co\.webteractive\.zetty\.server\.home-/{print $3}'); do
-            launchctl print "gui/$(id -u)/$label" 2>/dev/null | grep -q "path = /private$ROOT/\|path = $ROOT/" \
-                && launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1
+        # Each copy's zettyd (a LaunchAgent under a label of the test copy's
+        # own, never the installed app's) goes once nothing wants it.
+        local key
+        for key in zetty-server zetty-serve zetty-remote-machines; do
+            iz config set "$key" false >/dev/null 2>&1
+            peer_iz config set "$key" false >/dev/null 2>&1
         done
+        sleep 2
+        # The apps' unload may not have run, or this copy quit before it
+        # (the last section): unload what is left whose plist is under
+        # $ROOT, on both Macs (only a test copy's is).
+        local unload="for l in \$(launchctl list 2>/dev/null | awk '/co\\.webteractive\\.zetty\\.server\\.home-/{print \$3}'); do
+            launchctl print gui/\$(id -u)/\$l 2>/dev/null | grep -q 'path = /private$ROOT/\\|path = $ROOT/' \
+                && launchctl bootout gui/\$(id -u)/\$l >/dev/null 2>&1; done"
+        sh -c "$unload"
+        peer "$unload" >/dev/null 2>&1
         peer_iz quit --kill-sessions --force >/dev/null 2>&1
         iz quit --kill-sessions --force >/dev/null 2>&1
         sleep 2
@@ -260,21 +268,29 @@ log "this copy $LOCAL_ID, the peer's $PEER_ID"
 # MARK: - Checks
 
 echo "== serving"
-# The node is userspace: nothing of the test app's binds this Mac's own
-# interfaces, Tailscale's or any other.
+# The node is userspace: neither the test app nor its zettyd binds this
+# Mac's own interfaces, Tailscale's or any other.
 check_bind() {
     local where=$1 listing=$2
-    if [ -z "$listing" ]; then pass "$where's test app listens on none of the Mac's interfaces"
-    else fail "$where's test app listens on the Mac's own interfaces: $(printf '%s' "$listing" | tr '\n' ' ')"; fi
+    if [ -z "$listing" ]; then pass "$where listens on none of the Mac's interfaces"
+    else fail "$where listens on the Mac's own interfaces: $(printf '%s' "$listing" | tr '\n' ' ')"; fi
 }
 sleep 3
-check_bind "this Mac" "$(lsof -nP -a -p "$(pgrep -f "^$TEST_BIN" | head -1)" -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $9}')"
-check_bind "the peer" "$(peer "lsof -nP -a -p \$(pgrep -f '^$TEST_BIN' | head -1) -iTCP -sTCP:LISTEN" 2>/dev/null | awk 'NR>1{print $9}')"
+check_bind "this Mac's test app" "$(lsof -nP -a -p "$(pgrep -f "^$TEST_BIN" | head -1)" -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $9}')"
+check_bind "the peer's test app" "$(peer "lsof -nP -a -p \$(pgrep -f '^$TEST_BIN' | head -1) -iTCP -sTCP:LISTEN" 2>/dev/null | awk 'NR>1{print $9}')"
+TEST_ZETTYD=$TEST_APP/Contents/Helpers/zettyd
+zettyd_up() { pgrep -f "^$TEST_ZETTYD" >/dev/null; }
+if t=$(wait_for 30 zettyd_up); then
+    pass "this copy's zettyd runs for Other Macs, with zetty-server off (${t}s)"
+    check_bind "this Mac's zettyd" "$(lsof -nP -a -p "$(pgrep -f "^$TEST_ZETTYD" | head -1)" -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $9}')"
+else
+    fail "this copy's zettyd runs for Other Macs, with zetty-server off"
+fi
 
 echo "== listing"
 t=$(wait_for 60 peer_state_is "$LOCAL_ID" online) && pass "the peer lists this Mac online (${t}s)" \
     || fail "the peer lists this Mac online (still $(peer_iz remote list --json | report machine-state "$LOCAL_ID") after ${t}s)"
-# Where the peer reaches this copy: its own device's tailnet address.
+# Where the peer reaches this copy: its zettyd's device's tailnet address.
 LOCAL_IP=$(peer_iz remote list --json | python3 -I -c 'import json,sys; ms={m["id"]: m for m in json.load(sys.stdin)["machines"]}; print(ms.get(sys.argv[1], {}).get("address") or "")' "$LOCAL_ID")
 log "this copy's device is at $LOCAL_IP"
 t=$(wait_for 40 local_state_is "$PEER_ID" online) && pass "this Mac lists the peer online (${t}s)" \
@@ -283,6 +299,20 @@ t=$(wait_for 40 local_state_is "$PEER_ID" online) && pass "this Mac lists the pe
     || fail "this Mac lists itself"
 [ "$(peer_iz remote list --json | report lists "$PEER_ID")" = no ] && pass "the peer doesn't list itself" \
     || fail "the peer lists itself"
+
+echo "== mixed versions"
+# The peer's INSTALLED app (whatever release it runs, only read here) and
+# this copy see each other over Other Macs.
+PEER_REAL_ID=$(peer 'head -n 1 ~/.zetty/machine-id' 2>/dev/null)
+peer_real_lists_this() {
+    [ "$(peer '~/.local/bin/zetty remote list --json' 2>/dev/null | report machine-state "$LOCAL_ID")" = online ]
+}
+t=$(wait_for 40 peer_real_lists_this) && pass "the peer's installed app ($(peer '~/.local/bin/zetty --version' 2>/dev/null | head -1)) lists this copy online (${t}s)" \
+    || fail "the peer's installed app lists this copy online (got $(peer '~/.local/bin/zetty remote list --json' 2>/dev/null | report machine-state "$LOCAL_ID"))"
+if [ -n "$PEER_REAL_ID" ]; then
+    t=$(wait_for 20 local_state_is "$PEER_REAL_ID" online) && pass "this copy lists the peer's installed app online (${t}s)" \
+        || fail "this copy lists the peer's installed app online (still $(iz remote list --json | report machine-state "$PEER_REAL_ID"))"
+fi
 
 echo "== snapshots"
 P1=$(iz add-project "$ROOT/work" --name e2e-work) || { fail "add a scratch project here"; exit 1; }
@@ -298,7 +328,7 @@ echo "== typing through a relay"
 # A python pty stands in for a pane: it runs the relay, types a line, and
 # prints what came back. The sum proves the shell ran it, not just echoed it.
 # peer_relay <home> <mark>: the relay asks the Zetty whose home is <home> to
-# dial for it through that Zetty's own Tailscale device.
+# dial for it through its zettyd's Tailscale device.
 peer_relay() {
     peer "CFFIXED_USER_HOME=$1 python3 -I - $TEST_BIN attach $LOCAL_IP:$P1 'echo \$(($2+1))zre'" <<<"$RELAY_PY"
 }
@@ -438,6 +468,7 @@ relay_refused "a relay with no Zetty to dial for it says so" "$ROOT-nozetty" "is
 peer "rm -rf $ROOT-nozetty"
 # A client through the peer Mac's own Tailscale device, as a container, a VM
 # or a second macOS user there would connect: Glen's machine, not a Zetty.
+# This copy's zettyd turns it away before the app hears of it.
 peer_client() {
     peer "ZRE_PROTO=$PROTO python3 -I - $LOCAL_IP $PORT" <<'PY'
 import json, os, socket, struct, sys
@@ -586,14 +617,15 @@ else
     app_gone() { ! pgrep -f "^$TEST_BIN\$" >/dev/null; }
     t=$(wait_for 10 app_gone) && pass "the peer quits this Mac's copy (${t}s)" \
         || { fail "the peer quits this Mac's copy"; iz quit --kill-sessions --force >/dev/null 2>&1; }
-    t=$(wait_for 20 peer_state_is "$LOCAL_ID" offline) && log "the peer saw this Mac go (${t}s)"
     t=$(wait_for 5 peer_relays_are 0) && pass "panes kept out of view end once this Mac goes (${t}s)" \
         || fail "panes kept out of view end once this Mac goes (have $(peer_relays))"
-    # Its ephemeral device signed out as it quit, so it leaves the tailnet and
-    # the peer's sidebar.
-    peer_gone() { [ "$(peer_iz remote list --json | report lists "$LOCAL_ID")" = no ]; }
-    t=$(wait_for 40 peer_gone) && pass "a copy that quit leaves the peer's sidebar (${t}s)" \
-        || fail "a copy that quit leaves the peer's sidebar (still $(peer_iz remote list --json | report machine-state "$LOCAL_ID"))"
+    # Its zettyd keeps the Mac's device on the tailnet with the app closed,
+    # and tells callers so.
+    zettyd_up && pass "this copy's zettyd keeps running after the app quit" \
+        || fail "this copy's zettyd keeps running after the app quit"
+    peer_told_closed() { peer_iz remote list --json | grep -q "Zetty isn't open on"; }
+    t=$(wait_for 40 peer_told_closed) && pass "the peer is told Zetty isn't open on this Mac (${t}s)" \
+        || fail "the peer is told Zetty isn't open on this Mac (has $(peer_iz remote list --json | report machine-state "$LOCAL_ID"))"
 
 fi
 

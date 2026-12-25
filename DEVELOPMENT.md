@@ -197,8 +197,10 @@ before hibernating to see the failure banner.
 
 `scripts/remote-e2e.sh` runs the Other Macs checklist with nobody at either Mac.
 This Mac serves and the other one views. Both run a throwaway copy of the build
-under `/tmp/zre`, each its own temporary Tailscale device, so the installed apps
-keep their own devices and sessions. It prints PASS or FAIL for each check and
+under `/tmp/zre`, each with its own zettyd (a LaunchAgent under a label of the
+copy's own) holding its own temporary Tailscale device, so the installed apps
+keep their own devices and sessions. The other Mac's installed app is only read,
+to check that the build and the release it runs see each other. It prints PASS or FAIL for each check and
 cleans up both Macs.
 
 ```sh
@@ -209,8 +211,9 @@ The test copies sign in with a Tailscale **auth key** you make once in the admin
 console (Settings → Keys → Generate auth key: **reusable**, **ephemeral**,
 **pre-approved**, no tags, a short expiry), kept with `warden --global set
 ZETTY_E2E_TAILSCALE_AUTH_KEY`. The script hands it to each copy in a 0600 file
-(`ZETTY_TAILSCALE_AUTH_KEY_FILE`) and deletes it after; the copies' devices
-leave your tailnet when they quit. It also needs SSH to the other Mac without a
+(`ZETTY_TAILSCALE_AUTH_KEY_FILE`, which each copy pins into its zettyd's
+LaunchAgent) and deletes it after; the copies' devices leave your tailnet once
+teardown removes their zettyds. It also needs SSH to the other Mac without a
 password (a key such as `~/.ssh/zetty-e2e`, picked up by default), and
 the other Mac awake and logged in. `.hydra/rules/remote-machines.md` → "Testing" has
 what each check covers and what still needs a person.
@@ -265,12 +268,15 @@ target/debug/zetty-rs attach --pane ab12     # or attach <machine>:ab12 on anoth
 target/debug/zetty-rs --server ssh:<host> session list  # another machine's server, through `zettyd relay` there
 target/debug/zetty-rs remote run <machine> status       # the same as --server <machine> status; remote list, remote sign-in
 target/debug/zetty-rs view README.md          # window verbs (view, focus, tiles, spaces, scratch, handoff, ...) go to the app: refused until it attaches
-target/debug/zettyd tailnet status    # the server's Tailscale node (built with --features zettyd/tailnet)
+target/debug/zettyd tailnet status    # the machine's Zetty device (built with --features zettyd/tailnet)
+target/debug/zettyd serving --server off --app on   # what it serves its peers, kept for its next start
 ```
 
-`zettyd tailnet login` signs the server's own Tailscale device in
-(`zetty-<machine>-server`) and keeps it signed in, in the Keychain: try it
-with `ZETTY_SERVER_DIR` set, and `zettyd tailnet logout` afterwards. Over
+`zettyd tailnet login` signs the machine's one Zetty device in
+(`zetty-<machine>`, the app's Other Macs device too) and keeps it signed in, in
+the Keychain: try it with `ZETTY_SERVER_DIR` set, and `zettyd tailnet logout`
+afterwards. A debug build without the feature takes the loopback stand-in
+(`ZETTY_TEST_TAILNET`), as the Rust tests do. Over
 SSH the other machine needs `zettyd` on its PATH and a running server.
 
 `zetty-rs hooks install` edits the real `settings.json` in

@@ -32,12 +32,14 @@ The Zig and LLVM runtime support compiled into libghostty (compiler-rt and a
 libc++ shim) are under the MIT License and Apache-2.0 with the LLVM exception,
 which require no notice in binary form.
 
-## Linked into the app: Tailscale
+## Linked into Zetty's server: Tailscale
 
-Zetty joins your tailnet as its own device through Tailscale's embeddable
-node ([tsnet](https://tailscale.com/kb/1244/tsnet)), compiled from Go into a
-static library (`Bridge/tailnet`). The Go standard library and these modules
-ship as part of Zetty's binary. Every license text, with copyright lines, is in
+Each machine joins your tailnet as one Zetty device through Tailscale's
+embeddable node ([tsnet](https://tailscale.com/kb/1244/tsnet)), compiled from
+Go into a static library (`Bridge/tailnet`) that is linked into Zetty's server
+(`zettyd`, in the app's `Contents/Helpers` and in the Linux tarball), not into
+the app itself. The Go standard library and these modules ship as part of that
+binary. Every license text, with copyright lines, is in
 [`tailscale-go-modules.txt`](licenses/tailscale-go-modules.txt).
 
 | Module | License |
