@@ -248,9 +248,14 @@ fn a_hidden_view_sizes_the_session_once_it_is_shown() {
     type_in(st, "stty size\r");
     seen.until("its own size", |e| Seen::output(e).contains("24 80"));
     assert!(unsafe { zc_stream_visibility(hidden, true) });
-    std::thread::sleep(Duration::from_millis(200));
-    type_in(st, "stty size\r");
-    seen.until("the smaller size", |e| Seen::output(e).contains("20 60"));
+    // The resize lands a moment after: ask until it shows, as a busy
+    // machine may answer the first `stty` before it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !Seen::output(&seen.events.lock().unwrap()).contains("20 60") {
+        assert!(Instant::now() < deadline, "timed out waiting for the smaller size");
+        type_in(st, "stty size\r");
+        std::thread::sleep(Duration::from_millis(300));
+    }
     unsafe { zc_stream_close(hidden) };
     unsafe { zc_stream_close(st) };
 }
