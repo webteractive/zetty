@@ -43,9 +43,11 @@ protocol RemoteTerminalHosting: AnyObject {
 
 /// Serves this Mac's workspace to the user's other Macs on the tailnet.
 ///
-/// Listens only through Zetty's own Tailscale node (`Tailnet`): nothing binds
-/// this Mac's interfaces. Every connection is checked with the node's whois
-/// and `PeerAdmission` before anything is read from it. A connection's hello decides what it is: a
+/// Listens on nothing itself: zettyd takes callers on the machine's Zetty
+/// device and hands each one over (`accept`) with who it is (zettyd's
+/// WhoIs), and nothing binds this Mac's interfaces. Every connection is
+/// checked with `PeerAdmission` before anything is read from it. A
+/// connection's hello decides what it is: a
 /// workspace feed (hellos and snapshots; anything the client sends after its
 /// hello is ignored), or, with `attach`, one pane's terminal, piped through a
 /// pty the server runs (`PaneStream`).
@@ -56,29 +58,23 @@ final class RemoteServer {
     private let machineName: String
     private let zettyVersion: String
     private let machineID: String
-    /// Who "ip:port" is, from the node. Blocks, so it never runs on `queue`.
-    private let whois: (String) -> TailscaleNode?
     private let terminalHost: RemoteTerminalHosting?
     /// Runs a `zetty remote run` command as this Mac's own control socket
     /// would, and calls back with its answer (on any queue). Nil: commands
     /// are answered "isn't set up to take commands".
     private let controlHost: ((ControlRequest, @escaping (ControlResponse) -> Void) -> Void)?
     private let queue = DispatchQueue(label: "co.webteractive.zetty.remote-server")
-    /// `whois` asks the node and can take a while, so it never runs on `queue`.
-    private let whoisQueue = DispatchQueue(label: "co.webteractive.zetty.remote-server.whois",
-                                           qos: .utility, attributes: .concurrent)
 
     // Everything below is confined to `queue`.
     private var me: TailscaleNode?
-    private var listener: TailnetListener?
-    /// Set by `stop`: a connection the accept thread hands over afterwards is
-    /// closed, never kept (its sources would never be resumed).
+    /// Set by `stop`: a connection handed over afterwards is closed, never
+    /// kept (its sources would never be resumed).
     private var stopped = false
     private var connections: [ObjectIdentifier: Connection] = [:]
     private var latestFrame: Data?
     /// Re-sends `latestFrame` to feeds that have been quiet for
     /// `FeedLiveness.resendInterval` (`RemoteFeature.feedHeartbeat`). Runs
-    /// while listening.
+    /// while serving.
     private var heartbeat: DispatchSourceTimer?
     /// The relay connection whose screen drives each session's size. A
     /// session missing here is driven by this Mac.
@@ -102,36 +98,51 @@ final class RemoteServer {
 
     /// With no `terminalHost`, every attach is refused.
     init(machineName: String, zettyVersion: String, machineID: String, terminalHost: RemoteTerminalHosting? = nil,
-         controlHost: ((ControlRequest, @escaping (ControlResponse) -> Void) -> Void)? = nil,
-         whois: @escaping (String) -> TailscaleNode?) {
+         controlHost: ((ControlRequest, @escaping (ControlResponse) -> Void) -> Void)? = nil) {
         self.machineName = machineName
         self.zettyVersion = zettyVersion
         self.machineID = machineID
         self.terminalHost = terminalHost
         self.controlHost = controlHost
-        self.whois = whois
     }
 
-    /// Listens on `RemoteProtocol.port` through `tailnet` while its node is
-    /// `me`; nil stops listening and drops every connection. Called again
-    /// with a new `me` (the node signed in again), it keeps the listener.
-    func listen(on tailnet: Tailnet?, me: TailscaleNode?) {
+    /// Serves while the machine's device is `me`; nil drops every
+    /// connection. Called again with a new `me` (signed in again), it goes
+    /// on serving.
+    func serve(me: TailscaleNode?) {
         queue.async { [self] in
             self.me = me
-            guard let tailnet, me != nil else {
-                listener?.close()
-                listener = nil
+            guard me != nil else {
                 stopHeartbeat()
                 closeAllConnections()
                 return
             }
-            guard listener == nil else { return }
-            listener = tailnet.listen(port: RemoteProtocol.port) { [weak self] fd, remote in
-                guard let self else { Darwin.close(fd); return }
-                self.queue.async { self.accepted(fd, remote: remote) }
-            }
             startHeartbeat()
         }
+    }
+
+    /// Tells a caller handed over while nothing serves why (`refused`), and
+    /// closes it: blocking, at most a second. Any thread but main.
+    static func refuse(fd: Int32, reason: String) {
+        defer { Darwin.close(fd) }
+        guard let frame = try? RemoteFrame.encode(.refused(reason)) else { return }
+        var limit = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        frame.withUnsafeBytes { raw in
+            var sent = 0
+            while sent < raw.count {
+                let n = Darwin.write(fd, raw.baseAddress! + sent, raw.count - sent)
+                guard n > 0 else { return }
+                sent += n
+            }
+        }
+    }
+
+    /// A caller zettyd took on the device and handed over: its descriptor
+    /// (now this server's), tailnet address, and node as zettyd's WhoIs
+    /// found it. Any thread.
+    func accept(fd: Int32, address: String, peer: TailscaleNode?) {
+        queue.async { [self] in accepted(fd, ip: address, peer: peer) }
     }
 
     /// Stores the latest snapshot and sends it to every streaming peer.
@@ -145,13 +156,10 @@ final class RemoteServer {
         }
     }
 
-    /// Returns once the listener is closed, so a server started right after
-    /// (serving switched off and on) can listen on the same port.
+    /// Returns once every connection is closed.
     func stop() {
         queue.sync { [self] in
             stopped = true
-            listener?.close()
-            listener = nil
             stopHeartbeat()
             closeAllConnections()
             latestFrame = nil
@@ -160,16 +168,14 @@ final class RemoteServer {
 
     // MARK: - Connections
 
-    /// `remote` is the peer's "ip:port" as the node saw it.
-    private func accepted(_ fd: Int32, remote: String) {
-        // Each connection costs a whois, so a peer that opens connections in
-        // a loop can't make this Mac do unbounded work.
+    private func accepted(_ fd: Int32, ip: String, peer: TailscaleNode?) {
+        // A peer that opens connections in a loop can't make this Mac hold
+        // unbounded state.
         guard !stopped, connections.count < Self.maxConnections, Socket.setNonBlocking(fd) else {
             Darwin.close(fd)
             return
         }
         RemoteProtocol.configureLink(fd)
-        let ip = Socket.host(of: remote)
         let connection = Connection(fd: fd, queue: queue)
         connections[ObjectIdentifier(connection)] = connection
         connection.onReadable = { [weak self, weak connection] in
@@ -190,11 +196,7 @@ final class RemoteServer {
                 self.publishServedSessions()
             }
         }
-        whoisQueue.async { [weak self] in
-            guard let self else { return }
-            let peer = self.whois(remote)
-            self.queue.async { self.admit(connection, peer: peer, ip: ip) }
-        }
+        admit(connection, peer: peer, ip: ip)
     }
 
     private func admit(_ connection: Connection, peer: TailscaleNode?, ip: String) {
@@ -808,11 +810,5 @@ private enum Socket {
     static func setNonBlocking(_ fd: Int32) -> Bool {
         let flags = fcntl(fd, F_GETFL)
         return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0
-    }
-
-    /// The host part of "ip:port" ("[v6]:port" too).
-    static func host(of remote: String) -> String {
-        guard let colon = remote.lastIndex(of: ":") else { return remote }
-        return String(remote[..<colon]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     }
 }

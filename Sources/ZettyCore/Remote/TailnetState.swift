@@ -33,45 +33,11 @@ public enum TailnetState: Equatable, Sendable {
         }
     }
 
-    /// A state event from the bridge (`{"state","authURL","error"}`) read
-    /// with the node's latest status.
-    public static func from(event: Data, status: TailscaleStatus?) -> TailnetState {
-        // A node that reads Running with a node of its own is running,
-        // whatever one-off error an earlier event carried.
-        if let status, status.backend == .running, status.me != nil { return .running(status) }
-        guard let raw = try? JSONDecoder().decode(RawEvent.self, from: event) else { return .starting }
-        if let error = raw.error, !error.isEmpty { return .failed(error) }
-        switch raw.state ?? "" {
-        case "NeedsLogin": return .needsLogin(raw.authURL.flatMap(loginURL))
-        case "NeedsMachineAuth": return .needsApproval
-        case "Running":
-            if let status, status.me != nil { return .running(status) }
-            return .starting
-        case "Stopped": return .off
-        default: return .starting
-        }
-    }
-
-    /// The sign-in page Tailscale asks to open now (`"browse":true`, sent
-    /// after a sign-in request), or nil. The URL an ordinary state event
-    /// carries may be days old and expired, so Sign In never opens that one.
-    public static func pageToOpen(event: Data) -> URL? {
-        guard let raw = try? JSONDecoder().decode(RawEvent.self, from: event), raw.browse == true else { return nil }
-        return raw.authURL.flatMap(loginURL)
-    }
-
     /// Only an https page on Tailscale's own site is ever opened.
     public static func loginURL(_ text: String) -> URL? {
         guard let url = URL(string: text), url.scheme == "https", let host = url.host?.lowercased(),
               host == "tailscale.com" || host.hasSuffix(".tailscale.com") else { return nil }
         return url
-    }
-
-    private struct RawEvent: Decodable {
-        let state: String?
-        let authURL: String?
-        let error: String?
-        let browse: Bool?
     }
 }
 

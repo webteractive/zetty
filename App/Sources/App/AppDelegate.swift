@@ -299,9 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyRemoteConfig()
         // zetty-server: off and never installed, this runs nothing.
         serverService.onStatus = { [weak self] line in self?.settingsWindowController?.showServerStatus(line) }
-        serverService.apply(enabled: appConfig.serverEnabled,
-                            socket: appConfig.serverEnabled ? serverPanes.socket : "")
-        serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
+        applyServerService()
         syncServerPeers()
         serverPanes.serverEnabled = appConfig.serverEnabled
         CLILink.serverOn = appConfig.serverEnabled
@@ -972,9 +970,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             tvc.applyKeyBindings(appConfig.keybindings)                       // prefix/bind/copy-bind lines
         }
         applyRemoteConfig()                                                   // zetty-serve / zetty-remote-machines
-        serverService.apply(enabled: appConfig.serverEnabled,
-                            socket: appConfig.serverEnabled ? serverPanes.socket : "")
-        serverAppLink.apply(socket: appConfig.serverEnabled ? serverPanes.socket : nil)
+        applyServerService()
         syncServerPeers()
         serverPanes.serverEnabled = appConfig.serverEnabled
         let serverOn = appConfig.serverEnabled
@@ -2340,10 +2336,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: - Remote machines (Zetty's own Tailscale node)
 
-    /// Zetty's own device on the user's tailnet. Every Other Macs connection
-    /// goes through it; it runs only while serving or showing other Macs.
-    private lazy var tailnet = Tailnet(home: NSHomeDirectory()) { [weak self] state in
+    /// The machine's Zetty device, held by zettyd: every Other Macs
+    /// connection goes through it. Watched only while serving or showing
+    /// other Macs.
+    private lazy var tailnet = Tailnet(socket: { [path = serverPanes.socket] in path }) { [weak self] state in
         self?.tailnetChanged(state)
+    }
+
+    /// zettyd runs while any of its users is on: its panes (`zetty-server`),
+    /// or Other Macs (`zetty-serve`, `zetty-remote-machines`), which reach
+    /// the tailnet only through it. The app link carries Other Macs callers
+    /// as well as window verbs, so it follows the same rule.
+    private func applyServerService() {
+        let wanted = appConfig.serverEnabled || appConfig.serveRemote || appConfig.showRemoteMachines
+        if serverAppLink.onIncoming == nil {
+            let callers = remoteServerForCallers
+            let machine = thisMachineName
+            serverAppLink.onIncoming = { incoming, socket in
+                Self.takeCaller(incoming, socket: socket, server: callers.value, machine: machine)
+            }
+        }
+        serverService.apply(enabled: wanted, socket: wanted ? serverPanes.socket : "")
+        serverAppLink.apply(socket: wanted ? serverPanes.socket : nil)
+    }
+
+    /// An Other Macs caller zettyd took on the machine's device: taken, and
+    /// served, or told this Mac isn't sharing. Off main (it blocks).
+    nonisolated private static func takeCaller(_ incoming: ServerAppLink.Incoming, socket: String,
+                                               server: RemoteServer?, machine: String) {
+        let fd: Int32
+        do {
+            fd = try ServerRawStream.takeIncoming(socket: socket, id: incoming.id)
+        } catch {
+            ZettyLog.remote.log("server: caller \(incoming.id) not taken: \(String(describing: error))")
+            return
+        }
+        let peer = incoming.peer.flatMap(TailscaleNode.parseServer)
+        if let server {
+            server.accept(fd: fd, address: incoming.address, peer: peer)
+        } else {
+            RemoteServer.refuse(fd: fd, reason: RemoteServing.refusal(serving: false, machine: machine) ?? "")
+        }
     }
     private let tailnetNotifier = TailnetNotifier()
     /// The node's latest state, on main (`.off` until it first starts).
@@ -2352,8 +2385,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// `main.sync` for the remote feature (remote-machines.md).
     private let tailnetStateForSocket = LockedValue<TailnetState>(.off)
     private let tailnetForSocket = LockedBox<Tailnet>()
-    /// Exists only while `zetty-serve` is on and the node runs.
-    private var remoteServer: RemoteServer?
+    /// Exists only while `zetty-serve` is on and the device runs.
+    private var remoteServer: RemoteServer? {
+        didSet { remoteServerForCallers.value = remoteServer }
+    }
+    /// The same server for the app link's queue, which takes Other Macs
+    /// callers off main.
+    private let remoteServerForCallers = LockedBox<RemoteServer>()
     /// Exists only while `zetty-remote-machines` is on.
     private var remoteMachinesClient: RemoteMachinesClient? {
         didSet { relayClient.value = remoteMachinesClient }
@@ -2528,7 +2566,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         client.update(tailnetState)
     }
 
-    /// Serves through the node while it runs, or stops serving.
+    /// Serves the callers zettyd hands over while the device runs, or stops
+    /// serving.
     private func syncRemoteServer() {
         guard appConfig.serveRemote, let tvc = terminalViewController, let me = tailnetState.status?.me else {
             remoteServer?.stop()
@@ -2549,8 +2588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                               return done(.error("Zetty isn't ready for commands yet (starting or quitting); try again"))
                                           }
                                           socket.perform(request, completion: done)
-                                      },
-                                      whois: { [tailnet] in tailnet.whois($0) })
+                                      })
             remoteServer = server
             tvc.onSnapshotChanged = { [weak server] in server?.publish($0) }
             tvc.remoteSizeHandoff.onLocalTakeover = { [weak server] in server?.localTookSize(session: $0) }
@@ -2558,7 +2596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             tvc.isSessionViewedRemotely = { [weak server] in server?.isServing(session: $0) ?? false }
             server.publish(tvc.statusSnapshot())
         }
-        remoteServer?.listen(on: tailnet, me: me)
+        remoteServer?.serve(me: me)
     }
 
     /// A `zetty attach` relay's connection, dialled through the node: only

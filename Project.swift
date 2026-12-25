@@ -43,13 +43,6 @@ fi
 ditto "${SRCROOT}/App/Resources/ghostty/shell-integration" "${DEST}"
 """
 
-// Zetty's embedded Tailscale node (Bridge/tailnet) is Go, built into a static
-// library before Swift compiles (remote-machines.md). The script skips the
-// build when nothing changed; it needs Go (DEVELOPMENT.md).
-let buildTailnetBridge = """
-"${SRCROOT}/scripts/build-tailnet-bridge.sh" ${ARCHS}
-"""
-
 // zmx (session preservation) ships inside the app at Contents/Helpers/zmx,
 // pinned and checksummed in scripts/zmx.pin (session-preservation.md). The
 // fetch runs before compiling; the copy runs after the other phases, and Xcode
@@ -196,10 +189,6 @@ let project = Project(
                      name: "Fetch the pinned zmx",
                      outputPaths: ["$(SRCROOT)/Derived/zmx/zmx"],
                      basedOnDependencyAnalysis: false),
-                .pre(script: buildTailnetBridge,
-                     name: "Build the Tailscale bridge",
-                     outputPaths: ["$(SRCROOT)/Derived/tailnet/libzettytailnet.a"],
-                     basedOnDependencyAnalysis: false),
                 .post(script: stampBuildCommit,
                       name: "Stamp build commit",
                       inputPaths: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"],
@@ -221,17 +210,14 @@ let project = Project(
                 // when they define no intents. Declaring the system framework
                 // keeps that no-op pass valid instead of emitting a warning.
                 .sdk(name: "AppIntents", type: .framework),
-                // What the Go runtime and Tailscale need from the system.
+                // The Keychain (the app's old Tailscale sign-in, moved to
+                // zettyd once).
                 .sdk(name: "Security", type: .framework),
-                .sdk(name: "CoreFoundation", type: .framework),
-                .sdk(name: "SystemConfiguration", type: .framework),
-                .sdk(name: "resolv", type: .library),
             ],
             settings: .settings(base: [
-                // The Tailscale bridge's module, and ZettyServer's C module,
-                // which whoever imports ZettyServer loads too.
-                "SWIFT_INCLUDE_PATHS": "$(inherited) $(SRCROOT)/Derived/tailnet/include $(SRCROOT)/Derived/server/include",
-                "LIBRARY_SEARCH_PATHS": "$(inherited) $(SRCROOT)/Derived/tailnet",
+                // ZettyServer's C module, which whoever imports ZettyServer
+                // loads too.
+                "SWIFT_INCLUDE_PATHS": "$(inherited) $(SRCROOT)/Derived/server/include",
                 "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
             ])
         ),

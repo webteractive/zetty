@@ -26,6 +26,10 @@ final class ServerAppLinkRunner: @unchecked Sendable {
     private static let retry: TimeInterval = 5
     /// Under the server's own wait for the app (60 s).
     private static let callLimit: TimeInterval = 55
+    /// An Other Macs caller zettyd took on the machine's device, with the
+    /// socket to take it from; on the calls queue (taking it blocks). Set
+    /// before the first `apply`.
+    var onIncoming: (@Sendable (ServerAppLink.Incoming, String) -> Void)?
 
     /// Attaches to `socket`, or with nil detaches. Calling it again with the
     /// same socket changes nothing.
@@ -69,9 +73,11 @@ final class ServerAppLinkRunner: @unchecked Sendable {
                 switch event {
                 case .call(let call):
                     calls.addOperation { [self] in carry(call, on: link) }
-                case .incoming:
-                    // Not taken: zettyd refuses it once its window passes.
-                    break
+                case .incoming(let incoming):
+                    // Not taken (no handler): zettyd refuses it once its
+                    // window passes.
+                    guard let onIncoming else { break }
+                    calls.addOperation { onIncoming(incoming, socket) }
                 }
             }
             lock.lock()
