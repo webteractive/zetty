@@ -60,3 +60,13 @@ private func header(kind: UInt8, length: UInt32) -> Data {
         try decoder.push(header(kind: 3, length: 1) + Data([0]))
     }
 }
+
+@Test func visibilityIsOneByte() throws {
+    #expect(TerminalFrame.visibility(shown: false).encode() == header(kind: 5, length: 1) + Data([0]))
+    #expect(TerminalFrame.visibility(shown: true).encode() == header(kind: 5, length: 1) + Data([1]))
+    var decoder = TerminalFrameDecoder()
+    #expect(try decoder.push(TerminalFrame.visibility(shown: false).encode()) == [.visibility(shown: false)])
+    #expect(throws: TerminalFrameDecoder.Failure.malformed) {
+        try decoder.push(header(kind: 5, length: 2) + Data([1, 1]))
+    }
+}

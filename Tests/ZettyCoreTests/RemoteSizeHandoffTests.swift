@@ -196,3 +196,84 @@ private let t0 = Date(timeIntervalSince1970: 1_000)
     driver.output(now: t0.addingTimeInterval(0.1))
     #expect(driver.due(now: t0.addingTimeInterval(0.6)) == [.repaint])
 }
+
+private let hidden = Data(RemoteSizeHandoff.hiddenMarker.utf8)
+private let shown = Data(RemoteSizeHandoff.shownMarker.utf8)
+
+@Test func visibilityMarkersAreStrippedAndTheLastOneCounts() {
+    let split = RemoteSizeHandoff.splitVisibility(Data("a".utf8) + hidden + Data("b".utf8) + shown)
+    #expect(split.input == Data("ab".utf8))
+    #expect(split.shown == true)
+    #expect(RemoteSizeHandoff.splitVisibility(Data("x".utf8)) == (Data("x".utf8), nil))
+}
+
+@Test func aViewGoingOffScreenTellsAServerThatAsksForIt() {
+    var driver = RelaySizeDriver()
+    driver.sendsVisibility = true
+    _ = driver.attached(first: true, now: t0)
+    #expect(driver.input(hidden, now: t0) == [.visibility(shown: false)], "no key, no claim")
+    #expect(driver.input(hidden, now: t0) == [], "only a change")
+    #expect(driver.input(shown + Data("k".utf8), now: t0) == [.visibility(shown: true), .data(Data("k".utf8))])
+}
+
+@Test func anOlderServerIsNeverSentVisibility() {
+    // A serving Mac without `view-visibility` drops the connection on a
+    // frame kind it doesn't know.
+    var driver = RelaySizeDriver()
+    _ = driver.attached(first: true, now: t0)
+    #expect(driver.input(hidden, now: t0) == [])
+    #expect(driver.input(shown, now: t0) == [])
+}
+
+@Test func aReconnectTellsTheServerTheViewIsStillHidden() {
+    // A new attach starts out shown on the serving Mac.
+    var driver = RelaySizeDriver()
+    driver.sendsVisibility = true
+    _ = driver.attached(first: true, now: t0)
+    _ = driver.input(hidden, now: t0)
+    #expect(driver.attached(first: false, now: t0) == [.visibility(shown: false)])
+}
+
+private let sharedMarker = Data(RemoteSizeHandoff.sharedMarker.utf8)
+private let claimBytes = Data(RemoteSizeHandoff.claim.utf8)
+
+@Test func aServerAttachSaysItsSizeIsSharedOnce() {
+    var view = ServedViewSizing(sizeByResize: true)
+    #expect(!view.shared)
+    #expect(view.output(Data("a".utf8) + sharedMarker + Data("b".utf8)) == Data("ab".utf8))
+    #expect(view.shared)
+    #expect(view.output(sharedMarker + Data("c".utf8)) == Data("c".utf8), "a later attach's goes too")
+}
+
+@Test func aZmxAttachNeverReadsTheSharedMarker() {
+    // Only a server pane's attach prints it; zmx output passes untouched.
+    var view = ServedViewSizing(sizeByResize: false)
+    #expect(view.output(sharedMarker) == sharedMarker)
+    #expect(!view.shared)
+}
+
+@Test func aSharedSizeDropsTheRelaysClaimAndTakesNothing() {
+    // The claim is keys for zmx; on a holder that shares its size it would
+    // type a space and Backspace into the program.
+    var view = ServedViewSizing(sizeByResize: true)
+    _ = view.output(sharedMarker)
+    #expect(view.input(claimBytes) == (nil, false))
+    #expect(view.input(Data("k".utf8)) == (Data("k".utf8), false))
+    #expect(!view.takesSizeOnResize)
+    #expect(!view.repaints)
+}
+
+@Test func anUnsharedSizeKeepsTheTakeOver() {
+    for sizeByResize in [true, false] {
+        let view = ServedViewSizing(sizeByResize: sizeByResize)
+        #expect(view.input(claimBytes) == (claimBytes, true))
+        #expect(view.takesSizeOnResize)
+        #expect(view.repaints)
+    }
+}
+
+@Test func visibilityReachesOnlyAServerAttach() {
+    #expect(ServedViewSizing(sizeByResize: true).visibility(shown: false) == hidden)
+    #expect(ServedViewSizing(sizeByResize: true).visibility(shown: true) == shown)
+    #expect(ServedViewSizing(sizeByResize: false).visibility(shown: false) == nil, "zmx would hand it to the program")
+}

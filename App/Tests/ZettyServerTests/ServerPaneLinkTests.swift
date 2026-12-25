@@ -117,7 +117,7 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
     /// Another Mac's screen opened the pane at its own size (the holder takes
     /// the size of the last attach or resize); `reclaim` attaches again at
     /// this pane's size, onto a clean screen, and the pane keeps working.
-    @Test func reclaimTakesTheSizeBackFromAnotherClient() throws {
+    @Test func reclaimRepaintsOntoACleanScreenAndKeepsAnswering() throws {
         let s = try ServerFixture(); defer { s.stop() }
         let name = "p-787878787878"
         let (link, term) = link(s.serverSocket, name)
@@ -125,21 +125,46 @@ final class FakeTerminal: ServerPaneTerminal, @unchecked Sendable {
         link.resized(cols: 80, rows: 24)
         #expect(term.wait { (try? ServerPane.sessions(socket: s.serverSocket))?.contains(name) == true })
         #expect(term.wait { !term.text.isEmpty })
-        let other = try ServerPane.open(socket: s.serverSocket, name: name, cwd: "/tmp", env: [:],
-                                        cols: 120, rows: 40, create: false) { _ in }
-        defer { other.close() }
-        link.input(Data("stty size\r".utf8))
-        #expect(term.wait { term.text.contains("40 120") }, "\(term.text)")
-
         link.reclaim()
         #expect(term.wait { term.text.contains("\u{1b}[H\u{1b}[2J\u{1b}[3J") }, "a reclaim repaints onto a clean screen")
-        link.input(Data("stty size\r".utf8))
-        #expect(term.wait { term.text.contains("24 80") }, "\(term.text)")
         // The old stream's end must not take the new one down (a reattach is
         // a second later): the pane still answers after it.
         usleep(1_500_000)
         link.input(Data("echo still-$((4+4))\r".utf8))
         #expect(term.wait { term.text.contains("still-8") }, "\(term.text)")
+    }
+
+    @Test func aLinkKnowsItsHolderSharesTheSize() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let (link, term) = link(s.serverSocket, "p-343434343434")
+        defer { link.end(kill: true) }
+        #expect(!link.sharesSize)
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { link.sharesSize })
+    }
+
+    @Test func aHiddenPaneStopsSizingTheSession() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let name = "p-121212121212"
+        let (link, term) = link(s.serverSocket, name)
+        defer { link.end(kill: true) }
+        link.resized(cols: 80, rows: 24)
+        #expect(term.wait { link.sharesSize })
+        let (small, smallTerm) = self.link(s.serverSocket, name)
+        defer { small.end(kill: false) }
+        small.setShown(false)
+        small.resized(cols: 60, rows: 20)
+        #expect(smallTerm.wait { small.sharesSize })
+        link.input(Data("stty size\r".utf8))
+        #expect(term.wait { term.text.contains("24 80") }, "hidden, it sizes nothing: \(term.text)")
+        small.setShown(true)
+        usleep(300_000)
+        link.input(Data("echo shown-$((1+1)); stty size\r".utf8))
+        #expect(term.wait { term.text.contains("shown-2\r\n20 60") }, "shown, the smaller size: \(term.text)")
+        small.setShown(false)
+        usleep(300_000)
+        link.input(Data("echo hidden-$((1+2)); stty size\r".utf8))
+        #expect(term.wait { term.text.contains("hidden-3\r\n24 80") }, "hidden again: \(term.text)")
     }
 
     @Test func aSessionGoneUnderAnAttachedPaneEndsIt() throws {

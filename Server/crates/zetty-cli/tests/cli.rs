@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -263,12 +263,26 @@ fn attach_on_a_pty(
     OwnedFd,
     nix::sys::termios::Termios,
 ) {
+    attach_on_a_pty_with(s, name, &[])
+}
+
+fn attach_on_a_pty_with(
+    s: &Server,
+    name: &str,
+    env: &[(&str, &str)],
+) -> (
+    std::process::Child,
+    std::fs::File,
+    OwnedFd,
+    nix::sys::termios::Termios,
+) {
     let pty = nix::pty::openpty(None, None).unwrap();
     let slave: OwnedFd = pty.slave;
     let before = nix::sys::termios::tcgetattr(&slave).unwrap();
     let child = s
         .cli()
         .args(["session", "attach", name])
+        .envs(env.iter().copied())
         .stdin(Stdio::from(slave.try_clone().unwrap()))
         .stdout(Stdio::from(slave.try_clone().unwrap()))
         .stderr(Stdio::from(slave.try_clone().unwrap()))
@@ -378,6 +392,92 @@ fn an_attach_interrupted_from_outside_restores_the_terminal() {
         attach_exit(&mut child, &mut master, &mut seen);
         assert_not_raw(&slave, &before);
     }
+}
+
+fn sized(slave: &OwnedFd, cols: u16, rows: u16) {
+    let ws = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: TIOCSWINSZ reads one winsize.
+    unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &ws) };
+}
+
+fn size_of(s: &Server, name: &str) -> String {
+    let list = ok(s.run(&["session", "list"]));
+    list.lines()
+        .find(|l| l.starts_with(name))
+        .and_then(|l| l.split_whitespace().nth(2))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn size_becomes(s: &Server, name: &str, want: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let size = size_of(s, name);
+        if size == want {
+            return;
+        }
+        assert!(Instant::now() < deadline, "size {size}, wanted {want}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+const MARK_SHARED: &str = "\x1b_zetty-shared\x1b\\";
+
+#[test]
+fn an_attach_told_its_view_is_hidden_stops_sizing_the_session() {
+    // The Mac serving another Mac's view writes into its attach's input when
+    // that view goes off screen and back: the session takes the smallest
+    // size among the views shown, and the program never sees the markers.
+    let s = Server::start();
+    ok(s.run(&[
+        "session",
+        "new",
+        "--name",
+        "v",
+        "--",
+        "sh",
+        "-c",
+        "echo up-here; cat -v",
+    ]));
+    let (mut small, mut small_master, small_slave, _) =
+        attach_on_a_pty_with(&s, "v", &[("ZETTY_MARK_SHARED", "1")]);
+    sized(&small_slave, 60, 20);
+    unsafe { libc::kill(small.id() as i32, libc::SIGWINCH) };
+    let (mut big, mut big_master, big_slave, _) = attach_on_a_pty(&s, "v");
+    sized(&big_slave, 100, 30);
+    unsafe { libc::kill(big.id() as i32, libc::SIGWINCH) };
+    let mut seen = String::new();
+    // Asked to, an attach says its holder shares the size, so the Mac
+    // serving another Mac's view drops the take-over.
+    read_until(&mut small_master, "up-here", &mut seen);
+    assert!(seen.contains(MARK_SHARED), "{seen:?}");
+    seen.clear();
+    read_until(&mut big_master, "up-here", &mut seen);
+    assert!(
+        !seen.contains(MARK_SHARED),
+        "not asked, it says nothing: {seen:?}"
+    );
+    size_becomes(&s, "v", "60x20");
+    small_master.write_all(b"\x1b_zetty-hidden\x1b\\").unwrap();
+    size_becomes(&s, "v", "100x30");
+    small_master.write_all(b"\x1b_zetty-shown\x1b\\").unwrap();
+    size_becomes(&s, "v", "60x20");
+    small_master.write_all(b"after\r").unwrap();
+    read_until(&mut big_master, "after", &mut seen);
+    assert!(
+        !seen.contains("zetty-"),
+        "a marker reached the program: {seen:?}"
+    );
+    for c in [&mut small, &mut big] {
+        unsafe { libc::kill(c.id() as i32, libc::SIGTERM) };
+    }
+    attach_exit(&mut small, &mut small_master, &mut seen);
+    attach_exit(&mut big, &mut big_master, &mut seen);
 }
 
 #[test]

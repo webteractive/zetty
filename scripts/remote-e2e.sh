@@ -308,7 +308,11 @@ argv, line = sys.argv[1:-1], sys.argv[-1]
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(argv[0], argv)
-fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+# RELAY_SIZE "rows cols" (24 80); RELAY_HIDE types the hidden marker the
+# app types when the pane goes off screen, instead of the line; RELAY_HOLD
+# is how long it stays after (4s).
+rows, cols = os.environ.get("RELAY_SIZE", "24 80").split()
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", int(rows), int(cols), 0, 0))
 out = b""
 def pump(seconds):
     global out
@@ -321,9 +325,11 @@ def pump(seconds):
             except OSError:
                 return
 pump(4)
-if line:
+if os.environ.get("RELAY_HIDE"):
+    os.write(fd, b"\x1b_zetty-hidden\x1b\\")
+elif line:
     os.write(fd, (line + "\r").encode())
-pump(4)
+pump(float(os.environ.get("RELAY_HOLD", "4")))
 os.kill(pid, signal.SIGTERM)
 pump(1)
 sys.stdout.write(out.decode("utf-8", "replace"))
@@ -357,7 +363,7 @@ wait_for 5 peer_relays_are 0 >/dev/null
 echo "== a pane on Zetty's own server"
 # A project's new tab starts on this copy's own server (its own folders
 # under $ROOT, ServerService.identity); the peer opens it through the
-# server's attach, which sizes the session to the last attach or resize.
+# server's attach, and the session takes the smallest view shown.
 SERVER_RS=$TEST_APP/Contents/Helpers/zetty-rs
 server_sessions() { ZETTY_SERVER_DIR=$ROOT/zs "$SERVER_RS" session list --json 2>/dev/null; }
 mkdir -p "$ROOT/srv"
@@ -381,15 +387,35 @@ if t=$(wait_for 20 server_up); then
     iz send --pane "$PS" --enter "trap 'stty size > $SIZE_FILE' WINCH" >/dev/null 2>&1
     sleep 1
     rm -f "$SIZE_FILE"
-    peer "CFFIXED_USER_HOME=$ROOT python3 -I - $TEST_BIN attach $LOCAL_IP:$PS ''" <<<"$RELAY_PY" >/dev/null &
+    # Only the peer's views are certain to count: this copy's pane is in a
+    # project its window may not show, or the window may be covered, and a
+    # view off screen never sizes the session. Each size below is smaller
+    # than any this Mac's window would give.
+    peer "RELAY_SIZE='22 70' CFFIXED_USER_HOME=$ROOT python3 -I - $TEST_BIN attach $LOCAL_IP:$PS ''" <<<"$RELAY_PY" >/dev/null &
     RELAY_PID=$!
-    t=$(wait_for 8 size_is "24 80") && pass "opening the server pane on the peer gives it the peer's size (${t}s)" \
+    t=$(wait_for 8 size_is "22 70") && pass "opening the server pane on the peer gives it the peer's size (${t}s)" \
         || fail "opening the server pane on the peer gives it the peer's size (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
     wait "$RELAY_PID"
     wait_for 5 peer_relays_are 0 >/dev/null
-    size_back() { [ -s "$SIZE_FILE" ] && ! size_is "24 80"; }
-    t=$(wait_for 8 size_back) && pass "once the peer lets go, the server pane is this Mac's size again ($(cat "$SIZE_FILE"), ${t}s)" \
-        || fail "once the peer lets go, the server pane is this Mac's size again (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
+    # Two views on the peer: 24x80, then 20x60, which goes off screen, then
+    # another 20x60 that leaves. Last attach wins would keep 20x60; the
+    # smallest view shown gives 24x80 back each time.
+    peer "RELAY_HOLD=24 CFFIXED_USER_HOME=$ROOT python3 -I - $TEST_BIN attach $LOCAL_IP:$PS ''" <<<"$RELAY_PY" >/dev/null &
+    BIG_PID=$!
+    wait_for 8 size_is "24 80" >/dev/null
+    peer "RELAY_SIZE='20 60' RELAY_HIDE=1 CFFIXED_USER_HOME=$ROOT python3 -I - $TEST_BIN attach $LOCAL_IP:$PS ''" <<<"$RELAY_PY" >/dev/null &
+    SMALL_PID=$!
+    t=$(wait_for 8 size_is "20 60") && pass "a smaller view on the peer sizes the server pane (${t}s)" \
+        || fail "a smaller view on the peer sizes the server pane (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
+    t=$(wait_for 8 size_is "24 80") && pass "that view going off screen gives the size to the views still shown (${t}s)" \
+        || fail "that view going off screen gives the size to the views still shown (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
+    peer "RELAY_SIZE='20 60' RELAY_HOLD=1 CFFIXED_USER_HOME=$ROOT python3 -I - $TEST_BIN attach $LOCAL_IP:$PS ''" <<<"$RELAY_PY" >/dev/null &
+    LEAVING_PID=$!
+    wait_for 8 size_is "20 60" >/dev/null
+    t=$(wait_for 12 size_is "24 80") && pass "a view that leaves gives its size back (${t}s)" \
+        || fail "a view that leaves gives its size back (shell saw: $(cat "$SIZE_FILE" 2>/dev/null || echo nothing))"
+    wait "$SMALL_PID" "$LEAVING_PID" "$BIG_PID"
+    wait_for 5 peer_relays_are 0 >/dev/null
 else
     fail "this copy's server starts (zetty-server)"
 fi

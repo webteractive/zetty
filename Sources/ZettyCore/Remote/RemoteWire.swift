@@ -134,8 +134,12 @@ public enum RemoteFeature {
     /// It takes `zetty remote run` commands: a hello with `command`, then
     /// one `RemoteMessage.command`, answered with `controlResult`.
     public static let remoteControl = "remote-control"
+    /// It takes `TerminalFrame.visibility` from a relay (kind 5, which an
+    /// older build drops the connection on): a server pane's session takes
+    /// the smallest size among the views shown.
+    public static let viewVisibility = "view-visibility"
     /// Everything this build offers.
-    public static let all = [attachMarker, feedHeartbeat, remoteControl]
+    public static let all = [attachMarker, feedHeartbeat, remoteControl, viewVisibility]
 }
 
 /// Everything that crosses a remote-machines connection.

@@ -28,8 +28,15 @@ public final class ServerPaneLink: @unchecked Sendable {
     /// Bumped when `reclaim` lets go of a stream: what that stream still
     /// delivers (late output, its end) belongs to no one.
     private var streamGeneration = 0
+    /// The holder's `attached` said `shared` (under `lock`).
+    private var shared = false
 
     private var size: (cols: UInt16, rows: UInt16)?
+    /// The pane is on screen (`setShown`).
+    private var shown = true
+    /// What the last attach told the holder: a change before its answer
+    /// came back is sent once it has.
+    private var attachShown = true
     private var pending: [Data] = []
     private var exited = false
     private var attachedOnce = false
@@ -97,6 +104,26 @@ public final class ServerPaneLink: @unchecked Sendable {
         }
     }
 
+    /// Whether the pane is on screen. The session's holder sizes it to the
+    /// smallest view shown, so a pane on a tab out of sight never shrinks
+    /// it for another Mac's screen. Told to a holder that shares the size;
+    /// every attach carries it.
+    public func setShown(_ isShown: Bool) {
+        queue.async { [self] in
+            guard isShown != shown else { return }
+            shown = isShown
+            if sharesSize, let open = current() { open.visibility(shown: isShown) }
+        }
+    }
+
+    /// The session's holder sizes it to the smallest view shown and repaints
+    /// every view when that changes (`Attached.shared`), so no Mac has to
+    /// take the size back from another.
+    public var sharesSize: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return shared
+    }
+
     /// Stops feeding the terminal; with `kill`, ends the server session too.
     /// Never waits behind the pane's queue, where an input may be stuck on a
     /// program that is not reading: the kill goes first, from elsewhere.
@@ -113,11 +140,12 @@ public final class ServerPaneLink: @unchecked Sendable {
         }
     }
 
-    /// Attaches again at this pane's size, onto a clean screen: the holder
-    /// takes the size of the last attach or resize, so this takes it back
-    /// from another client (another Mac's screen, `remote-machines.md`) and
-    /// redraws what was drawn for that screen. Does nothing before the
-    /// first open or once the pane has ended.
+    /// Attaches again at this pane's size, onto a clean screen. A holder
+    /// that doesn't share the size (`sharesSize`, an older one) takes the
+    /// size of the last attach or resize, so this takes it back from another
+    /// client (another Mac's screen, `remote-machines.md`) and redraws what
+    /// was drawn for that screen. Does nothing before the first open or once
+    /// the pane has ended.
     public func reclaim() {
         queue.async { [self] in
             lock.lock()
@@ -164,8 +192,9 @@ public final class ServerPaneLink: @unchecked Sendable {
             lock.unlock()
             let opened = try ServerPane.open(
                 socket: socket, name: name, cwd: cwd, command: command, env: env,
-                cols: size.cols, rows: size.rows, create: !attachedOnce
+                cols: size.cols, rows: size.rows, create: !attachedOnce, shown: shown
             ) { [weak self] event in self?.handle(event, generation: generation) }
+            attachShown = shown
             lock.lock()
             if ended {
                 lock.unlock()
@@ -235,9 +264,20 @@ public final class ServerPaneLink: @unchecked Sendable {
         case .output(let data):
             terminal?.receive(data)
         case .control(let json):
-            guard let msg = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-                  msg["type"] as? String == "exited"
+            guard let msg = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
             else { return }
+            if msg["type"] as? String == "attached" {
+                lock.lock()
+                shared = msg["shared"] as? Bool ?? false
+                lock.unlock()
+                queue.async { [self] in
+                    if sharesSize, shown != attachShown, let open = current() {
+                        open.visibility(shown: shown)
+                    }
+                }
+                return
+            }
+            guard msg["type"] as? String == "exited" else { return }
             let status = (msg["status"] as? Int).map { UInt32(truncatingIfNeeded: $0) } ?? 0
             queue.async { [self] in
                 guard !exited else { return }

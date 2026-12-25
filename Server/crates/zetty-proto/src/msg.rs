@@ -20,18 +20,32 @@ pub enum Msg {
         min: u16,
         max: u16,
     },
-    /// Start receiving the session's output, at this size.
+    /// Start receiving the session's output, at this size. `shown` is
+    /// whether the view is on screen: a holder sizes the session to the
+    /// smallest view shown (an older one ignores the field, and takes the
+    /// size of the last attach or resize).
     Attach {
         cols: u16,
         rows: u16,
+        #[serde(default = "yes")]
+        shown: bool,
     },
+    /// `shared`: the holder sizes the session to the smallest view shown,
+    /// and sends every view the screen again when that size changes.
     Attached {
         cols: u16,
         rows: u16,
+        #[serde(default)]
+        shared: bool,
     },
     Resize {
         cols: u16,
         rows: u16,
+    },
+    /// The view went on or off screen. Only for a holder whose `Attached`
+    /// said `shared` (an older one answers `Unsupported`).
+    Visibility {
+        shown: bool,
     },
     /// The screen and scrollback, as plain text or as VT sequences.
     Capture {

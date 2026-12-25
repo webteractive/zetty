@@ -440,6 +440,11 @@ enum SessionVerb {
         command: Vec<String>,
     },
     /// Make this terminal the session's until it ends (no detach key)
+    ///
+    /// The session takes the smallest size among the terminals attached and
+    /// shown. Writing ESC _ zetty-hidden ESC \ into this attach's input marks
+    /// it hidden (it stops sizing the session); ESC _ zetty-shown ESC \, shown
+    /// again. Neither reaches the program.
     Attach { name: String },
     /// Type TEXT into a session
     Send {

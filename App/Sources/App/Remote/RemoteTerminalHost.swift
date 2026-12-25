@@ -99,14 +99,17 @@ final class RemoteTerminalHost: RemoteTerminalHosting {
                                             serverDir: ServerServiceRunner.serverDir)))
     }
 
-    /// A server pane's attach (`RemoteServedAttach.serverArguments`). The
-    /// holder gives the session the size of the last attach or resize, so
-    /// the screen that takes the size over is resized to, not typed at.
+    /// A server pane's attach (`RemoteServedAttach.serverArguments`). Its
+    /// holder sizes the session to the smallest view shown, and the attach
+    /// says so (`RemoteSizeHandoff.sharedMarker`). An older holder gives it
+    /// the size of the last attach or resize, so the screen that takes the
+    /// size over is resized to, not typed at.
     static func serverPlan(session: String, zettyRS: String, serverDir: String?) -> RemoteAttachPlan {
         var environment = ProcessInfo.processInfo.environment
         environment["ZMX_SESSION"] = nil
         environment["TERM"] = "xterm-256color"
         if let serverDir { environment["ZETTY_SERVER_DIR"] = serverDir }
+        environment[RemoteSizeHandoff.sharedMarkerVariable] = "1"
         return RemoteAttachPlan(executable: "/bin/sh",
                                 arguments: RemoteServedAttach.serverArguments(zettyRS: zettyRS, session: session),
                                 environment: environment, session: session,

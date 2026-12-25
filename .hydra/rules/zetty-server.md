@@ -498,6 +498,37 @@ here too). How each is carried out:
   did, with SA_NOCLDWAIT) makes every wait fail with ECHILD, and the server
   runs commands whose status it needs (`git init`, the clone verbs).
   `an_ended_holder_is_not_left_a_zombie` guards it.
+- **A session takes the smallest size among the views shown** (2026-12-25,
+  after the same session on two Macs drew a TUI for one screen on the
+  other, the glitch zmx has). Each client's `Attach` carries its size and
+  `shown` (default true); `Resize` updates the size, `Visibility{shown}` the
+  flag. The session is the smallest width and the smallest height over the
+  clients attached and shown; with none shown it keeps its size, and a
+  client that leaves gives its size back. A hidden view never sizes it, so
+  a pane in a background tab or a covered, minimized or other-Space window
+  on one Mac leaves the other at its own size. `Attached{shared: true}`
+  says the holder does this; an older holder (no `shared`) takes the size of
+  the last attach or resize, and keeps doing so until its session restarts
+  (hibernate and wake): holders outlive app updates. When the size changes,
+  each attached view is sent the screen again after `RESYNC_DELAY` (150 ms,
+  for the program to redraw), and so is a view whose own size changed or
+  that came back on screen: `Vt::view_snapshot` clears the view and its
+  scrollback, writes the screen unwrapped for a wider view so rows map one
+  to one (kept for the same width, zmx#303), top-aligns it in a taller view
+  with the program's scroll region (or `1;rows`) so scrollback survives,
+  and puts the cursor back. Width is not constrained: left/right margins
+  (DECSLRM) lose ghostty's scrollback, so a shell line longer than the
+  session width may redraw wrongly on the wider Mac while being edited;
+  programs that wrap themselves (Claude Code) are fine. The app's pane says
+  it through `ServerPaneLink.setShown` (`zc_stream_visibility`); `zetty-rs
+  session attach` takes `ESC _ zetty-hidden ESC \` and `ESC _ zetty-shown
+  ESC \` in its input, never passed to the program (bytes written before
+  it starts wait in the pty, where a signal would end it), and with
+  `ZETTY_MARK_SHARED` set prints `ESC _ zetty-shared ESC \` when the
+  holder shares, for `RemoteServer` (remote-machines.md, "Server panes").
+  Tested by `the_smallest_shown_view_sizes_the_session` and its neighbours
+  in `holder.rs`, `an_attach_told_its_view_is_hidden_stops_sizing_the_session`
+  and `aHiddenPaneStopsSizingTheSession`.
 - **Nothing in a holder blocks.** Input waits in a queue (8 MiB; past it
   a client whose next frame is input waits, and is read no further once
   that frame is in, and query replies are dropped). Every other client is

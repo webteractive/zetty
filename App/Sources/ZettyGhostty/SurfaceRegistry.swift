@@ -283,6 +283,11 @@ public final class SurfaceRegistry {
         pairs[id]?.view is AppTerminalView
     }
 
+    /// The surface's view if one was built, never building one.
+    public func existingView(_ id: UUID) -> NSView? {
+        pairs[id]?.view
+    }
+
     private func liveView(_ id: UUID) -> AppTerminalView? {
         guard let pair = pairs[id], let view = pair.view as? AppTerminalView,
               surfaceAttached(pair) else { return nil }

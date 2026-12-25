@@ -50,6 +50,39 @@ public enum RemoteSizeHandoff {
         strip(focusMarker, from: chunk)
     }
 
+    /// What a viewing Mac's Zetty types into a remote pane's relay as the
+    /// pane goes off screen and back (a tab switched away, the window
+    /// minimized or covered): APC strings, which no key produces. The relay
+    /// strips them, and tells a serving Mac that offers
+    /// `RemoteFeature.viewVisibility`: a server pane's session takes the
+    /// smallest size among the views shown.
+    public static let hiddenMarker = "\u{1B}_zetty-hidden\u{1B}\\"
+    public static let shownMarker = "\u{1B}_zetty-shown\u{1B}\\"
+
+    /// Removes every visibility marker from a chunk of the relay's input.
+    /// `shown` is the last one's, nil without one.
+    public static func splitVisibility(_ chunk: Data) -> (input: Data, shown: Bool?) {
+        let hidden = Data(hiddenMarker.utf8), shown = Data(shownMarker.utf8)
+        let lastHidden = chunk.range(of: hidden, options: .backwards)?.lowerBound
+        let lastShown = chunk.range(of: shown, options: .backwards)?.lowerBound
+        let state: Bool? = switch (lastHidden, lastShown) {
+        case (nil, nil): nil
+        case (nil, _): true
+        case (_, nil): false
+        case let (h?, s?): s > h
+        }
+        guard state != nil else { return (chunk, nil) }
+        return (strip(shownMarker, from: strip(hiddenMarker, from: chunk).0).0, state)
+    }
+
+    /// What a server pane's `zetty-rs session attach` prints, when
+    /// `sharedMarkerVariable` is set, once the holder says the session takes
+    /// the smallest size among the views shown: the serving Mac then drops
+    /// the take-over (`ServedViewSizing`). An older holder takes the size of
+    /// the last attach or resize, and its attach prints nothing.
+    public static let sharedMarker = "\u{1B}_zetty-shared\u{1B}\\"
+    public static let sharedMarkerVariable = "ZETTY_MARK_SHARED"
+
     /// What the serving Mac prints just before its `zmx attach` starts, after
     /// any scrollback replay (`RemoteServedAttach`): an APC string, which a
     /// terminal ignores. The relay strips it and from then on counts output
@@ -71,7 +104,7 @@ public enum RemoteSizeHandoff {
         strip(attachMarker, from: chunk)
     }
 
-    private static func strip(_ marker: String, from chunk: Data) -> (Data, Bool) {
+    static func strip(_ marker: String, from chunk: Data) -> (Data, Bool) {
         let marker = Data(marker.utf8)
         guard chunk.range(of: marker) != nil else { return (chunk, false) }
         var rest = chunk[...]
@@ -95,6 +128,11 @@ public struct RelaySizeDriver: Sendable {
     /// The serving Mac prints `RemoteSizeHandoff.attachMarker` as its attach
     /// starts (its hello said so). Set per connection.
     public var expectsAttachMarker = false
+    /// The serving Mac takes `visibility` frames (`RemoteFeature.viewVisibility`).
+    /// Set per connection.
+    public var sendsVisibility = false
+    /// Whether the view is on screen, as the viewing Zetty last said.
+    private var shown = true
     /// When this screen claimed the size, while its repaint is pending.
     private var claimedAt: Date?
     private var lastOutput: Date?
@@ -113,7 +151,9 @@ public struct RelaySizeDriver: Sendable {
         claimedAt = nil
         // A marker in the bytes that came with `attached` already started it.
         awaitingAttach = expectsAttachMarker && attachStartedAt == nil
-        return first ? takeSize(now: now) : []
+        // A new attach starts out shown there.
+        let hidden: [TerminalFrame] = sendsVisibility && !shown ? [.visibility(shown: false)] : []
+        return hidden + (first ? takeSize(now: now) : [])
     }
 
     /// A new connection, before any of its bytes: forgets the last one's
@@ -134,8 +174,13 @@ public struct RelaySizeDriver: Sendable {
     /// Input from the pane, focus markers included. Focus, or a key typed
     /// while another screen drives, takes the size before the key goes out.
     public mutating func input(_ chunk: Data, now: Date) -> [TerminalFrame] {
-        let (input, focused) = RemoteSizeHandoff.splitFocus(chunk)
+        let (rest, visible) = RemoteSizeHandoff.splitVisibility(chunk)
+        let (input, focused) = RemoteSizeHandoff.splitFocus(rest)
         var frames: [TerminalFrame] = []
+        if let visible, visible != shown {
+            shown = visible
+            if sendsVisibility { frames.append(.visibility(shown: visible)) }
+        }
         if !drives, focused || !input.isEmpty { frames += takeSize(now: now) }
         if !input.isEmpty { frames.append(.data(input)) }
         return frames
@@ -194,5 +239,51 @@ public struct RelaySizeDriver: Sendable {
         drives = true
         claimedAt = now
         return [.data(Data(RemoteSizeHandoff.claim.utf8))]
+    }
+}
+
+/// The serving Mac's side of one relay's view of a pane: what of the relay's
+/// input reaches the attach, and whether the take-over runs. Pure, so
+/// `RemoteServer` only does what this returns.
+public struct ServedViewSizing: Sendable {
+    /// A server pane's attach, resized rather than typed at
+    /// (`RemoteAttachPlan.sizeByResize`).
+    public let sizeByResize: Bool
+    /// Its holder sizes the session to the smallest view shown, so no screen
+    /// takes the size over.
+    public private(set) var shared = false
+
+    public init(sizeByResize: Bool) {
+        self.sizeByResize = sizeByResize
+    }
+
+    /// Output from the attach, without the shared marker (each attach prints
+    /// it, a repaint's too).
+    public mutating func output(_ chunk: Data) -> Data {
+        guard sizeByResize else { return chunk }
+        let (rest, found) = RemoteSizeHandoff.strip(RemoteSizeHandoff.sharedMarker, from: chunk)
+        if found { shared = true }
+        return rest
+    }
+
+    /// Input from the relay: what to write to the attach, and whether this
+    /// screen may now drive the size. A shared size drops the relay's claim,
+    /// which an older relay still sends.
+    public func input(_ chunk: Data) -> (write: Data?, takesSize: Bool) {
+        guard shared else { return (chunk, true) }
+        return (chunk == Data(RemoteSizeHandoff.claim.utf8) ? nil : chunk, false)
+    }
+
+    /// A resize from the relay hands this screen the size.
+    public var takesSizeOnResize: Bool { !shared }
+    /// A repaint restarts the attach. A shared size needs none: the holder
+    /// sends each view the screen again when the size changes.
+    public var repaints: Bool { !shared }
+
+    /// What to write to the attach as the relay's view goes on or off screen.
+    /// Nothing for zmx, which would hand it to the program.
+    public func visibility(shown: Bool) -> Data? {
+        guard sizeByResize else { return nil }
+        return Data((shown ? RemoteSizeHandoff.shownMarker : RemoteSizeHandoff.hiddenMarker).utf8)
     }
 }

@@ -116,7 +116,12 @@ fn dial_reaches_another_server_and_its_sessions() {
     ));
     let mut pane = Conn::over(two.into_stream(), "test", T).unwrap();
     assert!(matches!(
-        pane.request(Msg::Attach { cols: 80, rows: 24 }).unwrap(),
+        pane.request(Msg::Attach {
+            cols: 80,
+            rows: 24,
+            shown: true
+        })
+        .unwrap(),
         Msg::Attached { .. }
     ));
     pane.send(&Frame::Input(b"echo dialled-$((6*7))\r".to_vec()))

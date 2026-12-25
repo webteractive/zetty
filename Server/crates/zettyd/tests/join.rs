@@ -37,7 +37,14 @@ fn join(s: &Server, name: &str) -> Conn {
         other => panic!("{other:?}"),
     }
     let mut h = Conn::over(c.into_stream(), "test", Duration::from_secs(5)).unwrap();
-    match h.request(Msg::Attach { cols: 80, rows: 24 }).unwrap() {
+    match h
+        .request(Msg::Attach {
+            cols: 80,
+            rows: 24,
+            shown: true,
+        })
+        .unwrap()
+    {
         Msg::Attached { .. } => {}
         other => panic!("{other:?}"),
     }

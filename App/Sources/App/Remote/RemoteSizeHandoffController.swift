@@ -18,9 +18,11 @@ import ZettyCore
 ///   the claim keys before the user's own key, the server tells the other
 ///   Mac's relay, and once the program has redrawn, the pane's attach wrapper
 ///   repaints it from zmx's copy (`SessionPersistence.repaintSignal`). A
-///   server pane (Zetty's own server) reattaches instead
-///   (`ServerPaneLink.reclaim`): its holder sizes the session to the last
-///   attach or resize, and the reattach redraws it from the server's copy.
+///   server pane (Zetty's own server) needs none of it: its holder sizes the
+///   session to the smallest view shown, and sends each view the screen
+///   again when that changes. Only an older holder, which takes the size of
+///   the last attach or resize, is reattached (`ServerPaneLink.reclaim`),
+///   which redraws it from the server's copy.
 @MainActor
 final class RemoteSizeHandoffController {
     weak var viewController: TerminalViewController?
@@ -106,6 +108,7 @@ final class RemoteSizeHandoffController {
 
     /// Another Mac's screen typed into `session`, one of this Mac's panes.
     func remoteTookSize(session: String) {
+        if viewController?.serverPanes?.sharesSize(session: session) == true { return }
         remoteDriven.insert(session)
     }
 

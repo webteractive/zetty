@@ -100,6 +100,7 @@ fn an_interrupt_unblocks_a_stalled_input() {
             cstr("t-stall").as_ptr(),
             80,
             24,
+            true,
             Some(quiet),
             null_mut(),
             &mut err,

@@ -99,7 +99,11 @@ impl Client {
         read_frame(&mut self.stream).ok().flatten()
     }
     fn attach(&mut self) -> String {
-        self.send(Msg::Attach { cols: 80, rows: 24 });
+        self.send(Msg::Attach {
+            cols: 80,
+            rows: 24,
+            shown: true,
+        });
         assert!(matches!(
             self.recv(),
             Some(Frame::Control(Msg::Attached { .. }))
@@ -206,7 +210,11 @@ fn a_client_leaving_does_not_end_the_session() {
 fn a_client_that_stops_reading_is_dropped_not_waited_on() {
     let (h, _tmp) = start("yes flood-line");
     let mut stuck = Client::connect(&h);
-    stuck.send(Msg::Attach { cols: 80, rows: 24 });
+    stuck.send(Msg::Attach {
+        cols: 80,
+        rows: 24,
+        shown: true,
+    });
     // Never read from `stuck` again.
     std::thread::sleep(Duration::from_secs(2));
     let mut b = Client::connect(&h);
@@ -476,27 +484,216 @@ fn osc_133_marks_reach_an_attached_client_verbatim() {
     c.output_until("\x1b]133;A\x07prompt$ \x1b]133;B\x07");
 }
 
+fn attach_at(c: &mut Client, cols: u16, rows: u16, shown: bool) -> bool {
+    c.send(Msg::Attach { cols, rows, shown });
+    let shared = match c.recv() {
+        Some(Frame::Control(Msg::Attached { shared, .. })) => shared,
+        other => panic!("not attached: {other:?}"),
+    };
+    assert!(matches!(c.recv(), Some(Frame::Output(_))), "no snapshot");
+    shared
+}
+
+fn size_within(c: &mut Client, want: (u16, u16)) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let i = c.info();
+        if (i.cols, i.rows) == want {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "size {:?}, wanted {want:?}",
+            (i.cols, i.rows)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
-fn the_most_recent_size_wins() {
-    // zmx#267: with two clients, whichever sized the session last decides.
+fn attached_says_the_size_is_shared() {
+    let (h, _t) = start("sleep 30");
+    let mut a = Client::connect(&h);
+    assert!(attach_at(&mut a, 80, 24, true));
+}
+
+#[test]
+fn the_smallest_shown_view_sizes_the_session() {
+    // Each view can show what the program draws only if it is at least
+    // that big, so the session takes the smallest width and height shown.
     let (h, _t) = start("sleep 30");
     let mut a = Client::connect(&h);
     let mut b = Client::connect(&h);
-    a.send(Msg::Attach {
+    let mut q = Client::connect(&h);
+    attach_at(&mut a, 100, 30, true);
+    attach_at(&mut b, 90, 40, true);
+    size_within(&mut q, (90, 30));
+    b.send(Msg::Resize {
+        cols: 120,
+        rows: 50,
+    });
+    size_within(&mut q, (100, 30));
+}
+
+#[test]
+fn a_hidden_view_does_not_size_the_session() {
+    let (h, _t) = start("sleep 30");
+    let mut a = Client::connect(&h);
+    let mut b = Client::connect(&h);
+    let mut q = Client::connect(&h);
+    attach_at(&mut a, 100, 30, true);
+    attach_at(&mut b, 90, 20, false);
+    size_within(&mut q, (100, 30));
+    b.send(Msg::Visibility { shown: true });
+    size_within(&mut q, (90, 20));
+    b.send(Msg::Visibility { shown: false });
+    size_within(&mut q, (100, 30));
+}
+
+#[test]
+fn with_no_view_shown_the_session_keeps_its_size() {
+    let (h, _t) = start("sleep 30");
+    let mut a = Client::connect(&h);
+    let mut q = Client::connect(&h);
+    attach_at(&mut a, 100, 30, true);
+    a.send(Msg::Visibility { shown: false });
+    std::thread::sleep(Duration::from_millis(200));
+    size_within(&mut q, (100, 30));
+}
+
+#[test]
+fn a_view_leaving_gives_its_size_back() {
+    let (h, _t) = start("sleep 30");
+    let mut a = Client::connect(&h);
+    let mut q = Client::connect(&h);
+    attach_at(&mut a, 100, 30, true);
+    {
+        let mut b = Client::connect(&h);
+        attach_at(&mut b, 90, 20, true);
+        size_within(&mut q, (90, 20));
+    }
+    size_within(&mut q, (100, 30));
+}
+
+/// What a view's own terminal shows after taking in everything it was sent.
+struct View {
+    term: libghostty_vt::Terminal<'static>,
+}
+
+impl View {
+    fn new(cols: u16, rows: u16) -> View {
+        let mut term = libghostty_vt::Terminal::new(cols, rows).unwrap();
+        term.set_scrollback_max_lines(Some(10_000)).unwrap();
+        View { term }
+    }
+    fn take(&mut self, c: &mut Client, quiet: Duration) {
+        c.stream.set_read_timeout(Some(quiet)).unwrap();
+        while let Some(f) = c.recv() {
+            if let Frame::Output(b) = f {
+                self.term.vt_write(&b);
+            }
+        }
+        c.stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+    }
+    /// The screen's rows, top to bottom, trailing spaces trimmed.
+    fn rows(&self) -> Vec<String> {
+        use libghostty_vt::fmt::{Format, Formatter};
+        let mut f = Formatter::new(&self.term).unwrap();
+        f.set_format(Format::Plain).unwrap();
+        let text = String::from_utf8_lossy(&f.format_alloc(None).unwrap()).into_owned();
+        let rows = self.term.rows().unwrap() as usize;
+        let total = self.term.total_rows().unwrap();
+        let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+        lines.resize(total.max(lines.len()), String::new());
+        lines[total - rows..total].to_vec()
+    }
+}
+
+fn session_rows(c: &mut Client) -> Vec<String> {
+    let rows = c.info().rows as usize;
+    let text = capture(c, false);
+    let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    while lines.len() < rows {
+        lines.push(String::new());
+    }
+    lines[lines.len() - rows..].to_vec()
+}
+
+#[test]
+fn a_taller_view_shows_the_session_from_its_top_row() {
+    // The session is 24 rows; the view, 30. The program's rows must land on
+    // the view's first 24, now and after it scrolls, or a program that
+    // moves the cursor draws over the wrong lines.
+    // Each part ends on a printed row: plain capture drops blank rows at the end.
+    let (h, _t) = start("seq 1 99; printf 100; read x; seq 101 139; printf 140; sleep 30");
+    let mut tall = Client::connect(&h);
+    let mut q = Client::connect(&h);
+    let mut view = View::new(80, 30);
+    tall.send(Msg::Attach {
+        cols: 80,
+        rows: 30,
+        shown: true,
+    });
+    view.take(&mut tall, Duration::from_millis(500));
+    let mut short = Client::connect(&h);
+    attach_at(&mut short, 80, 24, true);
+    size_within(&mut q, (80, 24));
+    view.take(&mut tall, Duration::from_millis(600));
+    let shown = view.rows();
+    assert_eq!(
+        shown[..24].to_vec(),
+        session_rows(&mut q),
+        "after the resize"
+    );
+    assert!(
+        shown[24..].iter().all(|r| r.trim().is_empty()),
+        "below the session: {:?}",
+        &shown[24..]
+    );
+    short.input(b"\n");
+    view.take(&mut tall, Duration::from_millis(600));
+    let shown = view.rows();
+    assert_eq!(
+        shown[..24].to_vec(),
+        session_rows(&mut q),
+        "after it scrolled"
+    );
+}
+
+#[test]
+fn a_wider_view_keeps_the_sessions_rows() {
+    // A line the 80-column session wrapped stays two rows in a 100-column
+    // view, or every row below it would sit one higher than the session's.
+    // 27 rows in all: less than the view's 30, so where the screen starts
+    // depends on how many rows went above it.
+    let (h, _t) = start("printf '%090d\\n' 0; seq 1 24; printf end; sleep 30");
+    let mut wide = Client::connect(&h);
+    let mut q = Client::connect(&h);
+    let mut view = View::new(100, 30);
+    wide.send(Msg::Attach {
         cols: 100,
         rows: 30,
+        shown: true,
     });
-    b.send(Msg::Attach { cols: 90, rows: 20 });
-    std::thread::sleep(Duration::from_millis(200));
-    let i = b.info();
-    assert_eq!((i.cols, i.rows), (90, 20));
-    a.send(Msg::Resize {
-        cols: 120,
-        rows: 40,
-    });
-    std::thread::sleep(Duration::from_millis(200));
-    let i = b.info();
-    assert_eq!((i.cols, i.rows), (120, 40));
+    view.take(&mut wide, Duration::from_millis(500));
+    let mut short = Client::connect(&h);
+    attach_at(&mut short, 80, 24, true);
+    size_within(&mut q, (80, 24));
+    view.take(&mut wide, Duration::from_millis(600));
+    assert_eq!(view.rows()[..24].to_vec(), session_rows(&mut q));
+}
+
+#[test]
+fn a_view_is_sent_the_screen_again_when_the_size_changes() {
+    let (h, _t) = start("printf 'hello-there'; sleep 30");
+    let mut a = Client::connect(&h);
+    a.attach();
+    a.output_until("hello-there");
+    let mut b = Client::connect(&h);
+    attach_at(&mut b, 60, 20, true);
+    a.output_until("\x1b[2J\x1b[3J");
 }
 
 fn pid_alive(pid: i32) -> bool {
@@ -646,7 +843,11 @@ fn a_big_snapshot_does_not_use_up_a_clients_allowance() {
     let (h, _t) = start(&script);
     let mut c = Client::connect(&h);
     capture_until(&mut c, false, "all-written");
-    c.send(Msg::Attach { cols: 80, rows: 24 });
+    c.send(Msg::Attach {
+        cols: 80,
+        rows: 24,
+        shown: true,
+    });
     c.input(b"go\r");
     std::thread::sleep(Duration::from_millis(1500));
     let mut tail = String::new();

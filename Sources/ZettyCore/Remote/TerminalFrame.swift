@@ -2,10 +2,12 @@ import Foundation
 
 /// What crosses a terminal connection once the server has sent `attached`.
 ///
-/// One kind byte (0 data, 1 resize, 2 ended, 3 repaint, 4 size moved), a
-/// 4-byte big-endian length, then the payload. Resize is rows then cols, each
-/// a big-endian `UInt16`; ended is a plain-words UTF-8 reason; repaint and
-/// size moved carry nothing.
+/// One kind byte (0 data, 1 resize, 2 ended, 3 repaint, 4 size moved, 5
+/// visibility), a 4-byte big-endian length, then the payload. Resize is rows
+/// then cols, each a big-endian `UInt16`; ended is a plain-words UTF-8
+/// reason; repaint and size moved carry nothing; visibility is one byte, 1
+/// shown. A build before visibility drops the connection on kind 5, so it
+/// goes only to a server that offers `RemoteFeature.viewVisibility`.
 public enum TerminalFrame: Equatable, Sendable {
     /// Bytes for the pty: keystrokes one way, output the other.
     case data(Data)
@@ -19,6 +21,9 @@ public enum TerminalFrame: Equatable, Sendable {
     /// From the server: another screen drives the session's size now, so the
     /// relay must take it back before its view is right again.
     case sizeMoved
+    /// From the relay: its view went on or off screen. A server pane's
+    /// session takes the smallest size among the views shown.
+    case visibility(shown: Bool)
 
     public func encode() -> Data {
         let kind: UInt8
@@ -39,6 +44,9 @@ public enum TerminalFrame: Equatable, Sendable {
         case .sizeMoved:
             kind = 4
             payload = Data()
+        case .visibility(let shown):
+            kind = 5
+            payload = Data([shown ? 1 : 0])
         }
         var length = UInt32(payload.count).bigEndian
         return Data([kind]) + Data(bytes: &length, count: 4) + payload
@@ -66,7 +74,7 @@ public struct TerminalFrameDecoder {
             let start = buffer.startIndex
             let kind = buffer[start]
             let length = buffer[start + 1 ..< start + 5].reduce(0) { $0 << 8 | Int($1) }
-            guard kind <= 4 else { throw Failure.malformed }
+            guard kind <= 5 else { throw Failure.malformed }
             guard length <= RemoteProtocol.maxTerminalChunk else { throw Failure.tooLarge(length) }
             guard buffer.count >= Self.headerSize + length else { break }
             let payload = buffer.subdata(in: start + 5 ..< start + 5 + length)
@@ -85,6 +93,9 @@ public struct TerminalFrameDecoder {
             case 4:
                 guard payload.isEmpty else { throw Failure.malformed }
                 frames.append(.sizeMoved)
+            case 5:
+                guard payload.count == 1 else { throw Failure.malformed }
+                frames.append(.visibility(shown: payload[payload.startIndex] != 0))
             default:
                 guard let reason = String(data: payload, encoding: .utf8) else { throw Failure.malformed }
                 frames.append(.ended(reason))

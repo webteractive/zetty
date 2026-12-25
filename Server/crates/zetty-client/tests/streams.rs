@@ -106,6 +106,16 @@ fn session(s: &Server, name: &str, command: &[&str]) {
 }
 
 fn attach(s: &Server, name: &str, seen: &Arc<Seen>) -> Result<*mut ZcStream, String> {
+    attach_at(s, name, seen, (80, 24), true)
+}
+
+fn attach_at(
+    s: &Server,
+    name: &str,
+    seen: &Arc<Seen>,
+    (cols, rows): (u16, u16),
+    shown: bool,
+) -> Result<*mut ZcStream, String> {
     let mut err = null_mut();
     let path = cstr(&s.socket().display().to_string());
     let st = unsafe {
@@ -113,8 +123,9 @@ fn attach(s: &Server, name: &str, seen: &Arc<Seen>) -> Result<*mut ZcStream, Str
             path.as_ptr(),
             cstr("test").as_ptr(),
             cstr(name).as_ptr(),
-            80,
-            24,
+            cols,
+            rows,
+            shown,
             Some(on_event),
             seen.ctx(),
             &mut err,
@@ -215,6 +226,32 @@ fn resize_reaches_the_session() {
     std::thread::sleep(Duration::from_millis(200));
     type_in(st, "stty size\r");
     seen.until("the new size", |e| Seen::output(e).contains("50 132"));
+    unsafe { zc_stream_close(st) };
+}
+
+#[test]
+fn a_hidden_view_sizes_the_session_once_it_is_shown() {
+    let s = Server::start();
+    session(&s, "t-shown", &["/bin/sh"]);
+    let seen = Arc::new(Seen::default());
+    let st = attach(&s, "t-shown", &seen).unwrap();
+    seen.until("attached", |e| control(e, "attached"));
+    let other = Arc::new(Seen::default());
+    let hidden = attach_at(&s, "t-shown", &other, (60, 20), false).unwrap();
+    other.until("attached, sharing the size", |e| {
+        e.iter().any(|(k, b)| {
+            *k == 0
+                && serde_json::from_slice::<serde_json::Value>(b)
+                    .is_ok_and(|v| v["type"] == "attached" && v["shared"] == true)
+        })
+    });
+    type_in(st, "stty size\r");
+    seen.until("its own size", |e| Seen::output(e).contains("24 80"));
+    assert!(unsafe { zc_stream_visibility(hidden, true) });
+    std::thread::sleep(Duration::from_millis(200));
+    type_in(st, "stty size\r");
+    seen.until("the smaller size", |e| Seen::output(e).contains("20 60"));
+    unsafe { zc_stream_close(hidden) };
     unsafe { zc_stream_close(st) };
 }
 

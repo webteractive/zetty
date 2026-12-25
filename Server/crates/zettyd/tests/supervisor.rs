@@ -112,7 +112,12 @@ fn an_attach_keeps_working_while_the_supervisor_restarts() {
     assert!(Path::new(&socket).is_absolute());
     let mut a = Conn::connect(Path::new(&socket), "test").unwrap();
     assert!(matches!(
-        a.request(Msg::Attach { cols: 80, rows: 24 }).unwrap(),
+        a.request(Msg::Attach {
+            cols: 80,
+            rows: 24,
+            shown: true
+        })
+        .unwrap(),
         Msg::Attached { .. }
     ));
     s.kill();
@@ -542,7 +547,8 @@ fn the_list_gives_a_resized_sessions_size() {
     assert!(matches!(
         a.request(Msg::Attach {
             cols: 184,
-            rows: 50
+            rows: 50,
+            shown: true
         })
         .unwrap(),
         Msg::Attached { .. }

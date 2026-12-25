@@ -123,6 +123,20 @@ final class ServerPaneHost {
         links[id]?.reclaim()
     }
 
+    /// Whether server session `name`'s holder sizes it to the smallest view
+    /// shown, as its pane here last heard. False for a pane not built.
+    func sharesSize(session name: String) -> Bool {
+        guard let id = known.first(where: { ServerPanes.sessionName(for: $0) == name }) else { return false }
+        return links[id]?.sharesSize ?? false
+    }
+
+    /// Tells each built pane's link whether it is on screen: the session is
+    /// sized to the smallest view shown (`ServerPaneLink.setShown`). Cheap to
+    /// repeat: a link sends only a change.
+    func setShown(_ isShown: (UUID) -> Bool) {
+        for (id, link) in links { link.setShown(isShown(id)) }
+    }
+
     /// The pane's visible screen, read from its own terminal: no server call,
     /// so copy mode and path hover can ask on main.
     func viewportText(_ id: UUID) -> String? {

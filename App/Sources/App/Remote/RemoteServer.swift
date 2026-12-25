@@ -13,9 +13,11 @@ struct RemoteAttachPlan {
     /// The same run with the full scrollback first, for a repaint
     /// (`RemoteSizeHandoff`).
     let repaintArguments: [String]
-    /// The session takes the size of its last attach or resize (a server
-    /// pane's holder), not of whoever typed last (zmx): the attach takes the
-    /// size, and taking it over later resizes the attach (SIGWINCH).
+    /// A server pane's attach, not zmx's: visibility goes into it, and a
+    /// holder that shares the size says so (`ServedViewSizing`). An older
+    /// holder takes the size of its last attach or resize, not of whoever
+    /// typed last: the attach takes the size, and taking it over later
+    /// resizes the attach (SIGWINCH).
     var sizeByResize = false
 }
 
@@ -237,16 +239,21 @@ final class RemoteServer {
             for frame in frames {
                 switch frame {
                 case .data(let input):
-                    connection.stream?.write(input)
-                    tookSize(connection)
+                    let (write, takesSize) = connection.sizing.input(input)
+                    if let write { connection.stream?.write(write) }
+                    if takesSize { tookSize(connection) }
                 case .resize(let rows, let cols):
                     connection.size = (rows, cols)
                     connection.stream?.pty.resize(rows: rows, cols: cols)
                     // zmx applies it when no client has typed since the
                     // last typist left, so this screen may now drive.
-                    tookSize(connection)
+                    if connection.sizing.takesSizeOnResize { tookSize(connection) }
                 case .repaint:
-                    repaint(connection)
+                    if connection.sizing.repaints { repaint(connection) }
+                case .visibility(let shown):
+                    // Written into a server pane's attach, which tells its
+                    // holder (`zetty-rs session attach`).
+                    if let marker = connection.sizing.visibility(shown: shown) { connection.stream?.write(marker) }
                 case .ended, .sizeMoved:
                     break // only the server sends these
                 }
@@ -402,6 +409,7 @@ final class RemoteServer {
             return
         }
         connection.plan = plan
+        connection.sizing = ServedViewSizing(sizeByResize: plan.sizeByResize)
         connection.size = (max(request.rows, 1), max(request.cols, 1))
         connection.enqueue(attached)
         connection.terminalDecoder = TerminalFrameDecoder(seed: connection.decoder.takeRemainder())
@@ -416,6 +424,8 @@ final class RemoteServer {
         connection.stream = stream
         stream.onOutput = { [weak connection, weak stream] output in
             guard let connection, let stream else { return }
+            let output = connection.sizing.output(output)
+            guard !output.isEmpty else { return }
             connection.enqueue(TerminalFrame.data(output).encode())
             if connection.pendingBytes > Self.pauseAbove { stream.pauseOutput() }
         }
@@ -578,6 +588,9 @@ private final class Connection {
     var stream: PaneStream?
     /// What runs on the pty, kept for a repaint.
     var plan: RemoteAttachPlan?
+    /// Whether this view takes the session's size over, or its holder sizes
+    /// the session to the smallest view shown.
+    var sizing = ServedViewSizing(sizeByResize: false)
     /// The relay's window, as last sent.
     var size: (rows: UInt16, cols: UInt16) = (24, 80)
     var lastRepaint: Date?

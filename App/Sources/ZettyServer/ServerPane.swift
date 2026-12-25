@@ -13,7 +13,7 @@ public enum ServerPane {
     /// `ServerPaneGone` (a pane coming back to a session that has ended).
     public static func open(
         socket: String, name: String, cwd: String, command: [String] = [], env: [String: String],
-        cols: UInt16, rows: UInt16, create: Bool = true,
+        cols: UInt16, rows: UInt16, create: Bool = true, shown: Bool = true,
         onEvent: @escaping @Sendable (ServerEvent) -> Void
     ) throws -> ServerStream {
         let conn = try ServerConnection(socket: socket, client: client)
@@ -32,7 +32,8 @@ public enum ServerPane {
             }
         }
         return try ServerStream.attach(
-            socket: socket, client: client, session: name, cols: cols, rows: rows, onEvent: onEvent)
+            socket: socket, client: client, session: name, cols: cols, rows: rows, shown: shown,
+            onEvent: onEvent)
     }
 
     /// Ends each session; one already gone is not an error. Through zettyd,

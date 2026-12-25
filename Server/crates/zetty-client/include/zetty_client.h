@@ -104,10 +104,11 @@ ZcStream *zc_subscribe(const char *socket, const char *client, zc_on_event on,
                        void *ctx, char **error);
 
 /* A pane session at cols x rows, through its holder directly (a server
- * restart does not cut it): Attached, then output; Exited, then the end. */
+ * restart does not cut it): Attached, then output; Exited, then the end.
+ * `shown`: the view is on screen (zc_stream_visibility). */
 ZcStream *zc_attach(const char *socket, const char *client, const char *session,
-                    uint16_t cols, uint16_t rows, zc_on_event on, void *ctx,
-                    char **error);
+                    uint16_t cols, uint16_t rows, bool shown, zc_on_event on,
+                    void *ctx, char **error);
 
 /* Types `len` bytes into a pane session without attaching (its size is
  * kept): one write to its holder directly (holders/<session>.sock beside
@@ -131,6 +132,10 @@ bool zc_kill(const char *socket, const char *client, const char *session,
  * stream too, as part of the frame may have gone: the end is delivered. */
 bool zc_stream_input(ZcStream *stream, const uint8_t *bytes, size_t len);
 bool zc_stream_resize(ZcStream *stream, uint16_t cols, uint16_t rows);
+/* Whether the view is on screen: the session takes the smallest size among
+ * the views shown. Only for a holder whose `attached` said "shared": an
+ * older one answers with an error event, which ends nothing. */
+bool zc_stream_visibility(ZcStream *stream, bool shown);
 
 /* Stops a stream without freeing it: a zc_stream_input blocked in another
  * thread returns false at once; no end (kind 2) follows; a callback already

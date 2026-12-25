@@ -176,6 +176,13 @@ impl Session {
         self.vt.capture(vt).map_err(vt_err)
     }
 
+    /// The screen for a view of this size (`Vt::view_snapshot`).
+    pub fn view_snapshot(&self, view: (u16, u16), clear_history: bool) -> io::Result<Vec<u8>> {
+        self.vt
+            .view_snapshot(view.0, view.1, clear_history)
+            .map_err(vt_err)
+    }
+
     pub fn capture_for_replay(&self) -> io::Result<Vec<u8>> {
         self.vt.capture_for_replay().map_err(vt_err)
     }

@@ -159,7 +159,7 @@ public enum RemoteRelay {
     private static let readSize = 64 * 1024
 
     private enum Attempt {
-        case attached(fd: Int32, decoder: TerminalFrameDecoder, marksAttach: Bool)
+        case attached(fd: Int32, decoder: TerminalFrameDecoder, marksAttach: Bool, takesVisibility: Bool)
         case failed(RelayPolicy.Event)
     }
 
@@ -182,10 +182,11 @@ public enum RemoteRelay {
             case .failed(let event):
                 let step = policy.next(event)
                 guard proceed(step) else { return 0 }
-            case .attached(let fd, let decoder, let marksAttach):
+            case .attached(let fd, let decoder, let marksAttach, let takesVisibility):
                 let first = policy.scrollback
                 _ = policy.next(.attached)
                 driver.expectsAttachMarker = marksAttach
+                driver.sendsVisibility = takesVisibility
                 let end = pipe(fd, decoder: decoder, driver: &driver, first: first)
                 Darwin.close(fd)
                 switch end {
@@ -250,6 +251,7 @@ public enum RemoteRelay {
         let deadline = Date().addingTimeInterval(RemoteProtocol.attachTimeout)
         var decoder = RemoteFrameDecoder()
         var marksAttach = false
+        var takesVisibility = false
 
         // The server speaks first: its hello, or a refusal of this Mac.
         switch readMessage(fd, &decoder, until: deadline) {
@@ -259,6 +261,7 @@ public enum RemoteRelay {
                 return .failed(.versionMismatch)
             }
             marksAttach = theirs.offers(RemoteFeature.attachMarker)
+            takesVisibility = theirs.offers(RemoteFeature.viewVisibility)
         case .refused(let reason)?:
             Darwin.close(fd)
             return .failed(.refused(RemoteText.displayable(reason)))
@@ -283,7 +286,7 @@ public enum RemoteRelay {
         switch readMessage(fd, &decoder, until: deadline) {
         case .attached?:
             return .attached(fd: fd, decoder: TerminalFrameDecoder(seed: decoder.takeRemainder()),
-                             marksAttach: marksAttach)
+                             marksAttach: marksAttach, takesVisibility: takesVisibility)
         case .refused(let reason)?:
             Darwin.close(fd)
             return .failed(.refused(RemoteText.displayable(reason)))
@@ -376,7 +379,7 @@ public enum RemoteRelay {
                 return .ended(reason)
             case .sizeMoved:
                 driver.sizeMoved()
-            case .resize, .repaint:
+            case .resize, .repaint, .visibility:
                 break // only the relay sends these
             }
         }

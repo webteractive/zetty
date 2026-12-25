@@ -334,19 +334,40 @@ the Settings status line.
   attach p-<12 hex>` with the app's `ZETTY_SERVER_DIR`. The server's attach
   sends the screen and scrollback itself and never creates a session, so
   there is no replay or check of its own; a repaint clears first, as its
-  snapshot does not. The holder gives the session the size of the **last
-  attach or resize**, not of whoever typed last, so the plan says
-  `sizeByResize`: the attach takes the size at once (`tookSize` when it
-  starts), a relay taking it over later sends SIGWINCH to its attach, which
-  resizes again (its claim keys still go in and cancel out), and the
-  serving Mac takes it back by reattaching its own pane
-  (`ServerPaneLink.reclaim`, at its size, onto a clean screen, which is
-  also its repaint) from `RemoteSizeHandoffController`, on the user coming
-  to the pane or the driving relay letting go (`detached` sends no
-  SIGWINCH to zmx clients for a `p-` session). The viewing Mac needs
-  nothing new. `scripts/remote-e2e.sh` checks it ("a pane on Zetty's own
-  server").
-- **Sizes.** zmx gives the session to whichever client typed last (below).
+  snapshot does not. **Sizes there are the smallest view shown**
+  (zetty-server.md, "A session takes the smallest size"), so there is no
+  take-over: every view on screen, on either Mac, fits, and a view off
+  screen stops counting. `TerminalViewController.updatePaneVisibility`
+  decides "on screen" (in a window that is visible, not minimized, and
+  whose occlusion says at least partly seen; a background tab's pane is out
+  of the window) after each rebuild, on the window's occlusion change and
+  on the 3 s poll, and tells server panes (`ServerPaneHost.setShown`) and
+  remote panes (`RemoteProjectController.updateVisibility`, typing
+  `RemoteSizeHandoff.hiddenMarker`/`shownMarker` into the relay, only on a
+  change and not in a relay's first 2 s). The relay strips them and sends
+  `TerminalFrame.visibility` (kind 5) only to a serving Mac whose hello
+  offers `view-visibility` (an older one drops the connection on an
+  unknown kind), and again after a reconnect while hidden. The serving Mac
+  writes the marker into the server pane's `zetty-rs` attach, never into a
+  zmx one, which would hand it to the program. The plan sets
+  `ZETTY_MARK_SHARED`, and an attach whose holder shares prints
+  `sharedMarker`, which `ServedViewSizing` strips and then drops that
+  connection's claim keys (an older relay still sends them, and they would
+  type a space and Backspace into the program), its repaints and its size
+  take-overs; `RemoteSizeHandoffController` ignores a session whose own
+  pane's link `sharesSize`. **An older holder** keeps the old way until its
+  session restarts: the plan says `sizeByResize`, the attach takes the size
+  at once (`tookSize` when it starts), a relay taking it over later sends
+  SIGWINCH to its attach, and the serving Mac takes it back by reattaching
+  its own pane (`ServerPaneLink.reclaim`, at its size, onto a clean
+  screen) on the user coming to the pane or the driving relay letting go
+  (`detached` sends no SIGWINCH to zmx clients for a `p-` session).
+  `scripts/remote-e2e.sh` checks it ("a pane on Zetty's own server") with
+  the peer's views only (a smaller one, one that goes off screen, one that
+  leaves): the test copy's own pane is in a project its window may not
+  show, so whether it counts is not certain.
+- **Sizes.** zmx gives the session to whichever client typed last (below);
+  a server pane takes the smallest view shown instead (Server panes, above).
   The screen in use takes it and is repainted (Taking the size back, below).
   When a relay detaches, `RemoteTerminalHost.detached` sends SIGWINCH to
   that session's own `zmx attach` clients, which puts the local size back.

@@ -162,7 +162,8 @@ pub unsafe extern "C" fn zc_subscribe(
 /// Attaches to the pane session `session` of the server at `socket`, at
 /// `cols` x `rows`: through the server to find its holder, then to the
 /// holder directly (a server restart does not cut it). `Attached` comes
-/// first, then the screen as output; `Exited` then the end.
+/// first, then the screen as output; `Exited` then the end. `shown`: the
+/// view is on screen (`zc_stream_visibility`).
 ///
 /// # Safety
 /// As `zc_subscribe`; `session` is NULL or NUL-terminated.
@@ -174,6 +175,7 @@ pub unsafe extern "C" fn zc_attach(
     session: *const c_char,
     cols: u16,
     rows: u16,
+    shown: bool,
     on: ZcOnEvent,
     ctx: *mut c_void,
     error: *mut *mut c_char,
@@ -198,7 +200,7 @@ pub unsafe extern "C" fn zc_attach(
         let mut conn = Conn::to_holder(Path::new(&holder), client, OPEN_TIMEOUT)
             .map_err(|e| format!("cannot reach {session}'s holder: {e}"))?;
         match conn
-            .request(Msg::Attach { cols, rows })
+            .request(Msg::Attach { cols, rows, shown })
             .map_err(|e| e.to_string())?
         {
             first @ Msg::Attached { .. } => start(conn, first, sink, true),
@@ -387,6 +389,19 @@ pub unsafe extern "C" fn zc_stream_input(
 pub unsafe extern "C" fn zc_stream_resize(stream: *mut ZcStream, cols: u16, rows: u16) -> bool {
     // SAFETY: this function's contract.
     unsafe { write(stream, Frame::Control(Msg::Resize { cols, rows })) }
+}
+
+/// Tells an attached session's holder whether the view is on screen: the
+/// session is sized to the smallest view shown. Only for a holder whose
+/// `attached` said `shared` (an older one answers with an error event,
+/// which ends nothing). False as `zc_stream_input`.
+///
+/// # Safety
+/// `stream` is NULL or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_stream_visibility(stream: *mut ZcStream, shown: bool) -> bool {
+    // SAFETY: this function's contract.
+    unsafe { write(stream, Frame::Control(Msg::Visibility { shown })) }
 }
 
 /// Ends a stream. Once it returns, its callback never runs again; called

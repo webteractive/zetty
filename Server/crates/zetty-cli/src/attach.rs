@@ -1,6 +1,13 @@
 //! `zetty-rs session attach NAME`: this terminal becomes the session's, talking to
 //! its holder directly (so a supervisor restart never interrupts it). There
 //! is no detach key: every byte, Ctrl+\ included, goes to the program.
+//!
+//! Except two APC strings, which no key produces: `ESC _ zetty-hidden ESC \`
+//! says this view went off screen, `ESC _ zetty-shown ESC \` that it is back,
+//! and the holder sizes the session to the smallest view shown. The Mac
+//! serving another Mac's view of a pane writes them into this attach's input
+//! (`RemoteServer`): bytes written before it starts wait in the pty, where a
+//! signal would have ended it.
 
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
@@ -134,9 +141,26 @@ pub fn run(name: &str) -> Result<u8, CliError> {
     let mut conn = client::holder(name)?;
     conn.set_timeout(None)?;
     let (cols, rows) = terminal_size().unwrap_or((80, 24));
-    match client::request(&mut conn, Msg::Attach { cols, rows })? {
-        Msg::Attached { .. } => {}
+    // An older holder takes the size of the last attach or resize, and
+    // does not know visibility: it is never told.
+    let shared = match client::request(
+        &mut conn,
+        Msg::Attach {
+            cols,
+            rows,
+            shown: true,
+        },
+    )? {
+        Msg::Attached { shared, .. } => shared,
         other => return Err(client::unexpected(&other)),
+    };
+    // The Mac serving another Mac's view of a server pane asks, and then
+    // drops the take-over an older holder needs (`ServedViewSizing`). Written
+    // before the holder's first frame, the screen.
+    if shared && std::env::var_os(MARK_SHARED_VARIABLE).is_some() {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(MARK_SHARED)?;
+        stdout.flush()?;
     }
     let mut writer = conn.stream().try_clone()?;
     let mut reader = conn.stream().try_clone()?;
@@ -174,7 +198,7 @@ pub fn run(name: &str) -> Result<u8, CliError> {
         status
     });
 
-    let stopped = keyboard(&mut writer, &wake_r, &done_r);
+    let stopped = keyboard(&mut writer, &wake_r, &done_r, shared);
     // Ends the output thread if it is still waiting, and waits for it, so
     // nothing reaches the terminal once it is back to how it was.
     let _ = writer.shutdown(std::net::Shutdown::Both);
@@ -201,9 +225,12 @@ fn keyboard(
     writer: &mut std::os::unix::net::UnixStream,
     wake_r: &OwnedFd,
     done_r: &OwnedFd,
+    shared: bool,
 ) -> Result<Stop, CliError> {
     let stdin = io::stdin();
     let mut buf = [0u8; 64 * 1024];
+    // The start of a visibility marker a read cut off.
+    let mut carry: Vec<u8> = Vec::new();
     loop {
         let stdin_fd: BorrowedFd<'_> = stdin.as_fd();
         let mut fds = [
@@ -233,10 +260,102 @@ fn keyboard(
             match stdin.lock().read(&mut buf) {
                 // stdin closed: the attach ends, the session carries on.
                 Ok(0) => return Ok(Stop::Asked),
-                Ok(n) => write_frame(writer, &Frame::Input(buf[..n].to_vec()))?,
+                Ok(n) => {
+                    let mut chunk = std::mem::take(&mut carry);
+                    chunk.extend_from_slice(&buf[..n]);
+                    let split = split_visibility(&chunk);
+                    carry = split.carry;
+                    if let Some(shown) = split.shown.filter(|_| shared) {
+                        write_frame(writer, &Frame::Control(Msg::Visibility { shown }))?;
+                    }
+                    if !split.input.is_empty() {
+                        write_frame(writer, &Frame::Input(split.input))?;
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e.into()),
             }
+        }
+    }
+}
+
+const MARK_SHARED_VARIABLE: &str = "ZETTY_MARK_SHARED";
+const MARK_SHARED: &[u8] = b"\x1b_zetty-shared\x1b\\";
+const HIDDEN: &[u8] = b"\x1b_zetty-hidden\x1b\\";
+const SHOWN: &[u8] = b"\x1b_zetty-shown\x1b\\";
+
+struct Split {
+    /// What goes to the program.
+    input: Vec<u8>,
+    /// The last marker's: the view is on screen.
+    shown: Option<bool>,
+    /// A marker's start at the end, held for the next read.
+    carry: Vec<u8>,
+}
+
+/// Takes the visibility markers out of a chunk of input. Only a tail of
+/// three bytes or more that starts a marker is held back: a lone Escape, or
+/// Alt+_, goes out at once.
+fn split_visibility(chunk: &[u8]) -> Split {
+    let mut input = Vec::with_capacity(chunk.len());
+    let mut shown = None;
+    let mut i = 0;
+    while i < chunk.len() {
+        let rest = &chunk[i..];
+        if rest.starts_with(HIDDEN) {
+            shown = Some(false);
+            i += HIDDEN.len();
+        } else if rest.starts_with(SHOWN) {
+            shown = Some(true);
+            i += SHOWN.len();
+        } else if rest.len() >= 3 && (HIDDEN.starts_with(rest) || SHOWN.starts_with(rest)) {
+            return Split {
+                input,
+                shown,
+                carry: rest.to_vec(),
+            };
+        } else {
+            input.push(chunk[i]);
+            i += 1;
+        }
+    }
+    Split {
+        input,
+        shown,
+        carry: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markers_leave_the_input_and_the_last_one_counts() {
+        let s = split_visibility(b"a\x1b_zetty-hidden\x1b\\b\x1b_zetty-shown\x1b\\c");
+        assert_eq!(s.input, b"abc");
+        assert_eq!(s.shown, Some(true));
+        assert!(s.carry.is_empty());
+    }
+
+    #[test]
+    fn a_marker_cut_by_a_read_is_held_for_the_next() {
+        let first = split_visibility(b"ab\x1b_zetty-hid");
+        assert_eq!(first.input, b"ab");
+        assert_eq!(first.shown, None);
+        let mut next = first.carry;
+        next.extend_from_slice(b"den\x1b\\x");
+        let second = split_visibility(&next);
+        assert_eq!(second.input, b"x");
+        assert_eq!(second.shown, Some(false));
+    }
+
+    #[test]
+    fn escape_and_alt_underscore_go_out_at_once() {
+        for keys in [&b"\x1b"[..], b"\x1b_", b"\x1b[A"] {
+            let s = split_visibility(keys);
+            assert_eq!(s.input, keys);
+            assert!(s.carry.is_empty());
         }
     }
 }

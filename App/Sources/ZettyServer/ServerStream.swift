@@ -81,13 +81,14 @@ public final class ServerStream: @unchecked Sendable {
 
     /// Pane session `session` at `cols` x `rows`, through its holder: an
     /// `attached` message, the screen so far and then its output, and an
-    /// `exited` message before the end.
+    /// `exited` message before the end. `shown`: the view is on screen
+    /// (`visibility`).
     public static func attach(
         socket: String, client: String, session: String, cols: UInt16, rows: UInt16,
-        onEvent: @escaping @Sendable (ServerEvent) -> Void
+        shown: Bool = true, onEvent: @escaping @Sendable (ServerEvent) -> Void
     ) throws -> ServerStream {
         try ServerStream(
-            { zc_attach(socket, client, session, cols, rows, $0, $1, $2) },
+            { zc_attach(socket, client, session, cols, rows, shown, $0, $1, $2) },
             what: "session \(session)", onEvent: onEvent)
     }
 
@@ -111,6 +112,17 @@ public final class ServerStream: @unchecked Sendable {
         guard let stream = enter() else { return false }
         defer { leave() }
         return zc_stream_resize(stream, cols, rows)
+    }
+
+    /// Tells the session's holder whether the view is on screen: the session
+    /// takes the smallest size among the views shown. Only for a holder
+    /// whose `attached` said `shared`; an older one answers with an error
+    /// event. False as `input`.
+    @discardableResult
+    public func visibility(shown: Bool) -> Bool {
+        guard let stream = enter() else { return false }
+        defer { leave() }
+        return zc_stream_visibility(stream, shown)
     }
 
     /// Stops the stream from any thread without freeing it: a blocked

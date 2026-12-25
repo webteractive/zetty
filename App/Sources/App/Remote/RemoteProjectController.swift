@@ -75,6 +75,9 @@ final class RemoteProjectController {
     /// focus marker as `^[_zetty-focus^[\`. A refusal leaves that on screen.
     /// A new relay's first attach takes the size by itself anyway.
     private static let focusQuietPeriod: TimeInterval = 2
+    /// What each surface's relay was last told: on screen or not
+    /// (`updateVisibility`). A new relay starts out shown.
+    private var toldShown: [UUID: Bool] = [:]
     private var focusedSurfaceID: UUID?
     /// Surfaces whose relay is being ended; freed after the drain.
     private var awaitingTeardown: Set<UUID> = []
@@ -135,12 +138,14 @@ final class RemoteProjectController {
             // Another machine's server (7n): through this Mac's, by name.
             relayTargets.record(surface.id, address: peer, pane: pane.id)
             startedAt[surface.id] = Date()
+            toldShown[surface.id] = nil
             return RemoteAttachTarget.serverRelayCommand(executable: zettyRsExecutable, peer: peer, pane: pane.id)
                 ?? "/usr/bin/false"
         }
         guard let address = machine?.address, let pane = paneBySurface[surface.id] else { return nil }
         relayTargets.record(surface.id, address: address, pane: pane.id)
         startedAt[surface.id] = Date()
+        toldShown[surface.id] = nil
         return RemoteAttachTarget.paneCommand(executable: zettyExecutable, address: address, pane: pane.id)
     }
 
@@ -318,6 +323,9 @@ final class RemoteProjectController {
         onChange?()
         focusTerminal()
         applyPending()
+        DispatchQueue.main.async { [weak self] in
+            self?.updateVisibility(isOnScreen: TerminalViewController.isOnScreen)
+        }
     }
 
     /// A hibernated project's Wake button; `unavailable` disables it with
@@ -423,6 +431,22 @@ final class RemoteProjectController {
 
     func isRemoteSurface(_ responder: NSView) -> Bool {
         registry.surfaceID(containing: responder) != nil
+    }
+
+    /// Tells each pane's relay whether its view is on screen, when that
+    /// changed: a server pane's session takes the smallest size among the
+    /// views shown. A relay younger than `focusQuietPeriod` waits for a later
+    /// pass (the 3s poll), since its tty may still echo the marker.
+    func updateVisibility(isOnScreen: (NSView) -> Bool) {
+        let now = Date()
+        for (id, started) in startedAt {
+            let onScreen = registry.existingView(id).map(isOnScreen) ?? false
+            guard onScreen != (toldShown[id] ?? true),
+                  now.timeIntervalSince(started) >= Self.focusQuietPeriod,
+                  let surface = fullTree?.surfaces.first(where: { $0.id == id }) else { continue }
+            let marker = onScreen ? RemoteSizeHandoff.shownMarker : RemoteSizeHandoff.hiddenMarker
+            if registry.sendText(marker, to: surface) { toldShown[id] = onScreen }
+        }
     }
 
     /// Tells the relay in the pane holding `responder` that the user came to
@@ -804,7 +828,10 @@ final class RemoteProjectController {
         guard !gone.isEmpty else { return }
         awaitingTeardown.formUnion(gone)
         let targets = relayTargets.take(gone)
-        for id in gone { startedAt[id] = nil }
+        for id in gone {
+            startedAt[id] = nil
+            toldShown[id] = nil
+        }
         let root = getpid()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             for pid in RelayProcesses.pids(relaying: targets, under: root, psOutput: ZmxRunner.psSnapshot(timeout: 2) ?? "") {

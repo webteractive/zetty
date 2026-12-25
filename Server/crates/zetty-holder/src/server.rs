@@ -30,6 +30,10 @@ const CLIENT_READ_MAX: usize = 1024 * 1024;
 
 const TICK: Duration = Duration::from_millis(100);
 
+/// How long after the session's size last changed every view is sent the
+/// screen again: a window being dragged resizes many times a second.
+const RESYNC_DELAY: Duration = Duration::from_millis(150);
+
 /// How long to leave waiting connections alone after one could not be
 /// accepted (out of descriptors): Linux keeps it queued, and the listener
 /// stays readable, so retrying at once would spin.
@@ -56,6 +60,8 @@ pub struct Holder {
     info: SessionInfo,
     clients: Vec<Client>,
     kill_at: Option<Instant>,
+    /// When the views marked `resync` are sent the screen again.
+    resync_at: Option<Instant>,
     /// A client asked for the session to end.
     killing: bool,
     /// The program side of the pty has closed; stop polling it for output.
@@ -75,6 +81,12 @@ struct Client {
     out_pos: usize,
     greeted: bool,
     attached: bool,
+    /// The view's own size, once it attached.
+    size: Option<(u16, u16)>,
+    /// On screen (`Msg::Visibility`); a view that never says counts as shown.
+    shown: bool,
+    /// To be sent the screen again at `resync_at`.
+    resync: bool,
     /// Close once `out` is flushed (after a refusal).
     closing: bool,
     /// The client closed its side; frames already read still count.
@@ -97,6 +109,9 @@ impl Client {
             out_pos: 0,
             greeted: false,
             attached: false,
+            size: None,
+            shown: true,
+            resync: false,
             closing: false,
             eof: false,
             dead: false,
@@ -411,6 +426,7 @@ impl Holder {
                 info,
                 clients: Vec::new(),
                 kill_at: None,
+                resync_at: None,
                 killing: false,
                 master_hup: false,
                 accept_after: None,
@@ -553,6 +569,10 @@ impl Holder {
         self.clients.retain(|c| !c.dead);
         if self.clients.len() != before {
             self.update_answering();
+            self.fit();
+        }
+        if self.resync_at.is_some_and(|t| Instant::now() >= t) {
+            self.resync();
         }
     }
 
@@ -592,6 +612,55 @@ impl Holder {
     fn update_answering(&mut self) {
         let attached = self.clients.iter().any(|c| c.attached && !c.dead);
         self.session.set_answering(!attached);
+    }
+
+    /// The size every view shown can show: the smallest width and the
+    /// smallest height among them. None while no view is shown.
+    fn shared_size(&self) -> Option<(u16, u16)> {
+        self.clients
+            .iter()
+            .filter(|c| c.attached && !c.dead && c.shown)
+            .filter_map(|c| c.size)
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+    }
+
+    /// Sizes the session to the views shown. When that changes, each view's
+    /// terminal still holds the screen as it was drawn for the old size, so
+    /// every view is sent it again (`resync`). With none shown, the size stays.
+    fn fit(&mut self) {
+        let Some((cols, rows)) = self.shared_size() else {
+            return;
+        };
+        if (cols, rows) == (self.info.cols, self.info.rows) || self.resize(cols, rows).is_err() {
+            return;
+        }
+        for c in self.clients.iter_mut().filter(|c| c.attached) {
+            c.resync = true;
+        }
+        self.resync_at = Some(Instant::now() + RESYNC_DELAY);
+    }
+
+    fn mark_resync(&mut self, i: usize) {
+        self.clients[i].resync = true;
+        self.resync_at.get_or_insert(Instant::now() + RESYNC_DELAY);
+    }
+
+    /// Sends each marked view the screen again, drawn for its own height.
+    fn resync(&mut self) {
+        self.resync_at = None;
+        for i in 0..self.clients.len() {
+            let c = &mut self.clients[i];
+            if !std::mem::take(&mut c.resync) || !c.attached || c.dead {
+                continue;
+            }
+            let view = c.size.unwrap_or((self.info.cols, self.info.rows));
+            if let Ok(bytes) = self.session.view_snapshot(view, true) {
+                let c = &mut self.clients[i];
+                for chunk in bytes.chunks(SNAPSHOT_CHUNK) {
+                    c.send_reply(&Frame::Output(chunk.to_vec()));
+                }
+            }
+        }
     }
 
     fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
@@ -640,25 +709,60 @@ impl Holder {
 
     fn control(&mut self, i: usize, m: Msg) {
         match m {
-            Msg::Attach { cols, rows } => {
-                if let Err(e) = self.resize(cols, rows) {
-                    self.clients[i].error(ErrorCode::Unsupported, e.to_string());
+            Msg::Attach { cols, rows, shown } => {
+                if cols == 0 || rows == 0 {
+                    self.clients[i].error(ErrorCode::Unsupported, "size must be at least 1x1");
                     return;
                 }
-                let snapshot = self.session.capture(true).unwrap_or_default();
-                let (cols, rows) = (self.info.cols, self.info.rows);
                 let c = &mut self.clients[i];
                 c.attached = true;
-                c.msg(Msg::Attached { cols, rows });
-                for chunk in snapshot.as_bytes().chunks(SNAPSHOT_CHUNK) {
+                c.size = Some((cols, rows));
+                c.shown = shown;
+                self.fit();
+                // This view is sent the screen now, not again in a moment.
+                self.clients[i].resync = false;
+                let snapshot = self
+                    .session
+                    .view_snapshot((cols, rows), false)
+                    .unwrap_or_default();
+                let (cols, rows) = (self.info.cols, self.info.rows);
+                let c = &mut self.clients[i];
+                c.msg(Msg::Attached {
+                    cols,
+                    rows,
+                    shared: true,
+                });
+                for chunk in snapshot.chunks(SNAPSHOT_CHUNK) {
                     c.send_reply(&Frame::Output(chunk.to_vec()));
                 }
                 self.update_answering();
+            }
+            Msg::Resize { cols, rows } if self.clients[i].attached => {
+                if cols == 0 || rows == 0 {
+                    self.clients[i].error(ErrorCode::Unsupported, "size must be at least 1x1");
+                    return;
+                }
+                if self.clients[i].size != Some((cols, rows)) {
+                    self.clients[i].size = Some((cols, rows));
+                    // Its terminal rewrapped what it showed at its new size.
+                    self.mark_resync(i);
+                }
+                self.fit();
             }
             Msg::Resize { cols, rows } => {
                 if let Err(e) = self.resize(cols, rows) {
                     self.clients[i].error(ErrorCode::Unsupported, e.to_string());
                 }
+            }
+            Msg::Visibility { shown } => {
+                let c = &mut self.clients[i];
+                let appeared = shown && !c.shown && c.attached;
+                c.shown = shown;
+                if appeared {
+                    // Hidden, it may have been smaller than the session.
+                    self.mark_resync(i);
+                }
+                self.fit();
             }
             Msg::Capture { vt } => match self.session.capture(vt) {
                 Ok(text) => {

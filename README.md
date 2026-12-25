@@ -407,7 +407,9 @@ typed there. A project you leave stays connected for 30 minutes, so coming back
 shows it at once, as it is now. A pane fits whichever Mac you're using: opening it here gives it
 this window's size, and moving the pointer over it, clicking into it or typing
 on the other Mac takes the size back there. Each time, the pane redraws cleanly, so it never shows text
-drawn for the other screen.
+drawn for the other screen. A pane on Zetty's own server, shown on both Macs at once, takes the smaller
+of the two sizes instead; a pane in a background tab, or in a window that is minimized, covered or on
+another Space, doesn't count, so the other Mac gets its own size back.
 
 ### Updates and links
 

@@ -118,7 +118,11 @@ fn a_relay_carries_a_whole_conversation() {
     assert!(matches!(r.request(Msg::Join { name }), Msg::Joined));
     r.hello();
     assert!(matches!(
-        r.request(Msg::Attach { cols: 80, rows: 24 }),
+        r.request(Msg::Attach {
+            cols: 80,
+            rows: 24,
+            shown: true
+        }),
         Msg::Attached { .. }
     ));
     r.send(Frame::Input(b"echo relayed-$((6*7))\r".to_vec()));

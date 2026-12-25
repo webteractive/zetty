@@ -403,6 +403,13 @@ final class TerminalViewController: NSViewController {
     /// Panes on Zetty's own server (`Surface.onServer`): their terminals,
     /// capture and teardown. Set by the owner before the view loads.
     var serverPanes: ServerPaneHost?
+    /// A visibility pass is queued (`setNeedsPaneVisibility`).
+    var paneVisibilityQueued = false
+
+    /// The pane's terminal view if it was built, never building one.
+    func builtTerminalView(_ id: UUID) -> NSView? {
+        registry.existingView(id)
+    }
 
     /// When set and non-nil for a surface, the pane's terminal is fed by the
     /// host (a server pane) instead of a program: see
@@ -829,6 +836,8 @@ final class TerminalViewController: NSViewController {
     }
 
     private func pollForegroundAgents() {
+        // Before the occlusion check: a covered window's panes go hidden too.
+        setNeedsPaneVisibility()
         // Drain every live pane's Ghostty mailbox first, visible or not.
         // libghostty-spm ticks a pane only while its view is attached and the
         // app is active, so a pane in another project (or all of them, with
@@ -1084,7 +1093,10 @@ final class TerminalViewController: NSViewController {
         // GhosttyTerminal, so KVO on `NSWindow.firstResponder` is the only
         // cross-module way to detect the transition.
         startObservingFirstResponder()
-        if let window = view.window { remoteSizeHandoff.install(in: window) }
+        if let window = view.window {
+            remoteSizeHandoff.install(in: window)
+            observePaneVisibility(of: window)
+        }
     }
 
     override func viewWillDisappear() {
@@ -10058,6 +10070,9 @@ final class TerminalViewController: NSViewController {
         // funnels through here — autosave so disk reflects the current layout.
         onWorkspaceDidChange?()
         DispatchQueue.main.async { [weak self] in self?.logRenderedGeometry("rebuild") }
+        // Panes left the screen or came onto it: a tab or project switch,
+        // a split, tile mode.
+        setNeedsPaneVisibility()
     }
 
     // MARK: - File tree

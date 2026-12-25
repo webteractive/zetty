@@ -4,6 +4,7 @@
 use libghostty_vt::Terminal;
 use libghostty_vt::effect::{DeviceAttributes, OnDeviceAttributes, OnPtyWrite};
 use libghostty_vt::fmt::{Extras, Format, Formatter};
+use libghostty_vt::screen::Screen;
 
 /// Lines of scrollback kept per session.
 const SCROLLBACK_LINES: usize = 10_000;
@@ -74,6 +75,81 @@ impl Vt {
         Ok(bytes.to_vec())
     }
 
+    /// The screen, its scrollback and its state for a view `view_cols` by
+    /// `view_rows`, drawn from the view's top row. A view taller than the
+    /// session (it shares one sized to a smaller view, `server.rs`) shows
+    /// the session's rows at its top, held there by a scrolling region, so
+    /// the program's cursor moves land where it means them to. A line that
+    /// only wrapped stays one line for a view as wide as the session, which
+    /// wraps it at the same place and can still reflow or copy it whole
+    /// (zmx#303); a wider view gets the session's rows as they are, or
+    /// its rows would no longer match the session's. With `clear_history`,
+    /// the view's own scrollback goes first (it is sent again).
+    pub fn view_snapshot(
+        &self,
+        view_cols: u16,
+        view_rows: u16,
+        clear_history: bool,
+    ) -> Result<Vec<u8>, String> {
+        let err = |e| format!("{e:?}");
+        let (cols, rows) = (
+            self.term.cols().map_err(err)?,
+            self.term.rows().map_err(err)?,
+        );
+        let primary = self.term.active_screen().map_err(err)? == Screen::Primary;
+        let region = self.scrolling_region()?;
+        let body = {
+            let mut f = Formatter::new(&self.term).map_err(err)?;
+            f.set_format(Format::Vt)
+                .and_then(|f| f.set_extras(Extras::ALL.difference(Extras::SCROLLING_REGION)))
+                .and_then(|f| f.set_trim(false))
+                .and_then(|f| f.set_unwrap(view_cols <= cols))
+                .map_err(err)?;
+            f.format_alloc(None).map_err(err)?.to_vec()
+        };
+        let mut out = Vec::with_capacity(body.len() + 64);
+        out.extend_from_slice(b"\x1b[r\x1b[H\x1b[2J");
+        if clear_history {
+            out.extend_from_slice(b"\x1b[3J");
+        }
+        out.extend_from_slice(&body);
+        if view_rows > rows && primary {
+            // Printed from the top, the screen's rows end at the bottom of
+            // what was printed: scroll them up to the view's top. Each of
+            // the session's rows takes one of the view's.
+            let printed = self.term.total_rows().map_err(err)?;
+            let shift = printed
+                .min(view_rows as usize)
+                .saturating_sub(rows as usize);
+            if shift > 0 {
+                out.extend_from_slice(format!("\x1b[{view_rows};1H").as_bytes());
+                out.extend(std::iter::repeat_n(b'\n', shift));
+            }
+        }
+        let region = region.or((view_rows > rows).then_some((1, rows)));
+        if let Some((top, bottom)) = region {
+            out.extend_from_slice(format!("\x1b[{top};{bottom}r").as_bytes());
+        }
+        let (x, y) = (
+            self.term.cursor_x().map_err(err)?,
+            self.term.cursor_y().map_err(err)?,
+        );
+        out.extend_from_slice(format!("\x1b[{};{}H", y + 1, x + 1).as_bytes());
+        Ok(out)
+    }
+
+    /// The program's scrolling region, when it set one (`top`, `bottom`,
+    /// from 1). The library has no getter: its formatter writes it.
+    fn scrolling_region(&self) -> Result<Option<(u16, u16)>, String> {
+        let err = |e| format!("{e:?}");
+        let mut f = Formatter::new(&self.term).map_err(err)?;
+        f.set_format(Format::Vt)
+            .and_then(|f| f.set_extras(Extras::SCROLLING_REGION))
+            .map_err(err)?;
+        let text = f.format_alloc(None).map_err(err)?.to_vec();
+        Ok(decstbm(&text))
+    }
+
     /// Screen and scrollback: plain text, or VT sequences that rebuild it
     /// (styles, modes, palette, cursor) for a client attaching.
     pub fn capture(&self, vt: bool) -> Result<String, String> {
@@ -92,5 +168,50 @@ impl Vt {
         }
         let bytes = f.format_alloc(None).map_err(|e| format!("{e:?}"))?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+/// The last `CSI top;bottom r` in `bytes`.
+fn decstbm(bytes: &[u8]) -> Option<(u16, u16)> {
+    let mut found = None;
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(2).position(|w| w == b"\x1b[") {
+        rest = &rest[at + 2..];
+        let Some(end) = rest
+            .iter()
+            .position(|b| !(b.is_ascii_digit() || *b == b';'))
+        else {
+            break;
+        };
+        if rest[end] == b'r' {
+            let params = std::str::from_utf8(&rest[..end]).ok()?;
+            if let Some((t, b)) = params.split_once(';')
+                && let (Ok(t), Ok(b)) = (t.parse(), b.parse())
+            {
+                found = Some((t, b));
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decstbm_reads_the_region_and_nothing_else() {
+        assert_eq!(decstbm(b"ab\x1b[1;31mc\x1b[3;20rd"), Some((3, 20)));
+        assert_eq!(decstbm(b"\x1b[0m\x1b[5;9H"), None);
+        assert_eq!(decstbm(b""), None);
+        assert_eq!(decstbm(b"\x1b[2;9r then \x1b[12"), Some((2, 9)));
+    }
+
+    #[test]
+    fn a_program_region_is_kept_for_the_view() {
+        let mut v = Vt::new(40, 10).unwrap();
+        v.write(b"\x1b[2;8r");
+        let out = String::from_utf8(v.view_snapshot(40, 10, false).unwrap()).unwrap();
+        assert!(out.contains("\x1b[2;8r"), "{out:?}");
     }
 }
