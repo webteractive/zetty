@@ -8,18 +8,26 @@ public struct ServerPeer: Sendable, Equatable {
     public let online: Bool
     public let admitted: Bool
     public let refusal: String?
+    /// Its tailnet address, and its node (the stable ID), which the app
+    /// matches a Mac's own app row by: one device per machine.
+    public let address: String?
+    public let node: String?
 
-    public init(name: String, online: Bool, admitted: Bool, refusal: String?) {
+    public init(name: String, online: Bool, admitted: Bool, refusal: String?,
+                address: String? = nil, node: String? = nil) {
         self.name = name
         self.online = online
         self.admitted = admitted
         self.refusal = refusal
+        self.address = address
+        self.node = node
     }
 
     public init?(json: [String: Any]) {
         guard let name = json["name"] as? String else { return nil }
         self.init(name: name, online: json["online"] as? Bool ?? false,
-                  admitted: json["admitted"] as? Bool ?? false, refusal: json["refusal"] as? String)
+                  admitted: json["admitted"] as? Bool ?? false, refusal: json["refusal"] as? String,
+                  address: json["address"] as? String, node: json["node"] as? String)
     }
 }
 

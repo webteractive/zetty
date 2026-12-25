@@ -254,8 +254,8 @@ pub enum Msg {
         name: String,
     },
     Joined,
-    /// The Zettys on this server's tailnet, each `{name, address, os,
-    /// online, admitted, refusal}`.
+    /// The Zettys on this server's tailnet, each `{name, address, node, os,
+    /// online, admitted, refusal}` (`node`: the tailnet node's stable ID).
     Peers,
     PeerList {
         peers: Vec<serde_json::Value>,

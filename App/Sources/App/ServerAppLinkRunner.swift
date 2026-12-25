@@ -65,8 +65,14 @@ final class ServerAppLinkRunner: @unchecked Sendable {
             self.link = link
             lock.unlock()
             ZettyLog.lifecycle.log("server: attached as the app")
-            while let call = try? link.next() {
-                calls.addOperation { [self] in carry(call, on: link) }
+            while let event = try? link.next() {
+                switch event {
+                case .call(let call):
+                    calls.addOperation { [self] in carry(call, on: link) }
+                case .incoming:
+                    // Not taken: zettyd refuses it once its window passes.
+                    break
+                }
             }
             lock.lock()
             if self.link === link { self.link = nil }

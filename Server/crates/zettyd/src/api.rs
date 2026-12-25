@@ -863,6 +863,7 @@ fn peer_list(status: &Status) -> Vec<serde_json::Value> {
                 // its rows and dials by it.
                 "name": peers::listed_name(p),
                 "address": p.addresses.first(),
+                "node": p.stable_id,
                 "os": p.os,
                 "online": p.online,
                 "admitted": refusal.is_none(),

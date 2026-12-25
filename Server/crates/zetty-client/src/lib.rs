@@ -365,6 +365,65 @@ pub unsafe extern "C" fn zc_connect_peer(
     }
 }
 
+/// Another Mac's app (`peer`: a name or address from `Peers`), through the
+/// server at `socket`: it dials the peer's Other Macs port (`Dial` with
+/// `app`, only peers it admits) and hands over the connection, which then
+/// speaks the app's protocol: its descriptor, owned by the caller of this
+/// function from now on. `timeout_ms` bounds the dial (0: the default; at
+/// least the server's own). -1 with `*error` naming the peer when it
+/// cannot be reached.
+///
+/// # Safety
+/// `socket`, `client` and `peer` are NULL or NUL-terminated; `error` is
+/// NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_dial_app(
+    socket: *const c_char,
+    client: *const c_char,
+    peer: *const c_char,
+    timeout_ms: u32,
+    error: *mut *mut c_char,
+) -> i32 {
+    // SAFETY (here and below): the arguments are as this function's contract says.
+    let error = unsafe { ErrorSlot::new(error) };
+    let timeout = if timeout_ms > 0 {
+        Duration::from_millis(u64::from(timeout_ms))
+    } else {
+        REQUEST_TIMEOUT
+    };
+    let made = (|| {
+        let socket = unsafe { arg(socket, "socket path") }?;
+        let client = unsafe { arg(client, "client name") }?;
+        let peer = unsafe { arg(peer, "peer") }?;
+        let mut conn = Conn::connect_within(Path::new(socket), client, timeout)
+            .map_err(|e| format!("cannot reach {socket}: {e}"))?;
+        conn.set_timeout(Some(timeout.max(DIAL_WAIT)))
+            .map_err(|e| e.to_string())?;
+        match conn.request(Msg::Dial {
+            peer: peer.to_owned(),
+            app: true,
+        }) {
+            Ok(Msg::Dialed) => {}
+            Ok(Msg::Error { message, .. }) => {
+                return Err(format!("cannot reach {peer}: {message}"));
+            }
+            Ok(other) => return Err(format!("cannot reach {peer}: unexpected reply {other:?}")),
+            Err(e) => return Err(format!("cannot reach {peer}: {e}")),
+        }
+        let stream = conn.into_stream();
+        stream.set_read_timeout(None).map_err(|e| e.to_string())?;
+        stream.set_write_timeout(None).map_err(|e| e.to_string())?;
+        Ok(std::os::fd::IntoRawFd::into_raw_fd(stream))
+    })();
+    match made {
+        Ok(fd) => fd,
+        Err(why) => {
+            error.fail::<std::ffi::c_void>(&why);
+            -1
+        }
+    }
+}
+
 /// Other Macs caller `id` (from an `app_incoming` frame on the app link),
 /// taken from the server at `socket` over a new connection that then
 /// carries the caller's bytes both ways: its descriptor, owned by the

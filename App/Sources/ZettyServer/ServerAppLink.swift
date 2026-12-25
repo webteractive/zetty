@@ -18,6 +18,22 @@ public final class ServerAppLink: @unchecked Sendable {
         public let origin: String
     }
 
+    /// An Other Macs caller zettyd took on 47391 and holds for this app to
+    /// take (`ServerRawStream.takeIncoming`) within its window.
+    public struct Incoming: Sendable {
+        public let id: UInt64
+        /// The caller's tailnet address.
+        public let address: String
+        /// The caller's node as zettyd's WhoIs found it (zetty-model's
+        /// `Node`, snake_case JSON), for the app to read.
+        public let peer: Data?
+    }
+
+    public enum Event: Sendable {
+        case call(Call)
+        case incoming(Incoming)
+    }
+
     private let link: OpaquePointer
 
     /// Attaches; a server that is not there, or has another app attached,
@@ -32,27 +48,39 @@ public final class ServerAppLink: @unchecked Sendable {
 
     deinit { zc_app_link_close(link) }
 
-    /// Blocks for the next call; throws once the link has ended (the server
-    /// went away, or `interrupt`). A call it cannot read is answered with
-    /// why at once, never run with what could be read (argv with a
-    /// non-string dropped would run the verb bare), and never left for the
-    /// caller to wait out; one without an id cannot be answered.
-    public func next() throws -> Call {
+    /// Blocks for the next call or Other Macs caller; throws once the link
+    /// has ended (the server went away, or `interrupt`). A call it cannot
+    /// read is answered with why at once, never run with what could be read
+    /// (argv with a non-string dropped would run the verb bare), and never
+    /// left for the caller to wait out; one without an id cannot be answered.
+    public func next() throws -> Event {
         while true {
             var error: UnsafeMutablePointer<CChar>?
             guard let json = takeString(zc_app_link_next(link, &error)) else {
                 throw failure(error, "the link ended")
             }
+            if let incoming = Self.event(json: json) { return incoming }
             guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
                   let id = (object["id"] as? NSNumber)?.uint64Value else { continue }
             switch Self.read(object) {
             case .success(let read):
-                return Call(id: id, verb: read.verb, argv: read.argv, cwd: read.args["cwd"] as? String,
-                            pane: read.args["pane"] as? String, origin: object["origin"] as? String ?? "")
+                return .call(Call(id: id, verb: read.verb, argv: read.argv, cwd: read.args["cwd"] as? String,
+                                  pane: read.args["pane"] as? String, origin: object["origin"] as? String ?? ""))
             case .failure(let why):
                 reply(id, output: "", error: why.message)
             }
         }
+    }
+
+    /// An `app_incoming` frame as a caller; nil for any other frame, or
+    /// one without an id and address.
+    static func event(json: String) -> Event? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              object["type"] as? String == "app_incoming",
+              let id = (object["id"] as? NSNumber)?.uint64Value,
+              let address = object["address"] as? String else { return nil }
+        let peer = (object["peer"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        return .incoming(Incoming(id: id, address: address, peer: peer))
     }
 
     private static func read(_ object: [String: Any])

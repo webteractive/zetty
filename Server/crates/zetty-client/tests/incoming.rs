@@ -109,3 +109,58 @@ fn zc_take_incoming_gives_a_raw_descriptor() {
     assert!(take(error).contains("no Other Macs caller"));
     unsafe { zc_app_link_close(link) };
 }
+
+/// Dialing another Mac's app: zettyd reaches the peer's Other Macs port
+/// (47391) and hands this caller the raw connection, which then speaks
+/// the app's protocol.
+#[test]
+fn zc_dial_app_reaches_the_peers_app_port() {
+    use std::io::BufRead;
+    let (net, s) = server();
+    let peer_app =
+        std::os::unix::net::UnixListener::bind(net.path().join("192.0.2.11-47391.sock")).unwrap();
+    let mut error = null_mut();
+    let fd = unsafe {
+        zc_dial_app(
+            cstr(&s.socket().display().to_string()).as_ptr(),
+            cstr("test-app").as_ptr(),
+            cstr("zetty-two").as_ptr(),
+            5000,
+            &mut error,
+        )
+    };
+    assert!(fd >= 0, "{}", take(error));
+    let mut ours = unsafe { UnixStream::from_raw_fd(fd) };
+    let (theirs, _) = peer_app.accept().unwrap();
+    theirs
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut theirs = std::io::BufReader::new(theirs);
+    let mut from = String::new();
+    theirs.read_line(&mut from).unwrap();
+    assert_eq!(from.trim(), "192.0.2.10", "the dialler is this machine");
+    theirs.get_mut().write_all(b"hello").unwrap();
+    ours.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut got = [0u8; 5];
+    ours.read_exact(&mut got).unwrap();
+    assert_eq!(&got, b"hello");
+}
+
+/// A peer this server does not know is refused with why.
+#[test]
+fn zc_dial_app_names_an_unknown_peer() {
+    let (_net, s) = server();
+    let mut error = null_mut();
+    let fd = unsafe {
+        zc_dial_app(
+            cstr(&s.socket().display().to_string()).as_ptr(),
+            cstr("test-app").as_ptr(),
+            cstr("zetty-nowhere").as_ptr(),
+            2000,
+            &mut error,
+        )
+    };
+    assert_eq!(fd, -1);
+    assert!(take(error).contains("zetty-nowhere"));
+}

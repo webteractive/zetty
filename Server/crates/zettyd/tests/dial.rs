@@ -226,6 +226,11 @@ fn peers_lists_zettys_with_their_refusals() {
     assert_eq!(names, ["zetty-theirs", "zetty-two"], "{peers:?}");
     assert_eq!(peers[1]["admitted"], true);
     assert_eq!(peers[1]["address"], TWO);
+    // The tailnet node, which the app matches a Mac's app row by.
+    assert!(
+        peers[1]["node"].as_str().is_some_and(|n| !n.is_empty()),
+        "{peers:?}"
+    );
     assert_eq!(peers[0]["admitted"], false);
     assert!(
         peers[0]["refusal"]

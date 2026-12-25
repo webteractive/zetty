@@ -9,6 +9,16 @@ import Testing
         #expect(try ServerPeers.list(socket: s.serverSocket, timeout: 5).isEmpty)
     }
 
+    /// A peer's tailnet address and node (which the app matches a Mac's
+    /// app row by) are read with it.
+    @Test func aPeerCarriesItsAddressAndNode() {
+        let peer = ServerPeer(json: ["name": "zetty-two", "address": "192.0.2.11", "node": "n2",
+                                     "online": true, "admitted": true])
+        #expect(peer?.address == "192.0.2.11")
+        #expect(peer?.node == "n2")
+        #expect(ServerPeer(json: ["name": "zetty-x"])?.node == nil)
+    }
+
     @Test func aPeerItCannotReachIsAnErrorNamingIt() throws {
         let s = try ServerFixture(); defer { s.stop() }
         do {
@@ -36,7 +46,7 @@ import Testing
         let peer = ServerPeer(json: ["name": "zetty-beam-server", "address": "192.0.2.15", "os": "linux",
                                      "online": true, "admitted": false, "refusal": "another user's"])
         #expect(peer == ServerPeer(name: "zetty-beam-server", online: true, admitted: false,
-                                   refusal: "another user's"))
+                                   refusal: "another user's", address: "192.0.2.15"))
         #expect(ServerPeer(json: ["online": true]) == nil)
     }
 }

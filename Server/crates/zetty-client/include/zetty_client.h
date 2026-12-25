@@ -68,6 +68,13 @@ bool zc_conn_interrupt(ZcConn *conn);
  * server's window). */
 int zc_take_incoming(const char *socket, const char *client, uint64_t id, char **error);
 
+/* Another Mac's app (`peer`, a name or address from Peers), through the
+ * server at `socket`: it dials the peer's Other Macs port and hands over the
+ * connection, which then speaks the app's protocol: its descriptor, owned by
+ * the caller from now on. `timeout_ms` bounds the dial (0: the default). -1
+ * with *error naming the peer when it cannot be reached. */
+int zc_dial_app(const char *socket, const char *client, const char *peer, uint32_t timeout_ms, char **error);
+
 /* Another server on the tailnet (`peer`, a name or address from Peers),
  * through the server at `socket`, which dials it (only peers it admits);
  * then this client says hello to the peer. `timeout_ms` bounds the hello

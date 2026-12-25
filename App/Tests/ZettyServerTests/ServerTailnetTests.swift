@@ -21,6 +21,42 @@ import Testing
         #expect(try ServerTailnet.status(socket: s.serverSocket, timeout: 5).isOff)
     }
 
+    /// A rename with no node running is kept for its start, and says the
+    /// node is off; a name that is not Zetty's is the server's refusal.
+    @Test func renameIsSentAndReadBack() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        #expect(try ServerTailnet.rename(socket: s.serverSocket, name: "zetty-test-desk", timeout: 5).isOff)
+        let saved = try String(contentsOfFile: s.dir + "/server/state/tailnet-name", encoding: .utf8)
+        #expect(saved == "zetty-test-desk")
+        #expect(throws: ServerError.self) {
+            try ServerTailnet.rename(socket: s.serverSocket, name: "desk", timeout: 5)
+        }
+    }
+
+    /// With no node there is no status to read.
+    @Test func aFullStatusWithNoNodeIsNil() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        #expect(try ServerTailnet.fullStatus(socket: s.serverSocket, timeout: 5) == nil)
+    }
+
+    /// A name zettyd refuses never touches the sign-in (tests never write
+    /// the Keychain: only the refusal is exercised here).
+    @Test func adoptingUnderANameThatIsNotZettysIsRefused() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        #expect(throws: ServerError.self) {
+            try ServerTailnet.adopt(socket: s.serverSocket, state: Data([1, 2]), name: "desk", timeout: 5)
+        }
+    }
+
+    @Test func anUnreachableSocketThrows() {
+        #expect(throws: (any Error).self) {
+            try ServerTailnet.fullStatus(socket: "/tmp/zetty-no-such.sock", timeout: 1)
+        }
+        #expect(throws: (any Error).self) {
+            try ServerTailnet.rename(socket: "/tmp/zetty-no-such.sock", name: "zetty-x", timeout: 1)
+        }
+    }
+
     @Test func infoReadsTheServersFields() {
         let info = ServerTailnetInfo(reply: [
             "type": "tailnet",
