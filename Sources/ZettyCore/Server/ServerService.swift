@@ -41,6 +41,13 @@ public enum RunningServerVersion: Equatable, Sendable {
 }
 
 public enum ServerService {
+    /// `zettyd serving`'s arguments: what this Mac serves its tailnet peers
+    /// (the server protocol with `zetty-server`, Other Macs callers with
+    /// `zetty-serve`), written where zettyd reads it at its start.
+    public static func servingArguments(server: Bool, app: Bool) -> [String] {
+        ["serving", "--server", server ? "on" : "off", "--app", app ? "on" : "off"]
+    }
+
     /// Installs when the setting is on and the LaunchAgent is missing or
     /// runs another copy's helpers (the app moved, or an older install);
     /// removes it when the setting is off; otherwise leaves it alone, so a

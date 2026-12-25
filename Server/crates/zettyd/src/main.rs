@@ -23,7 +23,7 @@ use zettyd::registry::Registry;
 use zettyd::state::StateDirs;
 use zettyd::workspace::Workspaces;
 
-const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd setup [--off]   (agent hooks and the Claude Code mod for the server's panes)\n       zettyd update [--from <tarball>] [--check]   (Linux; the app updates it on macOS)\n       zettyd service install [--bin-dir <dir>] [--no-start] | uninstall | restart | status\n       zettyd --version | -V | version";
+const USAGE: &str = "usage: zettyd serve [--holder <path>]\n       zettyd relay      (stdin/stdout to this machine's server, for ssh)\n       zettyd tailnet status | login | logout\n       zettyd serving --server on|off --app on|off   (what this machine serves its tailnet peers; kept for the next start)\n       zettyd setup [--off]   (agent hooks and the Claude Code mod for the server's panes)\n       zettyd update [--from <tarball>] [--check]   (Linux; the app updates it on macOS)\n       zettyd service install [--bin-dir <dir>] [--no-start] | uninstall | restart | status\n       zettyd --version | -V | version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("zettyd: {msg}");
@@ -50,6 +50,7 @@ fn main() -> ExitCode {
         }
         Some("tailnet") => return tailnet_command(args.get(1).map(String::as_str)),
         Some("service") => return service_command(&args[1..]),
+        Some("serving") => return serving_command(&args[1..]),
         Some("setup") => return setup_command(&args[1..]),
         Some("update") => return update_command(&args[1..]),
         Some("relay") => {
@@ -204,6 +205,37 @@ fn service_command(args: &[String]) -> ExitCode {
 }
 
 /// `zettyd tailnet status|login|logout`: asks the running server.
+/// `serving --server on|off --app on|off`: writes the choice where zettyd
+/// reads it at its start. The app runs it before it installs, restarts or
+/// removes the service, so zettyd never serves on a default nobody chose;
+/// a running zettyd is told with `SetServing`.
+fn serving_command(args: &[String]) -> ExitCode {
+    let flag = |name: &str| -> Option<bool> {
+        let at = args.iter().position(|a| a == name)?;
+        match args.get(at + 1).map(String::as_str) {
+            Some("on") => Some(true),
+            Some("off") => Some(false),
+            _ => None,
+        }
+    };
+    let (Some(server), Some(app)) = (flag("--server"), flag("--app")) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    if args.len() != 4 {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let dirs = match zettyd::state::StateDirs::resolve() {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    match zettyd::serving::save(&dirs.root, zettyd::serving::Serving { server, app }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
+}
+
 fn tailnet_command(verb: Option<&str>) -> ExitCode {
     let request = match verb {
         Some("status") => Msg::GetTailnet,

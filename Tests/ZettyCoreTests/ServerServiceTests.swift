@@ -129,3 +129,12 @@ private let build = "0.1.0 (aaaaaaa, 2026-12-19)"
     #expect(ServerService.upkeep(status: stopped, running: .tooOld, bundled: build) == .none)
     #expect(ServerService.upkeep(status: "error: launchctl failed", running: .tooOld, bundled: build) == .none)
 }
+
+/// What this Mac serves its tailnet peers, as `zettyd serving` takes it:
+/// written before the service starts, and both off before it is removed.
+@Test func servingIsWrittenAsZettydTakesIt() {
+    #expect(ServerService.servingArguments(server: true, app: false)
+        == ["serving", "--server", "on", "--app", "off"])
+    #expect(ServerService.servingArguments(server: false, app: true)
+        == ["serving", "--server", "off", "--app", "on"])
+}

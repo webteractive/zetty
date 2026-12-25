@@ -47,12 +47,26 @@ final class ServerServiceRunner: @unchecked Sendable {
     /// with the app's own LaunchAgent in place, also restarts a server left
     /// running from before an update, or loads one that is not loaded
     /// (`ServerService.upkeep`). `socket` is the server's, read only then.
-    func apply(enabled: Bool, socket: String) {
+    ///
+    /// What the Mac serves its peers (`serving`) is written first, so a
+    /// server this installs or restarts never starts on a default nobody
+    /// chose; with the service going away, both are written off first.
+    func apply(enabled: Bool, socket: String, serving: (server: Bool, app: Bool)) {
         queue.async { [self] in
             let installed = (try? String(contentsOfFile: Self.plistPath, encoding: .utf8))
                 .flatMap(ServerService.installedBin(plist:))
+            let action = ServerService.action(enabled: enabled, installedBin: installed, bundledBin: Self.bundledBin)
+            // Nothing installed and nothing wanted: zettyd's state stays
+            // untouched (never created for someone who never used it).
+            if enabled || action == .uninstall {
+                let written = enabled ? serving : (server: false, app: false)
+                let wrote = run(ServerService.servingArguments(server: written.server, app: written.app))
+                if wrote.hasPrefix("error") {
+                    ZettyLog.remote.error("server: what this Mac serves wasn't written: \(wrote)")
+                }
+            }
             let line: String?
-            switch ServerService.action(enabled: enabled, installedBin: installed, bundledBin: Self.bundledBin) {
+            switch action {
             case .none:
                 line = enabled ? upkeep(socket: socket) : nil
             case .install:

@@ -2356,7 +2356,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 Self.takeCaller(incoming, socket: socket, server: callers.value, machine: machine)
             }
         }
-        serverService.apply(enabled: wanted, socket: wanted ? serverPanes.socket : "")
+        serverService.apply(enabled: wanted, socket: wanted ? serverPanes.socket : "",
+                            serving: (server: appConfig.serverEnabled, app: appConfig.serveRemote))
         serverAppLink.apply(socket: wanted ? serverPanes.socket : nil)
         // zettyd serves its peers only what this Mac's settings say.
         servingSender.apply(socket: wanted ? serverPanes.socket : nil,
