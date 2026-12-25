@@ -105,8 +105,8 @@ final class RemoteMachinesClient {
     /// The Mac a `zetty remote run` command goes to, matched as `remote
     /// open` matches and only while online. Safe off main; never call it on
     /// this client's queue.
-    func commandTarget(matching query: String) -> Result<RemoteRunTarget, RemoteRunRefusal> {
-        queue.sync { RemoteRunPolicy.target(matching: query, in: Array(byID.values), now: Date()) }
+    func commandTarget(matching query: String, servers: [String] = []) -> Result<RemoteRunTarget, RemoteRunRefusal> {
+        queue.sync { RemoteRunPolicy.target(matching: query, in: Array(byID.values), servers: servers, now: Date()) }
     }
 
     /// A relay's connection to `ip`, dialled through this client's node.

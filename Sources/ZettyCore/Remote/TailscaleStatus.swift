@@ -67,6 +67,47 @@ public struct TailscaleStatus: Equatable, Sendable {
     }
 }
 
+extension TailscaleStatus {
+    /// zettyd's `GetTailnetStatus` answer: zetty-model's `Status`
+    /// (`{backend, me, peers, login_name}`, snake_case nodes). No last-seen
+    /// times; nil for `null` (no node) or anything else unreadable.
+    public static func parseServer(_ data: Data) -> TailscaleStatus? {
+        guard let raw = try? JSONDecoder().decode(ServerStatus.self, from: data) else { return nil }
+        let backend: Backend = switch raw.backend {
+        case "Running": .running
+        case "Stopped": .stopped
+        case "NeedsLogin": .needsLogin
+        case let other: .other(other)
+        }
+        let peers = raw.peers.map(\.node)
+            .sorted { $0.hostName.localizedStandardCompare($1.hostName) == .orderedAscending }
+        return TailscaleStatus(backend: backend, me: raw.me?.node, peers: peers, loginName: raw.login_name)
+    }
+}
+
+private struct ServerStatus: Decodable {
+    let backend: String
+    let me: ServerNode?
+    let peers: [ServerNode]
+    let login_name: String?
+}
+
+private struct ServerNode: Decodable {
+    let stable_id: String
+    let host_name: String
+    let dns_name: String
+    let os: String
+    let user_id: Int64
+    let tags: [String]
+    let addresses: [String]
+    let online: Bool
+
+    var node: TailscaleNode {
+        TailscaleNode(stableID: stable_id, hostName: host_name, dnsName: trimDot(dns_name), os: os,
+                      userID: user_id, tags: tags, addresses: addresses, online: online, lastSeen: nil)
+    }
+}
+
 /// Tailscale's whois answer (`apitype.WhoIsResponse`).
 public enum TailscaleWhois {
     public static func parse(_ data: Data) -> TailscaleNode? {

@@ -2476,16 +2476,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Other Macs' apps (Other Macs) and other machines' servers (7n), as
-    /// the sidebar shows them.
+    /// the sidebar shows them: one row per machine (`MachineListing`).
     private var appMachines: [RemoteMachine] = []
-    private var serverMachines: [RemoteMachine] = []
+    private var serverMachines: [RemoteMachine] = [] {
+        didSet { serverNames.value = serverMachines.map(\.name) }
+    }
+    /// The server rows' names, for `remote run`'s `--server` hint off main.
+    private let serverNames = LockedValue<[String]>([])
     private lazy var serverPeersWatcher = ServerPeersWatcher { [weak self] in
         self?.serverMachines = $0
         self?.showRemoteMachines()
     }
 
     private func showRemoteMachines() {
-        terminalViewController?.setRemoteMachines(appMachines + serverMachines)
+        terminalViewController?.setRemoteMachines(
+            MachineListing.oneRowPerMachine(app: appMachines, servers: serverMachines))
     }
 
     /// Other machines' servers show while `zetty-server` is on: tailnet
@@ -2586,11 +2591,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     nonisolated private func runRemoteCommand(machine query: String, request: ControlRequest,
                                   hello: RemoteHello) -> ControlResponse {
         guard let client = relayClient.value else {
-            return .error(RemoteRunPolicy.serverHint(for: query)
+            return .error(RemoteRunPolicy.serverHint(for: query, servers: serverNames.value)
                 ?? "Other Macs is off in this Zetty: turn on zetty-remote-machines")
         }
         let target: RemoteRunTarget
-        switch client.commandTarget(matching: query) {
+        switch client.commandTarget(matching: query, servers: serverNames.value) {
         case .success(let found): target = found
         case .failure(let refusal): return .error(refusal.message)
         }

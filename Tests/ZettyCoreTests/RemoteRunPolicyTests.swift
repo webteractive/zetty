@@ -130,15 +130,20 @@ import Testing
     #expect(RemoteRunPolicy.refusal(.tileSplit(slot: 2, vertical: true, view: "grid"), machine: "mini") == nil)
 }
 
-/// `remote run` reaches other Macs' apps; a Zetty server's row (7n, 7p) is
-/// reached with `--server`, and naming one says so instead of "no other
-/// Mac named".
-@Test func namingAServerPointsAtServer() {
-    for name in ["zetty-box-server", "ssh:me@box"] {
-        let refused = RemoteRunPolicy.target(matching: name, in: [], now: Date())
-        guard case .failure(let why) = refused else { Issue.record("\(name) matched"); continue }
-        #expect(why.message.contains("zetty --server \(name)"), "\(why.message)")
-    }
-    #expect(RemoteRunPolicy.serverHint(for: "laptop") == nil)
-    #expect(RemoteRunPolicy.serverHint(for: "zetty-laptop") == nil, "a Mac's app device")
+/// `remote run` reaches other Macs' apps; a machine shown by its server
+/// (its app closed, or a Linux box) is reached with `--server`, and naming
+/// one says so instead of "no other Mac named".
+@Test func aListedServerGetsAHint() {
+    let refused = RemoteRunPolicy.target(matching: "zetty-box", in: [], servers: ["zetty-box"], now: Date())
+    guard case .failure(let why) = refused else { Issue.record("matched"); return }
+    #expect(why.message.contains("zetty --server zetty-box"), "\(why.message)")
+}
+
+@Test func anUnlistedNameGetsNone() {
+    #expect(RemoteRunPolicy.serverHint(for: "zetty-laptop", servers: ["zetty-box"]) == nil)
+    #expect(RemoteRunPolicy.serverHint(for: "laptop", servers: []) == nil)
+}
+
+@Test func sshAlwaysGetsAHint() {
+    #expect(RemoteRunPolicy.serverHint(for: "ssh:me@box", servers: [])?.contains("zetty --server ssh:me@box") == true)
 }

@@ -104,7 +104,9 @@ final class ServerPeersWatcher {
                 guard let peers = try? ServerPeers.list(socket: socket, timeout: ServerPeersWatcher.timeout) else {
                     return nil
                 }
-                servers = peers.filter { ServerPeerMachines.isServer(name: $0.name) }
+                // Every Zetty device: a Mac's app and server share one, so
+                // a Mac's server row is matched to its app row by node.
+                servers = peers
             }
             // Peer names start "zetty-", so an "ssh:" key is always a host.
             let asked = servers.filter { $0.admitted && $0.online }.map(\.name) + hosts.map { "ssh:" + $0 }

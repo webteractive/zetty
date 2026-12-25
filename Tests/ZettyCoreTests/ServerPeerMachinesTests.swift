@@ -57,13 +57,11 @@ private var snapshot: [String: Any] { ["projects": [[String: Any]]()] }
     #expect(RemoteAttachTarget.serverRelayCommand(executable: "/a b/zetty-rs", peer: "zetty-a", pane: "ab12cd34") == nil)
 }
 
-/// The tailnet also lists the Macs' app devices (`zetty-<mac>`), which speak
-/// Other Macs' protocol on the same port: only server devices are dialled.
-@Test func onlyServerDevicesAreServers() {
-    #expect(ServerPeerMachines.isServer(name: "zetty-beam-server"))
-    #expect(!ServerPeerMachines.isServer(name: "zetty-mini"))
-    #expect(!ServerPeerMachines.isServer(name: "zetty--server"))
-    #expect(!ServerPeerMachines.isServer(name: "beam-server"))
+/// A server row keeps its tailnet node, which one-row-per-machine matches.
+@Test func aServerRowKeepsItsNode() {
+    let m = ServerPeerMachines.machine(peer: "zetty-beam", node: "n9", online: true, admitted: true,
+                                       refusal: nil, status: snapshot, now: Date())
+    #expect(m.node == "n9")
 }
 
 /// A peer on another protocol version shows as needing an update, not as

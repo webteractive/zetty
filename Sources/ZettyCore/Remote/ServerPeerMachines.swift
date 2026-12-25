@@ -11,7 +11,9 @@ public enum ServerPeerMachines {
     /// could not be read; `refusal` is the server's words for a peer it
     /// does not admit; `theirs`, the newest protocol a peer on another
     /// version speaks.
-    public static func machine(peer: String, online: Bool, admitted: Bool, refusal: String?,
+    /// `node` is the peer's tailnet node (its stable ID), which the
+    /// machine's app row also carries (`MachineListing`).
+    public static func machine(peer: String, node: String? = nil, online: Bool, admitted: Bool, refusal: String?,
                                status: [String: Any]?, theirs: Int? = nil, now: Date) -> RemoteMachine {
         let workspace = status.flatMap(snapshot)
         let state: RemoteMachine.State = if !admitted {
@@ -27,7 +29,7 @@ public enum ServerPeerMachines {
         // server, the peer's name (this Mac's server dials it).
         return RemoteMachine(stableID: prefix + peer, name: peer, state: state,
                              lastSeen: state == .online ? now : nil, workspace: workspace,
-                             address: state == .online ? peer : nil)
+                             address: state == .online ? peer : nil, node: node)
     }
 
     /// A Zetty server reached over SSH (7p), keyed `server:ssh:<host>` so
@@ -48,13 +50,6 @@ public enum ServerPeerMachines {
         return RemoteMachine(stableID: prefix + target, name: host, state: state,
                              lastSeen: state == .online ? now : nil, workspace: workspace,
                              address: state == .online ? target : nil)
-    }
-
-    /// Whether a tailnet device is a Zetty server (`zetty-<machine>-server`)
-    /// rather than a Mac's app device (`zetty-<mac>`), which speaks Other
-    /// Macs' protocol on the same port.
-    public static func isServer(name: String) -> Bool {
-        name.hasPrefix("zetty-") && name.hasSuffix("-server") && name.count > "zetty--server".count
     }
 
     /// The peer a server machine names; nil for an app's own device.
