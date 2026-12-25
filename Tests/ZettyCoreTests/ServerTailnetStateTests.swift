@@ -64,3 +64,11 @@ private func state(_ s: String, url: String? = nil, error: String? = nil,
     #expect(parsed.peers.first?.online == false)
     #expect(TailscaleStatus.parseServer(Data("null".utf8)) == nil)
 }
+
+/// Only an https page on Tailscale's own site is ever opened, as for the
+/// app's own node.
+@Test func aSignInPageOffTailscaleIsDropped() {
+    #expect(state("NeedsLogin", url: "file:///etc/passwd") == .needsLogin(nil))
+    #expect(state("NeedsLogin", url: "https://evil.example/a") == .needsLogin(nil))
+    #expect(state("NeedsLogin", url: "http://login.tailscale.com/a/x") == .needsLogin(nil))
+}

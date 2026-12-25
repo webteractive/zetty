@@ -20,7 +20,8 @@ public enum ServerTailnetState {
         guard let info else { return .failed("Zetty's server isn't running") }
         switch info.state {
         case "Running": return status.map(TailnetState.running) ?? .starting
-        case "NeedsLogin": return .needsLogin(info.authURL.flatMap(URL.init(string:)))
+        // Only an https page on Tailscale's own site is ever opened.
+        case "NeedsLogin": return .needsLogin(info.authURL.flatMap(TailnetState.loginURL))
         case "NeedsMachineAuth": return .needsApproval
         case "KeychainLocked", "Starting": return .starting
         default:
