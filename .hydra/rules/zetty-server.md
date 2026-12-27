@@ -531,6 +531,11 @@ here too). How each is carried out:
   it starts wait in the pty, where a signal would end it), and with
   `ZETTY_MARK_SHARED` set prints `ESC _ zetty-shared ESC \` when the
   holder shares, for `RemoteServer` (remote-machines.md, "Server panes").
+  A size is from 1x1 to `MAX_COLS`x`MAX_ROWS` (2000x1000,
+  `session::check_size`): spawn, `Attach` and `Resize` refuse anything past
+  it, since a peer's view sizes the session (security review, 2026-12-27:
+  no upper bound let one view make the holder allocate without limit;
+  `a_size_no_screen_could_show_is_refused`).
   Tested by `the_smallest_shown_view_sizes_the_session` and its neighbours
   in `holder.rs`, `an_attach_told_its_view_is_hidden_stops_sizing_the_session`
   and `aHiddenPaneStopsSizingTheSession`.

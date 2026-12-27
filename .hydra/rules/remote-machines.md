@@ -92,7 +92,9 @@ sign-ins and two rows per Mac. The Tailscale app is never touched or needed.
   on|off` before it installs, restarts or keeps up the service, and both off
   before it removes it (security review, 2026-12-26: a fresh zettyd served
   both until the app's first message). Turning the server off ends the peers'
-  connections. A headless server with no file serves both.
+  connections. A headless server with no file serves both; a file that
+  exists but can't be read is read from its `.bak`, and with none that reads
+  nothing is served (security review, 2026-12-27: it used to widen to both).
 - **Other Macs callers on 47391** are admitted by zettyd (whois before a byte
   is read, the same `peers::admit` rules) and handed to the app over the app
   link (`AppIncoming`; the app takes the fd with `ServerRawStream.takeIncoming`

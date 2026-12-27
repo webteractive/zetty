@@ -535,6 +535,36 @@ fn the_smallest_shown_view_sizes_the_session() {
     size_within(&mut q, (100, 30));
 }
 
+/// A view's size is what a screen could show: one far past that (from a
+/// peer, say) is refused, and the session keeps its size and memory.
+#[test]
+fn a_size_no_screen_could_show_is_refused() {
+    let (h, _t) = start("sleep 30");
+    let mut a = Client::connect(&h);
+    let mut q = Client::connect(&h);
+    attach_at(&mut a, 80, 24, true);
+    a.send(Msg::Resize {
+        cols: u16::MAX,
+        rows: u16::MAX,
+    });
+    assert!(
+        matches!(a.recv(), Some(Frame::Control(Msg::Error { .. }))),
+        "a huge size was taken"
+    );
+    size_within(&mut q, (80, 24));
+    let mut b = Client::connect(&h);
+    b.send(Msg::Attach {
+        cols: u16::MAX,
+        rows: 40,
+        shown: true,
+    });
+    assert!(
+        matches!(b.recv(), Some(Frame::Control(Msg::Error { .. }))),
+        "a huge view was attached"
+    );
+    size_within(&mut q, (80, 24));
+}
+
 #[test]
 fn a_hidden_view_does_not_size_the_session() {
     let (h, _t) = start("sleep 30");

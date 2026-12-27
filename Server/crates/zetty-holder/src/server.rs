@@ -710,8 +710,8 @@ impl Holder {
     fn control(&mut self, i: usize, m: Msg) {
         match m {
             Msg::Attach { cols, rows, shown } => {
-                if cols == 0 || rows == 0 {
-                    self.clients[i].error(ErrorCode::Unsupported, "size must be at least 1x1");
+                if let Err(e) = crate::session::check_size(cols, rows) {
+                    self.clients[i].error(ErrorCode::Unsupported, e.to_string());
                     return;
                 }
                 let c = &mut self.clients[i];
@@ -738,8 +738,8 @@ impl Holder {
                 self.update_answering();
             }
             Msg::Resize { cols, rows } if self.clients[i].attached => {
-                if cols == 0 || rows == 0 {
-                    self.clients[i].error(ErrorCode::Unsupported, "size must be at least 1x1");
+                if let Err(e) = crate::session::check_size(cols, rows) {
+                    self.clients[i].error(ErrorCode::Unsupported, e.to_string());
                     return;
                 }
                 if self.clients[i].size != Some((cols, rows)) {

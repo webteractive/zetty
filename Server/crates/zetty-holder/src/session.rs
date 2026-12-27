@@ -21,6 +21,23 @@ pub const INPUT_BACKLOG_MAX: usize = 8 * 1024 * 1024;
 /// holder's other work.
 const PUMP_MAX: usize = 1024 * 1024;
 
+/// The widest and tallest terminal a session takes: past any screen, so a
+/// size from a view (a peer's, say) can't make it allocate without bound.
+pub const MAX_COLS: u16 = 2000;
+pub const MAX_ROWS: u16 = 1000;
+
+/// A size a screen could show: from 1x1 to `MAX_COLS`x`MAX_ROWS`.
+pub fn check_size(cols: u16, rows: u16) -> io::Result<()> {
+    if (1..=MAX_COLS).contains(&cols) && (1..=MAX_ROWS).contains(&rows) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("size must be from 1x1 to {MAX_COLS}x{MAX_ROWS}"),
+        ))
+    }
+}
+
 pub struct Session {
     master: OwnedFd,
     child: Child,
@@ -57,12 +74,7 @@ impl Session {
         rows: u16,
         prelude: &[u8],
     ) -> io::Result<Session> {
-        if cols == 0 || rows == 0 {
-            return Err(io::Error::new(
-                ErrorKind::InvalidInput,
-                "size must be at least 1x1",
-            ));
-        }
+        check_size(cols, rows)?;
         let (master, slave) = pty::open(cols, rows)?;
         let mut vt = Vt::new(cols, rows).map_err(vt_err)?;
         if !prelude.is_empty() {
@@ -162,12 +174,7 @@ impl Session {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        if cols == 0 || rows == 0 {
-            return Err(io::Error::new(
-                ErrorKind::InvalidInput,
-                "size must be at least 1x1",
-            ));
-        }
+        check_size(cols, rows)?;
         pty::set_size(self.master.as_fd(), cols, rows)?;
         self.vt.resize(cols, rows).map_err(vt_err)
     }

@@ -27,18 +27,27 @@ impl Default for Serving {
     }
 }
 
-/// The kept choice; the default when none was kept or it cannot be read.
+/// The kept choice; the default (both) only when none was ever kept. One
+/// kept but unreadable is read from its backup, and with none that reads,
+/// nothing is served: a choice is never widened to both.
 pub fn load(state_root: &Path) -> Serving {
-    let kept: Option<serde_json::Value> = std::fs::read(state_root.join(FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    match kept
-        .as_ref()
-        .map(|v| (v["server"].as_bool(), v["app"].as_bool()))
-    {
-        Some((Some(server), Some(app))) => Serving { server, app },
-        _ => Serving::default(),
+    let path = state_root.join(FILE);
+    if !path.exists() {
+        return Serving::default();
     }
+    let read = |path: &Path| -> Option<Serving> {
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        Some(Serving {
+            server: v["server"].as_bool()?,
+            app: v["app"].as_bool()?,
+        })
+    };
+    read(&path)
+        .or_else(|| read(&crate::durable::backup_path(&path).ok()?))
+        .unwrap_or(Serving {
+            server: false,
+            app: false,
+        })
 }
 
 pub fn save(state_root: &Path, serving: Serving) -> io::Result<()> {
@@ -60,7 +69,31 @@ mod tests {
         };
         save(dir.path(), off).unwrap();
         assert_eq!(load(dir.path()), off);
+    }
+
+    /// A choice that was kept but can't be read is never widened to both:
+    /// its backup is read instead, and with none, nothing is served.
+    #[test]
+    fn a_kept_choice_that_cannot_be_read_serves_its_backup_or_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let off = Serving {
+            server: false,
+            app: true,
+        };
+        save(dir.path(), off).unwrap();
+        // A second save leaves the first as the backup.
+        save(dir.path(), off).unwrap();
         std::fs::write(dir.path().join(FILE), b"not json").unwrap();
-        assert_eq!(load(dir.path()), Serving::default());
+        assert_eq!(load(dir.path()), off);
+
+        let bare = tempfile::tempdir().unwrap();
+        std::fs::write(bare.path().join(FILE), b"{\"server\":true}").unwrap();
+        assert_eq!(
+            load(bare.path()),
+            Serving {
+                server: false,
+                app: false
+            }
+        );
     }
 }
