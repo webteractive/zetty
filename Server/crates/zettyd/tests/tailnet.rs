@@ -585,6 +585,29 @@ fn the_serving_choice_outlives_a_restart() {
     assert!(err.to_string().contains("isn't serving"), "{err}");
 }
 
+/// The app writes the choice with `zettyd serving` before it removes the
+/// service: a zettyd still running (its removal failed) is told too, so it
+/// never goes on serving what the app turned off.
+#[test]
+fn the_serving_command_tells_a_running_server() {
+    let (dir, _s, net) = server();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_zettyd"))
+        .args(["serving", "--server", "off", "--app", "off"])
+        .env("ZETTY_SERVER_DIR", dir.path().join("srv"))
+        .env_remove("ZETTY_STATE_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = Conn::over(dial_as(&net, "192.0.2.11"), "peer", Duration::from_secs(10))
+        .err()
+        .expect("still served after `zettyd serving` turned it off");
+    assert!(err.to_string().contains("isn't serving"), "{err}");
+}
+
 #[test]
 fn set_serving_is_local_only() {
     let (_d, _s, net) = server();

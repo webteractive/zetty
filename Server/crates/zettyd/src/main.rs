@@ -205,9 +205,11 @@ fn service_command(args: &[String]) -> ExitCode {
 }
 
 /// `serving --server on|off --app on|off`: writes the choice where zettyd
-/// reads it at its start. The app runs it before it installs, restarts or
-/// removes the service, so zettyd never serves on a default nobody chose;
-/// a running zettyd is told with `SetServing`.
+/// reads it at its start, and tells a zettyd running now (`SetServing`).
+/// The app runs it before it installs, restarts or removes the service, so
+/// zettyd never serves on a default nobody chose, nor goes on serving what
+/// was turned off when its removal fails. No zettyd running is no error;
+/// one that can't be told is.
 fn serving_command(args: &[String]) -> ExitCode {
     let flag = |name: &str| -> Option<bool> {
         let at = args.iter().position(|a| a == name)?;
@@ -229,9 +231,32 @@ fn serving_command(args: &[String]) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    match zettyd::serving::save(&dirs.root, zettyd::serving::Serving { server, app }) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => fail(e),
+    if let Err(e) = zettyd::serving::save(&dirs.root, zettyd::serving::Serving { server, app }) {
+        return fail(e);
+    }
+    let Ok(server_dirs) = ServerDirs::locate() else {
+        return ExitCode::SUCCESS;
+    };
+    let mut conn = match Conn::connect_within(&server_dirs.socket, "zettyd", Duration::from_secs(3))
+    {
+        Ok(c) => c,
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => return fail(format!("the running zettyd was not told: {e}")),
+    };
+    match conn.request(Msg::SetServing { server, app }) {
+        Ok(Msg::Serving { .. }) => ExitCode::SUCCESS,
+        Ok(Msg::Error { message, .. }) => {
+            fail(format!("the running zettyd was not told: {message}"))
+        }
+        Ok(other) => fail(format!("unexpected answer {other:?}")),
+        Err(e) => fail(format!("the running zettyd was not told: {e}")),
     }
 }
 

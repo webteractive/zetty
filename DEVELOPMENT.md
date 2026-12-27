@@ -269,7 +269,7 @@ target/debug/zetty-rs --server ssh:<host> session list  # another machine's serv
 target/debug/zetty-rs remote run <machine> status       # the same as --server <machine> status; remote list, remote sign-in
 target/debug/zetty-rs view README.md          # window verbs (view, focus, tiles, spaces, scratch, handoff, ...) go to the app: refused until it attaches
 target/debug/zettyd tailnet status    # the machine's Zetty device (built with --features zettyd/tailnet)
-target/debug/zettyd serving --server off --app on   # what it serves its peers, kept for its next start
+target/debug/zettyd serving --server off --app on   # what it serves its peers: kept for its next start, and a running zettyd told
 ```
 
 `zettyd tailnet login` signs the machine's one Zetty device in
@@ -295,7 +295,7 @@ the panes saved there: try things with `ZETTY_SERVER_DIR` set.
 
 `zettyd service install` loads the server as a LaunchAgent (macOS) or
 systemd user unit (Linux) from the folder zettyd is in; `uninstall` removes
-it. Try it with `ZETTY_SERVICE_LABEL=<a test label>` and `ZETTY_SERVER_DIR`
+it (and fails, keeping the unit, if zettyd still runs after a refused stop). Try it with `ZETTY_SERVICE_LABEL=<a test label>` and `ZETTY_SERVER_DIR`
 set, or through its gated test (`ZETTY_E2E_SERVICE=1 cargo test -p zettyd
 --test service real_`), which cleans up after itself.
 

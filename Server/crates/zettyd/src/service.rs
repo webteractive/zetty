@@ -317,10 +317,19 @@ pub fn install(bin: &Path, start: bool) -> Result<String, String> {
 pub fn uninstall() -> Result<String, String> {
     let path = unit_path().map_err(|e| e.to_string())?;
     let label = label();
-    if cfg!(target_os = "macos") {
-        let _ = launchctl(&["bootout", &format!("{}/{label}", domain())]);
+    let stopped = if cfg!(target_os = "macos") {
+        launchctl(&["bootout", &format!("{}/{label}", domain())])
     } else {
-        let _ = systemctl(&["disable", "--now", &format!("{label}.service")]);
+        systemctl(&["disable", "--now", &format!("{label}.service")])
+    };
+    // A refusal for a service that isn't loaded is no failure; one that
+    // leaves zettyd running is, and the unit stays for the next try.
+    if let Err(e) = stopped
+        && is_running()
+    {
+        return Err(format!(
+            "zettyd is still running; it could not be stopped: {e}"
+        ));
     }
     let existed = path.exists();
     if existed {

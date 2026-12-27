@@ -226,6 +226,25 @@ fn install_is_idempotent_and_uninstall_removes_it() {
     );
 }
 
+/// A stop the supervisor refuses, with zettyd still running, fails the
+/// removal: the app then shows the error, not "Off" over a server that
+/// still runs. The unit stays, for the next try.
+#[test]
+fn a_server_that_does_not_stop_fails_its_removal() {
+    let b = Sandbox::new();
+    ok(&b.install());
+    let word = if cfg!(target_os = "macos") {
+        "bootout"
+    } else {
+        "disable"
+    };
+    let o = b.zettyd(&["service", "uninstall"], word);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("still running"), "{err}");
+    assert!(b.unit().exists());
+}
+
 #[test]
 fn a_failed_load_is_reported_not_hidden() {
     let b = Sandbox::new();

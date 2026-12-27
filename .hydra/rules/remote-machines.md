@@ -91,8 +91,13 @@ sign-ins and two rows per Mac. The Tailscale app is never touched or needed.
   `serving.json`. The app writes it with `zettyd serving --server on|off --app
   on|off` before it installs, restarts or keeps up the service, and both off
   before it removes it (security review, 2026-12-26: a fresh zettyd served
-  both until the app's first message). Turning the server off ends the peers'
-  connections. A headless server with no file serves both; a file that
+  both until the app's first message). `zettyd serving` also tells a zettyd
+  running now, and `service uninstall` fails while zettyd still runs after a
+  refused stop, so a removal that didn't take never leaves it serving what
+  was turned off with Settings saying Off (push review, 2026-12-27:
+  `the_serving_command_tells_a_running_server`,
+  `a_server_that_does_not_stop_fails_its_removal`). Turning the server off
+  ends the peers' connections. A headless server with no file serves both; a file that
   exists but can't be read is read from its `.bak`, and with none that reads
   nothing is served (security review, 2026-12-27: it used to widen to both).
 - **Other Macs callers on 47391** are admitted by zettyd (whois before a byte
