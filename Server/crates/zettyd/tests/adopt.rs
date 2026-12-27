@@ -130,14 +130,20 @@ fn a_repeated_adopt_changes_nothing() {
     let mut first = start(&s);
     assert!(matches!(
         adopt(&first, BLOB, "zetty-desk").0,
-        Msg::Adopted { restarting: true }
+        Msg::Adopted {
+            restarting: true,
+            ..
+        }
     ));
     assert_eq!(exits_within(&mut first, Duration::from_secs(3)), Some(0));
     let mut second = start(&s);
     // The app is told no restart comes, so it doesn't wait for one.
     assert!(matches!(
         adopt(&second, BLOB, "zetty-desk").0,
-        Msg::Adopted { restarting: false }
+        Msg::Adopted {
+            restarting: false,
+            ..
+        }
     ));
     assert_eq!(saved(&s.state), BLOB);
     assert_eq!(
@@ -213,7 +219,13 @@ fn a_fingerprint_that_cannot_be_kept_still_finishes_the_move() {
     std::fs::create_dir_all(s.state.join("tailnet-adopted")).unwrap();
     let (reply, _) = adopt(&server, BLOB, "zetty-desk");
     assert!(
-        matches!(reply, Msg::Adopted { restarting: true }),
+        matches!(
+            reply,
+            Msg::Adopted {
+                restarting: true,
+                ..
+            }
+        ),
         "{reply:?}"
     );
     assert_eq!(saved(&s.state), BLOB);
@@ -308,4 +320,66 @@ fn the_app_port_comes_back_after_a_restart() {
     let names = std::fs::read_to_string(s.net.join("starts")).unwrap();
     assert_eq!(names.lines().last(), Some("start zetty-desk"));
     let _ = std::fs::metadata(&s.state).map(|m| m.permissions().mode());
+}
+
+/// A sign-out that fails (offline) leaves a device in the tailnet that
+/// nothing can use any more: the answer says so, for the app to tell its
+/// user to remove it. (The stand-in cannot sign out.)
+#[test]
+fn an_old_device_that_was_not_signed_out_is_reported() {
+    let s = setup();
+    let mut server = start(&s);
+    let (reply, _) = adopt(&server, BLOB, "zetty-desk");
+    assert!(
+        matches!(
+            reply,
+            Msg::Adopted {
+                restarting: true,
+                old_device_left: true
+            }
+        ),
+        "{reply:?}"
+    );
+    let _ = exits_within(&mut server, Duration::from_secs(3));
+}
+
+#[test]
+fn an_old_device_that_was_signed_out_is_not_reported() {
+    let s = setup();
+    std::fs::write(s.net.join("can-sign-out"), "").unwrap();
+    let mut server = start(&s);
+    let (reply, _) = adopt(&server, BLOB, "zetty-desk");
+    assert!(
+        matches!(
+            reply,
+            Msg::Adopted {
+                restarting: true,
+                old_device_left: false
+            }
+        ),
+        "{reply:?}"
+    );
+    let _ = exits_within(&mut server, Duration::from_secs(3));
+}
+
+/// A device still starting (a Keychain prompt) can't be signed out yet:
+/// the sign-in isn't taken, nothing is given up, and the app tries again.
+#[test]
+fn a_device_still_starting_is_not_replaced() {
+    let s = setup();
+    let net = s.net.display().to_string();
+    let state = s.state.display().to_string();
+    let mut server = Server::start_env(
+        &s.srv,
+        &[
+            ("ZETTY_TEST_TAILNET", net.as_str()),
+            ("ZETTY_TEST_TAILNET_ME", ME),
+            ("ZETTY_STATE_DIR", state.as_str()),
+            ("ZETTY_TEST_TAILNET_START_SECS", "8"),
+        ],
+    );
+    let (reply, _) = adopt(&server, BLOB, "zetty-desk");
+    assert!(matches!(reply, Msg::Error { .. }), "{reply:?}");
+    assert!(saved(&s.state).is_empty(), "the sign-in was saved anyway");
+    assert_eq!(exits_within(&mut server, Duration::from_secs(1)), None);
 }

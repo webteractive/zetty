@@ -30,7 +30,7 @@ private final class Calls {
     var log: [String] = []
 }
 
-private func run(_ load: TailnetAdoption.Load, reply: TailnetAdoption.Reply = .adopted, up: Bool = true,
+private func run(_ load: TailnetAdoption.Load, reply: TailnetAdoption.Reply = .adopted(oldDeviceLeft: false), up: Bool = true,
                  calls: Calls) -> TailnetAdoption.Outcome {
     TailnetAdoption.run(load: load,
                         adopt: { _ in calls.log.append("adopt"); return reply },
@@ -41,6 +41,18 @@ private func run(_ load: TailnetAdoption.Load, reply: TailnetAdoption.Reply = .a
 @Test func theItemIsDeletedOnlyAfterZettydIsUp() {
     let calls = Calls()
     #expect(run(.blob(Data([1])), calls: calls) == .moved)
+    #expect(calls.log == ["adopt", "wait", "delete"])
+}
+
+/// The old device could not be signed out (offline): the move still
+/// stands, and its owner is told to remove the device left behind.
+@Test func anOldDeviceLeftBehindIsSaid() {
+    let calls = Calls()
+    guard case .movedLeavingOld(let note) = run(.blob(Data([1])), reply: .adopted(oldDeviceLeft: true),
+                                                calls: calls) else {
+        Issue.record("not reported"); return
+    }
+    #expect(note.contains("admin console"))
     #expect(calls.log == ["adopt", "wait", "delete"])
 }
 

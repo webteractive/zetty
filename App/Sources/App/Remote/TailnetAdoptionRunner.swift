@@ -20,8 +20,8 @@ enum TailnetAdoptionRunner {
             load: load(store),
             adopt: { blob in
                 do {
-                    _ = try ServerTailnet.adopt(socket: socket, state: blob, name: name, timeout: 10)
-                    return .adopted
+                    let adopted = try ServerTailnet.adopt(socket: socket, state: blob, name: name, timeout: 10)
+                    return .adopted(oldDeviceLeft: adopted.oldDeviceLeft)
                 } catch let error as ServerError where error.code != nil {
                     return .refused(error.message)
                 } catch {

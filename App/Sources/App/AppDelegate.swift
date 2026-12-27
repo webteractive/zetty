@@ -2397,6 +2397,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 case .moved:
                     ZettyLog.remote.log("tailnet: the old sign-in moved to Zetty's server")
                     self.adoptionNote = nil
+                case .movedLeavingOld(let note):
+                    ZettyLog.remote.log("tailnet: the old sign-in moved to Zetty's server; \(note)")
+                    self.adoptionNote = note
                 case .kept(let why), .failed(let why):
                     ZettyLog.remote.error("tailnet: \(why)")
                     self.adoptionNote = why

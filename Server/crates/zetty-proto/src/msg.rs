@@ -313,10 +313,14 @@ pub enum Msg {
         name: String,
     },
     /// `restarting`: zettyd exits to start on the adopted sign-in (false
-    /// when it was adopted already and nothing changed).
+    /// when it was adopted already and nothing changed). `old_device_left`:
+    /// the device it had could not be signed out (offline), so it stays in
+    /// the tailnet, unusable, for its owner to remove.
     Adopted {
         #[serde(default)]
         restarting: bool,
+        #[serde(default)]
+        old_device_left: bool,
     },
     /// The node's whole view of the tailnet: `{backend, me, peers,
     /// login_name}`, each node `{stable_id, host_name, dns_name, os,

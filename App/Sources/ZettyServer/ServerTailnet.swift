@@ -82,22 +82,39 @@ public enum ServerTailnet {
         return try JSONSerialization.data(withJSONObject: status)
     }
 
+    /// How zettyd answered an adoption.
+    public struct Adopted: Equatable, Sendable {
+        /// zettyd restarted on the sign-in; false when it had adopted that
+        /// one already and nothing changed.
+        public let restarting: Bool
+        /// The device zettyd had could not be signed out (offline): it
+        /// stays in the tailnet, unusable, for its owner to remove.
+        public let oldDeviceLeft: Bool
+    }
+
+    /// An `adopted` reply as read; a field an older zettyd leaves out is
+    /// false.
+    static func adopted(_ reply: [String: Any]) -> Adopted {
+        Adopted(restarting: reply["restarting"] as? Bool == true,
+                oldDeviceLeft: reply["old_device_left"] as? Bool == true)
+    }
+
     /// Hands the app's own sign-in (`state`, Tailscale's saved state) to
     /// zettyd once, under the device `name`. zettyd saves it, signs out the
-    /// device it had and restarts on it: then this returns `true` only once
-    /// the old zettyd is gone (it throws if it stays past `timeout`), so the
-    /// caller's next look at zettyd sees the new one. `false`: that sign-in
-    /// was adopted already, and nothing restarts.
-    public static func adopt(socket: String, state: Data, name: String, timeout: TimeInterval) throws -> Bool {
+    /// device it had and restarts on it: then this returns only once the
+    /// old zettyd is gone (it throws if it stays past `timeout`), so the
+    /// caller's next look at zettyd sees the new one.
+    public static func adopt(socket: String, state: Data, name: String, timeout: TimeInterval) throws -> Adopted {
         let hex = state.map { String(format: "%02x", $0) }.joined()
         let conn = try ServerConnection(socket: socket, client: client, timeout: timeout)
         let reply = try conn.request(["type": "adopt_tailnet", "state": hex, "name": name])
         guard reply["type"] as? String == "adopted" else { throw refusal(reply) }
-        guard reply["restarting"] as? Bool == true else { return false }
+        let adopted = adopted(reply)
+        guard adopted.restarting else { return adopted }
         guard waitUntilGone(conn, within: timeout) else {
             throw ServerError(message: "Zetty's server took the sign-in but didn't restart on it")
         }
-        return true
+        return adopted
     }
 
     /// Whether the zettyd behind `conn` exits within `seconds`: asked

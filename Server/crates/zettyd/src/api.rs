@@ -1086,11 +1086,17 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
         }
         Msg::AdoptTailnet { state: hex, name } => {
             match crate::adopt::adopt(state, &hex, &name).await {
-                Ok(crate::adopt::Adoption::Done) => {
+                Ok(crate::adopt::Adoption::Done { old_device_left }) => {
                     crate::adopt::exit_soon();
-                    Msg::Adopted { restarting: true }
+                    Msg::Adopted {
+                        restarting: true,
+                        old_device_left,
+                    }
                 }
-                Ok(crate::adopt::Adoption::Already) => Msg::Adopted { restarting: false },
+                Ok(crate::adopt::Adoption::Already) => Msg::Adopted {
+                    restarting: false,
+                    old_device_left: false,
+                },
                 Err(refusal) => refusal,
             }
         }

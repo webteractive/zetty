@@ -119,13 +119,16 @@ impl Transport for Loopback {
     }
 
     /// Records the attempt in `<dir>/logouts`; the stand-in cannot sign
-    /// out, so it still says so.
+    /// out, so it still says so, unless `<dir>/can-sign-out` exists.
     fn logout(&self) -> io::Result<()> {
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.dir.join("logouts"))?
             .write_all(b"logout\n")?;
+        if self.dir.join("can-sign-out").exists() {
+            return Ok(());
+        }
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "this node cannot sign out",

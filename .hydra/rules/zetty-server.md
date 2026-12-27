@@ -1071,8 +1071,14 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
   can't be kept, since resuming the old device would leave the saved
   sign-in and the running device apart and a retry would sign the adopted
   one out. zettyd then exits for launchd to restart it on it;
-  `Adopted {restarting}`; the fingerprint in `tailnet-adopted` makes a
-  repeat harmless), Local-only, as are `RenameTailnet` and `SetServing`.
+  `Adopted {restarting, old_device_left}`; the fingerprint in
+  `tailnet-adopted` makes a repeat harmless). The device to sign out is
+  taken before anything is saved: one still starting past `NODE_WAIT` is
+  refused (nothing taken, the app retries next launch,
+  `a_device_still_starting_is_not_replaced`), and a sign-out that fails,
+  or no node after a failed start, answers `old_device_left: true`
+  (`an_old_device_that_was_not_signed_out_is_reported`; the stand-in
+  signs out only when `<net>/can-sign-out` exists). Local-only, as are `RenameTailnet` and `SetServing`.
   A tailnet peer is also refused `TailnetLogin`, `TailnetLogout` and
   `GetTailnetStatus` (the device carries this machine's Other Macs as
   well as its server); an SSH-relayed client, the owner, may still sign

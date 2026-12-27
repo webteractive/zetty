@@ -73,6 +73,14 @@ import Testing
         }
     }
 
+    @Test func anAdoptionReplySaysWhetherTheOldDeviceWasLeft() {
+        #expect(ServerTailnet.adopted(["type": "adopted", "restarting": true, "old_device_left": true])
+                == ServerTailnet.Adopted(restarting: true, oldDeviceLeft: true))
+        // An older zettyd says nothing about it.
+        #expect(ServerTailnet.adopted(["type": "adopted", "restarting": false])
+                == ServerTailnet.Adopted(restarting: false, oldDeviceLeft: false))
+    }
+
     @Test func anUnreachableSocketThrows() {
         #expect(throws: (any Error).self) {
             try ServerTailnet.fullStatus(socket: "/tmp/zetty-no-such.sock", timeout: 1)

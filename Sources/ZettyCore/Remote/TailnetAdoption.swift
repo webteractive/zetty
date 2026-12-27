@@ -29,7 +29,8 @@ public enum TailnetAdoption {
 
     /// How zettyd answered `AdoptTailnet`.
     public enum Reply: Equatable, Sendable {
-        case adopted
+        /// `oldDeviceLeft`: zettyd could not sign out the device it had.
+        case adopted(oldDeviceLeft: Bool)
         /// zettyd said no, and why.
         case refused(String)
         /// The connection ended with no answer: whether zettyd took the
@@ -42,6 +43,9 @@ public enum TailnetAdoption {
         case nothing
         /// zettyd holds the sign-in and is up again; the old item is gone.
         case moved
+        /// Moved, but zettyd's old device could not be signed out: what
+        /// to tell its owner, who removes it.
+        case movedLeavingOld(String)
         /// The old item can't be read, so it stays; nothing was sent.
         case kept(String)
         /// Not moved this time; the item stays for the next launch.
@@ -64,15 +68,19 @@ public enum TailnetAdoption {
                 return .failed("Zetty's server didn't take the old Tailscale sign-in: \(why)")
             case .ended:
                 return .failed("Zetty's server didn't answer about the old Tailscale sign-in; it's tried again next launch")
-            case .adopted:
+            case .adopted(let oldDeviceLeft):
                 guard waitUntilUp() else {
                     return .failed("Zetty's server didn't come back after taking the old Tailscale sign-in; it's tried again next launch")
                 }
                 delete()
-                return .moved
+                return oldDeviceLeft ? .movedLeavingOld(oldDeviceNote) : .moved
             }
         }
     }
+
+    /// What a move that left zettyd's old device behind tells its owner.
+    public static let oldDeviceNote =
+        "Zetty's server couldn't sign out the Tailscale device it had before this one; remove it in Tailscale's admin console"
 
     /// The sign-in as `AdoptTailnet` carries it.
     public static func hex(_ data: Data) -> String {

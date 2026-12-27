@@ -135,7 +135,12 @@ sign-ins and two rows per Mac. The Tailscale app is never touched or needed.
   the next launch and Settings says why. zettyd keeps a fingerprint
   (`tailnet-adopted`), so the same sign-in again answers `restarting: false`
   and never signs out the device it now is. An unreadable item is never sent.
-  Nothing writes the item any more.
+  Nothing writes the item any more. zettyd refuses the move while its own
+  device is still starting (a Keychain prompt), so the item stays for the
+  next launch; and when the old device can't be signed out (offline), the
+  reply's `old_device_left` makes Settings say to remove it in Tailscale's
+  admin console (`TailnetAdoption.oldDeviceNote`; plugin security review,
+  2026-12-27).
 - **State lives where zettyd keeps it**: the login Keychain on macOS
   (`node_state`, never a file: Lima and Colima mount the home folder into VMs,
   and whoever holds the node key *is* this Mac's Zetty), a 0600 file on Linux.

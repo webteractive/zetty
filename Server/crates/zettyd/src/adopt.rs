@@ -44,8 +44,10 @@ pub const ADOPTED_FILE: &str = "tailnet-adopted";
 /// What an adoption did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Adoption {
-    /// Saved, the old device signed out: the server exits to start on it.
-    Done,
+    /// Saved: the server exits to start on it. `old_device_left`: the
+    /// device it had could not be signed out, so it stays in the tailnet,
+    /// unusable, for its owner to remove.
+    Done { old_device_left: bool },
     /// That very sign-in was adopted already: nothing changed. (Doing it
     /// again would sign out the device it now is.)
     Already,
@@ -80,6 +82,24 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<Adoption
     if std::fs::read_to_string(&marker).is_ok_and(|kept| kept.trim() == print) {
         return Ok(Adoption::Already);
     }
+    // The device to sign out once the new sign-in is saved, after any
+    // start under way has ended. One still starting (a Keychain prompt)
+    // can't be signed out yet: nothing is taken, and the app tries again.
+    // With none, a last start that failed may have left a device that
+    // used the sign-in now replaced.
+    let old = crate::api::settled_node(state).await;
+    let start_failed = match old {
+        Some(_) => false,
+        None => match state.node_start.try_lock() {
+            Ok(failed) => failed.is_some(),
+            Err(_) => {
+                return Err(error(
+                    ErrorCode::Internal,
+                    "its Tailscale device is still starting; try again once it has",
+                ));
+            }
+        },
+    };
     // The old node's own saves stop first (waiting for one under way), so
     // nothing it persists later lands over the adopted sign-in. Then the
     // adopted one is saved; only once it is does the old device go.
@@ -116,24 +136,28 @@ pub async fn adopt(state: &Arc<State>, hex: &str, name: &str) -> Result<Adoption
     // The old device is signed out. Its keys are kept nowhere now (the
     // Keychain item holds the adopted sign-in; Linux's backup copy is
     // deleted), so a sign-out that fails (offline) leaves a device nothing
-    // can use; the log says to remove it.
-    if let Some(node) = crate::api::settled_node(state).await {
-        match tokio::task::spawn_blocking(move || node.logout()).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => eprintln!(
-                "zettyd: the old Tailscale device was not signed out ({e}); \
-                 remove it in the tailnet's admin console"
-            ),
-            Err(e) => eprintln!("zettyd: signing out the old Tailscale device failed: {e}"),
-        }
-    }
+    // can use: the answer says so, for its owner to remove it.
+    let old_device_left = match state.transport.get().cloned().or(old) {
+        None => start_failed,
+        Some(node) => match tokio::task::spawn_blocking(move || node.logout()).await {
+            Ok(Ok(())) => false,
+            Ok(Err(e)) => {
+                eprintln!("zettyd: the old Tailscale device was not signed out ({e})");
+                true
+            }
+            Err(e) => {
+                eprintln!("zettyd: signing out the old Tailscale device failed: {e}");
+                true
+            }
+        },
+    };
     let root = state.state_root.clone();
     if let Ok(Err(e)) =
         tokio::task::spawn_blocking(move || transport::drop_state_backup(&root)).await
     {
         eprintln!("zettyd: could not delete the old sign-in's backup: {e}");
     }
-    Ok(Adoption::Done)
+    Ok(Adoption::Done { old_device_left })
 }
 
 /// Exits the server once `Adopted` has had time to go out.
