@@ -226,6 +226,12 @@ public enum ControlRequest: Equatable, Sendable {
     /// it they move too, ending what they run (an agent is still resumed).
     /// Answered with `.zmxMigration` at once; the moves follow, one at a time.
     case zmxMigrate(pane: String?, force: Bool = false)
+    /// Move panes in zmx onto Zetty's server (`zetty migrate`): every
+    /// project's, `project`'s, or the one pane whose short id starts with
+    /// `pane`. Turns `zetty-server` on and switches the projects first;
+    /// `dryRun` only says what it would do. Answered with `.serverMigration`
+    /// before the panes move (`ServerMigration`).
+    case serverMigrate(pane: String?, project: String?, force: Bool = false, dryRun: Bool = false)
     /// Open the targeted pane's project (its root; a scratch pane's working
     /// directory) in the configured `editor`, Finder without one. Response
     /// `.text` naming what was opened, and with what.
@@ -295,7 +301,7 @@ extension ControlRequest {
 
 extension ControlRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background, pane, config
+        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background, pane, config, dryRun
     }
 
     public init(from decoder: Decoder) throws {
@@ -485,6 +491,11 @@ extension ControlRequest: Codable {
         case "zmx-migrate":
             self = .zmxMigrate(pane: try container.decodeIfPresent(String.self, forKey: .pane),
                                force: try decodeForce())
+        case "migrate":
+            self = .serverMigrate(pane: try container.decodeIfPresent(String.self, forKey: .pane),
+                                  project: try container.decodeIfPresent(String.self, forKey: .project),
+                                  force: try decodeForce(),
+                                  dryRun: try container.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false)
         case "edit":
             self = .openInEditor(
                 target: try container.decodeIfPresent(PaneSelector.self, forKey: .target) ?? .focused)
@@ -695,6 +706,12 @@ extension ControlRequest: Codable {
             try container.encode("zmx-migrate", forKey: .command)
             try container.encodeIfPresent(pane, forKey: .pane)
             try container.encode(force, forKey: .force)
+        case .serverMigrate(let pane, let project, let force, let dryRun):
+            try container.encode("migrate", forKey: .command)
+            try container.encodeIfPresent(pane, forKey: .pane)
+            try container.encodeIfPresent(project, forKey: .project)
+            try container.encode(force, forKey: .force)
+            try container.encode(dryRun, forKey: .dryRun)
         case .openInEditor(let target):
             try container.encode("edit", forKey: .command)
             try container.encode(target, forKey: .target)
@@ -728,6 +745,8 @@ public enum ControlResponse: Equatable, Sendable {
     case signIn(RemoteSignInReport)
     /// What `zetty zmx migrate` moves and leaves.
     case zmxMigration(ZmxMigrationReport)
+    /// What `zetty migrate` switches, moves and leaves.
+    case serverMigration(ServerMigrationReport)
     /// What `zetty config` answers.
     case config(ConfigReport)
     case error(String)
@@ -778,6 +797,78 @@ public struct ZmxMigrationReport: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         bundledVersion = try c.decodeIfPresent(String.self, forKey: .bundledVersion)
+        moving = try c.decodeIfPresent([Pane].self, forKey: .moving) ?? []
+        left = try c.decodeIfPresent([Pane].self, forKey: .left) ?? []
+    }
+}
+
+/// What `zetty migrate` answers, before the panes move: whether it turned the
+/// server on, the projects it switched (or could not), and the panes moving
+/// and left, with the reason. Every field decodes with a default, so an
+/// older CLI or app never throws on the other's payload.
+public struct ServerMigrationReport: Codable, Equatable, Sendable {
+    public struct Refusal: Codable, Equatable, Sendable {
+        public let project: String
+        public let reason: String
+        public init(project: String, reason: String) {
+            self.project = project
+            self.reason = reason
+        }
+    }
+
+    public struct Pane: Codable, Equatable, Sendable {
+        /// The 8-hex short id of the pane as it was (a moved pane gets a new one).
+        public let pane: String
+        public let project: String
+        /// Why it was left; nil for a pane being moved.
+        public let reason: String?
+
+        public init(pane: String, project: String, reason: String? = nil) {
+            self.pane = pane
+            self.project = project
+            self.reason = reason
+        }
+
+        private enum CodingKeys: String, CodingKey { case pane, project, reason }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            pane = try c.decodeIfPresent(String.self, forKey: .pane) ?? ""
+            project = try c.decodeIfPresent(String.self, forKey: .project) ?? ""
+            reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        }
+    }
+
+    public var dryRun: Bool
+    public var serverTurnedOn: Bool
+    /// Projects switched to Zetty's server now, by name.
+    public var switched: [String]
+    /// Home's Server Panes was turned on.
+    public var homePanes: Bool
+    public var refused: [Refusal]
+    public var moving: [Pane]
+    public var left: [Pane]
+
+    public init(dryRun: Bool = false, serverTurnedOn: Bool = false, switched: [String] = [],
+                homePanes: Bool = false, refused: [Refusal] = [], moving: [Pane] = [], left: [Pane] = []) {
+        self.dryRun = dryRun
+        self.serverTurnedOn = serverTurnedOn
+        self.switched = switched
+        self.homePanes = homePanes
+        self.refused = refused
+        self.moving = moving
+        self.left = left
+    }
+
+    private enum CodingKeys: String, CodingKey { case dryRun, serverTurnedOn, switched, homePanes, refused, moving, left }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dryRun = try c.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
+        serverTurnedOn = try c.decodeIfPresent(Bool.self, forKey: .serverTurnedOn) ?? false
+        switched = try c.decodeIfPresent([String].self, forKey: .switched) ?? []
+        homePanes = try c.decodeIfPresent(Bool.self, forKey: .homePanes) ?? false
+        refused = try c.decodeIfPresent([Refusal].self, forKey: .refused) ?? []
         moving = try c.decodeIfPresent([Pane].self, forKey: .moving) ?? []
         left = try c.decodeIfPresent([Pane].self, forKey: .left) ?? []
     }
@@ -845,7 +936,7 @@ public struct AccountsSnapshot: Codable, Equatable, Sendable {
 
 extension ControlResponse: Codable {
     private enum CodingKeys: String, CodingKey {
-        case ok, status, pane, text, error, accounts, remote, signIn, zmxMigration, config
+        case ok, status, pane, text, error, accounts, remote, signIn, zmxMigration, serverMigration, config
     }
 
     public init(from decoder: Decoder) throws {
@@ -866,6 +957,8 @@ extension ControlResponse: Codable {
             self = .signIn(report)
         } else if let report = try container.decodeIfPresent(ZmxMigrationReport.self, forKey: .zmxMigration) {
             self = .zmxMigration(report)
+        } else if let report = try container.decodeIfPresent(ServerMigrationReport.self, forKey: .serverMigration) {
+            self = .serverMigration(report)
         } else if let report = try container.decodeIfPresent(ConfigReport.self, forKey: .config) {
             self = .config(report)
         } else {
@@ -899,6 +992,9 @@ extension ControlResponse: Codable {
         case .zmxMigration(let report):
             try container.encode(true, forKey: .ok)
             try container.encode(report, forKey: .zmxMigration)
+        case .serverMigration(let report):
+            try container.encode(true, forKey: .ok)
+            try container.encode(report, forKey: .serverMigration)
         case .config(let report):
             try container.encode(true, forKey: .ok)
             try container.encode(report, forKey: .config)

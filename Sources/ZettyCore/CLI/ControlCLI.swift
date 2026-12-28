@@ -1651,6 +1651,25 @@ public enum ControlCLI {
         return lines
     }
 
+    /// The human-readable `zetty migrate` answer. Pure, so it is testable.
+    public static func serverMigrationLines(_ report: ServerMigrationReport) -> [String] {
+        let dry = report.dryRun
+        var lines: [String] = []
+        if report.serverTurnedOn { lines.append(dry ? "would turn on Zetty's server" : "turned on Zetty's server") }
+        lines += report.switched.map { dry ? "would switch \($0) to Zetty's server" : "switched \($0) to Zetty's server" }
+        if report.homePanes {
+            lines.append(dry ? "Home: new panes would start on Zetty's server" : "Home: new panes start on Zetty's server")
+        }
+        lines += report.refused.map { "couldn't switch \($0.project): \($0.reason); its panes stay in zmx" }
+        lines += report.moving.map {
+            (dry ? "would move " : "moving ") + "\($0.pane) (\($0.project)) to Zetty's server"
+        }
+        lines += report.left.map { "left \($0.pane) (\($0.project)): \($0.reason ?? "not moved")" }
+        guard !lines.isEmpty else { return ["every pane already runs on Zetty's server"] }
+        if !dry, !report.left.isEmpty { lines.append("run zetty migrate again to move the ones left") }
+        return lines
+    }
+
     private static func runNewTab(_ arguments: [String]) -> Int32 {
         var project: String?
         var account: String?
