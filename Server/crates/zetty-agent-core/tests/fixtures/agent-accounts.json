@@ -1,0 +1,24 @@
+{
+  "accounts" : [
+    {
+      "agentID" : "claude",
+      "colorID" : "teal",
+      "directory" : "~/.zetty/accounts/work",
+      "id" : "work",
+      "lastKnownEmail" : "someone@example.com",
+      "name" : "Work"
+    },
+    {
+      "agentID" : "codex",
+      "directory" : "/Users/me/.zetty/accounts/side",
+      "id" : "side",
+      "name" : "Side Codex"
+    },
+    {
+      "directory" : "~/.zetty/accounts/old",
+      "id" : "old",
+      "name" : "Old"
+    }
+  ],
+  "schemaVersion" : 1
+}

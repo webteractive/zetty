@@ -2,8 +2,10 @@
 //! and the app (through `zetty-client`'s `zcore_*` functions) for zmx panes.
 //! Design: `docs/superpowers/specs/2026-12-29-server-run-agent-features-design.md`.
 
+pub mod accounts;
 pub mod compact;
 pub mod foreground;
+pub mod lines;
 pub mod seams;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
