@@ -11,7 +11,9 @@ use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
 use crate::recovery::{self, Resume};
-use crate::{hibernate, sessions, transcripts};
+use zetty_agent_core::transcripts;
+
+use crate::{hibernate, sessions};
 
 /// One wake of a project at a time. A second that arrives while one runs
 /// (`zetty-rs send` to two panes of a hibernated project) waits for it, then

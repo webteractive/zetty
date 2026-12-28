@@ -20,8 +20,11 @@ use zetty_model::{Edit, Id, Pane, Workspace};
 use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
-use crate::compact::{self, Handoff, HolderPane, Timing};
-use crate::{durable, sessions, transcripts};
+use zetty_agent_core::compact::{self, Handoff, Timing};
+use zetty_agent_core::transcripts;
+
+use crate::holder_pane::HolderPane;
+use crate::{durable, sessions};
 
 /// Shortened timings for tests (`ZETTY_HANDOFF_TIMING=test`, debug builds
 /// only: a release server always gives an agent the app's time).

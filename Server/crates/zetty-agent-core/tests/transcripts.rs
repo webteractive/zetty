@@ -1,14 +1,11 @@
 //! Finding an agent's transcript in a temp home: Claude's by its folder's
 //! slug (or a scan), Codex's by a bounded walk of its sessions.
 
-mod common;
-
 use std::path::Path;
 
-use common::private_dir;
+use zetty_agent_core::transcripts::{conversation_exists, find, read_from, read_head, read_tail};
 use zetty_model::accounts::Account;
 use zetty_model::agents::{AgentInfo, Harness};
-use zettyd::transcripts::{conversation_exists, find, read_from, read_head, read_tail};
 
 fn agent(harness: Harness, session: &str, cwd: &str, config: Option<&str>) -> AgentInfo {
     AgentInfo {
@@ -136,4 +133,17 @@ fn read_tail_reads_only_the_tail() {
     let (appended, at) = read_from(&f, size).unwrap();
     assert_eq!(appended, "{\"new\":1}\n");
     assert_eq!(at, size + 10);
+}
+
+fn private_dir(prefix: &str) -> tempfile::TempDir {
+    let d = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in("/tmp")
+        .unwrap();
+    std::fs::set_permissions(
+        d.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    d
 }

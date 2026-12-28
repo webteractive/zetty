@@ -1,0 +1,9 @@
+//! Zetty's agent features, written once: zettyd runs them for server panes
+//! and the app (through `zetty-client`'s `zcore_*` functions) for zmx panes.
+//! Design: `docs/superpowers/specs/2026-12-29-server-run-agent-features-design.md`.
+
+pub mod compact;
+pub mod seams;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+pub mod transcripts;

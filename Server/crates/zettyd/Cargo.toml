@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 zetty-proto.workspace = true
 zetty-model.workspace = true
+zetty-agent-core.workspace = true
 nix.workspace = true
 libc.workspace = true
 serde_json.workspace = true
@@ -24,3 +25,4 @@ tailnet = ["dep:security-framework"]
 
 [dev-dependencies]
 tempfile.workspace = true
+zetty-agent-core = { workspace = true, features = ["testing"] }

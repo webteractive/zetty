@@ -4,30 +4,25 @@
 //! `.compact` and `HandoffCompactor.run`, with the same failure words
 //! (`.hydra/rules/hibernation-handoffs.md`).
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+pub use crate::seams::Pane;
+use crate::transcripts;
 use zetty_model::agents::{AgentInfo, Harness};
 use zetty_model::handoff::{
     PaneResult, compaction_line, has_compacted, has_reply, needs_compaction,
 };
 use zetty_model::prompt_box::{
-    self, Readiness, box_is_empty, is_compacting, keys, readiness, says_nothing_to_compact,
+    Readiness, box_is_empty, is_compacting, keys, readiness, says_nothing_to_compact,
     shows_compacted,
 };
-use zetty_proto::local::socket_path;
-use zetty_proto::{Frame, Msg};
-
-use crate::client::Conn;
-use crate::registry::holder_call;
-use crate::transcripts;
 
 /// How much of a transcript is read to judge it, from either end.
 const TRANSCRIPT_READ: u64 = 4 << 20;
 /// How much of a pane's history is read for its box.
-const SCREEN_READ: usize = 64 * 1024;
+pub const SCREEN_READ: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
@@ -54,44 +49,6 @@ impl Timing {
         settle: Duration::from_millis(1500),
         enter_delay: Duration::from_millis(300),
     };
-}
-
-/// A pane to read and type into.
-pub trait Pane {
-    /// The screen and recent history, styles included.
-    fn screen(&self) -> io::Result<String>;
-    fn send(&self, bytes: &[u8]) -> io::Result<()>;
-}
-
-/// A pane's session, through its holder.
-pub struct HolderPane {
-    pub holders: PathBuf,
-    pub session: String,
-}
-
-const HOLDER_TIMEOUT: Duration = Duration::from_secs(2);
-
-impl Pane for HolderPane {
-    fn screen(&self) -> io::Result<String> {
-        match holder_call(
-            &self.holders,
-            &self.session,
-            Msg::Capture { vt: true },
-            HOLDER_TIMEOUT,
-        )? {
-            Msg::Captured { text } => Ok(prompt_box::tail(text.as_bytes(), SCREEN_READ)),
-            other => Err(io::Error::other(format!("unexpected answer {other:?}"))),
-        }
-    }
-
-    fn send(&self, bytes: &[u8]) -> io::Result<()> {
-        let mut conn = Conn::to_holder(
-            &socket_path(&self.holders, &self.session),
-            "zettyd",
-            HOLDER_TIMEOUT,
-        )?;
-        conn.send(&Frame::Input(bytes.to_vec()))
-    }
 }
 
 const DRAFT: &str = "its prompt box holds a draft or a question";

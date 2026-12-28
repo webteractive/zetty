@@ -534,6 +534,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zetty-agent-core"
+version = "0.1.64"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zetty-agent-core",
+ "zetty-model",
+]
+
+[[package]]
 name = "zetty-cli"
 version = "0.1.64"
 dependencies = [
@@ -599,6 +610,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "zetty-agent-core",
  "zetty-model",
  "zetty-proto",
 ]

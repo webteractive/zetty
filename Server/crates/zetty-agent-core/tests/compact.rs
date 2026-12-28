@@ -2,18 +2,15 @@
 //! `ZmxRunner.submit` and `.compact`, against a scripted pane that draws a
 //! Claude or Codex box and writes the transcript the way the harness does.
 
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use common::private_dir;
+use zetty_agent_core::compact::{Pane, Timing, await_own, compact, submit, transcript_end};
 use zetty_model::agents::{AgentInfo, Harness};
 use zetty_model::handoff::PaneResult;
 use zetty_model::prompt_box::keys;
-use zettyd::compact::{Pane, Timing, await_own, compact, submit, transcript_end};
 
 const TIMING: Timing = Timing {
     deadline: Duration::from_secs(5),
@@ -354,4 +351,17 @@ fn an_unknown_transcript_end_is_never_read_from_the_start() {
         await_own(home.path(), &agent, None, &TIMING, &not_cancelled()),
         PaneResult::Failed("its transcript could not be read".into())
     );
+}
+
+fn private_dir(prefix: &str) -> tempfile::TempDir {
+    let d = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in("/tmp")
+        .unwrap();
+    std::fs::set_permissions(
+        d.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    d
 }

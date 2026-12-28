@@ -13,10 +13,10 @@ pub mod claude_hooks;
 /// The blocking client, which the app's library shares from zetty-proto.
 pub use zetty_proto::client;
 pub mod clone;
-pub mod compact;
 pub mod dirs;
 pub mod durable;
 pub mod hibernate;
+pub mod holder_pane;
 pub mod incoming;
 #[cfg(debug_assertions)]
 pub mod loopback;
@@ -40,7 +40,6 @@ pub mod status;
 pub mod switch;
 #[cfg(feature = "tailnet")]
 pub mod tailnet;
-pub mod transcripts;
 pub mod transport;
 pub mod update;
 pub mod wake;

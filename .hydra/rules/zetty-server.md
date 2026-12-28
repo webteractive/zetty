@@ -917,7 +917,8 @@ here too). How each is carried out:
   answers `Woke { agents: 0 }`, since both would type each resume line and
   the second lands in the agent the first started
   (`two_wakes_at_once_type_the_resume_line_once`, 2026-12-20 bug sweep).
-- **Hibernate handoffs** (`hibernate.rs`, `compact.rs`, the rules in
+- **Hibernate handoffs** (`hibernate.rs`, the agent core's `compact.rs`
+  and `transcripts.rs` in `crates/zetty-agent-core`, the rules in
   zetty-model's `handoff` and `prompt_box`, the app's behavior in
   `hibernation-handoffs.md`). `Hibernate { project, handoff, own }` answers
   at once with `Hibernating { compacting, own }`. Each agent pane is
