@@ -94,3 +94,12 @@ import Testing
     let legacy = try #require(AgentEvent.parse(line: #"{"cwd": "/p", "agent": "claude", "event": "running"}"#))
     #expect(legacy.report().loop == nil)
 }
+
+// Typed after `--resume`, an id starting with `-` is read as a flag: Claude's
+// `--resume [id]` takes its value optionally (commit security review).
+@Test func aSessionIDNeverStartsWithADash() {
+    for bad in ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "-x", ".hidden", "_x"] {
+        #expect(AgentEvent.isValidSessionID(bad) == false, "\(bad)")
+    }
+    #expect(AgentEvent.isValidSessionID("0b5e7c1a-1111-4222-8333-444455556666"))
+}

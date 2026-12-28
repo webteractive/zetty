@@ -265,7 +265,13 @@ pub fn latest_session(
                 let first = head.lines().find(|l| !l.trim().is_empty())?;
                 let id = json_str(first, &["payload", "id"])?;
                 let recorded = json_str(first, &["payload", "cwd"])?;
-                (free(&id) && accepted.contains(&recorded)).then_some(id)
+                // The id the file is named for, so its content cannot
+                // name another.
+                let named = path
+                    .file_name()?
+                    .to_str()?
+                    .ends_with(&format!("-{id}.jsonl"));
+                (named && free(&id) && accepted.contains(&recorded)).then_some(id)
             })
         }
         Harness::Other(_) => None,

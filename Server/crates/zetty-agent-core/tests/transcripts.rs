@@ -227,3 +227,22 @@ fn an_accounts_conversations_are_looked_for_in_its_own_store() {
         None
     );
 }
+
+// A rollout's first line is its content, not its name: an id that is not
+// the one the file is named for is not trusted (commit security review).
+#[test]
+fn a_rollout_whose_name_does_not_carry_its_id_is_not_used() {
+    let home = private_dir("ls");
+    let dir = home.path().join(".codex/sessions/2026/12/29");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("rollout-2026-12-29T09-00-00-{NEW}.jsonl")),
+        format!("{{\"payload\":{{\"id\":\"{OLD}\",\"cwd\":\"/w\"}}}}\n"),
+    )
+    .unwrap();
+    let none = std::collections::BTreeSet::new();
+    assert_eq!(
+        latest_session(home.path(), &Harness::Codex, "/w", None, &none),
+        None
+    );
+}

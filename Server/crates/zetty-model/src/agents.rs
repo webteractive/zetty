@@ -478,9 +478,12 @@ fn within(last: Option<f64>, at: f64) -> bool {
     last.is_some_and(|l| (at - l).abs() <= AgentBoard::COLLAPSE_WINDOW)
 }
 
-/// A harness conversation id that can be typed into a shell as it is.
+/// A harness conversation id that can be typed into a shell as it is. It
+/// starts with a letter or digit: after `--resume`, one starting with `-`
+/// is read as a flag (Claude's `--resume [id]` takes its value optionally).
 pub fn valid_session_id(s: &str) -> bool {
     (1..=128).contains(&s.len())
+        && s.as_bytes()[0].is_ascii_alphanumeric()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }

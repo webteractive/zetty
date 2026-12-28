@@ -69,10 +69,12 @@ public struct AgentEvent: Equatable, Sendable {
         return report
     }
 
-    /// `[A-Za-z0-9._-]{1,128}` — everything Claude and Codex emit, nothing a
-    /// shell could interpret.
+    /// `[A-Za-z0-9][A-Za-z0-9._-]{0,127}` — everything Claude and Codex emit,
+    /// nothing a shell could interpret. It starts with a letter or digit:
+    /// after `--resume`, one starting with `-` is read as a flag.
     public static func isValidSessionID(_ raw: String) -> Bool {
-        guard !raw.isEmpty, raw.utf8.count <= 128 else { return false }
+        guard let first = raw.unicodeScalars.first, raw.utf8.count <= 128,
+              first.isASCII, CharacterSet.alphanumerics.contains(first) else { return false }
         return raw.unicodeScalars.allSatisfy { scalar in
             switch scalar {
             case "A"..."Z", "a"..."z", "0"..."9", ".", "_", "-": return true

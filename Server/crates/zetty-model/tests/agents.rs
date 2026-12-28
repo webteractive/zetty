@@ -570,3 +570,19 @@ fn an_account_takes_only_what_a_resume_line_can_type() {
     }
     assert!(Account::new(Harness::Claude, "wörk", "/tmp/ünï").is_ok());
 }
+
+// Typed after `--resume`, an id starting with `-` is read as a flag: Claude's
+// `--resume [id]` takes its value optionally (commit security review).
+#[test]
+fn a_session_id_never_starts_with_a_dash() {
+    for bad in [
+        "--dangerously-skip-permissions",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "-x",
+        ".hidden",
+        "_x",
+    ] {
+        assert!(!valid_session_id(bad), "{bad}");
+    }
+    assert!(valid_session_id("0b5e7c1a-1111-4222-8333-444455556666"));
+}
