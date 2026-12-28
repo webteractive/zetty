@@ -16,3 +16,4 @@ pub mod seams;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod transcripts;
+pub mod wake;
