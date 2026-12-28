@@ -49,7 +49,7 @@ impl World {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, CHAT).unwrap();
         }
-        let report = json!({"pane": pane, "harness": "claude", "state": state, "at": 1.0,
+        let report = json!({"pane": pane, "harness": "claude", "state": state, "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64(),
                             "session": conv, "cwd": "/tmp", "config": ""});
         let mut c = zettyd::client::Conn::connect(&self.s.socket(), "test").unwrap();
         assert!(matches!(

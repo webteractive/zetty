@@ -177,8 +177,10 @@ fn an_agent_that_left_the_foreground_ends_after_two_probes() {
     let (pane, _) = pane(&mut c);
     // An idle shell is in front: the reported agent is not there.
     send_report(&mut c, &pane, "running");
+    assert_eq!(agent_state(&mut c, &pane).as_deref(), Some("running"));
+    // Ended clears the pane, as in the app's board.
     wait_for("the agent to end", 6, || {
-        agent_state(&mut c, &pane).as_deref() == Some("ended")
+        agent_state(&mut c, &pane).is_none()
     });
     // An ended agent is not resumed after a reboot: the workspace forgets it.
     wait_for("the saved conversation to go", 3, || {
@@ -295,4 +297,39 @@ fn a_client_cannot_set_a_panes_agent() {
         other => panic!("{other:?}"),
     };
     assert!(!ws.to_string().contains("\"other\""), "{ws}");
+}
+
+/// zettyd's own rule on top of the board (it has no replay): a status no
+/// report has confirmed for longer than the board's replay age is idle as
+/// soon as the probe sees the shell, before the second miss would end it.
+#[test]
+fn a_stale_waiting_status_ages_to_idle_on_the_first_miss() {
+    use zetty_model::Id;
+    use zetty_model::agents::{AgentBoard, AgentReport, AgentState, Harness, ReportSource};
+    use zettyd::agents::age_stale_on_miss;
+
+    let t0 = 1_000_000.0;
+    let ask = |pane| AgentReport {
+        pane,
+        harness: Harness::Claude,
+        state: AgentState::NeedsAttention,
+        at: t0,
+        source: ReportSource::Hook,
+        confirmed_at: None,
+        session: None,
+        cwd: None,
+        loop_id: None,
+        config: None,
+        message: None,
+    };
+    let (mut b, p) = (AgentBoard::default(), Id::random());
+    b.apply(ask(p), false, t0);
+    assert!(
+        !age_stale_on_miss(&mut b, p, t0 + 60.0),
+        "a fresh prompt stays"
+    );
+    let later = t0 + 16.0 * 60.0;
+    b.observe_foreground(p, Some(""), later);
+    assert!(age_stale_on_miss(&mut b, p, later));
+    assert_eq!(b.status(p).map(|a| a.state), Some(AgentState::Idle));
 }

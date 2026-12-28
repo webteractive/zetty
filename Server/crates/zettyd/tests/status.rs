@@ -95,11 +95,16 @@ fn an_agent_pane_shows_its_status() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs_f64();
-    for (state, shown) in [
+    // Each report later than the one before: a tie with the same source loses.
+    for (i, (state, shown)) in [
         ("running", "running"),
         ("needs_attention", "needsAttention"),
         ("idle", "idle"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = at - 10.0 + i as f64;
         let r = c
             .request(Msg::AgentReport {
                 report: json!({"pane": pane, "harness": "claude", "state": state, "at": at,

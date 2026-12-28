@@ -805,11 +805,17 @@ here too). How each is carried out:
 ## Agents
 
 - **The board** (`zetty_model::agents`) is the app's `AgentStatusBoard`
-  rules (`agent-detection.md`), ported: newest report wins, a report never
-  counts as newer than its arrival, a prompt waits for the loop that asked,
-  a stale running or waiting status ages to idle unless the agent is in
-  front. It lives in memory; statuses are pushed (`AgentStatus`) only when
-  what shows changes, and `GetAgents` answers them all.
+  rules (`agent-detection.md`), ported rule for rule (`AgentBoard::apply`,
+  `observe_foreground`; the Swift tests have Rust twins): newest report
+  wins and a tie goes to the later source (hook < terminal < mod), a report
+  never counts as newer than its arrival, a prompt waits until every loop
+  that asked moves on, misses reset only on presence, and an end clears the
+  pane (`GetAgents` leaves it out; the push says `ended`). zettyd adds one
+  rule of its own, having no replay: a running or waiting status no report
+  has confirmed for 15 minutes ages to idle on the first miss
+  (`age_stale_on_miss`). It lives in memory; statuses are pushed
+  (`AgentStatus`) only when what shows changes, and `GetAgents` answers
+  them all.
 - **Presence comes from the pty**: zettyd reads what is in front from the
   process group a holder's `Info` sends (`agents::front`): the shell, a
   program, or **unknown** (no group: never read as either, so a failed read

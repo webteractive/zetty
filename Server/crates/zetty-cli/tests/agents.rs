@@ -20,7 +20,7 @@ fn status(s: &Server) -> Value {
 /// Has the pane's agent report conversation conv-1, and waits until the
 /// server keeps it.
 fn agent_reports(s: &Server, pane: &str, state: &str) {
-    let report = json!({"pane": pane, "harness": "claude", "state": state, "at": 1.0,
+    let report = json!({"pane": pane, "harness": "claude", "state": state, "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64(),
                         "session": "conv-1", "cwd": "/tmp", "config": ""});
     assert!(matches!(
         conn(s).request(Msg::AgentReport { report }).unwrap(),

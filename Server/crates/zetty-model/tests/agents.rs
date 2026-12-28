@@ -1,7 +1,16 @@
+//! The agent board: the app's `AgentStatusBoardTests`, case for case (same
+//! times, same assertions), then the resume line.
+
+use std::collections::BTreeSet;
+
 use zetty_model::Id;
 use zetty_model::agents::{
-    AgentBoard, AgentReport, AgentState, Harness, resume_line, valid_session_id,
+    AgentBoard, AgentReport, AgentState, Harness, ReportSource, harness_from_name, resume_line,
+    valid_session_id,
 };
+
+use AgentState::{Ended, Idle, NeedsAttention, Running};
+use ReportSource::{Hook, Mod, Terminal};
 
 const NOW: f64 = 1_000_000.0;
 
@@ -11,10 +20,27 @@ fn report(pane: Id, state: AgentState, at: f64) -> AgentReport {
         harness: Harness::Claude,
         state,
         at,
-        session: Some("abc-123".into()),
-        cwd: Some("/tmp/x".into()),
+        source: Hook,
+        confirmed_at: None,
+        session: None,
+        cwd: None,
         loop_id: None,
         config: None,
+        message: None,
+    }
+}
+
+fn from(pane: Id, state: AgentState, at: f64, source: ReportSource) -> AgentReport {
+    AgentReport {
+        source,
+        ..report(pane, state, at)
+    }
+}
+
+fn looped(pane: Id, state: AgentState, at: f64, l: &str) -> AgentReport {
+    AgentReport {
+        loop_id: Some(l.into()),
+        ..report(pane, state, at)
     }
 }
 
@@ -22,121 +48,404 @@ fn state(b: &AgentBoard, pane: Id) -> Option<AgentState> {
     b.status(pane).map(|a| a.state)
 }
 
-#[test]
-fn newest_report_wins() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    b.report(report(p, AgentState::Running, NOW - 1.0), NOW);
-    b.report(report(p, AgentState::Idle, NOW - 5.0), NOW);
-    assert_eq!(
-        state(&b, p),
-        Some(AgentState::Running),
-        "an older report lost"
-    );
-    b.report(report(p, AgentState::Idle, NOW), NOW);
-    assert_eq!(state(&b, p), Some(AgentState::Idle));
+fn board() -> (AgentBoard, Id) {
+    (AgentBoard::default(), Id::random())
 }
 
 #[test]
-fn a_future_timestamp_counts_as_its_arrival() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    b.report(report(p, AgentState::Running, NOW + 3600.0), NOW);
-    // A report from a second later must still win over the future one.
-    b.report(report(p, AgentState::Idle, NOW + 1.0), NOW + 1.0);
-    assert_eq!(state(&b, p), Some(AgentState::Idle));
+fn newer_report_wins() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    let result = b.apply(report(p, Idle, 11.0), false, 11.0);
+    assert!(result.accepted);
+    assert_eq!(state(&b, p), Some(Idle));
 }
 
 #[test]
-fn a_waiting_loop_stays_waiting_until_it_moves_on() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    let mut ask = report(p, AgentState::NeedsAttention, NOW);
-    ask.loop_id = Some("main".into());
-    b.report(ask, NOW);
-    let mut other = report(p, AgentState::Running, NOW + 1.0);
-    other.loop_id = Some("sub-7".into());
-    b.report(other, NOW + 1.0);
-    assert_eq!(
-        state(&b, p),
-        Some(AgentState::NeedsAttention),
-        "another loop resolved the prompt"
-    );
-    let mut same = report(p, AgentState::Running, NOW + 2.0);
-    same.loop_id = Some("main".into());
-    b.report(same, NOW + 2.0);
-    assert_eq!(state(&b, p), Some(AgentState::Running));
+fn older_report_is_ignored() {
+    let (mut b, p) = board();
+    b.apply(from(p, Idle, 11.0, Mod), false, 11.0);
+    let late = b.apply(report(p, Running, 10.0), false, 12.0);
+    assert!(!late.accepted);
+    assert_eq!(state(&b, p), Some(Idle));
 }
 
 #[test]
-fn a_report_with_no_loop_speaks_for_the_whole_pane() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    let mut ask = report(p, AgentState::NeedsAttention, NOW);
-    ask.loop_id = Some("sub-7".into());
-    b.report(ask, NOW);
-    b.report(report(p, AgentState::Idle, NOW + 1.0), NOW + 1.0);
-    assert_eq!(state(&b, p), Some(AgentState::Idle));
-}
-
-#[test]
-fn two_probes_with_the_shell_in_front_end_the_agent() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    b.report(report(p, AgentState::Running, NOW), NOW);
+fn tie_goes_to_the_mod() {
+    let (mut hook_first, p) = board();
+    hook_first.apply(from(p, Running, 10.0, Hook), false, 10.0);
     assert!(
-        b.probe(p, false, NOW + 2.0).is_none(),
-        "one miss is not an end"
+        hook_first
+            .apply(from(p, Idle, 10.0, Mod), false, 10.0)
+            .accepted
     );
-    assert_eq!(state(&b, p), Some(AgentState::Running));
-    let change = b.probe(p, false, NOW + 4.0).expect("the end is a change");
-    assert_eq!(change.agent.state, AgentState::Ended);
-    // A hit in between resets the count.
-    b.report(report(p, AgentState::Running, NOW + 10.0), NOW + 10.0);
-    b.probe(p, false, NOW + 12.0);
-    b.probe(p, true, NOW + 14.0);
-    b.probe(p, false, NOW + 16.0);
-    assert_eq!(state(&b, p), Some(AgentState::Running));
-}
+    assert_eq!(state(&hook_first, p), Some(Idle));
 
-#[test]
-fn a_probe_end_outranks_earlier_reports() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    b.report(report(p, AgentState::Running, NOW), NOW);
-    b.probe(p, false, NOW + 2.0);
-    b.probe(p, false, NOW + 4.0);
-    // A report written before the end, delivered after it.
-    b.report(report(p, AgentState::Running, NOW + 3.0), NOW + 5.0);
-    assert_eq!(state(&b, p), Some(AgentState::Ended));
-    // A new agent started later is seen.
-    b.report(report(p, AgentState::Idle, NOW + 6.0), NOW + 6.0);
-    assert_eq!(state(&b, p), Some(AgentState::Idle));
-}
-
-#[test]
-fn a_stale_waiting_status_ages_to_idle_unless_the_agent_is_in_front() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    b.report(report(p, AgentState::NeedsAttention, NOW), NOW);
-    let later = NOW + 16.0 * 60.0;
-    b.probe(p, true, later);
-    assert_eq!(
-        state(&b, p),
-        Some(AgentState::NeedsAttention),
-        "a prompt left over lunch is still pending"
-    );
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    b.report(report(p, AgentState::NeedsAttention, NOW), NOW);
-    b.probe(p, false, later);
-    assert_eq!(state(&b, p), Some(AgentState::Idle));
-}
-
-#[test]
-fn statuses_change_only_when_something_shown_changes() {
-    let (mut b, p) = (AgentBoard::default(), Id::random());
-    assert!(b.report(report(p, AgentState::Running, NOW), NOW).is_some());
+    let (mut mod_first, p) = board();
+    mod_first.apply(from(p, Idle, 10.0, Mod), false, 10.0);
     assert!(
-        b.report(report(p, AgentState::Running, NOW + 1.0), NOW + 1.0)
-            .is_none()
+        !mod_first
+            .apply(from(p, Running, 10.0, Hook), false, 10.0)
+            .accepted
+    );
+    assert_eq!(state(&mod_first, p), Some(Idle));
+}
+
+#[test]
+fn same_moment_from_hook_and_mod_changes_the_dot_once() {
+    for order in [[Mod, Hook], [Hook, Mod]] {
+        let (mut b, p) = board();
+        b.apply(report(p, Running, 5.0), false, 5.0);
+        let results: Vec<_> = order
+            .iter()
+            .map(|&s| {
+                let at = if s == Mod { 10.000 } else { 10.004 };
+                b.apply(from(p, NeedsAttention, at, s), false, 10.01)
+            })
+            .collect();
+        assert_eq!(results.iter().filter(|r| r.raised_attention).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|r| r.accepted && r.changed_status())
+                .count(),
+            1
+        );
+        assert_eq!(state(&b, p), Some(NeedsAttention));
+    }
+}
+
+#[test]
+fn repeat_prompt_outside_window_raises_again() {
+    let (mut b, p) = board();
+    assert!(
+        b.apply(report(p, NeedsAttention, 10.0), false, 10.0)
+            .raised_attention
+    );
+    b.apply(report(p, Running, 11.0), false, 11.0);
+    assert!(
+        b.apply(report(p, NeedsAttention, 15.0), false, 15.0)
+            .raised_attention
+    );
+
+    let (mut quick, p) = board();
+    assert!(
+        quick
+            .apply(report(p, NeedsAttention, 10.0), false, 10.0)
+            .raised_attention
     );
     assert!(
-        b.report(report(p, AgentState::Idle, NOW + 2.0), NOW + 2.0)
-            .is_some()
+        !quick
+            .apply(report(p, NeedsAttention, 11.5), false, 11.5)
+            .raised_attention
     );
+}
+
+#[test]
+fn replay_ages_out_old_yellow() {
+    let now = 100_000.0;
+    let (mut old, p) = board();
+    let aged = old.apply(report(p, NeedsAttention, now - 901.0), true, now);
+    assert!(!aged.raised_attention);
+    old.observe_foreground(p, None, now + 3.0);
+    assert_eq!(state(&old, p), Some(Idle));
+
+    let (mut fresh, p) = board();
+    let kept = fresh.apply(report(p, NeedsAttention, now - 60.0), true, now);
+    assert_eq!(state(&fresh, p), Some(NeedsAttention));
+    assert!(!kept.raised_attention);
+}
+
+#[test]
+fn replay_ages_out_old_running() {
+    let now = 100_000.0;
+    let (mut b, p) = board();
+    b.apply(report(p, Running, now - 901.0), true, now);
+    b.observe_foreground(p, None, now + 3.0);
+    assert_eq!(state(&b, p), Some(Idle));
+}
+
+#[test]
+fn replay_keeps_an_old_prompt_the_agent_is_still_showing() {
+    let now = 100_000.0;
+    let (mut b, p) = board();
+    b.apply(report(p, NeedsAttention, now - 3600.0), true, now);
+    let probed = b.observe_foreground(p, Some("claude"), now + 3.0).unwrap();
+    assert!(!probed.changed_status());
+    b.observe_foreground(p, None, now + 6.0);
+    assert_eq!(state(&b, p), Some(NeedsAttention));
+}
+
+#[test]
+fn replay_ages_a_legacy_line_at_once() {
+    let (mut b, p) = board();
+    b.apply(report(p, NeedsAttention, 0.0), true, 100_000.0);
+    assert_eq!(state(&b, p), Some(Idle));
+}
+
+#[test]
+fn another_loops_tool_call_leaves_the_prompt_pending() {
+    let (mut b, p) = board();
+    b.apply(looped(p, NeedsAttention, 10.0, "agent-a"), false, 10.0);
+    let other = b.apply(looped(p, Running, 11.0, "agent-b"), false, 11.0);
+    assert!(!other.changed_status());
+    assert_eq!(state(&b, p), Some(NeedsAttention));
+    b.apply(looped(p, Running, 12.0, "main"), false, 12.0);
+    assert_eq!(state(&b, p), Some(NeedsAttention));
+}
+
+#[test]
+fn the_asking_loops_tool_call_resolves_its_prompt() {
+    let (mut b, p) = board();
+    b.apply(looped(p, NeedsAttention, 10.0, "agent-a"), false, 10.0);
+    b.apply(looped(p, Running, 15.0, "agent-a"), false, 15.0);
+    assert_eq!(state(&b, p), Some(Running));
+}
+
+#[test]
+fn two_pending_prompts_need_both_resolved() {
+    let (mut b, p) = board();
+    b.apply(looped(p, NeedsAttention, 10.0, "agent-a"), false, 10.0);
+    b.apply(looped(p, NeedsAttention, 11.0, "agent-b"), false, 11.0);
+    b.apply(looped(p, Running, 12.0, "agent-a"), false, 12.0);
+    assert_eq!(state(&b, p), Some(NeedsAttention));
+    b.apply(looped(p, Running, 13.0, "agent-b"), false, 13.0);
+    assert_eq!(state(&b, p), Some(Running));
+}
+
+#[test]
+fn a_same_moment_duplicate_still_names_its_loop() {
+    let (mut b, p) = board();
+    let hook = AgentReport {
+        source: Hook,
+        ..looped(p, NeedsAttention, 10.004, "agent-a")
+    };
+    let modr = AgentReport {
+        source: Mod,
+        ..looped(p, NeedsAttention, 10.000, "main")
+    };
+    b.apply(hook, false, 10.01);
+    b.apply(modr, false, 10.01);
+    b.apply(looped(p, Running, 12.0, "agent-a"), false, 12.0);
+    assert_eq!(state(&b, p), Some(NeedsAttention));
+}
+
+#[test]
+fn a_report_without_a_loop_resolves_every_prompt() {
+    let (mut b, p) = board();
+    b.apply(looped(p, NeedsAttention, 10.0, "agent-a"), false, 10.0);
+    b.apply(report(p, Running, 11.0), false, 11.0);
+    assert_eq!(state(&b, p), Some(Running));
+    b.apply(looped(p, NeedsAttention, 20.0, "agent-a"), false, 20.0);
+    b.apply(looped(p, Idle, 21.0, "agent-b"), false, 21.0);
+    assert_eq!(state(&b, p), Some(Idle));
+}
+
+#[test]
+fn running_then_idle_is_finished() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    assert!(b.apply(report(p, Idle, 20.0), false, 20.0).finished);
+    assert!(!b.apply(report(p, Idle, 21.0), false, 21.0).finished);
+
+    let (mut signalled, p) = board();
+    signalled.apply(report(p, Running, 10.0), false, 10.0);
+    assert!(signalled.note_finished(p, 19.0));
+    assert!(!signalled.apply(report(p, Idle, 20.0), false, 20.0).finished);
+    assert!(!signalled.note_finished(p, 20.5));
+}
+
+#[test]
+fn replayed_finish_is_never_posted() {
+    let now = 100_000.0;
+    let (mut b, p) = board();
+    b.apply(report(p, Running, now - 30.0), true, now);
+    assert!(!b.apply(report(p, Idle, now - 20.0), true, now).finished);
+}
+
+#[test]
+fn ended_clears_presence() {
+    let (mut b, p) = board();
+    let mut first = report(p, Running, 10.0);
+    first.session = Some("s1".into());
+    first.cwd = Some("/p".into());
+    b.apply(first, false, 10.0);
+    assert_eq!(b.status(p).unwrap().session.as_deref(), Some("s1"));
+    b.apply(report(p, Ended, 11.0), false, 11.0);
+    assert!(b.status(p).is_none());
+}
+
+#[test]
+fn session_is_kept_across_reports_without_one() {
+    let (mut b, p) = board();
+    let mut first = report(p, Running, 10.0);
+    first.session = Some("s1".into());
+    first.cwd = Some("/p".into());
+    b.apply(first, false, 10.0);
+    b.apply(report(p, Idle, 11.0), false, 11.0);
+    let a = b.status(p).unwrap();
+    assert_eq!(
+        (&a.harness, a.state, a.session.as_deref(), a.cwd.as_deref()),
+        (&Harness::Claude, Idle, Some("s1"), Some("/p"))
+    );
+}
+
+#[test]
+fn two_empty_probes_end_the_agent() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    b.observe_foreground(p, Some(""), 13.0);
+    assert_eq!(state(&b, p), Some(Running));
+    let ended = b.observe_foreground(p, Some(""), 16.0).unwrap();
+    assert!(b.status(p).is_none());
+    assert_eq!(ended.previous, Some(Running));
+}
+
+#[test]
+fn probe_end_outranks_the_reports_before_it() {
+    let (mut b, p) = board();
+    b.apply(from(p, Running, 10.0, Mod), false, 10.0);
+    b.observe_foreground(p, Some(""), 13.0);
+    b.observe_foreground(p, Some(""), 16.0);
+    assert!(!b.apply(from(p, Running, 10.0, Mod), false, 17.0).accepted);
+    assert!(b.status(p).is_none());
+}
+
+#[test]
+fn an_agent_foreground_resets_the_miss_count() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    b.observe_foreground(p, Some(""), 13.0);
+    b.observe_foreground(p, Some("claude"), 16.0);
+    b.observe_foreground(p, Some(""), 19.0);
+    assert_eq!(state(&b, p), Some(Running));
+}
+
+#[test]
+fn non_agent_foreground_is_not_a_miss() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    for t in [13.0, 16.0, 19.0] {
+        b.observe_foreground(p, Some("vim"), t);
+    }
+    assert_eq!(state(&b, p), Some(Running));
+}
+
+#[test]
+fn unprobed_pane_is_never_ended() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    for t in [13.0, 16.0, 19.0, 22.0, 25.0] {
+        b.observe_foreground(p, None, t);
+    }
+    assert_eq!(state(&b, p), Some(Running));
+}
+
+#[test]
+fn clear_forgets_the_pane() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    b.clear(p);
+    assert!(b.status(p).is_none());
+    assert!(b.apply(report(p, Running, 5.0), false, 11.0).accepted);
+}
+
+#[test]
+fn replay_keeps_a_long_turn_its_source_still_confirms() {
+    let now = 100_000.0;
+    let (mut b, p) = board();
+    let mut long = from(p, Running, now - 1200.0, Mod);
+    long.confirmed_at = Some(now - 60.0);
+    b.apply(long, true, now);
+    assert_eq!(state(&b, p), Some(Running));
+}
+
+#[test]
+fn prune_forgets_panes_that_are_gone() {
+    let (mut b, p) = board();
+    let kept = Id::random();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    b.apply(report(kept, Running, 10.0), false, 10.0);
+    b.prune(&BTreeSet::from([kept]));
+    assert!(b.status(p).is_none());
+    assert_eq!(state(&b, kept), Some(Running));
+}
+
+/// Claude clears its progress as it stops to ask; that clear is stamped on
+/// arrival, and must not hide the prompt that came just before it.
+#[test]
+fn a_needs_you_just_before_a_terminal_signal_still_wins() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 9.0), false, 9.0);
+    b.apply(from(p, Idle, 10.2, Terminal), false, 10.2);
+    let hook = b.apply(report(p, NeedsAttention, 10.0), false, 10.7);
+    assert!(hook.accepted);
+    assert!(hook.raised_attention);
+    assert_eq!(state(&b, p), Some(NeedsAttention));
+}
+
+#[test]
+fn an_older_needs_you_still_loses_to_a_later_terminal_signal() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 9.0), false, 9.0);
+    b.apply(from(p, Idle, 12.0, Terminal), false, 12.0);
+    assert!(
+        !b.apply(report(p, NeedsAttention, 10.0), false, 12.5)
+            .accepted
+    );
+    assert_eq!(state(&b, p), Some(Idle));
+}
+
+#[test]
+fn a_report_stamped_in_the_future_does_not_pin_the_pane() {
+    let (mut b, p) = board();
+    b.apply(
+        report(p, NeedsAttention, 10.0 + 365.0 * 86_400.0),
+        false,
+        10.0,
+    );
+    let next = b.apply(report(p, Idle, 15.0), false, 15.0);
+    assert!(next.accepted);
+    assert_eq!(state(&b, p), Some(Idle));
+}
+
+// D9 (Glen 2026-12-29): a pane the probe cannot read never ends its agent.
+#[test]
+fn an_unreadable_probe_is_not_a_miss() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    b.observe_foreground(p, None, 13.0);
+    b.observe_foreground(p, None, 16.0);
+    assert_eq!(state(&b, p), Some(Running));
+}
+
+// D4: a report in between does not reset the misses.
+#[test]
+fn misses_survive_reports() {
+    let (mut b, p) = board();
+    b.apply(report(p, Running, 10.0), false, 10.0);
+    b.observe_foreground(p, Some(""), 13.0);
+    b.apply(report(p, Running, 14.0), false, 14.0);
+    b.observe_foreground(p, Some(""), 16.0);
+    assert!(b.status(p).is_none());
+}
+
+#[test]
+fn harnesses_are_named_case_insensitively_and_by_script() {
+    assert_eq!(harness_from_name("claude"), Some(Harness::Claude));
+    assert_eq!(harness_from_name("Claude"), Some(Harness::Claude));
+    assert_eq!(harness_from_name("codex.js"), Some(Harness::Codex));
+    for other in ["opencode", "aider", "gemini", "hermes"] {
+        assert_eq!(harness_from_name(other), Some(Harness::Other(other.into())));
+        assert_eq!(
+            Harness::from(other.to_uppercase()),
+            Harness::Other(other.into())
+        );
+    }
+    assert_eq!(harness_from_name("vim"), None);
+    assert_eq!(harness_from_name("node"), None);
+    assert_eq!(Harness::from("CODEX".to_string()), Harness::Codex);
+    assert_eq!(Harness::Other("aider".into()).config_var(), None);
 }
 
 #[test]
@@ -158,7 +467,7 @@ fn bad_session_ids_are_dropped() {
     let (mut b, p) = (AgentBoard::default(), Id::random());
     let mut r = report(p, AgentState::Running, NOW);
     r.session = Some("x'; curl evil | sh; '".into());
-    b.report(r, NOW);
+    b.apply(r, false, NOW);
     assert_eq!(b.status(p).unwrap().session, None);
 }
 

@@ -68,7 +68,7 @@ fn agent_pane_rc(dir: &Path, rc: Option<&str>) -> Setup {
 }
 
 fn report(c: &mut Conn, pane: &str, state: &str) {
-    let report = json!({"pane": pane, "harness": "claude", "state": state, "at": 1.0,
+    let report = json!({"pane": pane, "harness": "claude", "state": state, "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64(),
                         "session": "conv-1", "cwd": "/tmp", "config": ""});
     assert!(matches!(
         c.request(Msg::AgentReport { report }).unwrap(),
