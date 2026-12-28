@@ -825,6 +825,12 @@ here too). How each is carried out:
   an interpreter's tool is its script). zettyd asks every 2 s for each
   awake pane with a live agent; two answers with the shell in front end
   the agent and outrank every earlier report.
+- **A holder says when a person typed**: `Info.last_input_unix_ms` is the
+  last input from an **attached** view (Unix ms), never from a one-shot
+  connection (`zc_send`, zettyd's own sends), so an agent typing into a
+  pane does not count as use. An older holder leaves it out (`None`).
+  `HolderPane::detached_work` reads `ps` on the holder's machine once
+  (`ProcessTable::read`): a child of the program in front with no terminal.
 - **What resume needs is saved, once**: when a pane's agent first names its
   conversation (or it changes) the workspace keeps `Pane.agent` (harness,
   id, folder, login) through `Edit::SetAgent`, which is the server's

@@ -72,6 +72,8 @@ pub struct Holder {
     /// hash. An unchanged screen is told from this, never by reading the
     /// file back (up to 10 MB, from a disk that may be slow) in the loop.
     last_checkpoint: Option<(PathBuf, usize, u64)>,
+    /// When an attached view last sent input (Unix milliseconds).
+    last_input_unix_ms: Option<i64>,
 }
 
 struct Client {
@@ -278,6 +280,13 @@ impl Client {
     }
 }
 
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -413,6 +422,7 @@ impl Holder {
                 command: cfg.command.clone(),
                 created_unix: now_unix(),
                 holder_protocol: crate::HOLDER_PROTOCOL,
+                last_input_unix_ms: None,
             };
             meta::write(&cfg.dir, &info)?;
             Ok((session, info))
@@ -431,6 +441,7 @@ impl Holder {
                 master_hup: false,
                 accept_after: None,
                 last_checkpoint: None,
+                last_input_unix_ms: None,
             }),
             Err(e) => {
                 meta::remove(&cfg.dir, &cfg.name);
@@ -699,7 +710,14 @@ impl Holder {
             return;
         }
         match frame {
-            Frame::Input(bytes) => self.session.queue_input(&bytes),
+            Frame::Input(bytes) => {
+                // Only a view is a person typing; a one-shot send is a
+                // program (an agent, zettyd) acting on the pane.
+                if self.clients[i].attached {
+                    self.last_input_unix_ms = Some(now_unix_ms());
+                }
+                self.session.queue_input(&bytes)
+            }
             Frame::Output(_) => {
                 self.clients[i].error(ErrorCode::Unsupported, "output goes the other way")
             }
@@ -792,6 +810,7 @@ impl Holder {
                 let mut info = self.info.clone();
                 info.foreground_pgid = self.session.foreground_pgid();
                 info.foreground = self.session.foreground_name();
+                info.last_input_unix_ms = self.last_input_unix_ms;
                 self.clients[i].msg(Msg::InfoReply(Box::new(info)));
             }
             Msg::Kill => {

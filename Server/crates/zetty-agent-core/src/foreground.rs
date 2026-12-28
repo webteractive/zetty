@@ -143,6 +143,19 @@ impl ProcessTable {
             .copied()
     }
 
+    /// This machine's table now; `None` when `ps` could not be run.
+    pub fn read() -> Option<ProcessTable> {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-axo", PS_FORMAT])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| ProcessTable::parse(&String::from_utf8_lossy(&out.stdout)))
+    }
+
     /// What has the session's terminal, a shell in front said so positively.
     /// An exited agent not yet reaped (`Z`) is unknown: the shell has not
     /// taken the terminal back.

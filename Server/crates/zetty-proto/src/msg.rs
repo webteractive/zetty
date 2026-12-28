@@ -549,6 +549,11 @@ pub struct SessionInfo {
     pub command: Vec<String>,
     pub created_unix: i64,
     pub holder_protocol: u16,
+    /// When a person last typed into the session (Unix milliseconds): input
+    /// from an attached view, never a one-shot send. Live in `Info` only;
+    /// an older holder leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_input_unix_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

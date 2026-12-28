@@ -1287,3 +1287,36 @@ fn a_new_holder_locks_the_file_at_the_path_not_one_unlinked() {
         "the lock at the path is not the holder's: {at_path:?}"
     );
 }
+
+fn unix_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+// zettyd's auto-hibernate and its cancel-on-typing need to know when a
+// person last typed into a pane; only an attached view is a person.
+#[test]
+fn typing_on_an_attached_client_stamps_last_input() {
+    let (h, _tmp) = start("exec cat");
+    let mut view = Client::connect(&h);
+    view.attach();
+    assert_eq!(view.info().last_input_unix_ms, None);
+    let before = unix_now_ms();
+    view.input(b"hello\n");
+    view.output_until("hello");
+    let at = view.info().last_input_unix_ms.expect("stamped");
+    assert!(at >= before && at <= unix_now_ms(), "{at}");
+}
+
+#[test]
+fn a_one_shot_send_does_not_stamp_last_input() {
+    let (h, _tmp) = start("exec cat");
+    let mut view = Client::connect(&h);
+    view.attach();
+    let mut one_shot = Client::connect(&h);
+    one_shot.input(b"typed by an agent\n");
+    view.output_until("typed by an agent");
+    assert_eq!(view.info().last_input_unix_ms, None);
+}

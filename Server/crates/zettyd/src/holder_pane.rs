@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use zetty_agent_core::compact::SCREEN_READ;
-use zetty_agent_core::foreground::{PaneForeground, front_from_holder};
+use zetty_agent_core::foreground::{PaneForeground, ProcessTable, front_from_holder};
 use zetty_agent_core::seams::Pane;
 use zetty_model::prompt_box;
 use zetty_proto::local::socket_path;
@@ -55,8 +55,14 @@ impl Pane for HolderPane {
         }
     }
 
-    /// The holder does not report its children yet (Task 12).
+    /// One read of the process table on the holder's machine; false when
+    /// the session or `ps` could not be read.
     fn detached_work(&self) -> bool {
-        false
+        let Ok(Msg::InfoReply(info)) =
+            holder_call(&self.holders, &self.session, Msg::Info, HOLDER_TIMEOUT)
+        else {
+            return false;
+        };
+        ProcessTable::read().is_some_and(|t| t.detached_work(info.child_pid))
     }
 }
