@@ -198,12 +198,27 @@ struct Slot {
 /// The compactions in flight, across hibernate attempts: one still running
 /// from an attempt that was called off is the one a new attempt waits on,
 /// so a second is never typed (B4).
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Compactor {
     slots: Arc<Mutex<HashMap<String, Arc<Slot>>>>,
+    timing: Timing,
+}
+
+impl Default for Compactor {
+    fn default() -> Compactor {
+        Compactor::with_timing(Timing::APP)
+    }
 }
 
 impl Compactor {
+    /// Compactions given `timing` (a host's tests shorten the app's).
+    pub fn with_timing(timing: Timing) -> Compactor {
+        Compactor {
+            slots: Arc::default(),
+            timing,
+        }
+    }
+
     pub fn is_active(&self, pane: &str) -> bool {
         self.slots.lock().unwrap().contains_key(pane)
     }
@@ -346,8 +361,8 @@ impl HibernationRun {
         }
         for (pane, agent, handle, from, mid_turn) in jobs {
             let home = ctx.home.clone();
+            let t = compactor.timing;
             let work = Box::new(move |cancelled: &AtomicBool| {
-                let t = Timing::APP;
                 let result = match from {
                     Some(from) => await_own(&home, &agent, from, &t, cancelled),
                     None => compact(handle.as_ref(), &home, &agent, mid_turn, &t, cancelled),
@@ -365,6 +380,15 @@ impl HibernationRun {
         }
         for (pane, result, t) in now_done {
             run.finish(&pane, result, t);
+        }
+        if records.is_empty() {
+            // Nothing to wait on: no pane will finish to say so.
+            let done = run.state.lock().unwrap().done.take();
+            if let Some(done) = done {
+                done(RunOutcome::PutAway {
+                    compacted: Vec::new(),
+                });
+            }
         }
         (run, answer)
     }

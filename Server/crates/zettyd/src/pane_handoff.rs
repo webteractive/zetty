@@ -167,19 +167,38 @@ async fn facts(
         .await
         .unwrap_or(PaneForeground::Unknown);
     let board = state.agents.status_of(id);
+    if front == PaneForeground::Unknown {
+        return Err(error(
+            ErrorCode::Unsupported,
+            "cannot tell what is running in the pane; nothing was done",
+        ));
+    }
+    Ok((
+        facts_of(p, &front, board.as_ref(), &ctx.accounts, true),
+        handle,
+    ))
+}
+
+/// A pane's facts as a core job reads them. What is in front decides the
+/// harness: a known agent there is it; the shell, when `shell_is_its_agent`
+/// (a restart or handoff), means the agent already left and the one the
+/// pane kept is it; otherwise, and for a front that could not be read,
+/// there is none.
+pub fn facts_of(
+    p: &zetty_model::Pane,
+    front: &PaneForeground,
+    board: Option<&zetty_model::agents::PaneAgent>,
+    accounts: &AccountList,
+    shell_is_its_agent: bool,
+) -> PaneFacts {
     let kept = p.agent.clone();
-    let harness = match &front {
+    let harness = match front {
         PaneForeground::Tool { name, .. } => harness_from_name(name),
-        PaneForeground::Shell => kept
+        PaneForeground::Shell if shell_is_its_agent => kept
             .as_ref()
             .map(|a| a.harness.clone())
-            .or_else(|| board.as_ref().map(|b| b.harness.clone())),
-        PaneForeground::Unknown => {
-            return Err(error(
-                ErrorCode::Unsupported,
-                "cannot tell what is running in the pane; nothing was done",
-            ));
-        }
+            .or_else(|| board.map(|b| b.harness.clone())),
+        _ => None,
     };
     let session = kept
         .as_ref()
@@ -188,7 +207,7 @@ async fn facts(
             cwd: a.cwd.clone(),
         })
         .or_else(|| {
-            let b = board.as_ref()?;
+            let b = board?;
             Some(AgentSessionRef {
                 id: b.session.clone()?,
                 cwd: b.cwd.clone(),
@@ -197,22 +216,19 @@ async fn facts(
     let config = kept
         .as_ref()
         .and_then(|a| a.config.clone())
-        .or_else(|| board.as_ref().and_then(|b| b.config.clone()));
+        .or_else(|| board.and_then(|b| b.config.clone()));
     let running = harness
         .as_ref()
-        .and_then(|h| running_account(config.as_deref(), h, &ctx.accounts));
-    Ok((
-        PaneFacts {
-            pane: id.to_string(),
-            harness,
-            status: board.map(|b| b.state),
-            session,
-            spawned_account: p.account.clone(),
-            running_account: running,
-            cwd: Some(p.cwd.clone()),
-        },
-        handle,
-    ))
+        .and_then(|h| running_account(config.as_deref(), h, accounts));
+    PaneFacts {
+        pane: p.id.to_string(),
+        harness,
+        status: board.map(|b| b.state),
+        session,
+        spawned_account: p.account.clone(),
+        running_account: running,
+        cwd: Some(p.cwd.clone()),
+    }
 }
 
 /// `RestartAgent`: answered once the restart has started (or why not).

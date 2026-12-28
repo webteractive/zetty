@@ -434,6 +434,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         let listener = tokio::net::UnixListener::from_std(listener)?;
         tokio::spawn(checkpoint::run(state.clone(), snapshots));
         tokio::spawn(agents::run_probes(state.clone()));
+        zettyd::wake::retype_at_start(&state);
         for resume in resumes {
             let holders = state.registry.holders().to_path_buf();
             tokio::task::spawn_blocking(move || {

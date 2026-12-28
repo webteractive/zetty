@@ -240,6 +240,7 @@ pub async fn report(state: &Arc<State>, report: serde_json::Value) -> Msg {
     }
     let reported_end = r.state == AgentState::Ended;
     crate::pane_handoff::observe(state, pane, &r.harness, r.state, r.session.as_deref());
+    crate::wake::observe(state, pane).await;
     let (change, end) = {
         let mut board = state.agents.board();
         let before = board.status(pane).cloned();

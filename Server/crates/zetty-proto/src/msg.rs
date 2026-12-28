@@ -408,12 +408,27 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
-    /// Wakes a hibernated project; each pane that kept an agent's
-    /// conversation gets it back as `mode` says: `resume` it, start the
-    /// harness `fresh`, or start nothing (`shell`, forgetting it).
+    /// Wakes a hibernated project; each pane with a handoff gets its agent
+    /// back as `mode` says: `resume` it, start the harness `fresh`, or start
+    /// nothing (`shell`, spending the handoffs). A pane without one wakes
+    /// as a shell.
     Wake {
         project: String,
         mode: String,
+    },
+    /// Wakes a hibernated project as the one pane `pane`, started as
+    /// `start` says: `handoff:<pane>` (a waiting handoff, by the pane it was
+    /// filed under), `fresh:<harness>` or `shell`. Its other handoffs wait.
+    /// Answered `Woke`.
+    WakePane {
+        project: String,
+        pane: String,
+        start: String,
+    },
+    /// Throws a waiting handoff away (the hibernated screen's bin).
+    /// Answered `Edited`.
+    DeleteHandoff {
+        pane: String,
     },
     /// Hibernates a project after each agent in it has compacted its
     /// conversation into a handoff (unless `handoff` is false). Answered at

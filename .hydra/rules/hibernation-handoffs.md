@@ -27,10 +27,10 @@ describes the first design, a headless fork after an instant hibernate; both
 halves were overturned, see below). Pure logic is in `ZettyCore/Hibernation/`;
 the app layer is `HandoffCompactor`, `ZmxRunner.compact`, `HandoffStore`,
 `HandoffBanner`, `AgentTranscript` and `TerminalViewController+Handoffs.swift`.
-Zetty's own server (`zetty-server.md`, "Hibernate handoffs") ports the
+Zetty's own server (`zetty-server.md`, "Hibernate and wake run on the agent core") ports the
 compaction and wake rules to Rust (`zetty-model`'s `prompt_box` and
 `handoff`, the agent core's `compact.rs` (`crates/zetty-agent-core`) and
-`zettyd`'s `hibernate.rs`; the prompt-box
+`hibernate.rs`, `wake.rs` and `records.rs`, which `zettyd` drives; the prompt-box
 fixtures are shared): a change to the keys, timings, markers, failure words
 or wake line here changes those too.
 Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and

@@ -465,6 +465,10 @@ fn records_are_gone_after_wake() {
     wait_for("the agent to be started again", 20, || {
         w.starts().len() == 2
     });
+    // Kept until the agent is back (W3): a quit before then types it again.
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(w.records().len(), 1, "spent before the agent reported");
+    w.agent_back(0);
     wait_for("the record to go", 5, || w.records().is_empty());
 }
 
@@ -476,9 +480,10 @@ fn a_hibernate_without_handoffs_drops_old_ones() {
     wait_for("the agent to be started again", 20, || {
         w.starts().len() == 2
     });
-    // The fresh start reports a new conversation; hibernate without
-    // handoffs must not leave the old record to be woken from.
-    std::thread::sleep(Duration::from_secs(1));
+    // The fresh start reports a new conversation, which spends the record;
+    // hibernate without handoffs must not leave it to be woken from.
+    w.agent_back(0);
+    wait_for("the record to go", 5, || w.records().is_empty());
     assert!(matches!(
         w.hibernate(false, None),
         Msg::Hibernating { compacting: 0, .. }
@@ -495,6 +500,7 @@ fn an_already_compacted_chat_still_wakes_from_its_handoff() {
     wait_for("the agent to be started again", 20, || {
         w.starts().len() == 2
     });
+    w.agent_back(0);
     wait_for("the record to go", 5, || w.records().is_empty());
     // Nothing said since the compaction: a handoff already, typed nothing.
     match w.hibernate(true, None) {
@@ -554,9 +560,10 @@ fn a_compaction_still_running_is_not_asked_for_again() {
         .join(format!("fake-claude-typed-conv-0-{}", &w.panes[0].0[..8]));
     wait_for("the request to be typed", 15, || typed.exists());
     assert!(matches!(w.wake("resume"), Msg::Woke { agents: 0 }));
-    // Still compacting from the attempt just called off.
+    // Still compacting from the attempt just called off: the new attempt
+    // waits on it rather than asking again (B4).
     match w.hibernate(true, None) {
-        Msg::Error { message, .. } => assert!(message.contains("still finishing"), "{message}"),
+        Msg::Hibernating { compacting: 1, .. } => {}
         other => panic!("{other:?}"),
     }
     std::thread::sleep(Duration::from_secs(1));
@@ -606,8 +613,10 @@ impl World {
     }
 }
 
+// B8: a put-away saves the records of the panes that compacted and leaves
+// every other record alone: a handoff waiting to be picked outlives it.
 #[test]
-fn a_put_away_drops_records_of_panes_it_did_not_compact() {
+fn a_put_away_keeps_waiting_records_of_other_panes() {
     let mut w = world(&["compacts"]);
     let conv = format!("conv-0-{}", &w.panes[0].0[..8]);
     w.leave_stale_record(0, &conv);
@@ -616,32 +625,7 @@ fn a_put_away_drops_records_of_panes_it_did_not_compact() {
         Msg::Hibernating { compacting: 0, .. }
     ));
     wait_for("the project to be put away", 5, || w.hibernated());
-    assert!(w.records().is_empty(), "{:?}", w.records());
-    assert_eq!(w.handoff_states(), [None]);
-}
-
-#[test]
-fn a_record_of_another_conversation_is_not_woken_from() {
-    let mut w = world(&["compacts"]);
-    assert!(matches!(
-        w.hibernate(false, None),
-        Msg::Hibernating { compacting: 0, .. }
-    ));
-    wait_for("the project to be put away", 5, || w.hibernated());
-    // Left over from an earlier conversation of the pane.
-    w.leave_stale_record(0, "an-older-conversation");
-    assert_eq!(w.handoff_states(), [None], "a stale record shows as ready");
-    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
-    wait_for("the agent to be started again", 20, || {
-        w.starts().len() == 2
-    });
-    let conv = format!("conv-0-{}", &w.panes[0].0[..8]);
-    assert_eq!(
-        w.starts()[1],
-        format!("--resume {conv}"),
-        "woken as a handoff"
-    );
-    wait_for("the stale record to go", 5, || w.records().is_empty());
+    assert_eq!(w.records(), [format!("{}.json", w.panes[0].0)]);
 }
 
 #[test]
@@ -720,5 +704,281 @@ fn two_wakes_at_once_type_the_resume_line_once() {
     assert!(
         !typed.contains("--resume"),
         "typed into the agent: {typed:?}"
+    );
+}
+
+impl World {
+    /// Pane `n`'s agent says it is back through its hooks, as a woken
+    /// agent's first report does.
+    fn agent_back(&mut self, n: usize) {
+        let pane = self.panes[n].0.clone();
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let report = json!({"pane": pane, "harness": "claude", "state": "idle", "at": at,
+                            "session": format!("conv-{n}-{}", &pane[..8]), "cwd": "/tmp", "config": ""});
+        assert!(matches!(
+            self.c.request(Msg::AgentReport { report }).unwrap(),
+            Msg::Reported
+        ));
+    }
+
+    /// A plain shell beside the agents: (pane, session).
+    fn shell_tab(&mut self) -> (String, String) {
+        let project = self.project.clone();
+        let a = edit(
+            &mut self.c,
+            json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"}),
+        );
+        let p = &a["created"][0];
+        (
+            p["id"].as_str().unwrap().to_owned(),
+            p["session"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    fn project_panes(&mut self) -> Vec<String> {
+        let id = self.project.clone();
+        self.workspace()
+            .projects
+            .iter()
+            .find(|p| p.id.to_string() == id)
+            .map(|p| {
+                p.tabs
+                    .iter()
+                    .flat_map(|t| t.root.panes())
+                    .map(|p| p.id.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn kept_awake(&mut self) -> bool {
+        let id = self.project.clone();
+        self.workspace()
+            .projects
+            .iter()
+            .any(|p| p.id.to_string() == id && p.kept_awake)
+    }
+
+    fn server_env(&self) -> Vec<(String, String)> {
+        let shell = self.home.parent().unwrap().join("fakebin/shell");
+        vec![
+            ("SHELL".into(), shell.display().to_string()),
+            ("HOME".into(), self.home.display().to_string()),
+            ("ZETTY_HANDOFF_TIMING".into(), "test".into()),
+            ("ZETTY_PROBE_SECS".into(), "1".into()),
+        ]
+    }
+}
+
+/// Types `text` into a session the way a person does: through an attached
+/// client, which the holder stamps as the last input.
+fn type_as_a_person(c: &mut Conn, session: &str, text: &str) {
+    let socket = match c
+        .request(Msg::Resolve {
+            name: session.into(),
+        })
+        .unwrap()
+    {
+        Msg::Resolved { socket } => socket,
+        other => panic!("{other:?}"),
+    };
+    let mut h = Conn::connect(std::path::Path::new(&socket), "test").unwrap();
+    assert!(matches!(
+        h.request(Msg::Attach {
+            cols: 80,
+            rows: 24,
+            shown: true
+        })
+        .unwrap(),
+        Msg::Attached { .. }
+    ));
+    h.send(&Frame::Input(text.as_bytes().to_vec())).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+// B14: a shell at its prompt is asked to exit before its session is ended,
+// so it leaves the way a person would (its EXIT trap runs).
+#[test]
+fn an_idle_shell_is_typed_exit_before_its_session_ends() {
+    let mut w = world(&["compacts"]);
+    let (_, session) = w.shell_tab();
+    let marker = w.home.join("shell-exited");
+    wait_for("the shell's prompt", 10, || {
+        screen(&mut w.c, &session).contains('$')
+    });
+    // Signals cannot run the trap: only a typed exit does.
+    type_into(
+        &mut w.c,
+        &session,
+        &format!("trap '' HUP TERM; trap 'touch {}' EXIT\r", marker.display()),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(matches!(w.hibernate(false, None), Msg::Hibernating { .. }));
+    wait_for("the project to be put away", 10, || w.hibernated());
+    wait_for("the shell's exit", 5, || marker.exists());
+}
+
+// B14: a Codex with a terminal still running under its daemon is told to
+// /stop before its session ends: killing the session would not reach it.
+#[test]
+fn codex_background_terminals_are_stopped_before_teardown() {
+    let mut w = world(&[]);
+    let bin = w.home.parent().unwrap().join("fakebin");
+    let typed = w.home.join("codex-typed");
+    std::fs::write(
+        bin.join("codex"),
+        format!(
+            concat!(
+                "#!/usr/bin/perl\n$| = 1;\nbinmode STDOUT, ':utf8';\n",
+                "print \"\\x{{2022}} 1 background terminal running\\n\\n\\x{{203a}} \";\n",
+                "system('stty raw -echo');\n",
+                "open(my $log, '>>', '{}');\n",
+                "while (sysread(STDIN, my $c, 256)) {{ print $log $c; flush $log; }}\n"
+            ),
+            typed.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        bin.join("codex"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let (_, session) = w.shell_tab();
+    wait_for("the shell's prompt", 10, || {
+        screen(&mut w.c, &session).contains('$')
+    });
+    type_into(&mut w.c, &session, "codex\r");
+    wait_for("the composer", 10, || {
+        screen(&mut w.c, &session).contains('›')
+    });
+    assert!(matches!(
+        w.hibernate(false, None),
+        Msg::Hibernating { .. } | Msg::Error { .. }
+    ));
+    wait_for("/stop to be typed", 15, || {
+        std::fs::read_to_string(&typed).is_ok_and(|t| t.contains("/stop"))
+    });
+}
+
+// B12: a person typing into one of the project's panes calls the
+// hibernate off: they are using it.
+#[test]
+fn typing_into_a_pane_cancels_its_hibernate() {
+    let mut w = world(&["busy"]);
+    assert!(matches!(w.hibernate(true, None), Msg::Hibernating { .. }));
+    wait_for("the request to be typed", 15, || {
+        w.home
+            .join(format!("fake-claude-typed-conv-0-{}", &w.panes[0].0[..8]))
+            .exists()
+    });
+    let session = w.panes[0].1.clone();
+    type_as_a_person(&mut w.c, &session, "x");
+    wait_for("the hibernate to be called off", 5, || {
+        w.handoff_states() == [None]
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!w.hibernated());
+}
+
+// B11: a hibernate a pane could not hand off for leaves the project awake,
+// marked so auto-hibernate passes it over.
+#[test]
+fn a_failed_handoff_keeps_the_project_awake() {
+    let mut w = world(&["draft"]);
+    assert!(matches!(w.hibernate(true, None), Msg::Hibernating { .. }));
+    wait_for("the failure", 30, || {
+        w.handoff_states()[0].as_deref() == Some("failed")
+    });
+    assert!(!w.hibernated());
+    assert!(w.kept_awake());
+}
+
+// W1: a project is only put away once its agents compacted, so a pane
+// with no record never had a handoff: it wakes as a shell.
+#[test]
+fn a_pane_without_a_record_wakes_as_a_shell() {
+    let mut w = world(&["compacts"]);
+    assert!(matches!(
+        w.hibernate(false, None),
+        Msg::Hibernating { compacting: 0, .. }
+    ));
+    wait_for("the project to be put away", 5, || w.hibernated());
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 0 }));
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(w.starts().len(), 1, "nothing started: {:?}", w.starts());
+}
+
+// W2: a project woken from one picked handoff comes back as that one pane,
+// started from it; the other handoffs wait to be picked.
+#[test]
+fn one_pane_wake_keeps_one_pane_and_types_its_handoff() {
+    let mut w = world(&["compacts", "compacts"]);
+    w.hibernate_with_handoffs();
+    let picked = w.panes[1].0.clone();
+    let project = w.project.clone();
+    match w
+        .c
+        .request(Msg::WakePane {
+            project,
+            pane: picked.clone(),
+            start: format!("handoff:{picked}"),
+        })
+        .unwrap()
+    {
+        Msg::Woke { agents: 1 } => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(w.project_panes(), std::slice::from_ref(&picked));
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 3
+    });
+    let conv = format!("conv-1-{}", &picked[..8]);
+    assert_eq!(
+        w.starts()[2],
+        format!("--resume {conv} {}", zetty_model::handoff::WAKE_LINE)
+    );
+    assert!(
+        w.records().contains(&format!("{}.json", w.panes[0].0)),
+        "the other handoff waits: {:?}",
+        w.records()
+    );
+}
+
+// W3: a wake line not yet typed when zettyd stopped is typed by the next
+// zettyd, once.
+#[test]
+fn a_wake_record_survives_a_server_restart_and_is_typed_once() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    // A shell slow to start: the wake answers long before its line goes.
+    let shell = w.home.parent().unwrap().join("fakebin/shell");
+    let script = std::fs::read_to_string(&shell).unwrap();
+    std::fs::write(
+        &shell,
+        script.replace("exec /bin/sh -i", "sleep 2; exec /bin/sh -i"),
+    )
+    .unwrap();
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    w.s.kill();
+    assert_eq!(w.starts().len(), 1, "typed before zettyd stopped");
+    let env = w.server_env();
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let dir = w.s.dir.clone();
+    // The old handle is kept: dropping it ends the holders in its folder.
+    let _old = std::mem::replace(&mut w.s, Server::start_env(&dir, &pairs));
+    w.c = w.s.conn();
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 2
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(w.starts().len(), 2, "{:?}", w.starts());
+    let conv = format!("conv-0-{}", &w.panes[0].0[..8]);
+    assert_eq!(
+        w.starts()[1],
+        format!("--resume {conv} {}", zetty_model::handoff::WAKE_LINE)
     );
 }

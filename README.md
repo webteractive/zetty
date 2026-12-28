@@ -527,6 +527,7 @@ zetty hibernate api                      # put a project away (keeps its layout)
 zetty hibernate api --no-handoff         # same, without writing handoffs
 zetty wake api                           # bring it back; agents resume their handoffs
 zetty wake api --fresh                   # ...with new conversations (or --shell: no agents)
+zetty wake api --pane 1a2b3c4d --handoff 5e6f7a8b  # wake as one pane, from one waiting handoff
 zetty clone --project api --name fork-1  # copy-on-write clone on its own branch
 zetty merge-clone api/fork-1             # land a clone's work in its source
 zetty push-clone api/fork-1              # or push its branch for a pull request

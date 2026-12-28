@@ -31,6 +31,23 @@ pub struct Project {
     /// For a clone, the root of the project it was copied from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone_source: Option<String>,
+    /// The app's Home project: never hibernated.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub home: bool,
+    /// Left awake by a hibernate that failed: auto-hibernate passes it over
+    /// until it is used again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub kept_awake: bool,
+    /// When it was last used, seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<f64>,
+    /// The project's own auto-hibernate setting; none follows the global one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_hibernate: Option<bool>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 fn yes() -> bool {
@@ -116,6 +133,11 @@ pub enum Edit {
     SetHibernated {
         project: Id,
         hibernated: bool,
+    },
+    /// Marks a project left awake by a failed hibernate (or clears it).
+    SetKeptAwake {
+        project: Id,
+        kept_awake: bool,
     },
     /// The account a pane's sessions run under, from its next start.
     SetAccount {
@@ -405,6 +427,10 @@ impl Workspace {
                     preserve,
                     tabs: Vec::new(),
                     clone_source,
+                    home: false,
+                    kept_awake: false,
+                    last_used_at: None,
+                    auto_hibernate: None,
                 });
                 out.project = Some(id);
             }
@@ -548,6 +574,12 @@ impl Workspace {
                 if let Some(p) = self.projects[pi].tabs[ti].root.find_mut(pane) {
                     p.cwd = cwd;
                 }
+            }
+            Edit::SetKeptAwake {
+                project,
+                kept_awake,
+            } => {
+                self.project_mut(project)?.kept_awake = kept_awake;
             }
             Edit::SetHibernated {
                 project,

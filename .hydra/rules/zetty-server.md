@@ -397,7 +397,7 @@ here too). How each is carried out:
 | `new-tab`, `split`, `break`, `add-project`, `new-project` | `Edit`, `OpenProject` | print the new pane; `--focus` asks the app |
 | `close`, `remove-project` | `Busy`, then `Edit` / `RemoveClone` | busy panes refused without `--force` |
 | `hibernate` | `Busy`, then `Hibernate` / `CancelHibernate` | busy panes refused without `--force` (`--self`'s pane is not counted), unless one is writing its handoff (`GetStatus`): then "already being hibernated", as the app says first; prints `compacting N agents; …`, or for `--self` only `compact` / `none`; `--cancel` |
-| `wake`, `restart-agent` | `Wake`, `RestartAgent` | resume, `--fresh` or `--shell`; a turn in progress refuses a restart; `restart-agent` prints `restarting` once it has started (`--force` also discards the box) |
+| `wake`, `restart-agent` | `Wake` / `WakePane`, `RestartAgent` | resume, `--fresh` or `--shell`; `--pane P` wakes the project as one pane, with `--handoff R`, `--fresh=claude\|codex` or `--shell`; a turn in progress refuses a restart; `restart-agent` prints `restarting` once it has started (`--force` also discards the box) |
 | `accounts`, `run` | `GetAccounts` | `run` execs the harness here; local only |
 | `permissions [--request KIND]` | `GetPermissions`, `RequestPermission` | the holder identity's Full Disk Access, Accessibility and Screen Recording, read (and asked for) by a holder zettyd starts disclaimed; `--request` may show macOS's prompt |
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
@@ -948,67 +948,64 @@ here too). How each is carried out:
   reports reach the waiting job through `pane_handoff::observe`. A job
   waiting when zettyd stops is not resumed: its agent keeps running and a
   new handoff can start; briefs over a day old go at zettyd's start.
-- **Hibernate keeps the conversation; `Wake` gives it back.** The CLI's
-  busy check comes first (an agent in front counts as busy; `--self`'s
-  pane does not). The pane's `agent` stays, since the probe never confirms
-  an end in a hibernated project. `Wake { project, mode }`: `resume` types
-  each agent pane's resume line, `fresh` its harness alone (`start_line`,
-  same login and folder), once the new shell has drawn (`type_resume`, in
-  the background); `shell` forgets the conversations and starts nothing.
-  `Wake` first drops the board's record of each agent pane and any end it
-  reported (`Agents::forget`), as a reboot does: until the started harness
-  reports, the probe leaves the pane alone, or a shell slow to start (a
-  heavy zsh rc) reads as the agent's end and the conversation is forgotten
-  (`wake_keeps_the_conversation_through_a_slow_shell`). One wake of a
-  project at a time (`wake::Wakes`): a second that arrives meanwhile
-  (`zetty-rs send` to two of its panes at once) waits, finds it awake and
-  answers `Woke { agents: 0 }`, since both would type each resume line and
-  the second lands in the agent the first started
-  (`two_wakes_at_once_type_the_resume_line_once`, 2026-12-20 bug sweep).
-- **Hibernate handoffs** (`hibernate.rs`, the agent core's `compact.rs`
-  and `transcripts.rs` in `crates/zetty-agent-core`, the rules in
-  zetty-model's `handoff` and `prompt_box`, the app's behavior in
-  `hibernation-handoffs.md`). `Hibernate { project, handoff, own }` answers
-  at once with `Hibernating { compacting, own }`. Each agent pane is
-  planned by `compact::handoff`: nothing said yet (left out), compacted
-  already with nothing said since (a handoff as it is: recorded, nothing
-  typed), or to compact, which gets a blocking job, all at once: read its prompt box through the holder (`Capture{vt}`), type the
-  harness's compaction (`/compact <instructions>`, the app's keys and
-  timings, `Timing::APP`) only into an empty box, interrupting a running
-  Codex turn first, and wait for the transcript's marker (`compact_boundary`;
-  Codex's `{"type":"compacted"}`). A cancel stops a job before each key it
-  would send, so a called-off attempt never interrupts a turn; once the
-  request is typed, the job watches to the end (the agent compacts anyway)
-  and only its answer is dropped. While it does, a new hibernate of its
-  project is refused ("still finishing a compaction it was asked for"). The asking pane (`own`, `--self`) is never read
-  or typed into: its mod compacts it, and its transcript is watched from
-  where it ended before the reply (`transcript_end`); its job starts 0.5 s
-  after the reply. All compacted: records go to `<state>/handoffs/<pane>.json`
-  (the agent core's `records::RecordStore`: 0600 in a 0700 folder, written
-  whole through a temporary file; any failure removes them all, "its record
-  could not be saved"), then `SetHibernated`. The record has the app's shape
-  (`surface, agent, sessionID, cwd, accountID, requestedAt` in the 2001
-  epoch, `project, title, wake`) plus `config`; zettyd's older `{pane,
-  project, agent{…}, requested_at}` records still load. One failure leaves the project awake
-  and the pane's status `handoff: failed` (a job that panics answers as a
-  failure, `Reply`); `writing` while preparing, `ready`
-  for a hibernated pane with a record. `CancelHibernate`, `Wake` and any
-  change to the project's panes call it off; nothing is written before the
-  put-away, so a server restarted mid-preparation leaves the project awake.
-  No work (no agents, `--no-handoff`, nothing to hand off) puts the project
-  away before the answer. Wake from a record: `resume` types the resume
-  line plus the wake line (`WAKE_LINE`), or starts afresh if the
-  conversation is gone (`conversation_exists`; an unreadable store counts
-  as there); `fresh` and `shell` as without one. A record is used once:
-  removed after its line is typed (or tried), and by `shell` at once. It
-  counts only for the conversation the pane keeps (`load_for`: same harness
-  and id; any other is removed at wake and never shows `ready`), and a
-  put-away removes the records of the panes it did not compact, so one left
-  by a crash before an earlier put-away is never woken from.
-  `ZETTY_HANDOFF_TIMING=test` shortens the timings for tests (debug builds
-  only; a release zettyd ignores it). Not here yet
-  (the app's): the one-pane wake with a chooser, cancelling on typing,
-  `hibernate-after`, stopping Codex's background terminals.
+- **Hibernate and wake run on the agent core** (`hibernate.rs` and
+  `wake.rs` drive `zetty_agent_core::{hibernate, wake}`; the app's
+  behavior is `hibernation-handoffs.md`). The CLI's busy check comes first
+  (an agent in front counts as busy; `--self`'s pane does not).
+  `Hibernate { project, handoff, own }` refuses Home ("Home can't be
+  hibernated", the app's words; zettyd holds no window, so "the only
+  project" is not refused) and answers at once with `Hibernating
+  { compacting, own }`. A record is taken only for a pane whose front is
+  Claude or Codex (`facts_of(.., false)`: a report alone does not count),
+  titled by its tab until the conversation's own title is read;
+  `compact::handoff` sorts each into nothing said (left out), compacted
+  already (recorded, nothing typed) or to compact. The core's
+  `HibernationRun` (one per project, `Compactor::with_timing`) types the
+  compaction only into an empty box and waits for the marker; a cancel
+  stops it before the next key (B3), and a compaction still running from
+  a called-off attempt is waited on by the next one (B4, no refusal). The
+  asking pane (`own`, `--self`) answers `compact` or, with nothing to
+  compact, `none` (B5); it is never read or typed into, and the run starts
+  0.5 s after the reply. `CancelHibernate`, `Wake`, a pane added or closed,
+  and a person typing in any of its panes (holder `last_input_unix_ms`
+  newer than the run's start, read each second; B12) call it off. All
+  compacted: `save_put_away` files the compacted panes' records in
+  `<state>/handoffs/<pane>.json` (`RecordStore`: 0600 in a 0700 folder,
+  written whole) and leaves every other record alone, a handoff waiting to
+  be picked among them (B8); then each Codex is told `/stop`
+  (`stop_codex_terminals`: ending a session does not reach what its
+  daemon runs), each shell at its prompt is typed `exit` and given
+  `TEARDOWN_GRACE` (3 s), and only then `SetHibernated` ends what is left
+  (B14). One failure leaves the project awake and `kept_awake` (B11), the
+  pane's status `handoff: failed`; `writing` while preparing, `ready` for a
+  hibernated pane with a record. Nothing is written before the put-away,
+  so a server restarted mid-preparation leaves the project awake. No work
+  (no agents, `--no-handoff`, nothing to hand off) puts the project away
+  before the answer. The record has the app's shape (`surface, agent,
+  sessionID, cwd, accountID, requestedAt` in the 2001 epoch, `project,
+  title, wake`) plus `config`; zettyd's older `{pane, project, agent{…},
+  requested_at}` records still load. `ZETTY_HANDOFF_TIMING=test` shortens
+  the timings for tests (debug builds only).
+  **`Wake { project, mode }`**: a pane wakes its agent only from its
+  record (W1; a pane without one wakes as a shell). `resume` types the
+  resume line plus `WAKE_LINE` (afresh if the conversation is gone), `fresh`
+  the harness alone, `shell` spends the records and starts nothing. The
+  line is typed once the new shell holds still, never into an agent
+  already in front (`type_wake_line`), and the record stays, marked with
+  the choice (`apply_wake`), until the agent is back: its first hook report
+  (`wake::observe`) or, after 60 s, the harness seen in front (W3). A
+  zettyd stopped before then types the line again at its next start
+  (`retype_at_start`). `Wake` first drops the board's record of each pane
+  (`Agents::forget`), so a shell slow to start is not read as the agent's
+  end. One wake of a project at a time (`wake::Wakes`): a second waits,
+  finds it awake and answers `Woke { agents: 0 }`.
+  **`WakePane { project, pane, start }`** (W2) wakes the project as that
+  one pane, the others closed: `handoff:<pane>` (its whole id or a unique
+  prefix of 8 or more) resumes that waiting handoff and spends it,
+  `fresh:<claude|codex>` starts a harness, `shell` nothing; the handoffs
+  not picked keep waiting (one filed under the kept pane's id is re-filed
+  under a new id). `DeleteHandoff { pane }` throws a waiting one away
+  (`Edited`).
 - **`zetty-rs run ACCOUNT`** execs the account's harness on this machine
   with its config folder set; it refuses `--server`.
 - **Accounts are per server** (`accounts.json` in the state directory):

@@ -200,8 +200,9 @@ fn agent_server(tmp: &std::path::Path) -> Server {
     std::fs::write(
         &claude,
         // Slow to draw, as a real agent under load: in front at once, its
-        // first output a moment later.
-        "#!/bin/sh\nsleep 1\necho \"fake-claude args=$*\"\nexec cat\n",
+        // first output a moment later. Perl, so the probe names it claude
+        // (`perl …/claude`), as it does a real agent's front.
+        "#!/usr/bin/perl\n$| = 1;\nsleep 1;\nprint \"fake-claude args=@ARGV\\n\";\nwhile (<STDIN>) {}\n",
     )
     .unwrap();
     let shell = tmp.join("shell");
@@ -227,11 +228,29 @@ fn send_to_a_hibernated_agent_pane_resumes_it_first() {
     let tmp = private_dir("sa");
     let s = agent_server(tmp.path());
     let pane = project(&s, "a");
+    // A pane wakes its agent only from a handoff (W1): the agent is in
+    // front, and its conversation compacted already, so hibernate files one.
+    ok(s.run(&["send", "--pane", &pane[..8], "claude", "--enter"]));
+    wait("the agent to start", || {
+        ok(s.run(&["capture", "--pane", &pane[..8]])).contains("fake-claude args=")
+    });
+    let transcript = s.dir.path().join("home/.claude/projects/-tmp/conv-1.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n\
+         {\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[]}}\n\
+         {\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n",
+    )
+    .unwrap();
     agent_reports(&s, &pane, "running");
     wait("the conversation to be kept", || {
         status(&s).to_string().contains("conv-1") || kept(&s, &pane)
     });
     ok(s.run(&["hibernate", "a", "--force"]));
+    wait("the project to be put away", || {
+        status(&s)["projects"][0]["hibernated"] == true
+    });
     ok(s.run(&["send", "--pane", &pane[..8], "hello-agent", "--enter"]));
     let screen = ok(s.run(&["capture", "--pane", &pane[..8]]));
     let resumed = screen.find("fake-claude args=--resume conv-1");

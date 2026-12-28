@@ -1,6 +1,9 @@
 {
   "id": "6F1C2A90-3B4D-4E5F-8A7B-9C0D1E2F3A4B",
   "isHibernated": false,
+  "isHome": false,
+  "keptAwake": false,
+  "lastUsedAt": 787000000.5,
   "name": "thing",
   "preserveSessions": true,
   "rootPath": "/Users/me/code/thing",

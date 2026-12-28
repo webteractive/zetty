@@ -6,7 +6,7 @@ use serde_json::json;
 use zetty_model::agents::Harness;
 use zetty_proto::Msg;
 
-use crate::client::{self, CliError, EXIT_ERROR, request, unexpected};
+use crate::client::{self, CliError, EXIT_ERROR, EXIT_USAGE, request, unexpected};
 use crate::drive::{self, PaneArgs};
 use crate::layout;
 use crate::output::printable;
@@ -109,7 +109,6 @@ pub fn hibernate(name: &str, args: &HibernateArgs) -> Result<String, CliError> {
         }
         return Err(busy);
     }
-    let kept = panes.iter().filter(|q| q.agent.is_some()).count();
     let asking = own.is_some();
     let msg = Msg::Hibernate {
         project: p.id.to_string(),
@@ -131,35 +130,69 @@ pub fn hibernate(name: &str, args: &HibernateArgs) -> Result<String, CliError> {
             if compacting == 1 { "es" } else { "" },
         ));
     }
-    if kept > 0 && !args.no_handoff {
-        // Nothing to hand off, but the conversations are kept.
-        eprintln!(
-            "zetty-rs: kept {kept} agent {}; wake resumes {}",
-            if kept == 1 {
-                "conversation"
-            } else {
-                "conversations"
-            },
-            if kept == 1 { "it" } else { "them" }
-        );
-    }
     Ok(String::new())
 }
 
-pub fn wake(name: &str, fresh: bool, shell: bool) -> Result<String, CliError> {
+/// How `wake` starts the project's agents, or with `pane`, the one pane it
+/// keeps.
+pub struct WakeArgs<'a> {
+    /// `Some("")` for a bare `--fresh`, `Some(harness)` for `--fresh=H`.
+    pub fresh: Option<&'a str>,
+    pub shell: bool,
+    pub pane: Option<&'a str>,
+    pub handoff: Option<&'a str>,
+}
+
+pub fn wake(name: &str, args: &WakeArgs) -> Result<String, CliError> {
     let mut sup = client::supervisor()?;
     let ws = drive::workspace(&mut sup)?;
     let p = layout::project(&ws, Some(name))?;
-    let mode = if shell {
-        "shell"
-    } else if fresh {
-        "fresh"
-    } else {
-        "resume"
-    };
-    let req = Msg::Wake {
-        project: p.id.to_string(),
-        mode: mode.into(),
+    let fresh = args.fresh.is_some();
+    let req = match args.pane {
+        Some(pane) => {
+            let id = one_pane(p, pane)?;
+            let start = match (args.handoff, args.fresh, args.shell) {
+                (Some(r), None, false) => format!("handoff:{r}"),
+                (None, Some(h), false) if !h.is_empty() => format!("fresh:{h}"),
+                (None, Some(_), false) => {
+                    return Err(CliError::new(
+                        EXIT_USAGE,
+                        "a pane starts fresh with a harness: --fresh=claude or --fresh=codex",
+                    ));
+                }
+                (None, None, true) => "shell".to_owned(),
+                _ => {
+                    return Err(CliError::new(
+                        EXIT_USAGE,
+                        "--pane needs one of --handoff PANE, --fresh=HARNESS or --shell",
+                    ));
+                }
+            };
+            Msg::WakePane {
+                project: p.id.to_string(),
+                pane: id,
+                start,
+            }
+        }
+        None => {
+            if args.handoff.is_some() || args.fresh.is_some_and(|h| !h.is_empty()) {
+                return Err(CliError::new(
+                    EXIT_USAGE,
+                    "--handoff and --fresh=HARNESS pick how one pane starts: add --pane",
+                ));
+            }
+            let mode = if args.shell {
+                "shell"
+            } else if fresh {
+                "fresh"
+            } else {
+                "resume"
+            };
+            Msg::Wake {
+                project: p.id.to_string(),
+                mode: mode.into(),
+            }
+        }
     };
     match request(&mut sup, req)? {
         Msg::Woke { agents: 0 } => Ok(format!("Woke {}.", printable(&p.name))),
@@ -170,6 +203,30 @@ pub fn wake(name: &str, fresh: bool, shell: bool) -> Result<String, CliError> {
             if agents == 1 { "agent" } else { "agents" }
         )),
         other => Err(unexpected(&other)),
+    }
+}
+
+/// The project's pane whose id starts with `short` (8 characters or more,
+/// as `status` prints them).
+fn one_pane(p: &zetty_model::Project, short: &str) -> Result<String, CliError> {
+    let short = short.to_ascii_lowercase();
+    let found: Vec<String> = p
+        .tabs
+        .iter()
+        .flat_map(|t| t.root.panes())
+        .map(|q| q.id.to_string())
+        .filter(|id| short.len() >= 8 && id.starts_with(&short))
+        .collect();
+    match found.as_slice() {
+        [id] => Ok(id.clone()),
+        [] => Err(CliError::new(
+            EXIT_ERROR,
+            format!("no pane {short} in project \"{}\"", printable(&p.name)),
+        )),
+        _ => Err(CliError::new(
+            EXIT_ERROR,
+            format!("{short} names more than one pane: give more of its id"),
+        )),
     }
 }
 

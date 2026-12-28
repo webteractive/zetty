@@ -174,6 +174,7 @@ fn hibernate_self_prints_compact() {
     prompt_drawn(&w.s, &pane);
     // Busy running this very command: --self is not refused for it.
     w.agent(&pane, "conv-self", "running", true);
+    w.busy_claude(&pane, "conv-self");
     let out = ok(w.s.run(&["hibernate", "a", "--self", &pane[..8]]));
     assert_eq!(out, "compact\n");
     std::thread::sleep(Duration::from_secs(1));
@@ -217,6 +218,8 @@ fn status_shows_the_handoff_state() {
     let pane = project(&w.s, "a");
     prompt_drawn(&w.s, &pane);
     w.agent(&pane, "conv-s", "idle", true);
+    // The asking agent, in front.
+    w.busy_claude(&pane, "conv-s");
     ok(w.s.run(&["hibernate", "a", "--self", &pane[..8]]));
     std::thread::sleep(Duration::from_millis(800));
     let text = ok(w.s.run(&["status"]));
@@ -280,4 +283,30 @@ fn hibernate_of_a_hibernated_project_says_so() {
     assert!(w.hibernated());
     let err = refused(&w.s.run(&["hibernate", "a"]));
     assert!(err.contains("project \"a\" is already hibernated"), "{err}");
+}
+
+// W2: `wake --pane` brings the project back as that one pane, started from
+// the handoff picked; the other handoffs keep waiting.
+#[test]
+fn wake_one_pane_starts_from_the_handoff_picked() {
+    let w = world();
+    let one = project(&w.s, "a");
+    let two = second_pane(&w.s, &one);
+    for (p, conv) in [(&one, "conv-one"), (&two, "conv-two")] {
+        prompt_drawn(&w.s, p);
+        w.agent(p, conv, "idle", true);
+        w.busy_claude(p, conv);
+        // Compacted already: filed at once.
+        append(&w.transcript(conv), MARKER);
+    }
+    ok(w.s.run(&["hibernate", "a", "--force"]));
+    assert!(w.hibernated());
+    assert_eq!(w.handoffs(), [json!("ready"), json!("ready")]);
+    let out =
+        ok(w.s.run(&["wake", "a", "--pane", &one[..8], "--handoff", &two[..8]]));
+    assert_eq!(out, "Woke a, resuming 1 agent.\n");
+    assert!(!w.hibernated());
+    assert_eq!(w.handoffs().len(), 1, "the other pane is closed");
+    let o = w.s.run(&["wake", "a", "--pane", &one[..8], "--fresh"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
 }

@@ -1,31 +1,55 @@
-//! `Wake`: a hibernated project's sessions start again, and each pane that
-//! kept an agent's conversation gets it back: resumed, started afresh, or
-//! (`shell`) forgotten.
+//! `Wake`: a hibernated project's sessions start again, and each pane with
+//! a handoff gets its agent back from it as picked: resumed, started
+//! afresh, or (`shell`) not at all; a pane without one wakes as a shell
+//! (W1). A handoff whose line is typed is kept, marked with the choice,
+//! until its agent is back (its first hook report, or seen in front after
+//! `CONSUME_BACKSTOP`): a zettyd stopped before the line went types it at
+//! its next start (W3). `WakePane` brings the project back as one pane,
+//! started from one waiting handoff, fresh or as a shell (W2).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use zetty_model::handoff::{WakeChoice, wake_plan};
-use zetty_model::{Edit, Id};
+use zetty_agent_core::lines::{WakeChoice, resume_login};
+use zetty_agent_core::records::{HandoffRecord, RecordStore};
+use zetty_agent_core::seams::{Pane as _, SystemClock};
+use zetty_agent_core::transcripts;
+use zetty_agent_core::wake::{
+    CONSUME_BACKSTOP, PaneStart, WakeLine, apply_wake, consumes_at_backstop, consumes_on_event,
+    plan_one_pane, plan_pane, type_wake_line, waiting_handoffs,
+};
+use zetty_model::agents::{Harness, harness_from_name};
+use zetty_model::{Edit, Id, Pane};
 use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
-use crate::recovery::{self, Resume};
-use zetty_agent_core::transcripts;
+use crate::hibernate;
+use crate::holder_pane::HolderPane;
+use crate::{pane_handoff, sessions};
 
-use crate::{hibernate, sessions};
-
-/// One wake of a project at a time. A second that arrives while one runs
-/// (`zetty-rs send` to two panes of a hibernated project) waits for it, then
-/// finds the project awake and types nothing: both would otherwise type each
-/// agent's resume line, the second into the agent the first started.
+/// One wake of a project at a time, and the panes whose woken agent is
+/// not back yet.
 #[derive(Default)]
-pub struct Wakes(Mutex<HashMap<Id, Arc<tokio::sync::Mutex<()>>>>);
+pub struct Wakes {
+    /// A second wake that arrives while one runs (`zetty-rs send` to two
+    /// panes of a hibernated project) waits for it, then finds the project
+    /// awake and types nothing: both would otherwise type each agent's
+    /// line, the second into the agent the first started.
+    locks: Mutex<HashMap<Id, Arc<tokio::sync::Mutex<()>>>>,
+    /// Pane → the harness its record brings back.
+    waking: Mutex<HashMap<Id, Harness>>,
+}
 
 impl Wakes {
     fn of(&self, project: Id) -> Arc<tokio::sync::Mutex<()>> {
-        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.locks.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(project).or_default().clone()
+    }
+
+    fn waking(&self) -> std::sync::MutexGuard<'_, HashMap<Id, Harness>> {
+        self.waking.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -36,17 +60,110 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
     }
 }
 
-pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
-    let choice = match mode {
-        "resume" => WakeChoice::Resume,
-        "fresh" => WakeChoice::Fresh,
-        "shell" => WakeChoice::Shell,
-        other => {
-            return error(
-                ErrorCode::Unsupported,
-                format!("wake takes resume, fresh or shell, not {other:?}"),
-            );
+fn home() -> PathBuf {
+    PathBuf::from(sessions::home())
+}
+
+fn holder(state: &State, pane: &Pane) -> HolderPane {
+    HolderPane {
+        holders: state.registry.holders().to_path_buf(),
+        session: pane.session.clone(),
+    }
+}
+
+/// A pane's line, typed once its new shell holds still (never into an
+/// agent already in front), then watched until its agent is back.
+fn type_line(state: &Arc<State>, pane: &Pane, line: String, harness: Option<Harness>) {
+    if let Some(h) = harness {
+        state.wakes.waking().insert(pane.id, h);
+        backstop(state, pane);
+    }
+    let handle = holder(state, pane);
+    let session = pane.session.clone();
+    tokio::task::spawn_blocking(move || {
+        if !type_wake_line(&handle, &SystemClock, &line) {
+            eprintln!("zettyd: wake: {session} left as it was: its line was not typed");
         }
+    });
+}
+
+/// Hooks are optional: once `CONSUME_BACKSTOP` has passed, the record's
+/// agent seen in front spends it too.
+fn backstop(state: &Arc<State>, pane: &Pane) {
+    let (st, pane) = (state.clone(), pane.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs_f64(CONSUME_BACKSTOP)).await;
+        let Some(harness) = st.wakes.waking().get(&pane.id).cloned() else {
+            return;
+        };
+        let handle = holder(&st, &pane);
+        let front = tokio::task::spawn_blocking(move || handle.foreground()).await;
+        if front.is_ok_and(|f| consumes_at_backstop(&f, &harness)) {
+            spend(&st, pane.id).await;
+        }
+    });
+}
+
+async fn spend(state: &Arc<State>, pane: Id) {
+    if state.wakes.waking().remove(&pane).is_none() {
+        return;
+    }
+    let records = hibernate::store(&state.state_root);
+    let _ = tokio::task::spawn_blocking(move || records.remove(&pane.to_string())).await;
+}
+
+/// A hook report from a pane: a woken agent is back, and its handoff is
+/// spent.
+pub async fn observe(state: &Arc<State>, pane: Id) {
+    let waking = state.wakes.waking().contains_key(&pane);
+    // zettyd hears no startup replay: every report is live.
+    if consumes_on_event(waking, false) {
+        spend(state, pane).await;
+    }
+}
+
+fn parse_choice(mode: &str) -> Result<WakeChoice, Msg> {
+    match mode {
+        "resume" => Ok(WakeChoice::Resume),
+        "fresh" => Ok(WakeChoice::Fresh),
+        "shell" => Ok(WakeChoice::Shell),
+        other => Err(error(
+            ErrorCode::Unsupported,
+            format!("wake takes resume, fresh or shell, not {other:?}"),
+        )),
+    }
+}
+
+fn panes_of(p: &zetty_model::Project) -> Vec<Pane> {
+    p.tabs
+        .iter()
+        .flat_map(|t| t.root.panes())
+        .cloned()
+        .collect()
+}
+
+/// The login a record's agent comes back under, and whether its
+/// conversation is still there to resume.
+fn login_and_exists(
+    record: &HandoffRecord,
+    pane: &Pane,
+    accounts: &zetty_agent_core::accounts::AccountList,
+    model_accounts: &[zetty_model::accounts::Account],
+) -> (zetty_agent_core::lines::ResumeLogin, bool) {
+    let login = resume_login(
+        &record.agent,
+        record.account_id.as_deref(),
+        pane.account.as_deref(),
+        accounts,
+    );
+    let exists = transcripts::conversation_exists(&home(), &record.agent_info(), model_accounts);
+    (login, exists)
+}
+
+pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
+    let choice = match parse_choice(mode) {
+        Ok(c) => c,
+        Err(e) => return e,
     };
     let Some(id) = Id::parse(project) else {
         return error(ErrorCode::BadName, format!("not a project id: {project}"));
@@ -74,52 +191,38 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
             format!("{} is not hibernated", p.name),
         );
     }
-    let agents: Vec<_> = p
-        .tabs
-        .iter()
-        .flat_map(|t| t.root.panes())
-        .filter(|pane| pane.agent.is_some())
-        .cloned()
-        .collect();
-    for pane in &agents {
+    let panes = panes_of(p);
+    for pane in &panes {
         state.agents.forget(pane.id);
     }
-    // A pane's handoff is used once: shell drops them all now, the others
-    // as each pane's line is typed. Files: off the async threads.
-    let records = hibernate::records_dir(&state.state_root);
-    let handed_off: HashSet<Id> = {
-        let (records, panes): (_, Vec<_>) = (
-            records.clone(),
-            p.tabs
-                .iter()
-                .flat_map(|t| t.root.panes())
-                .cloned()
-                .collect(),
-        );
-        let shell = choice == WakeChoice::Shell;
-        match tokio::task::spawn_blocking(move || {
+    let accounts = pane_handoff::ctx(state).accounts.clone();
+    let model_accounts = state.workspace.accounts().all();
+    let records = hibernate::store(&state.state_root);
+    // Each pane's line, and the record marked (or spent, for a shell):
+    // files and transcript stores, off the async threads.
+    let planned = {
+        let panes = panes.clone();
+        tokio::task::spawn_blocking(move || {
             panes
-                .iter()
-                .filter(|pane| {
-                    let kept = hibernate::load_for(&records, pane).is_some();
-                    if !kept || shell {
-                        // Used now, or no handoff of this pane's conversation.
-                        hibernate::remove(&records, pane.id);
-                    }
-                    kept
+                .into_iter()
+                .filter(|pane| pane.elsewhere.is_none())
+                .filter_map(|pane| {
+                    let r = records.load(&pane.id.to_string())?;
+                    let (login, exists) = login_and_exists(&r, &pane, &accounts, &model_accounts);
+                    let line = plan_pane(Some(&r), Some(choice), &login, exists);
+                    apply_wake(&records, &r, choice, &line);
+                    Some((pane, line, r.agent))
                 })
-                .map(|pane| pane.id)
-                .collect()
+                .collect::<Vec<_>>()
         })
-        .await
-        {
-            Ok(ids) => ids,
-            Err(e) => return error(ErrorCode::Internal, e.to_string()),
-        }
+    };
+    let lines = match planned.await {
+        Ok(lines) => lines,
+        Err(e) => return error(ErrorCode::Internal, e.to_string()),
     };
     let edit = |e| state.workspace.edit(&state.registry, &state.holder_exe, e);
     if choice == WakeChoice::Shell {
-        for pane in &agents {
+        for pane in panes.iter().filter(|p| p.agent.is_some()) {
             if let Err(e) = edit(Edit::SetAgent {
                 pane: pane.id,
                 agent: None,
@@ -138,69 +241,216 @@ pub async fn wake(state: &Arc<State>, project: &str, mode: &str) -> Msg {
     {
         return e;
     }
-    if choice == WakeChoice::Shell {
-        return Msg::Woke { agents: 0 };
+    let mut typed = 0;
+    for (pane, line, harness) in lines {
+        if let WakeLine::Agent { line, .. } = line {
+            typed += 1;
+            type_line(state, &pane, line, Some(harness));
+        }
     }
-    let accounts = state.workspace.accounts().all();
-    // Whether each handed-off conversation is still there: reading
-    // transcript stores, off the async threads.
-    let lines = match tokio::task::spawn_blocking(move || {
-        let home = std::path::PathBuf::from(sessions::home());
-        agents
-            .into_iter()
-            .map(|pane| {
-                let handoff = handed_off.contains(&pane.id);
-                let line = if handoff {
-                    let exists = pane
-                        .agent
-                        .as_ref()
-                        .is_some_and(|a| transcripts::conversation_exists(&home, a, &accounts));
-                    wake_plan(
-                        choice,
-                        exists,
-                        recovery::line_for(&pane, &accounts, true),
-                        recovery::line_for(&pane, &accounts, false),
-                    )
-                } else {
-                    recovery::line_for(&pane, &accounts, choice == WakeChoice::Resume)
-                };
-                (pane, handoff, line)
-            })
-            .collect::<Vec<_>>()
+    Msg::Woke { agents: typed }
+}
+
+/// `WakePane`: the project comes back as `pane` alone, started as `start`
+/// says; the handoffs not picked wait to be.
+pub async fn wake_pane(state: &Arc<State>, project: &str, pane: &str, start: &str) -> Msg {
+    let (Some(id), Some(keep)) = (Id::parse(project), Id::parse(pane)) else {
+        return error(ErrorCode::BadName, "not a project and pane id");
+    };
+    let lock = state.wakes.of(id);
+    let _waking = lock.lock_owned().await;
+    let ws = state.workspace.workspace();
+    let Some(p) = ws.projects.iter().find(|p| p.id == id) else {
+        return error(ErrorCode::NotFound, format!("no project {project}"));
+    };
+    if !p.hibernated {
+        return error(
+            ErrorCode::Unsupported,
+            format!("{} is not hibernated", p.name),
+        );
+    }
+    let panes = panes_of(p);
+    let Some(kept) = panes.iter().find(|q| q.id == keep).cloned() else {
+        return error(
+            ErrorCode::NotFound,
+            format!("pane {pane} is not one of project \"{}\"'s panes", p.name),
+        );
+    };
+    if let Some(host) = &kept.elsewhere {
+        return error(ErrorCode::Refused, crate::agents::lives_elsewhere(host));
+    }
+    let ids: Vec<String> = panes.iter().map(|q| q.id.to_string()).collect();
+    let records = hibernate::store(&state.state_root);
+    let waiting = {
+        let (records, project, ids) = (records.clone(), id.to_string(), ids.clone());
+        tokio::task::spawn_blocking(move || {
+            let set: BTreeSet<String> = ids.into_iter().collect();
+            waiting_handoffs(&records.all(), &project, &set)
+        })
+        .await
+        .unwrap_or_default()
+    };
+    let start = match start.split_once(':') {
+        Some(("handoff", r)) => match picked(&waiting, r) {
+            Some(w) => PaneStart::Handoff(w.surface.clone()),
+            None => {
+                return error(
+                    ErrorCode::NotFound,
+                    format!(
+                        "no handoff of pane {r} is waiting in project \"{}\"",
+                        p.name
+                    ),
+                );
+            }
+        },
+        Some(("fresh", h)) => match harness_from_name(h) {
+            Some(h @ (Harness::Claude | Harness::Codex)) => PaneStart::Fresh(h),
+            _ => {
+                return error(
+                    ErrorCode::Unsupported,
+                    format!("a pane starts fresh with claude or codex, not {h:?}"),
+                );
+            }
+        },
+        None if start == "shell" => PaneStart::Shell,
+        _ => {
+            return error(
+                ErrorCode::Unsupported,
+                format!("a pane starts as handoff:<pane>, fresh:<harness> or shell, not {start:?}"),
+            );
+        }
+    };
+    let accounts = pane_handoff::ctx(state).accounts.clone();
+    let model_accounts = state.workspace.accounts().all();
+    let plan = {
+        let (records, kept, keep) = (records.clone(), kept.clone(), keep.to_string());
+        tokio::task::spawn_blocking(move || {
+            let picked = match &start {
+                PaneStart::Handoff(s) => waiting.iter().find(|w| &w.surface == s),
+                _ => None,
+            };
+            let (login, exists) = match picked {
+                Some(r) => login_and_exists(r, &kept, &accounts, &model_accounts),
+                None => Default::default(),
+            };
+            let plan = plan_one_pane(&ids, &waiting, &start, &keep, &login, exists);
+            // Filed under a new id, a handoff not picked is not overwritten
+            // the next time the kept pane hands off.
+            for (old, new) in &plan.rekey {
+                if let Some(mut r) = records.load(old) {
+                    r.surface = new.clone();
+                    if records.save(&r).is_ok() {
+                        records.remove(old);
+                    }
+                }
+            }
+            if let Some(spent) = &plan.remove_record {
+                records.remove(spent);
+            }
+            plan
+        })
+        .await
+    };
+    let Ok(plan) = plan else {
+        return error(ErrorCode::Internal, "the wake could not be planned");
+    };
+    let edit = |e| state.workspace.edit(&state.registry, &state.holder_exe, e);
+    for q in panes.iter().filter(|q| q.id != keep) {
+        if let Err(e) = edit(Edit::ClosePane { pane: q.id }).await {
+            return e;
+        }
+    }
+    state.agents.forget(keep);
+    if let Err(e) = edit(Edit::SetHibernated {
+        project: id,
+        hibernated: false,
     })
     .await
     {
-        Ok(lines) => lines,
-        Err(e) => return error(ErrorCode::Internal, e.to_string()),
-    };
-    let mut typed = 0;
-    for (pane, handoff, line) in lines {
-        let records = records.clone();
-        let Some(line) = line else {
-            eprintln!(
-                "zettyd: wake: pane {} keeps a conversation that cannot be started safely",
-                pane.id
-            );
-            if handoff {
-                tokio::task::spawn_blocking(move || hibernate::remove(&records, pane.id));
-            }
-            continue;
-        };
-        typed += 1;
-        let holders = state.registry.holders().to_path_buf();
-        let job = Resume {
-            session: pane.session.clone(),
-            line,
-        };
-        // Typed once the new shell has drawn; the answer does not wait.
-        tokio::task::spawn_blocking(move || {
-            if let Err(why) = recovery::type_resume(&holders, &job) {
-                eprintln!("zettyd: wake: {} left as a shell: {why}", job.session);
-            }
-            if handoff {
-                hibernate::remove(&records, pane.id);
-            }
-        });
+        return e;
     }
-    Msg::Woke { agents: typed }
+    match plan.line {
+        WakeLine::Agent { line, .. } => {
+            // Its record is spent already: nothing to watch for.
+            type_line(state, &kept, line, None);
+            Msg::Woke { agents: 1 }
+        }
+        WakeLine::Shell => Msg::Woke { agents: 0 },
+    }
+}
+
+/// The waiting handoff `r` names: its pane's whole id, or a prefix of 8
+/// characters or more (as `status` prints it) that names only it.
+fn picked<'a>(waiting: &'a [HandoffRecord], r: &str) -> Option<&'a HandoffRecord> {
+    let r = r.to_ascii_lowercase();
+    let mut found = waiting.iter().filter(|w| {
+        let id = w.surface.to_ascii_lowercase();
+        id == r || (r.len() >= 8 && id.starts_with(&r))
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// `DeleteHandoff`: a waiting handoff thrown away.
+pub async fn delete_handoff(state: &Arc<State>, pane: &str) -> Msg {
+    let records: RecordStore = hibernate::store(&state.state_root);
+    let pane = pane.to_owned();
+    let gone = tokio::task::spawn_blocking(move || {
+        let found = records
+            .all()
+            .into_iter()
+            .find(|r| r.surface.eq_ignore_ascii_case(&pane));
+        if let Some(r) = &found {
+            records.remove(&r.surface);
+        }
+        found.is_some()
+    })
+    .await
+    .unwrap_or(false);
+    if !gone {
+        return error(ErrorCode::NotFound, "no handoff of that pane is waiting");
+    }
+    Msg::Edited {
+        seq: state.workspace.workspace().seq,
+        applied: serde_json::json!({}),
+    }
+}
+
+/// At start: a wake line a stopped zettyd had not typed yet is typed now,
+/// once, into each awake pane whose record is on its way back (W3). An
+/// agent already in front is left alone.
+pub fn retype_at_start(state: &Arc<State>) {
+    let ws = state.workspace.workspace();
+    let records = hibernate::store(&state.state_root);
+    let accounts = pane_handoff::ctx(state).accounts.clone();
+    let model_accounts = state.workspace.accounts().all();
+    let panes: Vec<Pane> = ws
+        .projects
+        .iter()
+        .filter(|p| !p.hibernated)
+        .flat_map(panes_of)
+        .filter(|q| q.elsewhere.is_none())
+        .collect();
+    let st = state.clone();
+    tokio::spawn(async move {
+        let planned = tokio::task::spawn_blocking(move || {
+            panes
+                .into_iter()
+                .filter_map(|pane| {
+                    let r = records.load(&pane.id.to_string())?;
+                    r.wake?;
+                    let (login, exists) = login_and_exists(&r, &pane, &accounts, &model_accounts);
+                    match plan_pane(Some(&r), None, &login, exists) {
+                        WakeLine::Agent { line, .. } => Some((pane, line, r.agent)),
+                        WakeLine::Shell => None,
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        for (pane, line, harness) in planned {
+            type_line(&st, &pane, line, Some(harness));
+        }
+    });
 }

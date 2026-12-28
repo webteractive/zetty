@@ -1,29 +1,37 @@
-//! `Hibernate` with handoffs: every agent pane of the project compacts its
-//! conversation first, and the project is put away only when all have; one
-//! failure leaves it awake. The client is answered at once. Nothing reaches
-//! disk before the put-away, so a cancelled attempt (or a server restarted
-//! during one) leaves the project as it was
+//! `Hibernate` with handoffs, run by the agent core (`zetty_agent_core::
+//! hibernate`): a record per agent pane is taken first, every agent that
+//! needs it compacts its conversation, and the project is put away only
+//! when all have; one failure leaves it awake, marked `kept_awake`. The
+//! client is answered at once. Nothing reaches disk before the put-away, so
+//! a cancelled attempt (or a server restarted during one) leaves the
+//! project as it was. Before its sessions end, a Codex is told to stop what
+//! it runs and a shell at its prompt is asked to `exit`
 //! (`.hydra/rules/hibernation-handoffs.md`).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::mpsc;
-use zetty_model::agents::{AgentInfo, AgentState};
-use zetty_model::handoff::{Outcome, PaneResult, Preparation, compaction_line, title};
+use zetty_agent_core::compact::{self, Handoff, Timing};
+use zetty_agent_core::foreground::{PaneForeground, ProcessTable};
+use zetty_agent_core::hibernate::{
+    Compactor, EXIT_INPUT, HibernateKind, HibernatePane, HibernationRun, RunOutcome,
+    TEARDOWN_GRACE, capture_records, codex_panes, save_put_away, stop_codex_terminals,
+    teardown_plan,
+};
+use zetty_agent_core::records::{HandoffRecord, RecordStore};
+use zetty_agent_core::seams::{Pane as _, SystemClock};
+use zetty_model::agents::{AgentState, PaneAgent};
 use zetty_model::{Edit, Id, Pane, Workspace};
 use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
-use zetty_agent_core::compact::{self, Handoff, Timing};
-use zetty_agent_core::records::{HandoffRecord, RecordStore};
-use zetty_agent_core::transcripts;
-
 use crate::holder_pane::HolderPane;
-use crate::sessions;
+use crate::pane_handoff;
+use crate::registry::holder_call;
 
 /// Shortened timings for tests (`ZETTY_HANDOFF_TIMING=test`, debug builds
 /// only: a release server always gives an agent the app's time).
@@ -37,31 +45,35 @@ const TEST_TIMING: Timing = Timing {
     enter_delay: Duration::from_millis(100),
 };
 
-/// How long the asking pane's answer gets before its project is put away.
+/// How long the asking pane's answer gets before its project's run starts.
 const OWN_ANSWER_GRACE: Duration = Duration::from_millis(500);
+/// How often the project's panes are read for a person typing (B12).
+const TYPING_POLL: Duration = Duration::from_secs(1);
+const HOLDER_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Running {
-    prep: Preparation,
+    /// Set once the core's run has started (after the asking pane's grace).
+    run: Option<HibernationRun>,
+    /// The panes asked to compact, until the run says.
+    awaiting: BTreeSet<Id>,
     cancelled: Arc<AtomicBool>,
 }
 
 /// The hibernates in progress, and the last failure of each project.
 pub struct Hibernations {
     running: Mutex<HashMap<Id, Running>>,
-    /// Panes whose compaction job is still going, perhaps for an attempt
-    /// already called off.
-    live: Arc<Mutex<HashSet<Id>>>,
     failures: Mutex<HashMap<Id, (Id, String)>>,
-    timing: Timing,
+    /// Compactions in flight across attempts: one still running from an
+    /// attempt called off is waited on by the next (B4).
+    compactor: Compactor,
 }
 
 impl Default for Hibernations {
     fn default() -> Hibernations {
         Hibernations {
             running: Mutex::new(HashMap::new()),
-            live: Arc::default(),
             failures: Mutex::new(HashMap::new()),
-            timing: timing(),
+            compactor: Compactor::with_timing(timing()),
         }
     }
 }
@@ -82,9 +94,11 @@ fn timing() -> Timing {
 impl Hibernations {
     /// Whether the pane's handoff is being written now.
     pub fn writing(&self, pane: Id) -> bool {
-        lock(&self.running)
-            .values()
-            .any(|r| r.prep.is_writing(pane))
+        let id = pane.to_string();
+        lock(&self.running).values().any(|r| match &r.run {
+            Some(run) => run.writing().contains(&id),
+            None => r.awaiting.contains(&pane),
+        })
     }
 
     /// The pane whose handoff failed last, and why.
@@ -99,16 +113,18 @@ impl Hibernations {
         lock(&self.running).contains_key(&project)
     }
 
-    /// Stops waiting: the project stays awake. A compaction already typed
-    /// finishes on its own and is not counted.
+    /// Stops waiting: the project stays awake. No key is typed after this;
+    /// a compaction already under way finishes on its own and is not
+    /// counted.
     pub fn cancel(&self, project: Id) -> bool {
-        match lock(&self.running).remove(&project) {
-            Some(r) => {
-                r.cancelled.store(true, Ordering::SeqCst);
-                true
-            }
-            None => false,
+        let Some(r) = lock(&self.running).remove(&project) else {
+            return false;
+        };
+        r.cancelled.store(true, Ordering::SeqCst);
+        if let Some(run) = r.run {
+            run.cancel("called off");
         }
+        true
     }
 }
 
@@ -127,33 +143,10 @@ pub fn records_dir(state_root: &Path) -> PathBuf {
     state_root.join("handoffs")
 }
 
-fn store(dir: &Path) -> RecordStore {
+pub fn store(state_root: &Path) -> RecordStore {
     RecordStore {
-        dir: dir.to_path_buf(),
+        dir: records_dir(state_root),
     }
-}
-
-pub fn save(dir: &Path, record: &HandoffRecord) -> std::io::Result<()> {
-    store(dir).save(record)
-}
-
-pub fn load(dir: &Path, pane: Id) -> Option<HandoffRecord> {
-    store(dir).load(&pane.to_string())
-}
-
-/// The pane's record, only when it is of the conversation the pane keeps:
-/// one left by a crash, or of a conversation since replaced, is no handoff.
-pub fn load_for(dir: &Path, pane: &Pane) -> Option<HandoffRecord> {
-    let record = load(dir, pane.id)?;
-    let agent = pane.agent.as_ref()?;
-    (record.surface == pane.id.to_string()
-        && record.agent == agent.harness
-        && record.session_id == agent.session)
-        .then_some(record)
-}
-
-pub fn remove(dir: &Path, pane: Id) {
-    store(dir).remove(&pane.to_string());
 }
 
 fn now() -> f64 {
@@ -163,29 +156,51 @@ fn now() -> f64 {
         .unwrap_or_default()
 }
 
-fn home() -> PathBuf {
-    PathBuf::from(sessions::home())
+fn now_ms() -> i64 {
+    (now() * 1000.0) as i64
 }
 
-/// An agent pane that can hand off: its id, its session and its agent.
-type AgentPane = (Id, String, AgentInfo);
+/// The project's panes this server holds, each with its tab's title.
+fn held_panes(ws: &Workspace, project: Id) -> Vec<(Pane, String)> {
+    ws.projects
+        .iter()
+        .filter(|p| p.id == project)
+        .flat_map(|p| &p.tabs)
+        .flat_map(|t| {
+            t.root
+                .panes()
+                .into_iter()
+                .map(|q| (q.clone(), t.title.clone()))
+        })
+        .filter(|(q, _)| q.elsewhere.is_none())
+        .collect()
+}
 
-/// The project's panes, and those whose agent can hand off.
-fn panes_of(ws: &Workspace, project: Id) -> Option<(BTreeSet<Id>, Vec<AgentPane>)> {
+/// Every pane of the project, wherever it lives: a pane added or closed
+/// calls the attempt off.
+fn all_panes(ws: &Workspace, project: Id) -> Option<BTreeSet<Id>> {
     let p = ws.projects.iter().find(|p| p.id == project)?;
-    let mut all = BTreeSet::new();
-    let mut agents = Vec::new();
-    for pane in p.tabs.iter().flat_map(|t| t.root.panes()) {
-        all.insert(pane.id);
-        // A pane in zmx or the app has no holder here to compact.
-        if let Some(agent) = &pane.agent
-            && pane.elsewhere.is_none()
-            && compaction_line(&agent.harness).is_some()
-        {
-            agents.push((pane.id, pane.session.clone(), agent.clone()));
-        }
-    }
-    Some((all, agents))
+    Some(
+        p.tabs
+            .iter()
+            .flat_map(|t| t.root.panes())
+            .map(|q| q.id)
+            .collect(),
+    )
+}
+
+fn holder(state: &State, pane: &Pane) -> Arc<HolderPane> {
+    Arc::new(HolderPane {
+        holders: state.registry.holders().to_path_buf(),
+        session: pane.session.clone(),
+    })
+}
+
+fn boards(state: &State, panes: &[(Pane, String)]) -> HashMap<Id, PaneAgent> {
+    panes
+        .iter()
+        .filter_map(|(p, _)| state.agents.status_of(p.id).map(|b| (p.id, b)))
+        .collect()
 }
 
 pub async fn hibernate(
@@ -202,27 +217,34 @@ pub async fn hibernate(
         return error(ErrorCode::NotFound, format!("no project {project}"));
     };
     let name = p.name.clone();
+    // The app's words. zettyd holds no window, so "the only project" (the
+    // app's other refusal) is not one here.
+    if p.home {
+        return error(ErrorCode::Unsupported, "Home can't be hibernated");
+    }
     if p.hibernated {
         return error(
             ErrorCode::Unsupported,
             format!("project \"{name}\" is already hibernated"),
         );
     }
-    let h = &state.hibernations;
-    if h.preparing(id) {
-        return error(
+    let already = || {
+        error(
             ErrorCode::Unsupported,
             format!(
                 "project \"{name}\" is already being hibernated; its handoffs are being written"
             ),
-        );
+        )
+    };
+    if state.hibernations.preparing(id) {
+        return already();
     }
-    let Some((panes, agents)) = panes_of(&ws, id) else {
+    let Some(every) = all_panes(&ws, id) else {
         return error(ErrorCode::NotFound, format!("no project {project}"));
     };
     let own = match own.as_deref().map(Id::parse) {
         None => None,
-        Some(Some(pane)) if panes.contains(&pane) => Some(pane),
+        Some(Some(pane)) if every.contains(&pane) => Some(pane),
         Some(_) => {
             return error(
                 ErrorCode::NotFound,
@@ -233,66 +255,100 @@ pub async fn hibernate(
             );
         }
     };
-    let agents: Vec<(AgentPane, bool)> = agents
-        .into_iter()
-        .map(|a| {
-            let running = state.agents.state_of(a.0) == Some(AgentState::Running);
-            (a, running)
+    let held = held_panes(&ws, id);
+    let board = boards(state, &held);
+    let ctx = pane_handoff::ctx(state);
+    let handles: Vec<Arc<HolderPane>> = held.iter().map(|(q, _)| holder(state, q)).collect();
+    // Fronts, the harness's store and transcripts: off the async threads.
+    let planning = {
+        let ctx = ctx.clone();
+        let project = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let panes: Vec<HibernatePane> = held
+                .iter()
+                .zip(handles)
+                .map(|((q, title), handle)| {
+                    let front = handle.foreground();
+                    HibernatePane {
+                        // Only an agent in front hands off.
+                        facts: pane_handoff::facts_of(
+                            q,
+                            &front,
+                            board.get(&q.id),
+                            &ctx.accounts,
+                            false,
+                        ),
+                        pane: handle,
+                        // The conversation's own title wins once it compacts.
+                        title: (!title.is_empty()).then(|| title.clone()),
+                        last_activity: None,
+                    }
+                })
+                .collect();
+            let records = if handoff {
+                capture_records(
+                    &project,
+                    &panes,
+                    HibernateKind::Manual,
+                    now(),
+                    &ctx.home,
+                    &ctx.accounts,
+                    &mut BTreeSet::new(),
+                )
+            } else {
+                Vec::new()
+            };
+            let needed: BTreeSet<Id> = records
+                .iter()
+                .filter(|r| compact::handoff(&ctx.home, &r.agent_info()) == Handoff::Needed)
+                .filter_map(|r| Id::parse(&r.surface))
+                .collect();
+            (panes, records, needed)
         })
-        .collect();
-    // Reading transcripts: off the async threads.
-    let Ok((jobs, ready)) =
-        tokio::task::spawn_blocking(move || jobs_for(agents, own, handoff)).await
-    else {
-        return error(ErrorCode::Internal, "the handoff jobs could not be planned");
     };
-    if jobs.iter().any(|j| match j {
-        Job::Pane { pane, .. } => lock(&h.live).contains(pane),
-        Job::Own { .. } => false,
-    }) {
-        return error(
-            ErrorCode::Unsupported,
-            format!(
-                "project \"{name}\" is still finishing a compaction it was asked for; try again in a moment"
-            ),
-        );
-    }
-    let compacting = jobs.len() as u32;
-    let own_answer = own.map(|_| {
-        if jobs.iter().any(|j| matches!(j, Job::Own { .. })) {
-            "compact".to_owned()
+    let Ok((panes, records, needed)) = planning.await else {
+        return error(ErrorCode::Internal, "the handoffs could not be planned");
+    };
+    let compacting = needed.len() as u32;
+    // The asking agent compacts itself, or is told nothing is needed (B5).
+    let own_answer = own.map(|o| {
+        if needed.contains(&o) {
+            "compact"
         } else {
-            "none".to_owned()
+            "none"
         }
+        .to_owned()
     });
-    let awaiting: BTreeSet<Id> = jobs.iter().map(Job::pane).collect();
     let cancelled = Arc::new(AtomicBool::new(false));
     {
-        let mut running = lock(&h.running);
+        let mut running = lock(&state.hibernations.running);
         if running.contains_key(&id) {
-            return error(
-                ErrorCode::Unsupported,
-                format!(
-                    "project \"{name}\" is already being hibernated; its handoffs are being written"
-                ),
-            );
+            return already();
         }
-        lock(&h.failures).remove(&id);
-        let mut prep = Preparation::new(id, panes, awaiting);
-        // A handoff already: recorded at put-away, nothing typed.
-        prep.compacted.extend(ready);
+        lock(&state.hibernations.failures).remove(&id);
         running.insert(
             id,
             Running {
-                prep,
+                run: None,
+                awaiting: needed.clone(),
                 cancelled: cancelled.clone(),
             },
         );
     }
-    if jobs.is_empty() && own.is_none() {
+    let job = Job {
+        project: id,
+        every,
+        records,
+        panes,
+        own,
+        started_ms: now_ms(),
+        cancelled,
+        ctx,
+    };
+    if needed.is_empty() && own.is_none() {
         // Nothing to wait on: put away before answering.
-        run(state.clone(), id, jobs, cancelled).await;
-        if let Some((_, reason)) = lock(&h.failures).get(&id) {
+        job.run(state.clone()).await;
+        if let Some((_, reason)) = lock(&state.hibernations.failures).get(&id) {
             return error(ErrorCode::Internal, format!("not hibernated: {reason}"));
         }
         return Msg::Hibernating {
@@ -302,11 +358,11 @@ pub async fn hibernate(
     }
     let st = state.clone();
     tokio::spawn(async move {
-        if own.is_some() {
-            // The asking pane hears its answer before its project goes.
+        if job.own.is_some() {
+            // The asking pane hears its answer before anything is done.
             tokio::time::sleep(OWN_ANSWER_GRACE).await;
         }
-        run(st, id, jobs, cancelled).await;
+        job.run(st).await;
     });
     Msg::Hibernating {
         compacting,
@@ -314,262 +370,195 @@ pub async fn hibernate(
     }
 }
 
-/// One job per agent with a conversation to compact, and the agents whose
-/// conversation is compacted already (a handoff as it is). An agent with
-/// nothing in its conversation yet is left out of both.
-fn jobs_for(
-    agents: Vec<(AgentPane, bool)>,
+/// One attempt, from its run's start to its end.
+struct Job {
+    project: Id,
+    every: BTreeSet<Id>,
+    records: Vec<HandoffRecord>,
+    panes: Vec<HibernatePane>,
     own: Option<Id>,
-    handoff: bool,
-) -> (Vec<Job>, BTreeSet<Id>) {
-    let mut jobs = Vec::new();
-    let mut ready = BTreeSet::new();
-    if !handoff {
-        return (jobs, ready);
-    }
-    let home = home();
-    for ((pane, session, agent), mid_turn) in agents {
-        match compact::handoff(&home, &agent) {
-            Handoff::Nothing => {}
-            Handoff::Ready => {
-                ready.insert(pane);
-            }
-            Handoff::Needed if Some(pane) == own => {
-                let from = compact::transcript_end(&home, &agent);
-                jobs.push(Job::Own { pane, agent, from });
-            }
-            Handoff::Needed => jobs.push(Job::Pane {
-                pane,
-                session,
-                agent,
-                mid_turn,
-            }),
-        }
-    }
-    (jobs, ready)
-}
-
-/// A pane's place in `live` while its job runs, however the job ends.
-struct LiveJob {
-    live: Arc<Mutex<HashSet<Id>>>,
-    pane: Id,
-}
-
-impl LiveJob {
-    fn start(live: &Arc<Mutex<HashSet<Id>>>, pane: Id) -> LiveJob {
-        lock(live).insert(pane);
-        LiveJob {
-            live: live.clone(),
-            pane,
-        }
-    }
-}
-
-impl Drop for LiveJob {
-    fn drop(&mut self) {
-        lock(&self.live).remove(&self.pane);
-    }
-}
-
-/// A job's answer: sent once, and if the job ends without sending one (it
-/// panicked), a failure, so its project is left awake rather than
-/// `writing` until a wake or a cancel.
-struct Reply {
-    tx: Option<mpsc::UnboundedSender<(Id, PaneResult)>>,
-    pane: Id,
-}
-
-impl Reply {
-    fn send(mut self, result: PaneResult) {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send((self.pane, result));
-        }
-    }
-}
-
-impl Drop for Reply {
-    fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            let reason = "its handoff stopped unexpectedly".to_owned();
-            let _ = tx.send((self.pane, PaneResult::Failed(reason)));
-        }
-    }
-}
-
-enum Job {
-    Pane {
-        pane: Id,
-        session: String,
-        agent: AgentInfo,
-        mid_turn: bool,
-    },
-    Own {
-        pane: Id,
-        agent: AgentInfo,
-        /// Where its transcript ended before the reply; none if unreadable.
-        from: Option<u64>,
-    },
+    started_ms: i64,
+    cancelled: Arc<AtomicBool>,
+    ctx: Arc<zetty_agent_core::seams::CoreCtx>,
 }
 
 impl Job {
-    fn pane(&self) -> Id {
-        match self {
-            Job::Pane { pane, .. } | Job::Own { pane, .. } => *pane,
+    /// Starts the core's run and settles the project when it ends, or calls
+    /// it off when a pane is added or closed, or somebody types in one.
+    async fn run(self, state: Arc<State>) {
+        let project = self.project;
+        // Called off inside the asking pane's grace: nothing is read or typed.
+        if self.cancelled.load(Ordering::SeqCst) || !state.hibernations.preparing(project) {
+            return;
         }
-    }
-}
-
-/// Runs every pane's job at once and settles the project when they are
-/// done, or as soon as one fails, the attempt is cancelled, or a pane is
-/// added to the project or closed.
-async fn run(state: Arc<State>, project: Id, jobs: Vec<Job>, cancelled: Arc<AtomicBool>) {
-    // Called off before any job started (inside the asking pane's grace):
-    // nothing is read or typed.
-    if !state.hibernations.preparing(project) || cancelled.load(Ordering::SeqCst) {
-        return;
-    }
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let timing = state.hibernations.timing;
-    let holders = state.registry.holders().to_path_buf();
-    let home = home();
-    for job in jobs {
-        let (tx, cancelled, holders, home) =
-            (tx.clone(), cancelled.clone(), holders.clone(), home.clone());
-        let live = LiveJob::start(&state.hibernations.live, job.pane());
-        let reply = Reply {
-            tx: Some(tx),
-            pane: job.pane(),
-        };
-        tokio::task::spawn_blocking(move || {
-            let _live = live;
-            let result = match job {
-                Job::Pane {
-                    session,
-                    agent,
-                    mid_turn,
-                    ..
-                } => compact::compact(
-                    &HolderPane { holders, session },
-                    &home,
-                    &agent,
-                    mid_turn,
-                    &timing,
-                    &cancelled,
-                ),
-                Job::Own { agent, from, .. } => {
-                    compact::await_own(&home, &agent, from, &timing, &cancelled)
-                }
-            };
-            reply.send(result);
+        let sessions: Vec<String> = self
+            .panes
+            .iter()
+            .filter_map(|p| {
+                let id = Id::parse(&p.facts.pane)?;
+                held_session(&state, project, id)
+            })
+            .collect();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let done = Box::new(move |o: RunOutcome| {
+            let _ = tx.send(o);
         });
-    }
-    drop(tx);
-    let mut changes = state.workspace.subscribe();
-    // Nothing to wait on: straight to the put-away.
-    let mut outcome = {
-        let mut running = lock(&state.hibernations.running);
-        match running.get_mut(&project) {
-            Some(r) if r.prep.awaiting.is_empty() => {
-                Some(Outcome::PutAway(r.prep.compacted.clone()))
-            }
-            Some(_) => None,
-            None => return,
-        }
-    };
-    while outcome.is_none() {
-        tokio::select! {
-            done = rx.recv() => {
-                let Some((pane, result)) = done else {
-                    // Every job has answered (`Reply`): not reached, but
-                    // never leave the project `writing`.
-                    state.hibernations.cancel(project);
-                    return;
-                };
-                let mut running = lock(&state.hibernations.running);
-                let Some(r) = running.get_mut(&project) else { return };
-                outcome = r.prep.finish(pane, &result);
-            }
-            changed = changes.recv() => {
-                if changed.is_err() && matches!(changed, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
-                    return;
-                }
-                let ws = state.workspace.workspace();
-                let same = {
-                    let running = lock(&state.hibernations.running);
-                    let Some(r) = running.get(&project) else { return };
-                    panes_of(&ws, project).is_some_and(|(now, _)| r.prep.describes(&now))
-                };
-                if !same {
-                    state.hibernations.cancel(project);
+        let compactor = state.hibernations.compactor.clone();
+        let (records, panes, ctx) = (self.records, self.panes, self.ctx);
+        let own = self.own.map(|o| o.to_string());
+        let id = project.to_string();
+        let Ok((run, _)) = tokio::task::spawn_blocking(move || {
+            HibernationRun::start(&id, records, panes, own.as_deref(), ctx, &compactor, done)
+        })
+        .await
+        else {
+            fail(&state, project, project, "its handoff stopped unexpectedly").await;
+            return;
+        };
+        {
+            let mut running = lock(&state.hibernations.running);
+            match running.get_mut(&project) {
+                Some(r) => r.run = Some(run),
+                None => {
+                    drop(running);
+                    run.cancel("called off");
                     return;
                 }
             }
         }
-    }
-    match outcome {
-        Some(Outcome::LeftAwake { pane, reason }) => {
-            if state.hibernations.cancel(project) {
-                lock(&state.hibernations.failures).insert(project, (pane, reason));
+        let mut changes = state.workspace.subscribe();
+        let mut typing = tokio::time::interval(TYPING_POLL);
+        typing.tick().await;
+        loop {
+            tokio::select! {
+                outcome = rx.recv() => {
+                    match outcome {
+                        Some(RunOutcome::PutAway { compacted }) => {
+                            put_away(&state, project, &self.every, compacted).await;
+                        }
+                        Some(RunOutcome::LeftAwake { pane, reason }) => {
+                            let pane = Id::parse(&pane).unwrap_or(project);
+                            fail(&state, project, pane, &reason).await;
+                        }
+                        Some(RunOutcome::Cancelled) | None => {
+                            state.hibernations.cancel(project);
+                        }
+                    }
+                    return;
+                }
+                changed = changes.recv() => {
+                    if matches!(changed, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                        return;
+                    }
+                    let ws = state.workspace.workspace();
+                    if all_panes(&ws, project).as_ref() != Some(&self.every) {
+                        state.hibernations.cancel(project);
+                    }
+                }
+                _ = typing.tick() => {
+                    let holders = state.registry.holders().to_path_buf();
+                    let (since, sessions) = (self.started_ms, sessions.clone());
+                    let typed = tokio::task::spawn_blocking(move || typed_since(&holders, &sessions, since))
+                        .await
+                        .unwrap_or(false);
+                    if typed {
+                        state.hibernations.cancel(project);
+                    }
+                }
             }
         }
-        Some(Outcome::PutAway(compacted)) => put_away(&state, project, &compacted).await,
-        None => {}
     }
 }
 
-/// Saves the compacted panes' records, then hibernates the project. The
-/// project must still be the one the attempt started with.
-async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
-    let fail = |pane: Id, reason: &str| {
-        if state.hibernations.cancel(project) {
-            lock(&state.hibernations.failures).insert(project, (pane, reason.to_owned()));
-        }
-    };
+fn held_session(state: &State, project: Id, pane: Id) -> Option<String> {
     let ws = state.workspace.workspace();
-    let Some(p) = ws.projects.iter().find(|p| p.id == project) else {
-        state.hibernations.cancel(project);
+    held_panes(&ws, project)
+        .into_iter()
+        .find(|(q, _)| q.id == pane)
+        .map(|(q, _)| q.session)
+}
+
+/// Whether a person typed into any of the sessions since `since_ms` (B12):
+/// they are using the project.
+fn typed_since(holders: &Path, sessions: &[String], since_ms: i64) -> bool {
+    sessions.iter().any(|s| {
+        matches!(holder_call(holders, s, Msg::Info, HOLDER_TIMEOUT),
+            Ok(Msg::InfoReply(info)) if info.last_input_unix_ms.is_some_and(|t| t > since_ms))
+    })
+}
+
+/// The project stays awake, marked so auto-hibernate passes it over (B11),
+/// with the pane that could not hand off and why.
+async fn fail(state: &Arc<State>, project: Id, pane: Id, reason: &str) {
+    if !state.hibernations.cancel(project) {
         return;
-    };
-    let still_preparing = {
-        let running = lock(&state.hibernations.running);
-        match running.get(&project) {
-            Some(r) => panes_of(&ws, project).is_some_and(|(now, _)| r.prep.describes(&now)),
-            None => return,
-        }
-    };
-    if p.hibernated || !still_preparing {
+    }
+    lock(&state.hibernations.failures).insert(project, (pane, reason.to_owned()));
+    let _ = state
+        .workspace
+        .edit(
+            &state.registry,
+            &state.holder_exe,
+            Edit::SetKeptAwake {
+                project,
+                kept_awake: true,
+            },
+        )
+        .await;
+}
+
+/// Saves the compacted panes' records, ends the sessions as a person would,
+/// then hibernates the project. The project must still be the one the
+/// attempt started with.
+async fn put_away(
+    state: &Arc<State>,
+    project: Id,
+    every: &BTreeSet<Id>,
+    compacted: Vec<HandoffRecord>,
+) {
+    let ws = state.workspace.workspace();
+    let same = ws
+        .projects
+        .iter()
+        .find(|p| p.id == project)
+        .is_some_and(|p| !p.hibernated)
+        && all_panes(&ws, project).as_ref() == Some(every);
+    if !same || !state.hibernations.preparing(project) {
         state.hibernations.cancel(project);
         return;
     }
-    let dir = records_dir(&state.state_root);
-    let panes: Vec<Pane> = p
-        .tabs
-        .iter()
-        .flat_map(|t| t.root.panes())
-        .cloned()
-        .collect();
-    // Transcripts and durable writes: off the async threads.
+    let records = store(&state.state_root);
+    // Durable writes: off the async threads. Every other record, a
+    // handoff waiting to be picked among them, is left as it is (B8).
     let saving = {
-        let (dir, compacted) = (dir.clone(), compacted.clone());
-        tokio::task::spawn_blocking(move || save_records(&dir, project, &panes, &compacted))
+        let (records, compacted) = (records.clone(), compacted.clone());
+        tokio::task::spawn_blocking(move || save_put_away(&records, &compacted))
     };
-    let saved = match saving.await {
-        Ok(Ok(saved)) => saved,
+    match saving.await {
+        Ok(Ok(())) => {}
         Ok(Err(pane)) => {
-            fail(pane, "its record could not be saved");
+            let pane = Id::parse(&pane).unwrap_or(project);
+            fail(state, project, pane, "its record could not be saved").await;
             return;
         }
         Err(_) => {
-            let pane = compacted.iter().next().copied().unwrap_or(project);
-            fail(pane, "its record could not be saved");
+            fail(state, project, project, "its record could not be saved").await;
             return;
         }
+    }
+    let remove_saved = |records: RecordStore, compacted: Vec<HandoffRecord>| {
+        tokio::task::spawn_blocking(move || {
+            for r in compacted {
+                records.remove(&r.surface);
+            }
+        })
     };
     // Still ours? A cancel since leaves it awake, and its records go.
     if !state.hibernations.cancel(project) {
-        remove_all(dir, saved).await;
+        let _ = remove_saved(records, compacted).await;
         return;
     }
+    teardown(state, project).await;
     let edit = Edit::SetHibernated {
         project,
         hibernated: true,
@@ -579,110 +568,94 @@ async fn put_away(state: &Arc<State>, project: Id, compacted: &BTreeSet<Id>) {
         .edit(&state.registry, &state.holder_exe, edit)
         .await
     {
-        remove_all(dir, saved).await;
+        let _ = remove_saved(records, compacted).await;
         let reason = match e {
             Msg::Error { message, .. } => message,
             other => format!("{other:?}"),
         };
-        let pane = compacted.iter().next().copied().unwrap_or(project);
-        lock(&state.hibernations.failures).insert(project, (pane, reason));
+        lock(&state.hibernations.failures).insert(project, (project, reason));
     }
 }
 
-/// Writes a record for each compacted pane, and removes any other pane's
-/// (one left by a crash between an earlier save and its put-away must not
-/// be woken from). The panes saved, or the pane whose record could not be
-/// (the others saved are removed again).
-fn save_records(
-    dir: &Path,
-    project: Id,
-    panes: &[Pane],
-    compacted: &BTreeSet<Id>,
-) -> Result<Vec<Id>, Id> {
-    let home = home();
-    let mut saved = Vec::new();
-    for pane in panes {
-        if !compacted.contains(&pane.id) {
-            remove(dir, pane.id);
-            continue;
-        }
-        let Some(agent) = pane.agent.clone() else {
-            continue;
-        };
-        let title = transcripts::find(&home, &agent)
-            .and_then(|path| transcripts::read_tail(&path, 1 << 20).ok())
-            .and_then(|tail| title(&agent.harness, &tail));
-        let record = HandoffRecord {
-            surface: pane.id.to_string(),
-            agent: agent.harness,
-            session_id: agent.session,
-            cwd: agent.cwd,
-            account_id: None,
-            config: agent.config.filter(|c| !c.is_empty()),
-            requested_at: now(),
-            project: Some(project.to_string()),
-            title,
-            wake: None,
-        };
-        if save(dir, &record).is_err() {
-            for saved in saved {
-                remove(dir, saved);
-            }
-            return Err(pane.id);
-        }
-        saved.push(pane.id);
-    }
-    Ok(saved)
-}
-
-async fn remove_all(dir: PathBuf, panes: Vec<Id>) {
+/// Before the project's sessions are ended (B14): each Codex is told to
+/// stop the commands its daemon runs, which ending the session would not
+/// reach; each shell at its prompt is asked to `exit` and given
+/// `TEARDOWN_GRACE` to. What is left is ended with the project.
+async fn teardown(state: &Arc<State>, project: Id) {
+    let ws = state.workspace.workspace();
+    let held = held_panes(&ws, project);
+    let statuses: Vec<Option<AgentState>> = held
+        .iter()
+        .map(|(q, _)| state.agents.state_of(q.id))
+        .collect();
+    let handles: Vec<(String, Arc<HolderPane>)> = held
+        .iter()
+        .map(|(q, _)| (q.id.to_string(), holder(state, q)))
+        .collect();
+    let holders = state.registry.holders().to_path_buf();
     let _ = tokio::task::spawn_blocking(move || {
-        for pane in panes {
-            remove(&dir, pane);
+        let clock = SystemClock;
+        let pids: Vec<(String, i32)> = handles
+            .iter()
+            .filter_map(|(id, h)| {
+                match holder_call(&holders, &h.session, Msg::Info, HOLDER_TIMEOUT) {
+                    Ok(Msg::InfoReply(info)) => Some((id.clone(), info.child_pid)),
+                    _ => None,
+                }
+            })
+            .collect();
+        if let Some(table) = ProcessTable::read() {
+            let codex = codex_panes(&pids, &table);
+            std::thread::scope(|s| {
+                for (_, h) in handles.iter().filter(|(id, _)| codex.contains(id)) {
+                    s.spawn(|| stop_codex_terminals(h.as_ref(), &clock));
+                }
+            });
+        }
+        let fronts: Vec<(String, PaneForeground, Option<AgentState>)> = handles
+            .iter()
+            .zip(statuses)
+            .map(|((id, h), status)| (id.clone(), h.foreground(), status))
+            .collect();
+        let plan = teardown_plan(&fronts);
+        for (id, h) in &handles {
+            if plan.exit.contains(id) {
+                let _ = h.send(EXIT_INPUT);
+            }
+        }
+        let deadline = now() + TEARDOWN_GRACE;
+        loop {
+            let alive: BTreeSet<String> = handles
+                .iter()
+                .filter(|(id, h)| {
+                    plan.exit.contains(id)
+                        && holder_call(&holders, &h.session, Msg::Info, HOLDER_TIMEOUT).is_ok()
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            if plan.exits_finished(&alive) || now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     })
     .await;
 }
 
 /// The handoff state a pane shows: `writing`, `failed`, or `ready` for a
-/// hibernated pane with a record.
+/// hibernated pane with a record filed under it.
 pub fn pane_state(state: &State, pane: &Pane, hibernated: bool) -> Option<&'static str> {
     if state.hibernations.writing(pane.id) {
         Some("writing")
     } else if state.hibernations.failure(pane.id).is_some() {
         Some("failed")
-    } else if hibernated && load_for(&records_dir(&state.state_root), pane).is_some() {
+    } else if hibernated
+        && store(&state.state_root)
+            .load(&pane.id.to_string())
+            .is_some()
+    {
         Some("ready")
     } else {
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_job_that_panics_still_answers_with_a_failure() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let pane = Id::random();
-        let job = std::thread::spawn(move || {
-            let _reply = Reply { tx: Some(tx), pane };
-            panic!("a job that never answers");
-        });
-        assert!(job.join().is_err());
-        match rx.try_recv() {
-            Ok((p, PaneResult::Failed(_))) => assert_eq!(p, pane),
-            other => panic!("no failure from the panicked job: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_job_answers_once() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let pane = Id::random();
-        Reply { tx: Some(tx), pane }.send(PaneResult::Compacted);
-        assert_eq!(rx.try_recv().ok(), Some((pane, PaneResult::Compacted)));
-        assert!(rx.try_recv().is_err());
     }
 }

@@ -199,6 +199,12 @@ fn agent_core_messages_round_trip() {
             prompt: "Write a handoff brief".into(),
         },
         Msg::HandoffStarted,
+        Msg::WakePane {
+            project: "p".into(),
+            pane: "q".into(),
+            start: "handoff:q".into(),
+        },
+        Msg::DeleteHandoff { pane: "q".into() },
         Msg::HandoffCancelled,
         Msg::AgentJob {
             pane: "p".into(),

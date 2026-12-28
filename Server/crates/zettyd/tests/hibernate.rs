@@ -6,8 +6,10 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Server, fake_harness_rc, server_dir};
+use common::{Server, fake_harness_rc, private_dir, server_dir};
 use serde_json::{Value, json};
+use zetty_agent_core::records::{HandoffRecord, RecordStore};
+use zetty_model::agents::Harness;
 use zetty_proto::{ErrorCode, Frame, Msg};
 use zettyd::client::Conn;
 
@@ -24,6 +26,7 @@ struct Setup {
     project: String,
     pane: String,
     session: String,
+    home: tempfile::TempDir,
 }
 
 /// A server whose panes run the fake harness, probing every second, with
@@ -35,7 +38,15 @@ fn agent_pane(dir: &Path) -> Setup {
 /// `agent_pane`, its shell running `rc` as it starts.
 fn agent_pane_rc(dir: &Path, rc: Option<&str>) -> Setup {
     let shell = fake_harness_rc(dir, false, rc);
-    let s = Server::start_env(dir, &[("SHELL", shell.as_str()), ("ZETTY_PROBE_SECS", "1")]);
+    let home = private_dir("zh");
+    let s = Server::start_env(
+        dir,
+        &[
+            ("SHELL", shell.as_str()),
+            ("ZETTY_PROBE_SECS", "1"),
+            ("HOME", home.path().to_str().unwrap()),
+        ],
+    );
     let mut c = s.conn();
     let a = edit(
         &mut c,
@@ -57,6 +68,7 @@ fn agent_pane_rc(dir: &Path, rc: Option<&str>) -> Setup {
         project,
         pane,
         session,
+        home,
     };
     type_into(&x.s, &x.session, "claude\r");
     wait_for_screen(&mut x.c, &x.session, "fake-claude args=", 1);
@@ -139,9 +151,31 @@ fn wait_for_screen(c: &mut Conn, session: &str, what: &str, times: usize) {
     }
 }
 
-/// Hibernates the project, with the end the killed agent's hook reports
-/// arriving after, and a few probe rounds passing while it sleeps.
+/// Hibernates the project as a hibernate with handoffs leaves it (W1: a
+/// pane wakes its agent only from a record), with the end the killed
+/// agent's hook reports arriving after, and a few probe rounds passing
+/// while it sleeps.
 fn hibernate(x: &mut Setup) {
+    let transcript = x.home.path().join(".claude/projects/-tmp/conv-1.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "{\"type\":\"user\"}\n").unwrap();
+    let store = RecordStore {
+        dir: x.s.dir.join("state/handoffs"),
+    };
+    store
+        .save(&HandoffRecord {
+            surface: x.pane.clone(),
+            agent: Harness::Claude,
+            session_id: "conv-1".into(),
+            cwd: Some("/tmp".into()),
+            account_id: None,
+            config: None,
+            requested_at: 1.0,
+            project: Some(x.project.clone()),
+            title: None,
+            wake: None,
+        })
+        .unwrap();
     edit(
         &mut x.c,
         json!({"type": "set_hibernated", "project": x.project, "hibernated": true}),
@@ -268,4 +302,28 @@ fn restart_agent_refuses_a_running_turn() {
         Msg::Restarted
     ));
     wait_for_screen(&mut x.c, &x.session, "fake-claude args=--resume conv-1", 1);
+}
+
+// B13: the app's Home is never put away.
+#[test]
+fn home_is_never_hibernated() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let id = zetty_model::Id::random().to_string();
+    edit(
+        &mut c,
+        json!({"type": "import_project", "project": {"id": id, "name": "Home", "root": "/tmp", "home": true}}),
+    );
+    match c
+        .request(Msg::Hibernate {
+            project: id,
+            handoff: true,
+            own: None,
+        })
+        .unwrap()
+    {
+        Msg::Error { message, .. } => assert_eq!(message, "Home can't be hibernated"),
+        other => panic!("{other:?}"),
+    }
 }

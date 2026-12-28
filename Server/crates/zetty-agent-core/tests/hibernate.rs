@@ -668,3 +668,23 @@ fn the_asker_is_told_to_compact_and_nothing_is_typed_into_it() {
     );
     assert!(slow.sent.lock().unwrap().is_empty());
 }
+
+// A project with no agent to hand off (or `--no-handoff`) is put away at
+// once: its run has nothing to wait on.
+#[test]
+fn a_run_with_no_records_puts_away_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    let out = Outcomes::new();
+    HibernationRun::start(
+        "P",
+        Vec::new(),
+        vec![hp(facts("A", None), shell_pane(), None)],
+        None,
+        ctx(home.path()),
+        &Compactor::default(),
+        out.sink(),
+    );
+    assert!(
+        matches!(out.wait().as_slice(), [RunOutcome::PutAway { compacted }] if compacted.is_empty())
+    );
+}

@@ -26,8 +26,18 @@ pub struct AppProject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone_source: Option<String>,
     #[serde(default)]
+    pub is_home: bool,
+    #[serde(default)]
+    pub kept_awake: bool,
+    /// Seconds since 2001 (Foundation's `Date` as `JSONEncoder` writes it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<f64>,
+    #[serde(default)]
     pub sessions: Vec<AppSession>,
 }
+
+/// Foundation's reference date, in seconds since 1970.
+const APPLE_EPOCH: f64 = 978_307_200.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -178,6 +188,11 @@ pub fn import(
         preserve: app.preserve_sessions,
         tabs,
         clone_source: app.clone_source.clone(),
+        home: app.is_home,
+        kept_awake: app.kept_awake,
+        last_used_at: app.last_used_at.map(|t| t + APPLE_EPOCH),
+        // The app keeps it in the project's settings file, not here.
+        auto_hibernate: None,
     })
 }
 
@@ -230,6 +245,9 @@ pub fn export(project: &Project) -> AppProject {
         preserve_sessions: project.preserve,
         is_hibernated: project.hibernated,
         clone_source: project.clone_source.clone(),
+        is_home: project.home,
+        kept_awake: project.kept_awake,
+        last_used_at: project.last_used_at.map(|t| t - APPLE_EPOCH),
         sessions: vec![AppSession {
             id: uuid(project.id),
             title: project.name.clone(),

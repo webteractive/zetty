@@ -336,15 +336,26 @@ enum Command {
         #[arg(long, conflicts_with_all = ["force", "no_handoff", "asking"])]
         cancel: bool,
     },
-    /// Wake a hibernated project, resuming its agents' conversations
+    /// Wake a hibernated project, its agents back from their handoffs; a
+    /// pane without one wakes as a shell. With --pane, the project wakes as
+    /// that one pane, started from one waiting handoff, fresh or as a shell
     Wake {
         name: String,
-        /// Start each agent afresh instead of resuming
-        #[arg(long, conflicts_with = "shell")]
-        fresh: bool,
-        /// Start plain shells and forget the conversations
+        /// Start each agent afresh instead of resuming; with --pane, the
+        /// harness to start (--fresh=claude or --fresh=codex)
+        #[arg(long, conflicts_with = "shell", num_args = 0..=1, require_equals = true,
+              default_missing_value = "", value_name = "HARNESS")]
+        fresh: Option<String>,
+        /// Start plain shells and forget the handoffs
         #[arg(long)]
         shell: bool,
+        /// Wake the project as this one pane (its short id); the handoffs
+        /// not picked keep waiting
+        #[arg(long, value_name = "PANE")]
+        pane: Option<String>,
+        /// With --pane: the pane whose waiting handoff it starts from
+        #[arg(long, value_name = "PANE", conflicts_with_all = ["fresh", "shell"])]
+        handoff: Option<String>,
     },
     /// Quit a pane's agent and resume the same conversation. Returns once it
     /// has started; refused while it runs a turn unless --force, which also
@@ -645,9 +656,24 @@ fn run(cmd: Command) -> Result<u8, CliError> {
                 },
             )?
         ),
-        Command::Wake { name, fresh, shell } => {
-            outln!("{}", agent_verbs::wake(&name, fresh, shell)?)
-        }
+        Command::Wake {
+            name,
+            fresh,
+            shell,
+            pane,
+            handoff,
+        } => outln!(
+            "{}",
+            agent_verbs::wake(
+                &name,
+                &agent_verbs::WakeArgs {
+                    fresh: fresh.as_deref(),
+                    shell,
+                    pane: pane.as_deref(),
+                    handoff: handoff.as_deref(),
+                },
+            )?
+        ),
         Command::RestartAgent { target, force } => {
             outln!("{}", agent_verbs::restart_agent(&target, force)?)
         }
