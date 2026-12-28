@@ -3388,7 +3388,7 @@ final class TerminalViewController: NSViewController {
                             + " — \(running) is running there")
                         continue
                     }
-                    self.deliverAfterSpawn(command + "\r", to: id, after: Self.spawnGracePeriod)
+                    self.deliverAfterSpawn(ShellLine.typed(command), to: id, after: Self.spawnGracePeriod)
                 }
             }
         }
@@ -3467,7 +3467,7 @@ final class TerminalViewController: NSViewController {
                 + Self.resumeGracePeriod + Self.runningAccountHoldAfterResume
         }
         deliverAfterSpawn(
-            command + "\r", to: surfaceID,
+            ShellLine.typed(command), to: surfaceID,
             after: isResume ? Self.resumeGracePeriod : Self.spawnGracePeriod,
             skipIfAgentRunning: isResume)
         scheduleHandoffConsume(surfaceID)

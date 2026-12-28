@@ -133,7 +133,7 @@ final class AgentRestartJob: @unchecked Sendable {
             }
         case .sendLine:
             guard let line else { return end(.noLine) }
-            ZmxRunner.send(session: session, text: line + "\r", zmxPath: zmx)
+            ZmxRunner.send(session: session, text: ShellLine.typed(line), zmxPath: zmx)
             ZettyLog.lifecycle.log("\(tag) line sent")
         case .finish(let outcome):
             return end(.outcome(outcome))

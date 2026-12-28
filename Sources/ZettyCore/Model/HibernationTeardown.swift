@@ -8,10 +8,9 @@ import Foundation
 /// currently say about each pane, and does the zmx IO.
 public enum HibernationTeardown {
 
-    /// Typed into an idle shell. Ctrl-E then Ctrl-U clears anything sitting at
-    /// the prompt first — bash's Ctrl-U only kills BEFORE the cursor — so a
+    /// Typed into an idle shell, the line cleared first (`ShellLine`), so a
     /// half-typed command can never run glued to `exit`.
-    public static let exitInput = "\u{05}\u{15}exit\r"
+    public static let exitInput = ShellLine.typed("exit")
 
     /// How long idle shells get to exit before what is left is killed.
     public static let gracePeriod: TimeInterval = 3

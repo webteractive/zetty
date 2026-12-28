@@ -394,7 +394,10 @@ triggers:
     queued guarded (`queueStartupCommands(_:asAgentResume:)`), wait
     `resumeGracePeriod` (4s, past the foreground probe's first poll), and are
     dropped when the probe reports an agent in that pane. Template and clone
-    startup commands stay unguarded — they only ever target new panes.
+    startup commands stay unguarded — they only ever target new panes. Every
+    such line clears the shell's line first (`ShellLine.typed`,
+    `hibernation-handoffs.md`), so keys typed into a new pane are never run
+    glued to it.
 
 ## The bundled zmx
 

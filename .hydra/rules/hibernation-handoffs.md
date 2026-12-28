@@ -379,6 +379,18 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   and is dropped when the probe shows an agent in the pane. That guard reads
   `foregroundBySurface`, so hibernating clears the dead panes' entries itself;
   left stale, a scripted hibernate and wake had every line skipped.
+- **Every line Zetty types into a shell clears the line first**
+  (`ShellLine.typed`: Ctrl-E, Ctrl-U, the command, Return), the wake line
+  included, as do template and idle-shell startup commands, the ⟳
+  relaunch line and hibernation's `exit`. A CLI `zetty wake` selects the
+  project and gives the new pane keyboard focus, so keys typed in that
+  moment reach its shell before it is ready, and the resume line 4 s later
+  was glued to them: zsh ran `iocd '…' && claude --resume …`, "command not
+  found: iocd" (laptop, 0.1.73, 2026-12-28; reproduced in the isolated test
+  app with `zetty send --pane <id> io` right after the wake). Typed before
+  the shell reads, the same bytes reach the tty's line editing, where
+  Ctrl-U kills the line too. `ShellLineTests` run both cases in a real zsh
+  and bash.
 - **The record is consumed when the agent is back**: on the first live hook
   event from the pane, or, hooks being optional, a minute after the line is
   queued when a fresh probe reading shows the harness.
