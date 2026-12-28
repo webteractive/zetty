@@ -53,10 +53,7 @@ pub fn short_id(pane: &str) -> String {
 
 /// `BusyPaneGate.agentMidTurn`: a declined restart, for the CLI.
 pub fn mid_turn_message(pane: &str) -> String {
-    format!(
-        "the agent in pane {} is running a turn — pass --force to restart it anyway",
-        short_id(pane)
-    )
+    crate::busy::agent_mid_turn(&short_id(pane))
 }
 
 pub const NO_SESSION: &str = "No session to resume was found for this pane.";

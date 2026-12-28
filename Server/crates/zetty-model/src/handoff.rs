@@ -6,11 +6,10 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Id;
-use crate::agents::{AgentInfo, Harness, quote};
+use crate::agents::{Harness, quote};
 
 /// The handoff Claude is asked for. One line: a newline would submit half
 /// of it, and past 500 characters a paste turns into a `[Pasted text]`
@@ -170,19 +169,6 @@ impl Preparation {
             .is_empty()
             .then(|| Outcome::PutAway(self.compacted.clone()))
     }
-}
-
-/// What a hibernated pane's handoff keeps, on disk from put-away until it
-/// wakes: the conversation to resume and what to show for it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct HandoffRecord {
-    pub pane: Id,
-    pub project: Id,
-    pub agent: AgentInfo,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// Seconds since 1970.
-    pub requested_at: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

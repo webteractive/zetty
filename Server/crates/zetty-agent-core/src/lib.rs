@@ -3,10 +3,13 @@
 //! Design: `docs/superpowers/specs/2026-12-29-server-run-agent-features-design.md`.
 
 pub mod accounts;
+pub mod busy;
 pub mod compact;
 pub mod foreground;
+pub mod hibernate;
 pub mod lines;
 pub mod pane_handoff;
+pub mod records;
 pub mod relaunch;
 pub mod restart;
 pub mod seams;

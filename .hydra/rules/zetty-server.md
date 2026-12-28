@@ -942,8 +942,12 @@ here too). How each is carried out:
   or typed into: its mod compacts it, and its transcript is watched from
   where it ended before the reply (`transcript_end`); its job starts 0.5 s
   after the reply. All compacted: records go to `<state>/handoffs/<pane>.json`
-  (0600, `durable::write`; any failure removes them all, "its record could
-  not be saved"), then `SetHibernated`. One failure leaves the project awake
+  (the agent core's `records::RecordStore`: 0600 in a 0700 folder, written
+  whole through a temporary file; any failure removes them all, "its record
+  could not be saved"), then `SetHibernated`. The record has the app's shape
+  (`surface, agent, sessionID, cwd, accountID, requestedAt` in the 2001
+  epoch, `project, title, wake`) plus `config`; zettyd's older `{pane,
+  project, agent{…}, requested_at}` records still load. One failure leaves the project awake
   and the pane's status `handoff: failed` (a job that panics answers as a
   failure, `Reply`); `writing` while preparing, `ready`
   for a hibernated pane with a record. `CancelHibernate`, `Wake` and any

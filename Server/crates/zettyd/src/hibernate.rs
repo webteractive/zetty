@@ -13,18 +13,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::mpsc;
 use zetty_model::agents::{AgentInfo, AgentState};
-use zetty_model::handoff::{
-    HandoffRecord, Outcome, PaneResult, Preparation, compaction_line, title,
-};
+use zetty_model::handoff::{Outcome, PaneResult, Preparation, compaction_line, title};
 use zetty_model::{Edit, Id, Pane, Workspace};
 use zetty_proto::{ErrorCode, Msg};
 
 use crate::api::State;
 use zetty_agent_core::compact::{self, Handoff, Timing};
+use zetty_agent_core::records::{HandoffRecord, RecordStore};
 use zetty_agent_core::transcripts;
 
 use crate::holder_pane::HolderPane;
-use crate::{durable, sessions};
+use crate::sessions;
 
 /// Shortened timings for tests (`ZETTY_HANDOFF_TIMING=test`, debug builds
 /// only: a release server always gives an agent the app's time).
@@ -128,20 +127,18 @@ pub fn records_dir(state_root: &Path) -> PathBuf {
     state_root.join("handoffs")
 }
 
-fn record_path(dir: &Path, pane: Id) -> PathBuf {
-    dir.join(format!("{pane}.json"))
+fn store(dir: &Path) -> RecordStore {
+    RecordStore {
+        dir: dir.to_path_buf(),
+    }
 }
 
 pub fn save(dir: &Path, record: &HandoffRecord) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    let bytes = serde_json::to_vec_pretty(record).map_err(std::io::Error::other)?;
-    durable::write(&record_path(dir, record.pane), &bytes)
+    store(dir).save(record)
 }
 
 pub fn load(dir: &Path, pane: Id) -> Option<HandoffRecord> {
-    let bytes = std::fs::read(record_path(dir, pane)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    store(dir).load(&pane.to_string())
 }
 
 /// The pane's record, only when it is of the conversation the pane keeps:
@@ -149,16 +146,14 @@ pub fn load(dir: &Path, pane: Id) -> Option<HandoffRecord> {
 pub fn load_for(dir: &Path, pane: &Pane) -> Option<HandoffRecord> {
     let record = load(dir, pane.id)?;
     let agent = pane.agent.as_ref()?;
-    (record.pane == pane.id
-        && record.agent.harness == agent.harness
-        && record.agent.session == agent.session)
+    (record.surface == pane.id.to_string()
+        && record.agent == agent.harness
+        && record.session_id == agent.session)
         .then_some(record)
 }
 
 pub fn remove(dir: &Path, pane: Id) {
-    let path = record_path(dir, pane);
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("json.bak"));
+    store(dir).remove(&pane.to_string());
 }
 
 fn now() -> f64 {
@@ -618,11 +613,16 @@ fn save_records(
             .and_then(|path| transcripts::read_tail(&path, 1 << 20).ok())
             .and_then(|tail| title(&agent.harness, &tail));
         let record = HandoffRecord {
-            pane: pane.id,
-            project,
-            agent,
-            title,
+            surface: pane.id.to_string(),
+            agent: agent.harness,
+            session_id: agent.session,
+            cwd: agent.cwd,
+            account_id: None,
+            config: agent.config.filter(|c| !c.is_empty()),
             requested_at: now(),
+            project: Some(project.to_string()),
+            title,
+            wake: None,
         };
         if save(dir, &record).is_err() {
             for saved in saved {
