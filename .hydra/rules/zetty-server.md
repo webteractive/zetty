@@ -375,7 +375,12 @@ bundled as the fallback whenever it is off.
   `--` prints the verb's help here and sends nothing, except for `config`,
   where only a flag before the key does: after it, it is the value's) and print
   the app's `AppDone.output`. With no app attached the server refuses them
-  ("no Zetty app is attached to this server", exit 1).
+  ("no Zetty app is attached to this server", exit 1), except `config`,
+  which then works on the server's own settings (`GetSettings` says
+  whether an app is attached): `list`, `get`, `set` and `unset` of
+  `hibernate-after`, `zetty-hibernate-handoffs` and `preserve-sessions`,
+  `--json` for scripts (`scope: "server"`); any other key, `--project`,
+  `--all` or `--add` is refused, naming those three.
 - **`attach MACHINE:PANE` is `--server MACHINE attach PANE`** and `remote run
   MACHINE VERB …` is `--server MACHINE VERB …`, both rewritten in `main`
   before the target is set (with `--server` as well, refused); `attach`
@@ -403,7 +408,7 @@ here too). How each is carried out:
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
 | `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
 | `handoff` | `Handoff` | the server's own (no app needed); prints the app's words: `handing off`, `cancelled`, or for `--self` the prompt; `--brief-only` quits the agent and starts nothing |
-| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs, `scratch`, `scratch-clear` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one |
+| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs, `scratch`, `scratch-clear` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one (`config` then sets the server's three keys: `GetSettings` / `SetSettings`) |
 
 - **The window verbs go to the app** because they act on its window or
   view state (focus, tiles, Spaces, the viewer), or need its scratch
@@ -1008,6 +1013,32 @@ here too). How each is carried out:
   not picked keep waiting (one filed under the kept pane's id is re-filed
   under a new id). `DeleteHandoff { pane }` throws a waiting one away
   (`Edited`).
+- **Settings and hibernate-after** (`settings.rs`, `auto_hibernate.rs`).
+  zettyd keeps `hibernate-after`, `zetty-hibernate-handoffs` and
+  `preserve-sessions` in `<state>/settings.json` (a durable write; nothing
+  else is kept): `SetSettings { values }` (this machine's clients only;
+  values checked as the app's Settings would, all or nothing; answered
+  `Edited`) and `GetSettings` → `Settings { values, app }`. An attached app
+  pushes its values at attach and on every change, so its win; with none,
+  `zetty-rs config` sets them. Handoffs need both booleans (default on).
+  `AppUse { on_screen, used }` (this machine's app, or a peer's view of
+  this server; refused relayed) stamps those projects used now; each
+  connection's `on_screen` replaces what it said before and goes when it
+  ends; an automatic hibernate of a project shown or used again is
+  cancelled (B12). The timer (`auto_hibernate::run`) passes every
+  `PASS_EVERY` (`ZETTY_AUTO_HIBERNATE_TICK_SECS` for tests, debug builds
+  only) while `hibernate-after` > 0, over projects whose every pane is a
+  server pane (one with panes elsewhere is the app's to hibernate). Use is
+  the latest of the workspace's `last_used_at` (the app's), an `AppUse`,
+  and a person typing into a pane (the holders' `last_input_unix_ms`;
+  typing also ends `kept_awake`); a project seen for the first time gets a
+  whole window. The core's `AutoPass::candidates` picks the idle ones;
+  each pane is then read (`PaneRest`: front, hook state, detached work,
+  the box only when `needs_prompt_box`, transcript date) and
+  `should_hibernate` decides; Home, a project on screen, kept awake, with
+  its own `auto_hibernate = false`, or the only project never goes. It
+  hibernates with `HibernateKind::Automatic` (a conversation quiet for
+  over a week leaves no handoff).
 - **`zetty-rs run ACCOUNT`** execs the account's harness on this machine
   with its config folder set; it refuses `--server`.
 - **Accounts are per server** (`accounts.json` in the state directory):

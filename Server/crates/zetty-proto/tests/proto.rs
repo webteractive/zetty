@@ -205,6 +205,18 @@ fn agent_core_messages_round_trip() {
             start: "handoff:q".into(),
         },
         Msg::DeleteHandoff { pane: "q".into() },
+        Msg::SetSettings {
+            values: [("hibernate-after".to_owned(), "2h".to_owned())].into(),
+        },
+        Msg::GetSettings,
+        Msg::Settings {
+            values: [("preserve-sessions".to_owned(), "true".to_owned())].into(),
+            app: true,
+        },
+        Msg::AppUse {
+            on_screen: vec!["p".into()],
+            used: vec!["q".into()],
+        },
         Msg::HandoffCancelled,
         Msg::AgentJob {
             pane: "p".into(),

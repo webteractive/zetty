@@ -430,6 +430,33 @@ pub enum Msg {
     DeleteHandoff {
         pane: String,
     },
+    /// Sets the settings zettyd keeps for the agent features it runs
+    /// (`hibernate-after`, `zetty-hibernate-handoffs`, `preserve-sessions`,
+    /// as the config file writes them): pushed by an attached app at attach
+    /// and on every change, or by `zetty-rs config` with no app. Any other
+    /// key is refused. This machine's own clients only. Answered `Edited`.
+    SetSettings {
+        values: std::collections::BTreeMap<String, String>,
+    },
+    /// Answered `Settings`.
+    GetSettings,
+    Settings {
+        values: std::collections::BTreeMap<String, String>,
+        /// A Zetty app is attached: its values are the ones in force.
+        #[serde(default)]
+        app: bool,
+    },
+    /// What an app shows (`on_screen`, its whole view: it replaces what this
+    /// connection said before, and goes when the connection ends) and the
+    /// projects somebody used since its last word (`used`): `hibernate-after`
+    /// leaves both awake. From this machine's app, or another Mac's view of
+    /// this server. Answered `Reported`.
+    AppUse {
+        #[serde(default)]
+        on_screen: Vec<String>,
+        #[serde(default)]
+        used: Vec<String>,
+    },
     /// Hibernates a project after each agent in it has compacted its
     /// conversation into a handoff (unless `handoff` is false). Answered at
     /// once with `Hibernating`; the project is put away when every agent is

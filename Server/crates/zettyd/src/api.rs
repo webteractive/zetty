@@ -37,6 +37,11 @@ pub struct State {
     pub hibernations: crate::hibernate::Hibernations,
     /// One wake of a project at a time.
     pub wakes: crate::wake::Wakes,
+    /// The settings kept for the agent features zettyd runs.
+    pub settings: crate::settings::Settings,
+    /// What the apps show and when each project was used, for
+    /// `hibernate-after`.
+    pub auto: crate::auto_hibernate::AutoHibernate,
     /// The Zetty app attached to this server, if any.
     pub app: crate::app_link::AppLink,
     /// This server's tailnet node, once it runs one (it is never stopped).
@@ -69,6 +74,7 @@ impl Drop for AppGuard {
     fn drop(&mut self) {
         let was_app = self.state.app.is_app(self.conn);
         self.state.app.detach(self.conn);
+        self.state.auto.forget_view(self.conn);
         if was_app {
             self.state.callers.refuse_all();
         }
@@ -718,6 +724,22 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                                 "only this machine's panes report their agents",
                             )
                         }
+                        // The settings are this machine's own.
+                        Frame::Control(Msg::SetSettings { .. }) if origin != Origin::Local => {
+                            error(
+                                ErrorCode::Refused,
+                                "only this machine sets its server's settings",
+                            )
+                        }
+                        // What an app shows: this machine's, or another
+                        // Mac's view of this server; never a relayed shell.
+                        Frame::Control(Msg::AppUse { on_screen, used }) => {
+                            if origin == Origin::Relayed {
+                                error(ErrorCode::Refused, "only an app's view reports its use")
+                            } else {
+                                state.auto.app_use(state, conn, &on_screen, &used)
+                            }
+                        }
                         Frame::Control(Msg::AttachApp) => match state.app.attach(conn) {
                             Ok(calls) => {
                                 app_calls = Some(calls);
@@ -1197,7 +1219,27 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             project,
             handoff,
             own,
-        } => crate::hibernate::hibernate(state, &project, handoff, own).await,
+        } => {
+            let kind = zetty_agent_core::hibernate::HibernateKind::Manual;
+            crate::hibernate::hibernate(state, &project, handoff, own, kind).await
+        }
+        Msg::GetSettings => Msg::Settings {
+            values: state.settings.values(),
+            app: state.app.attached(),
+        },
+        Msg::SetSettings { values } => {
+            let st = state.clone();
+            match tokio::task::spawn_blocking(move || st.settings.set(values)).await {
+                Ok(Ok(())) => Msg::Edited {
+                    seq: state.workspace.workspace().seq,
+                    applied: serde_json::json!({}),
+                },
+                Ok(Err(refusal)) => refusal,
+                Err(e) => error(ErrorCode::Internal, e.to_string()),
+            }
+        }
+        // Answered where the connection is known (`serve_connection`).
+        Msg::AppUse { .. } => error(ErrorCode::Unsupported, "AppUse needs its connection"),
         Msg::ImportProject {
             project,
             elsewhere,

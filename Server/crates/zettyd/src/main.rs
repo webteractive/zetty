@@ -419,6 +419,8 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         agents: Agents::default(),
         hibernations: Default::default(),
         wakes: Default::default(),
+        settings: zettyd::settings::Settings::load(&state_dirs.root),
+        auto: Default::default(),
         start_locked: Default::default(),
         app: Default::default(),
         transport: OnceLock::new(),
@@ -434,6 +436,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         let listener = tokio::net::UnixListener::from_std(listener)?;
         tokio::spawn(checkpoint::run(state.clone(), snapshots));
         tokio::spawn(agents::run_probes(state.clone()));
+        tokio::spawn(zettyd::auto_hibernate::run(state.clone()));
         zettyd::wake::retype_at_start(&state);
         for resume in resumes {
             let holders = state.registry.holders().to_path_buf();

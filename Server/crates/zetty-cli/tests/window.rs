@@ -21,8 +21,9 @@ fn window_verbs_say_no_app_is_attached() {
         &["tiles", "attach"],
         &["edit"],
         &["reload"],
-        &["config", "list"],
+        // With no app, config is the server's: only its own keys.
         &["config", "set", "--project", "web", "env.A", "x y"],
+        &["config", "set", "font-size", "12"],
         &["quit"],
         &["new-space", "Client Acme", "--color", "sky"],
         &["rename-space", "A", "B"],

@@ -24,6 +24,7 @@ use zetty_agent_core::hibernate::{
 };
 use zetty_agent_core::records::{HandoffRecord, RecordStore};
 use zetty_agent_core::seams::{Pane as _, SystemClock};
+use zetty_agent_core::transcripts;
 use zetty_model::agents::{AgentState, PaneAgent};
 use zetty_model::{Edit, Id, Pane, Workspace};
 use zetty_proto::{ErrorCode, Msg};
@@ -208,6 +209,7 @@ pub async fn hibernate(
     project: &str,
     handoff: bool,
     own: Option<String>,
+    kind: HibernateKind,
 ) -> Msg {
     let Some(id) = Id::parse(project) else {
         return error(ErrorCode::BadName, format!("not a project id: {project}"));
@@ -269,6 +271,15 @@ pub async fn hibernate(
                 .zip(handles)
                 .map(|((q, title), handle)| {
                     let front = handle.foreground();
+                    // hibernate-after leaves out a conversation quiet for
+                    // over a week (`writes_handoff`).
+                    let last_activity = match kind {
+                        HibernateKind::Manual => None,
+                        HibernateKind::Automatic => q
+                            .agent
+                            .as_ref()
+                            .and_then(|a| transcripts::modification_date(&ctx.home, a)),
+                    };
                     HibernatePane {
                         // Only an agent in front hands off.
                         facts: pane_handoff::facts_of(
@@ -281,7 +292,7 @@ pub async fn hibernate(
                         pane: handle,
                         // The conversation's own title wins once it compacts.
                         title: (!title.is_empty()).then(|| title.clone()),
-                        last_activity: None,
+                        last_activity,
                     }
                 })
                 .collect();
@@ -289,7 +300,7 @@ pub async fn hibernate(
                 capture_records(
                     &project,
                     &panes,
-                    HibernateKind::Manual,
+                    kind,
                     now(),
                     &ctx.home,
                     &ctx.accounts,

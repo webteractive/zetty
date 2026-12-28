@@ -29,6 +29,7 @@ mod hooks;
 mod layout;
 mod output;
 mod panes;
+mod server_config;
 mod status;
 mod switch;
 mod window;
@@ -225,7 +226,9 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// List, read, set or unset settings (the Zetty app's; refused until one is attached)
+    /// List, read, set or unset settings (the Zetty app's; with no app
+    /// attached, the server's own: hibernate-after, zetty-hibernate-handoffs
+    /// and preserve-sessions)
     Config {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -595,7 +598,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         Command::Tiles { args } => app_verb("tiles", &args)?,
         Command::Edit { args } => app_verb("edit", &args)?,
         Command::Reload { args } => app_verb("reload", &args)?,
-        Command::Config { args } => app_verb("config", &args)?,
+        Command::Config { args } => config(&args)?,
         Command::Quit { args } => app_verb("quit", &args)?,
         Command::NewSpace { args } => app_verb("new-space", &args)?,
         Command::RenameSpace { args } => app_verb("rename-space", &args)?,
@@ -927,6 +930,17 @@ fn main() -> ExitCode {
 /// A window verb: its help printed here when asked for anywhere before a
 /// `--` (the app must never take a help request for the verb itself), else
 /// sent to the app.
+/// `config`: the app's settings while one is attached, else the server's.
+fn config(args: &[String]) -> Result<(), CliError> {
+    if !asks_help("config", args)
+        && let Some((values, false)) = server_config::settings()?
+    {
+        out!("{}", server_config::run(args, values)?);
+        return Ok(());
+    }
+    app_verb("config", args)
+}
+
 fn app_verb(verb: &str, args: &[String]) -> Result<(), CliError> {
     if asks_help(verb, args) {
         let mut cli = <Cli as clap::CommandFactory>::command();

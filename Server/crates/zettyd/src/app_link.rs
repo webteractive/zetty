@@ -104,6 +104,11 @@ impl AppLink {
             .is_some_and(|(_, tx)| tx.send(msg).is_ok())
     }
 
+    /// Whether an app is attached now.
+    pub fn attached(&self) -> bool {
+        lock(&self.app).is_some()
+    }
+
     pub fn is_app(&self, conn: u64) -> bool {
         lock(&self.app).as_ref().is_some_and(|(c, _)| *c == conn)
     }

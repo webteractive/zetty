@@ -12,6 +12,7 @@ pub mod checkpoint;
 pub mod claude_hooks;
 /// The blocking client, which the app's library shares from zetty-proto.
 pub use zetty_proto::client;
+pub mod auto_hibernate;
 pub mod clone;
 pub mod dirs;
 pub mod durable;
@@ -34,6 +35,7 @@ pub mod relay;
 pub mod service;
 pub mod serving;
 pub mod sessions;
+pub mod settings;
 pub mod setup;
 pub mod spawn;
 pub mod state;

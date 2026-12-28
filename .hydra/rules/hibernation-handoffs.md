@@ -32,7 +32,9 @@ compaction and wake rules to Rust (`zetty-model`'s `prompt_box` and
 `handoff`, the agent core's `compact.rs` (`crates/zetty-agent-core`) and
 `hibernate.rs`, `wake.rs` and `records.rs`, which `zettyd` drives; the prompt-box
 fixtures are shared): a change to the keys, timings, markers, failure words
-or wake line here changes those too.
+or wake line here changes those too. `hibernate-after`'s rules are the agent
+core's `auto_hibernate.rs`, which zettyd's own timer runs for server projects
+(`zetty-server.md`, "Settings and hibernate-after").
 Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 `hibernate-after` behave as they did before.
 

@@ -549,6 +549,7 @@ zetty remote run mini new-tab --project api   # any zetty command, on another Ma
 zetty reload                             # same as ⇧⌘,
 zetty config set zetty-server true       # change a setting (list, get, unset; --json for scripts)
 zetty config set --project api color sky   # a project's setting; follow clears an override
+zetty-rs config set hibernate-after 2h     # no app attached: the server's hibernate-after, handoffs, preserve-sessions
 zetty quit --kill-sessions               # quit and end preserved sessions
 zetty quit --simulate-power-loss         # testing aid: end every session as a power cut would
 ```
