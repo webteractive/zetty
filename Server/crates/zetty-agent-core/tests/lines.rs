@@ -456,3 +456,50 @@ fn handoff_lines_are_never_typed_with_control_characters() {
         None
     );
 }
+
+// Inside fish's single quotes `\'` and `\\` are escapes, so POSIX quoting
+// does not hold there: a value with a backslash is never typed (commit
+// security review of de25fad; zettyd's `start_line` rule).
+const FISH_BREAKOUT: &str = "/tmp/a\\';touch /tmp/pwned;#";
+
+#[test]
+fn a_folder_with_a_backslash_drops_the_cd() {
+    assert_eq!(
+        resume(Harness::Claude, "abc", FISH_BREAKOUT).as_deref(),
+        Some("claude --resume 'abc'")
+    );
+    assert_eq!(
+        fresh_command(&Harness::Codex, Some(FISH_BREAKOUT), &inherited()).as_deref(),
+        Some("codex")
+    );
+    let line = launch_line(
+        &Harness::Claude,
+        &inherited(),
+        Some(FISH_BREAKOUT),
+        Path::new("/b.md"),
+    )
+    .unwrap();
+    assert!(!line.contains("pwned"), "{line}");
+}
+
+#[test]
+fn a_login_value_with_a_backslash_is_dropped_not_typed() {
+    let login = env(&[("CLAUDE_CONFIG_DIR", FISH_BREAKOUT)]);
+    assert_eq!(
+        resume_command(&Harness::Claude, "abc", Some("/w"), &login).as_deref(),
+        Some("cd '/w' && claude --resume 'abc'")
+    );
+}
+
+#[test]
+fn a_brief_path_with_a_backslash_has_no_launch_line() {
+    assert_eq!(
+        launch_line(
+            &Harness::Claude,
+            &inherited(),
+            Some("/w"),
+            Path::new(FISH_BREAKOUT)
+        ),
+        None
+    );
+}

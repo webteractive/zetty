@@ -46,7 +46,7 @@ impl ResumeLogin {
         let mut out: String = self
             .environment
             .iter()
-            .filter(|(k, v)| env_pair_valid(k, v) && shell_name(k))
+            .filter(|(k, v)| env_pair_valid(k, v) && shell_name(k) && quotable(v))
             .map(|(k, v)| format!("{k}={} ", quote(v)))
             .collect();
         let mut removals: Vec<&String> = self.unsetting.iter().filter(|k| shell_name(k)).collect();
@@ -73,6 +73,14 @@ fn env_pair_valid(key: &str, value: &str) -> bool {
         && !control(value)
 }
 
+/// Text that can be typed and single-quoted for any shell the pane runs:
+/// typeable, and free of backslashes, since inside fish's single quotes
+/// `\'` and `\\` are escapes and POSIX quoting would not hold there
+/// (commit security review of de25fad; zettyd's `start_line` rule).
+fn quotable(s: &str) -> bool {
+    typeable(s) && !s.contains('\\')
+}
+
 /// A name a POSIX shell accepts on the left of an assignment.
 fn shell_name(k: &str) -> bool {
     let mut b = k.bytes();
@@ -81,11 +89,11 @@ fn shell_name(k: &str) -> bool {
         && b.all(|c| c == b'_' || c.is_ascii_alphanumeric())
 }
 
-/// `cd '<dir>' && `, or nothing when it cannot be typed: the pane already
-/// starts there, so the line still works without it (R9).
+/// `cd '<dir>' && `, or nothing when it cannot be typed or quoted: the pane
+/// already starts there, so the line still works without it (R9).
 fn cd_prefix(cwd: Option<&str>) -> String {
     match cwd {
-        Some(dir) if typeable(dir) => format!("cd {} && ", quote(dir)),
+        Some(dir) if quotable(dir) => format!("cd {} && ", quote(dir)),
         _ => String::new(),
     }
 }
@@ -294,7 +302,7 @@ pub fn launch_line(
 ) -> Option<String> {
     let command = harness_command(harness)?;
     let path = brief.to_str()?;
-    if !typeable(path) {
+    if !quotable(path) {
         return None;
     }
     Some(format!(
