@@ -150,3 +150,31 @@ private func pane(_ change: (inout Policy.Pane) -> Void = { _ in }) -> Policy.Pa
     for reason in reasons { #expect(!reason.description.isEmpty) }
     #expect(Policy.Reason.busy("sleep").description.contains("sleep"))
 }
+
+// MARK: - The server target (`zetty migrate`)
+
+@Test func serverTargetMovesAPaneAlreadyOnTheBundledZmx() {
+    let onBundled = pane { $0.sessionVersion = "1.0.2" }
+    #expect(Policy.decide(onBundled, mode: .manual) == .current)
+    #expect(Policy.decide(onBundled, mode: .manual, target: .server) == .move(resume: false))
+}
+
+@Test func serverTargetMovesAPaneWhoseVersionIsUnknown() {
+    #expect(Policy.decide(pane { $0.sessionVersion = nil }, mode: .manual, target: .server) == .move(resume: false))
+    #expect(Policy.decide(pane { $0.bundledVersion = nil }, mode: .manual, target: .server) == .move(resume: false))
+}
+
+@Test func serverTargetKeepsTheIdleRules() {
+    let busy = pane { $0.foreground = "npm" }
+    #expect(Policy.decide(busy, mode: .manual, target: .server) == .wait(.busy("npm")))
+    #expect(Policy.decide(busy, mode: .forced, target: .server) == .move(resume: false))
+    let draft = pane {
+        $0.foreground = "claude"; $0.agentStatus = .idle; $0.promptBoxEmpty = false; $0.resumable = true
+    }
+    #expect(Policy.decide(draft, mode: .manual, target: .server) == .wait(.draft))
+    let working = pane {
+        $0.foreground = "claude"; $0.agentStatus = .running; $0.promptBoxEmpty = true; $0.resumable = true
+    }
+    #expect(Policy.decide(working, mode: .manual, target: .server) == .wait(.busy("claude")))
+    #expect(Policy.decide(pane { $0.remoteViewer = true }, mode: .forced, target: .server) == .wait(.remoteViewer))
+}

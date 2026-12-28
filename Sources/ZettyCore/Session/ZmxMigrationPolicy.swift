@@ -1,7 +1,8 @@
 import Foundation
 
 /// Whether a pane whose session runs an old zmx may be moved onto the bundled
-/// one now (spec `2026-12-09-zmx-auto-migration-design.md`, section 2).
+/// one now (spec `2026-12-09-zmx-auto-migration-design.md`, section 2), or a
+/// pane in zmx onto Zetty's server (`zetty migrate`, target `.server`).
 ///
 /// Moving a pane starts a new session in its slot and ends the old one, so
 /// whatever runs in it ends. Only a pane at rest moves on its own: an idle
@@ -91,6 +92,15 @@ public enum ZmxMigrationPolicy {
         case forced
     }
 
+    /// Where the pane moves to.
+    public enum Target: Equatable, Sendable {
+        /// The bundled zmx: only a pane on another version moves.
+        case bundledZmx
+        /// Zetty's server (`zetty migrate`): any pane in zmx, whatever its
+        /// version; the rest of the rules are the same.
+        case server
+    }
+
     public enum Verdict: Equatable, Sendable {
         /// Already on the bundled zmx (or there is none to move to).
         case current
@@ -131,9 +141,11 @@ public enum ZmxMigrationPolicy {
         }
     }
 
-    public static func decide(_ pane: Pane, mode: Mode) -> Verdict {
-        guard let bundled = pane.bundledVersion, let version = pane.sessionVersion, version != bundled else {
-            return .current
+    public static func decide(_ pane: Pane, mode: Mode, target: Target = .bundledZmx) -> Verdict {
+        if target == .bundledZmx {
+            guard let bundled = pane.bundledVersion, let version = pane.sessionVersion, version != bundled else {
+                return .current
+            }
         }
         if pane.unreachable { return .wait(.unreachable) }
         if pane.scratch { return .wait(.scratch) }
