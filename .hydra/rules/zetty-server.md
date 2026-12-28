@@ -369,8 +369,7 @@ bundled as the fallback whenever it is off.
   `Dir::Vertical`). `--focus` on the pane verbs is an `AppRequest`; without
   an app it is a warning and the verb still succeeds.
 - **Window verbs are the app's**: `view`, `focus`, `tiles`, `edit`,
-  `reload`, `config`, `quit`, the Space verbs, `scratch` and
-  `scratch-clear` send `AppRequest { verb, args: {"argv": [...]} }` with the
+  `reload`, `config`, `quit` and the Space verbs send `AppRequest { verb, args: {"argv": [...]} }` with the
   arguments as typed (the app parses them; `--help`/`-h` anywhere before
   `--` prints the verb's help here and sends nothing, except for `config`,
   where only a flag before the key does: after it, it is the value's) and print
@@ -408,11 +407,12 @@ here too). How each is carried out:
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
 | `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
 | `handoff` | `Handoff` | the server's own (no app needed); prints the app's words: `handing off`, `cancelled`, or for `--self` the prompt; `--brief-only` quits the agent and starts nothing |
-| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs, `scratch`, `scratch-clear` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one (`config` then sets the server's three keys: `GetSettings` / `SetSettings`) |
+| `scratch [--focus]`, `scratch-clear [--force]` | `Scratch`, `ScratchClear` | the server's own (no app needed); `scratch` prints the pane's short id, `scratch-clear` prints `cleared` and refuses busy panes without `--force`; `--focus` asks an attached app, ignored without one |
+| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs | `AppRequest` | the app's alone: forwarded to the attached app, refused without one (`config` then sets the server's three keys: `GetSettings` / `SetSettings`) |
 
 - **The window verbs go to the app** because they act on its window or
-  view state (focus, tiles, Spaces, the viewer), or need its scratch
-  panes, none of which the server holds. **The app link**
+  view state (focus, tiles, Spaces, the viewer), none of which the
+  server holds. **The app link**
   (`app_link.rs`, 7b): this machine's app opens a local connection and
   says `AttachApp` (one at a time; refused over the relay or from a peer,
   `Refused`; a second app `Exists` until the first's connection ends).
@@ -1039,6 +1039,22 @@ here too). How each is carried out:
   its own `auto_hibernate = false`, or the only project never goes. It
   hibernates with `HibernateKind::Automatic` (a conversation quiet for
   over a week leaves no handoff).
+- **Scratch panes** (`scratch.rs`; the core's `scratch::next_name` and
+  `IDLE_DETACHED`). `Scratch { owner }` → `ScratchMade { project, pane }`
+  adds a project with `scratch: true` (`Edit::NewScratch`), named as the
+  app names them ("scratch", "scratch 2", …), rooted at the user's home,
+  one pane. With `owner` (an app's `Claim` token) the pane is
+  `Owner::Client` and ends `owners::GRACE` after that client is gone;
+  without, it is the server's and ends at `ScratchClear` or once it has
+  sat `IDLE_DETACHED` (30 min; `ZETTY_SCRATCH_IDLE_SECS` for tests, debug
+  builds only) with no view attached (the holder's `Info.attached_views`;
+  an older holder that leaves it out is never idle) and its shell in
+  front. A scratch project goes with its last pane (`ClosePane`,
+  `CloseTab`), is never rebuilt after a reboot, and at start one none of
+  whose sessions runs is dropped (`drop_dead_scratch`). `ScratchClear {
+  force }` asks `busy` for every scratch pane and refuses with the core's
+  `busy::refusal` unless `force`. The hibernate-after pass skips scratch
+  projects.
 - **`zetty-rs run ACCOUNT`** execs the account's harness on this machine
   with its config folder set; it refuses `--server`.
 - **Accounts are per server** (`accounts.json` in the state directory):

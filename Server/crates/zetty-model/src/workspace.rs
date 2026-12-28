@@ -44,6 +44,10 @@ pub struct Project {
     /// The project's own auto-hibernate setting; none follows the global one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_hibernate: Option<bool>,
+    /// A throwaway terminal's project (`zetty scratch`): gone with its last
+    /// pane, never rebuilt after a reboot.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub scratch: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -138,6 +142,13 @@ pub enum Edit {
     SetKeptAwake {
         project: Id,
         kept_awake: bool,
+    },
+    /// A scratch project named `name`, rooted at `root`, with one pane
+    /// there owned by `owner`.
+    NewScratch {
+        name: String,
+        root: String,
+        owner: Owner,
     },
     /// The account a pane's sessions run under, from its next start.
     SetAccount {
@@ -265,6 +276,13 @@ fn incoming(project: &mut Project) -> Result<(), EditError> {
 impl Workspace {
     pub fn project(&self, id: Id) -> Option<&Project> {
         self.projects.iter().find(|p| p.id == id)
+    }
+
+    /// A scratch project is its pane: it goes with the last one.
+    fn drop_if_empty_scratch(&mut self, pi: usize) {
+        if self.projects[pi].scratch && self.projects[pi].tabs.is_empty() {
+            self.projects.remove(pi);
+        }
     }
 
     fn project_mut(&mut self, id: Id) -> Result<&mut Project, EditError> {
@@ -431,6 +449,7 @@ impl Workspace {
                     kept_awake: false,
                     last_used_at: None,
                     auto_hibernate: None,
+                    scratch: false,
                 });
                 out.project = Some(id);
             }
@@ -477,6 +496,7 @@ impl Workspace {
                 if !p.hibernated {
                     out.removed = t.root.panes().into_iter().cloned().collect();
                 }
+                self.drop_if_empty_scratch(pi);
             }
             Edit::RenameTab { tab, title } => {
                 let (pi, ti) = self.locate_tab(tab)?;
@@ -524,6 +544,7 @@ impl Workspace {
                 if !p.hibernated {
                     out.removed.push(removed);
                 }
+                self.drop_if_empty_scratch(pi);
             }
             Edit::BreakPane { pane } => {
                 let (pi, ti) = self.locate(pane)?;
@@ -574,6 +595,30 @@ impl Workspace {
                 if let Some(p) = self.projects[pi].tabs[ti].root.find_mut(pane) {
                     p.cwd = cwd;
                 }
+            }
+            Edit::NewScratch { name, root, owner } => {
+                let id = Id::random();
+                let pane = Pane::new(root.clone(), owner);
+                self.projects.push(Project {
+                    id,
+                    name,
+                    root,
+                    hibernated: false,
+                    preserve: true,
+                    tabs: vec![Tab {
+                        id: Id::random(),
+                        title: String::new(),
+                        root: Node::Pane(pane.clone()),
+                    }],
+                    clone_source: None,
+                    home: false,
+                    kept_awake: false,
+                    last_used_at: None,
+                    auto_hibernate: None,
+                    scratch: true,
+                });
+                out.created.push(pane);
+                out.project = Some(id);
             }
             Edit::SetKeptAwake {
                 project,

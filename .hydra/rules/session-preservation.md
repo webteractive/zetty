@@ -136,6 +136,9 @@ triggers:
     none outlives its pane. That last part is load-bearing: scratch hosts
     account sign-ins, and a surviving session would carry that account's
     environment. Spec: `docs/superpowers/specs/2026-09-18-scratch-pane-deadlock-design.md`.
+    On zettyd a scratch pane is `Owner::Client` of the app's claim and ends
+    once the app is gone, the same guarantee; `zetty-rs scratch` makes the
+    server's own (`zetty-server.md` → "Scratch panes").
   - **Title persistence** — zmx never replays the title escape sequence, so
     each surface's last emitted title persists as `Surface.lastTitle` in
     `workspace.json` and seeds the tab name until the program emits a fresh

@@ -13,6 +13,7 @@ pub mod pane_handoff;
 pub mod records;
 pub mod relaunch;
 pub mod restart;
+pub mod scratch;
 pub mod seams;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

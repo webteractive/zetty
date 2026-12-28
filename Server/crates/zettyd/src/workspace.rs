@@ -163,6 +163,29 @@ impl Workspaces {
         Ok(moved.len())
     }
 
+    /// Removes every scratch project none of whose sessions runs any more,
+    /// and saves; the number removed.
+    pub fn drop_dead_scratch(&mut self, registry: &Registry) -> io::Result<usize> {
+        let ws = self.current.get_mut();
+        let before = ws.projects.len();
+        ws.projects.retain(|p| {
+            !p.scratch
+                || p.tabs
+                    .iter()
+                    .flat_map(|t| t.root.panes())
+                    .any(|q| registry.get(&q.session).is_some())
+        });
+        let dropped = before - ws.projects.len();
+        if dropped == 0 {
+            return Ok(0);
+        }
+        *self.latest.get_mut().unwrap_or_else(|e| e.into_inner()) =
+            (change(ws), Arc::new(ws.clone()));
+        let bytes = serde_json::to_vec_pretty(&*ws).map_err(io::Error::other)?;
+        durable::write(&self.file, &bytes)?;
+        Ok(dropped)
+    }
+
     pub fn accounts(&self) -> &Arc<AccountStore> {
         &self.accounts
     }

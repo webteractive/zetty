@@ -423,6 +423,7 @@ impl Holder {
                 created_unix: now_unix(),
                 holder_protocol: crate::HOLDER_PROTOCOL,
                 last_input_unix_ms: None,
+                attached_views: None,
             };
             meta::write(&cfg.dir, &info)?;
             Ok((session, info))
@@ -811,6 +812,12 @@ impl Holder {
                 info.foreground_pgid = self.session.foreground_pgid();
                 info.foreground = self.session.foreground_name();
                 info.last_input_unix_ms = self.last_input_unix_ms;
+                info.attached_views = Some(
+                    self.clients
+                        .iter()
+                        .filter(|c| c.attached && !c.dead)
+                        .count() as u32,
+                );
                 self.clients[i].msg(Msg::InfoReply(Box::new(info)));
             }
             Msg::Kill => {

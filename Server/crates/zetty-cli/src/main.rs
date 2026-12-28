@@ -258,15 +258,19 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Open a throwaway terminal (the Zetty app's; refused until one is attached)
+    /// Open a throwaway terminal on the server and print its pane id. It
+    /// ends at scratch-clear, or once it has sat 30 min with no view
+    /// attached at its prompt
     Scratch {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
+        /// Show it in the attached Zetty app (ignored without one)
+        #[arg(long)]
+        focus: bool,
     },
-    /// Close the scratch panes (the Zetty app's; refused until one is attached)
+    /// Close every scratch pane; refused while one runs something
     ScratchClear {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
+        /// Close them even while they run something
+        #[arg(long)]
+        force: bool,
     },
     /// Hand a pane's agent work to a fresh session in the same pane: its
     /// agent writes a brief to ~/.zetty/transfers/<pane>.md, quits, and a
@@ -604,8 +608,14 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         Command::RenameSpace { args } => app_verb("rename-space", &args)?,
         Command::RemoveSpace { args } => app_verb("remove-space", &args)?,
         Command::MoveToSpace { args } => app_verb("move-to-space", &args)?,
-        Command::Scratch { args } => app_verb("scratch", &args)?,
-        Command::ScratchClear { args } => app_verb("scratch-clear", &args)?,
+        Command::Scratch { focus } => outln!("{}", scratch(focus)?),
+        Command::ScratchClear { force } => {
+            let mut sup = client::supervisor()?;
+            match request(&mut sup, Msg::ScratchClear { force })? {
+                Msg::Edited { .. } => outln!("cleared"),
+                other => return Err(unexpected(&other)),
+            }
+        }
         Command::Handoff {
             target,
             to,
@@ -930,6 +940,20 @@ fn main() -> ExitCode {
 /// A window verb: its help printed here when asked for anywhere before a
 /// `--` (the app must never take a help request for the verb itself), else
 /// sent to the app.
+/// `scratch`: a throwaway terminal the server keeps; its short id.
+fn scratch(focus: bool) -> Result<String, CliError> {
+    let mut sup = client::supervisor()?;
+    let pane = match request(&mut sup, Msg::Scratch { owner: None })? {
+        Msg::ScratchMade { pane, .. } => pane,
+        other => return Err(unexpected(&other)),
+    };
+    let short = pane.get(..8).unwrap_or(&pane).to_owned();
+    if focus && matches!(server_config::settings()?, Some((_, true))) {
+        layout::focus(&mut sup, &short);
+    }
+    Ok(short)
+}
+
 /// `config`: the app's settings while one is attached, else the server's.
 fn config(args: &[String]) -> Result<(), CliError> {
     if !asks_help("config", args)

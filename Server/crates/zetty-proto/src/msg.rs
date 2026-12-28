@@ -438,6 +438,25 @@ pub enum Msg {
     SetSettings {
         values: std::collections::BTreeMap<String, String>,
     },
+    /// Makes a throwaway terminal: a scratch project rooted at the user's
+    /// home with one pane. With `owner` (a client's `Claim` token, the
+    /// app's) the pane ends once that client is gone; without, once it has
+    /// sat with no view attached at its prompt for a while. Answered
+    /// `ScratchMade`.
+    Scratch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+    },
+    ScratchMade {
+        project: String,
+        pane: String,
+    },
+    /// Removes every scratch project; refused while one of their panes runs
+    /// something unless `force`. Answered `Edited`.
+    ScratchClear {
+        #[serde(default)]
+        force: bool,
+    },
     /// Answered `Settings`.
     GetSettings,
     Settings {
@@ -665,6 +684,10 @@ pub struct SessionInfo {
     /// an older holder leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_input_unix_ms: Option<i64>,
+    /// How many views are attached now. Live in `Info` only; an older
+    /// holder leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_views: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

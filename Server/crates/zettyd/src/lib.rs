@@ -32,6 +32,7 @@ pub mod reap;
 pub mod recovery;
 pub mod registry;
 pub mod relay;
+pub mod scratch;
 pub mod service;
 pub mod serving;
 pub mod sessions;

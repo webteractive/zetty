@@ -29,8 +29,6 @@ fn window_verbs_say_no_app_is_attached() {
         &["rename-space", "A", "B"],
         &["remove-space", "A"],
         &["move-to-space", "api", "A"],
-        &["scratch"],
-        &["scratch-clear", "--force"],
         &["migrate", "--dry-run"],
     ] {
         let o = s.run(verb);

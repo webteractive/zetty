@@ -384,6 +384,11 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         &accounts.all(),
         &state_dirs,
     );
+    // Scratch projects whose sessions are all gone (a reboot, or ended
+    // while zettyd was off) go: they are never rebuilt.
+    if let Err(e) = workspace.drop_dead_scratch(&registry) {
+        eprintln!("zettyd: could not drop the ended scratch projects: {e}");
+    }
     if recovered.rebooted
         && let Err(e) = workspace.bring_home()
     {
@@ -437,6 +442,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         tokio::spawn(checkpoint::run(state.clone(), snapshots));
         tokio::spawn(agents::run_probes(state.clone()));
         tokio::spawn(zettyd::auto_hibernate::run(state.clone()));
+        tokio::spawn(zettyd::scratch::run(state.clone()));
         zettyd::wake::retype_at_start(&state);
         for resume in resumes {
             let holders = state.registry.holders().to_path_buf();

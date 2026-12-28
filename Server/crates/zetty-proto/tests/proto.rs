@@ -209,6 +209,14 @@ fn agent_core_messages_round_trip() {
             values: [("hibernate-after".to_owned(), "2h".to_owned())].into(),
         },
         Msg::GetSettings,
+        Msg::Scratch {
+            owner: Some("t".into()),
+        },
+        Msg::ScratchMade {
+            project: "p".into(),
+            pane: "q".into(),
+        },
+        Msg::ScratchClear { force: true },
         Msg::Settings {
             values: [("preserve-sessions".to_owned(), "true".to_owned())].into(),
             app: true,

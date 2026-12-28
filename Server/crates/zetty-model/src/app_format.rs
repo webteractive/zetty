@@ -193,6 +193,7 @@ pub fn import(
         last_used_at: app.last_used_at.map(|t| t + APPLE_EPOCH),
         // The app keeps it in the project's settings file, not here.
         auto_hibernate: None,
+        scratch: false,
     })
 }
 

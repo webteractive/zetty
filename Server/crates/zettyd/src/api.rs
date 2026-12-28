@@ -1223,6 +1223,8 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             let kind = zetty_agent_core::hibernate::HibernateKind::Manual;
             crate::hibernate::hibernate(state, &project, handoff, own, kind).await
         }
+        Msg::Scratch { owner } => crate::scratch::make(state, owner).await,
+        Msg::ScratchClear { force } => crate::scratch::clear(state, force).await,
         Msg::GetSettings => Msg::Settings {
             values: state.settings.values(),
             app: state.app.attached(),

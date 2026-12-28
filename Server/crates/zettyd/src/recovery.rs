@@ -72,7 +72,8 @@ pub fn recover(
     };
     if done.rebooted {
         for (project, _, pane) in ws.panes() {
-            if project.hibernated || registry.get(&pane.session).is_some() {
+            // A scratch pane is throwaway: never rebuilt.
+            if project.hibernated || project.scratch || registry.get(&pane.session).is_some() {
                 continue;
             }
             let snap = snapshot_path(&dirs.snapshots, &pane.session);

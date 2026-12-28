@@ -183,7 +183,8 @@ async fn pass(state: &Arc<State>, after: f64) {
     let holders = state.registry.holders().to_path_buf();
     let mut uses = Vec::new();
     let mut panes_of: HashMap<Id, Vec<Pane>> = HashMap::new();
-    for p in ws.projects.iter().filter(|p| !p.hibernated) {
+    // A scratch terminal is never hibernated: it ends instead.
+    for p in ws.projects.iter().filter(|p| !p.hibernated && !p.scratch) {
         let Some(panes) = held(p) else { continue };
         // Typing is use, and ends being kept awake (the core's note_input).
         let typed = {
