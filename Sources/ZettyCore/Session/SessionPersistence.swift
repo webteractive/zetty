@@ -30,6 +30,9 @@ public enum SessionPersistence {
     /// is replayed (`SnapshotKind.moved`): nothing restarted, the old session
     /// was ended on purpose.
     public static let movedDivider = "── moved to the bundled zmx ──"
+    /// Under a pane's screen replayed after `zetty migrate` moved it from
+    /// zmx onto Zetty's server (`ServerPanes.replaying`).
+    public static let serverMovedDivider = "── moved to Zetty's server ──"
 
     /// Why a pane's screen is being replayed from a file, which picks the
     /// divider printed after it. The wrapper's fourth argument.

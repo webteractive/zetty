@@ -41,6 +41,20 @@ public enum ServerPanes {
         return preserve ? .zmx : .plain
     }
 
+    /// A server pane's launch that first prints the screen the pane was
+    /// moved from (`zetty migrate`): the file at `snapshotPath` (sanitized
+    /// when it was captured, owner-only), deleted once read, then the faint
+    /// `serverMovedDivider`, then the pane's own command in its place. A
+    /// missing file prints nothing and the command still runs. Paths and
+    /// arguments are passed as positional parameters, never into the script.
+    public static func replaying(_ launch: (command: [String], env: [String: String]),
+                                 snapshotPath: String) -> (command: [String], env: [String: String]) {
+        let script = "cat -- \"$1\" 2>/dev/null; rm -f -- \"$1\"; "
+            + "printf '\\033[2m%s\\033[0m\\n' \"$2\"; shift 2; exec \"$@\""
+        return (["/bin/sh", "-c", script, "zetty-moved", snapshotPath, SessionPersistence.serverMovedDivider]
+            + launch.command, launch.env)
+    }
+
     /// The server's socket: `ZETTY_SERVER_DIR`'s, else zettyd's default
     /// (`/tmp/zetty-<uid>`, `dirs.rs`).
     public static func socketPath(serverDir: String?, uid: UInt32) -> String {
