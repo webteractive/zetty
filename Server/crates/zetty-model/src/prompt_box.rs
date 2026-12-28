@@ -167,7 +167,7 @@ pub fn box_is_empty(vt: &str, harness: &Harness) -> bool {
 }
 
 /// Both hints are drawn faint, so they are looked for with faint text kept.
-fn is_codex_working(vt: &str) -> bool {
+pub fn is_codex_working(vt: &str) -> bool {
     without_faint_text(vt, true).contains("esc to interrupt")
 }
 
@@ -177,12 +177,107 @@ fn has_codex_terminal_running(vt: &str) -> bool {
     all.contains("background terminal running") || all.contains("background terminals running")
 }
 
-fn is_codex_composer_blank(vt: &str) -> bool {
+pub fn is_codex_composer_blank(vt: &str) -> bool {
     let plain = without_faint_text(vt, false);
     lines(&plain)
         .into_iter()
         .rfind(|l| first_non_space(l) == Some(CODEX_PROMPT))
         .is_some_and(|c| after_mark(c).chars().all(char::is_whitespace))
+}
+
+/// What to type into a Codex pane so nothing of its is left running when
+/// its session ends: Codex's commands belong to its daemon and outlive the
+/// pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodexStopStep {
+    /// Mid-turn: Escape interrupts it. Look again afterwards.
+    Interrupt,
+    /// At rest with a terminal still running: `/stop` closes them all.
+    Stop,
+    Nothing,
+}
+
+/// `Stop` only with a blank composer: typed after a draft, `/stop` would be
+/// submitted with it as a prompt.
+pub fn codex_stop_step(vt: &str) -> CodexStopStep {
+    if is_codex_working(vt) {
+        CodexStopStep::Interrupt
+    } else if has_codex_terminal_running(vt) && is_codex_composer_blank(vt) {
+        CodexStopStep::Stop
+    } else {
+        CodexStopStep::Nothing
+    }
+}
+
+/// Whether a Codex terminal is still running after its turn.
+pub fn codex_background_running(vt: &str) -> bool {
+    has_codex_terminal_running(vt)
+}
+
+/// Codex's composer and everything drawn below it, faint text left out, or
+/// `None` with no composer on screen. A draft runs on below its `›` line,
+/// so a clear that removed a line shows here as a change.
+pub fn codex_composer(vt: &str) -> Option<String> {
+    let plain = without_faint_text(vt, false);
+    let ls = lines(&plain);
+    let index = ls
+        .iter()
+        .rposition(|l| first_non_space(l) == Some(CODEX_PROMPT))?;
+    Some(
+        ls[index..]
+            .iter()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// Whether the harness has drawn its input yet, whatever it holds: Claude's
+/// `❯` line between its rules, Codex's `›` composer. Only what is below the
+/// last line holding `marker` counts, when one does: after `/exit` the old
+/// agent's box is still in the scrollback above the line typed.
+pub fn shows_input(vt: &str, harness: &Harness, marker: Option<&str>) -> bool {
+    let plain = without_faint_text(vt, true);
+    let mut ls = lines(&plain);
+    if let Some(marker) = marker
+        && let Some(typed) = ls.iter().rposition(|l| l.contains(marker))
+    {
+        ls.drain(..=typed);
+    }
+    match harness {
+        Harness::Claude => {
+            let Some(i) = ls.iter().rposition(|l| first_non_space(l) == Some(PROMPT)) else {
+                return false;
+            };
+            i > 0 && i + 1 < ls.len() && is_rule(ls[i - 1]) && is_rule(ls[i + 1])
+        }
+        Harness::Codex => ls.iter().any(|l| first_non_space(l) == Some(CODEX_PROMPT)),
+        Harness::Other(_) => true,
+    }
+}
+
+/// Whether the agent's input holds exactly `text`, typed and not submitted
+/// (a quit line read as a paste keeps its Enter as a newline). False for a
+/// screen with no input, such as a shell the agent has already quit to.
+pub fn box_holds(vt: &str, harness: &Harness, text: &str) -> bool {
+    let plain = without_faint_text(vt, false);
+    let ls = lines(&plain);
+    let mark = match harness {
+        Harness::Claude => PROMPT,
+        Harness::Codex => CODEX_PROMPT,
+        Harness::Other(_) => return false,
+    };
+    let Some(i) = ls.iter().rposition(|l| first_non_space(l) == Some(mark)) else {
+        return false;
+    };
+    // Claude's box sits between rules; a shell prompt drawn with ❯ does not.
+    if *harness == Harness::Claude
+        && !(i > 0 && i + 1 < ls.len() && is_rule(ls[i - 1]) && is_rule(ls[i + 1]))
+    {
+        return false;
+    }
+    after_mark(ls[i]).trim() == text
 }
 
 /// Whether the harness is compacting now: `Compacting conversation…`

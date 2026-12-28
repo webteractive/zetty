@@ -4,8 +4,9 @@
 
 use zetty_model::agents::Harness;
 use zetty_model::prompt_box::{
-    Readiness, box_is_empty, is_compacting, is_empty, is_empty_for, is_empty_vt, readiness,
-    says_nothing_to_compact, shows_compacted, tail,
+    CodexStopStep, Readiness, box_holds, box_is_empty, codex_composer, codex_stop_step,
+    is_codex_composer_blank, is_codex_working, is_compacting, is_empty, is_empty_for, is_empty_vt,
+    readiness, says_nothing_to_compact, shows_compacted, shows_input, tail,
 };
 
 fn rule() -> String {
@@ -287,4 +288,129 @@ fn a_crlf_screen_reads_like_an_lf_one() {
     let r = rule();
     assert!(is_empty(&format!("output\r\n{r}\r\n❯ \r\n{r}\r\n")));
     assert!(!is_empty(&format!("{r}\r\n❯ draft\r\n{r}")));
+}
+
+#[test]
+fn a_codex_at_rest_with_a_terminal_running_can_be_stopped() {
+    let screen = fixture("codex-background");
+    assert!(!is_empty_for(&screen, &Harness::Codex));
+    assert_eq!(codex_stop_step(&screen), CodexStopStep::Stop);
+}
+
+#[test]
+fn a_working_codex_is_interrupted_first() {
+    assert_eq!(
+        codex_stop_step(&fixture("codex-working")),
+        CodexStopStep::Interrupt
+    );
+    assert!(is_codex_working(&fixture("codex-working")));
+}
+
+#[test]
+fn a_codex_with_nothing_running_is_left_alone() {
+    assert_eq!(
+        codex_stop_step(&fixture("codex-empty")),
+        CodexStopStep::Nothing
+    );
+    assert_eq!(
+        codex_stop_step(&fixture("codex-question")),
+        CodexStopStep::Nothing
+    );
+    assert_eq!(codex_stop_step("$ ls\nREADME.md"), CodexStopStep::Nothing);
+}
+
+// `/stop` typed after a draft would be submitted WITH it, as a prompt.
+#[test]
+fn stop_is_never_typed_onto_a_draft() {
+    let indicator =
+        format!("  {FAINT}1 background terminal running · /ps to view · /stop to close{RESET}");
+    assert_eq!(
+        codex_stop_step(&format!("{indicator}\n{BOLD}› {RESET}refactor the parser")),
+        CodexStopStep::Nothing
+    );
+    assert_eq!(
+        codex_stop_step(&format!(
+            "{indicator}\n{BOLD}› {RESET}{FAINT}Ask Codex to do anything{RESET}"
+        )),
+        CodexStopStep::Stop
+    );
+}
+
+#[test]
+fn codex_s_composer_runs_on_below_its_line_without_faint_text() {
+    let screen = format!("Codex\n{BOLD}› {RESET}fix the\n  parser\n  {FAINT}gpt · /tmp/x{RESET}\n");
+    assert_eq!(
+        codex_composer(&screen).as_deref(),
+        Some("› fix the\nparser")
+    );
+    assert!(!is_codex_composer_blank(&screen));
+    assert_eq!(codex_composer("$ ls"), None);
+}
+
+#[test]
+fn a_harness_shows_its_input_once_its_box_is_drawn() {
+    let r = rule();
+    let typed = "➜  work cd '/tmp/work' && claude --resume 'a1b2' 'This project was hibernated…'";
+    assert!(!shows_input(typed, &Harness::Claude, Some("resume")));
+    // Working on the first message: the box is drawn, and empty or not it counts.
+    let up =
+        format!("{typed}\n⏺ Back after the hibernate.\n{r}\n❯ \n{r}\n  ⏵⏵ bypass permissions on");
+    assert!(shows_input(&up, &Harness::Claude, Some("resume")));
+    // A shell prompt drawn with the same glyph has no rules around it.
+    assert!(!shows_input("❯ cd work\n❯ ", &Harness::Claude, None));
+    assert!(shows_input(
+        "Codex\n› \n  ? for shortcuts",
+        &Harness::Codex,
+        None
+    ));
+    assert!(!shows_input(
+        "➜  work codex resume 'a1b2'",
+        &Harness::Codex,
+        Some("resume")
+    ));
+}
+
+#[test]
+fn the_old_agents_box_above_the_resume_line_does_not_count() {
+    let r = rule();
+    let old = format!(
+        "{r}\n❯ \n{r}\nResume this session with:\nclaude --resume a1b2\n➜  work claude --resume 'a1b2'"
+    );
+    assert!(!shows_input(&old, &Harness::Claude, Some("resume")));
+    assert!(shows_input(
+        &format!("{old}\n{r}\n❯ \n{r}"),
+        &Harness::Claude,
+        Some("resume")
+    ));
+}
+
+#[test]
+fn a_quit_line_sitting_in_the_box_is_seen() {
+    let codex = "  Worked for 23s\n› /quit\n  GPT-6 high · /tmp/x\n";
+    assert!(box_holds(codex, &Harness::Codex, "/quit"));
+    let claude = "⏺ done\n────────\n❯ /exit\n────────\n  Opus | /tmp/x\n";
+    assert!(box_holds(claude, &Harness::Claude, "/exit"));
+}
+
+#[test]
+fn anything_else_in_the_box_is_not_the_quit_line() {
+    assert!(!box_holds("› \n", &Harness::Codex, "/quit"));
+    assert!(!box_holds("› /quit now\n", &Harness::Codex, "/quit"));
+    assert!(!box_holds(
+        "────────\n❯ \n────────\n",
+        &Harness::Claude,
+        "/exit"
+    ));
+}
+
+// After the agent has quit the screen is a shell, and an Enter there would
+// type into it.
+#[test]
+fn a_shell_is_not_a_box_holding_the_line() {
+    assert!(!box_holds(
+        "➜  h1 /exit\n❯ /exit\n",
+        &Harness::Claude,
+        "/exit"
+    ));
+    assert!(!box_holds("➜  h1 \n", &Harness::Codex, "/quit"));
 }
