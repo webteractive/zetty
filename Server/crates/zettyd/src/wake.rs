@@ -14,11 +14,11 @@ use std::time::Duration;
 
 use zetty_agent_core::lines::{WakeChoice, resume_login};
 use zetty_agent_core::records::{HandoffRecord, RecordStore};
-use zetty_agent_core::seams::{Pane as _, SystemClock};
+use zetty_agent_core::seams::SystemClock;
 use zetty_agent_core::transcripts;
 use zetty_agent_core::wake::{
-    CONSUME_BACKSTOP, PaneStart, WakeLine, apply_wake, consumes_at_backstop, consumes_on_event,
-    plan_one_pane, plan_pane, type_wake_line, waiting_handoffs,
+    CONSUME_BACKSTOP, PaneStart, WakeLine, apply_wake, consumes_on_event, plan_one_pane, plan_pane,
+    type_wake_line, waiting_handoffs,
 };
 use zetty_model::agents::{Harness, harness_from_name};
 use zetty_model::{Edit, Id, Pane};
@@ -71,37 +71,47 @@ fn holder(state: &State, pane: &Pane) -> HolderPane {
     }
 }
 
-/// A pane's line, typed once its new shell holds still (never into an
-/// agent already in front), then watched until its agent is back.
+/// A pane's line, typed once its new shell is in front and holds still
+/// (never into anything else), then watched until its agent is back: its
+/// first hook report, or `CONSUME_BACKSTOP` after the line went, whatever
+/// is in front then. A line that could not be typed leaves its record
+/// marked, for the next start to try.
 fn type_line(state: &Arc<State>, pane: &Pane, line: String, harness: Option<Harness>) {
-    if let Some(h) = harness {
-        state.wakes.waking().insert(pane.id, h);
-        backstop(state, pane);
+    if let Some(h) = &harness {
+        state.wakes.waking().insert(pane.id, h.clone());
     }
-    let handle = holder(state, pane);
-    let session = pane.session.clone();
-    tokio::task::spawn_blocking(move || {
-        if !type_wake_line(&handle, &SystemClock, &line) {
-            eprintln!("zettyd: wake: {session} left as it was: its line was not typed");
+    let (st, pane) = (state.clone(), pane.clone());
+    tokio::spawn(async move {
+        let handle = holder(&st, &pane);
+        let typed =
+            tokio::task::spawn_blocking(move || type_wake_line(&handle, &SystemClock, &line))
+                .await
+                .unwrap_or(false);
+        if !typed {
+            eprintln!(
+                "zettyd: wake: {} left as it was: its shell was not in front",
+                pane.session
+            );
+            st.wakes.waking().remove(&pane.id);
+            return;
+        }
+        if harness.is_some() {
+            // Typed: kept past this, a later start would type it again
+            // into a shell somebody is using.
+            tokio::time::sleep(backstop()).await;
+            spend(&st, pane.id).await;
         }
     });
 }
 
-/// Hooks are optional: once `CONSUME_BACKSTOP` has passed, the record's
-/// agent seen in front spends it too.
-fn backstop(state: &Arc<State>, pane: &Pane) {
-    let (st, pane) = (state.clone(), pane.clone());
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs_f64(CONSUME_BACKSTOP)).await;
-        let Some(harness) = st.wakes.waking().get(&pane.id).cloned() else {
-            return;
-        };
-        let handle = holder(&st, &pane);
-        let front = tokio::task::spawn_blocking(move || handle.foreground()).await;
-        if front.is_ok_and(|f| consumes_at_backstop(&f, &harness)) {
-            spend(&st, pane.id).await;
-        }
-    });
+/// `CONSUME_BACKSTOP`; 3 s for tests (`ZETTY_HANDOFF_TIMING=test`, debug
+/// builds only).
+fn backstop() -> Duration {
+    #[cfg(debug_assertions)]
+    if std::env::var("ZETTY_HANDOFF_TIMING").as_deref() == Ok("test") {
+        return Duration::from_secs(3);
+    }
+    Duration::from_secs_f64(CONSUME_BACKSTOP)
 }
 
 async fn spend(state: &Arc<State>, pane: Id) {

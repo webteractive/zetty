@@ -982,3 +982,16 @@ fn a_wake_record_survives_a_server_restart_and_is_typed_once() {
         format!("--resume {conv} {}", zetty_model::handoff::WAKE_LINE)
     );
 }
+
+// A line typed whose agent quits before it reports is spent at the
+// backstop all the same: kept, a later zettyd start would type it again
+// into a shell somebody is using.
+#[test]
+fn a_typed_line_is_spent_at_the_backstop_even_if_its_agent_is_gone() {
+    let mut w = world(&["compacts"]);
+    w.hibernate_with_handoffs();
+    let claude = w.home.parent().unwrap().join("fakebin/claude");
+    std::fs::write(&claude, "#!/usr/bin/perl\nexit 0;\n").unwrap();
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the record to be spent", 20, || w.records().is_empty());
+}

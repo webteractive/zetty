@@ -10,7 +10,7 @@ use zetty_agent_core::records::{HandoffRecord, RecordStore};
 use zetty_agent_core::seams::Clock;
 use zetty_agent_core::testing::{FakeClock, ScriptedPane};
 use zetty_agent_core::wake::{
-    CONSUME_BACKSTOP, OnePaneWake, PaneStart, RESUME_GRACE, WakeLine, apply_wake,
+    CONSUME_BACKSTOP, OnePaneWake, PaneStart, RESUME_GRACE, SHELL_WITHIN, WakeLine, apply_wake,
     consumes_at_backstop, consumes_on_event, plan_one_pane, plan_pane, type_wake_line,
     waiting_handoffs,
 };
@@ -321,6 +321,32 @@ fn the_line_is_not_typed_over_a_running_agent() {
         "claude --resume x"
     ));
     assert!(pane.sent().is_empty());
+}
+
+// Only a shell takes the line: a program in front (an editor, a pager) or a
+// front that cannot be read gets nothing, once the wait for the shell ends.
+#[test]
+fn the_line_is_typed_only_into_a_shell() {
+    for front in [
+        PaneForeground::Tool {
+            name: "vim".into(),
+            pid: 9,
+        },
+        PaneForeground::Unknown,
+    ] {
+        let pane = ScriptedPane::new(vec!["~"]);
+        pane.set_foreground(front.clone());
+        let clock = FakeClock::at(NOW);
+        assert!(
+            !type_wake_line(&pane, &clock, "claude --resume x"),
+            "{front:?}"
+        );
+        assert!(pane.sent().is_empty(), "{front:?}");
+        assert!(
+            clock.now() - NOW >= SHELL_WITHIN,
+            "gave up early: {front:?}"
+        );
+    }
 }
 
 #[test]

@@ -990,12 +990,14 @@ here too). How each is carried out:
   record (W1; a pane without one wakes as a shell). `resume` types the
   resume line plus `WAKE_LINE` (afresh if the conversation is gone), `fresh`
   the harness alone, `shell` spends the records and starts nothing. The
-  line is typed once the new shell holds still, never into an agent
-  already in front (`type_wake_line`), and the record stays, marked with
-  the choice (`apply_wake`), until the agent is back: its first hook report
-  (`wake::observe`) or, after 60 s, the harness seen in front (W3). A
-  zettyd stopped before then types the line again at its next start
-  (`retype_at_start`). `Wake` first drops the board's record of each pane
+  line is typed only into a shell, once it is in front and holds still
+  (`type_wake_line` waits up to `SHELL_WITHIN`, 10 s, and types nothing
+  into an agent, an editor or a front it cannot read: fail closed), and
+  the record stays, marked with the choice (`apply_wake`), until the agent
+  is back: its first hook report (`wake::observe`) or 60 s after the line
+  went, whatever is in front then (kept longer, a later start would type
+  it again into a shell in use). A zettyd stopped before the line went
+  types it at its next start (`retype_at_start`; W3). `Wake` first drops the board's record of each pane
   (`Agents::forget`), so a shell slow to start is not read as the agent's
   end. One wake of a project at a time (`wake::Wakes`): a second waits,
   finds it awake and answers `Woke { agents: 0 }`.

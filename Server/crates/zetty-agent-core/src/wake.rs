@@ -21,6 +21,9 @@ use crate::seams::{Clock, Pane};
 pub const CONSUME_BACKSTOP: f64 = 60.0;
 /// The most a resume line waits for its new shell to settle.
 pub const RESUME_GRACE: f64 = 4.0;
+/// How long a wake line waits for the pane's shell to be in front (zettyd's
+/// old `RESUME_WITHIN`).
+pub const SHELL_WITHIN: f64 = 10.0;
 const SETTLE_POLL: Duration = Duration::from_millis(500);
 
 /// What a woken pane's shell is given.
@@ -206,8 +209,9 @@ pub fn consumes_at_backstop(front: &PaneForeground, harness: &Harness) -> bool {
 }
 
 /// Types a wake line into a new shell once its screen holds still (at most
-/// `RESUME_GRACE`), the line cleared first. Never into a live agent (W4):
-/// a pane whose agent is already in front is left alone, and false.
+/// `RESUME_GRACE`), the line cleared first. Only a shell takes it: a live
+/// agent (W4), any other program or a front that cannot be read is waited
+/// on for `SHELL_WITHIN`, then left alone, and false.
 pub fn type_wake_line(pane: &dyn Pane, clock: &dyn Clock, line: &str) -> bool {
     let start = clock.now();
     let mut last: Option<String> = None;
@@ -219,10 +223,15 @@ pub fn type_wake_line(pane: &dyn Pane, clock: &dyn Clock, line: &str) -> bool {
         last = screen;
         clock.sleep(SETTLE_POLL);
     }
-    if let PaneForeground::Tool { name, .. } = pane.foreground()
-        && harness_from_name(&name).is_some()
-    {
-        return false;
+    loop {
+        match pane.foreground() {
+            PaneForeground::Shell => return pane.send(&typed(line)).is_ok(),
+            // Already back: typing would land in it.
+            PaneForeground::Tool { name, .. } if harness_from_name(&name).is_some() => {
+                return false;
+            }
+            _ if clock.now() - start >= SHELL_WITHIN => return false,
+            _ => clock.sleep(SETTLE_POLL),
+        }
     }
-    pane.send(&typed(line)).is_ok()
 }
