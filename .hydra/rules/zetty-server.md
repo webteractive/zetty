@@ -80,6 +80,15 @@ bundled as the fallback whenever it is off.
   child, then lists zetty-rs's own verbs (not the hidden `hook`), with the
   app's exit code.
   Anywhere else (Linux, `target/`) it never hands off.
+- **The agent verbs go by where their target lives** (`handoff::route`):
+  `handoff`, `restart-agent`, `hibernate`, `wake`, `scratch` and
+  `scratch-clear` read the local zettyd once (`GetWorkspace` and
+  `GetSettings`, 1 s, `ROUTE_WITHIN`) and stay with zetty-rs when their
+  pane (`--pane`, `--cwd`, else `$ZETTY_PANE`) is one zettyd holds, or
+  their project (the first positional) has every pane on this server; the
+  scratch verbs stay while no app is attached. A pane in zmx or the app,
+  a project zettyd does not know, or zettyd unreachable goes to the app as
+  before, whose command says when Zetty is not running.
 - `ZETTY_BIN` (hooks, the mod) stays the app's binary.
 
 ## Shape

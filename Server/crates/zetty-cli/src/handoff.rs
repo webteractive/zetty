@@ -2,11 +2,17 @@
 //! `zetty` while the app's `zetty-server` setting is on), zetty-rs hands
 //! every call the app's own command serves to that command unchanged, and
 //! runs only what it adds: its own verbs, and calls to another server.
+//! The agent verbs go by where their pane or project lives (`route`): one
+//! zettyd holds stays with zetty-rs, app or no app.
 
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
+
+use zetty_model::Workspace;
+use zetty_proto::Msg;
 
 use crate::client::{CliError, EXIT_NO_SERVER};
 
@@ -21,6 +27,133 @@ pub const OWN_VERBS: [&str; 7] = [
     "import-project",
     "export-project",
 ];
+
+/// The verbs that act on an agent's pane or project: zettyd runs them for
+/// the panes it holds.
+pub const AGENT_VERBS: [&str; 6] = [
+    "handoff",
+    "restart-agent",
+    "hibernate",
+    "wake",
+    "scratch",
+    "scratch-clear",
+];
+
+/// How long routing waits for the local zettyd before handing the verb to
+/// the app.
+const ROUTE_WITHIN: Duration = Duration::from_secs(1);
+
+/// The flags of the agent verbs that take the next argument as their value.
+const VALUE_FLAGS: [&str; 5] = ["--pane", "--cwd", "--handoff", "--self", "--to"];
+
+/// Who runs a local call inside the app bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// zetty-rs, against the local zettyd.
+    Server,
+    /// The app's own command.
+    App,
+    /// zetty-rs's own verb.
+    Own,
+}
+
+/// What the local zettyd holds, read once for routing.
+pub struct ServerView {
+    pub workspace: Workspace,
+    /// Whether a Zetty app is attached to it.
+    pub app: bool,
+    /// `$ZETTY_PANE`: the pane the call was typed in.
+    pub here: Option<String>,
+}
+
+/// Who runs `verb` with `args` (the arguments after it). An agent verb is
+/// zettyd's when its pane (`--pane`, `--cwd`, else the pane it was typed
+/// in) or its project (named first) is one zettyd holds, every pane of it
+/// on this server; the scratch verbs are zettyd's while no app is
+/// attached. Anything else, or zettyd unreachable (`server` None), is the
+/// app's.
+pub fn route(verb: &str, args: &[String], server: Option<&ServerView>) -> Route {
+    if OWN_VERBS.contains(&verb) {
+        return Route::Own;
+    }
+    let Some(view) = server.filter(|_| AGENT_VERBS.contains(&verb)) else {
+        return Route::App;
+    };
+    let held = match verb {
+        "scratch" | "scratch-clear" => !view.app,
+        "handoff" | "restart-agent" => crate::panes::resolve(
+            &view.workspace,
+            flag_value(args, "--pane"),
+            flag_value(args, "--cwd"),
+            view.here.as_deref(),
+        )
+        .is_ok_and(|p| p.elsewhere.is_none()),
+        _ => first_positional(args)
+            .and_then(|name| crate::layout::by_name(&view.workspace, name).ok().flatten())
+            .is_some_and(|p| {
+                p.tabs
+                    .iter()
+                    .flat_map(|t| t.root.panes())
+                    .all(|q| q.elsewhere.is_none())
+            }),
+    };
+    if held { Route::Server } else { Route::App }
+}
+
+/// The value of `--flag V` or `--flag=V`, before any `--`.
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let mut it = args.iter().take_while(|a| *a != "--");
+    while let Some(a) = it.next() {
+        if a == flag {
+            return it.next().map(String::as_str);
+        }
+        if let Some(v) = a.strip_prefix(flag).and_then(|r| r.strip_prefix('=')) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// The first argument that is neither a flag nor a flag's value.
+fn first_positional(args: &[String]) -> Option<&str> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            return it.next().map(String::as_str);
+        }
+        if VALUE_FLAGS.contains(&a.as_str()) {
+            it.next();
+        } else if !a.starts_with('-') {
+            return Some(a);
+        }
+    }
+    None
+}
+
+/// The local zettyd's workspace and whether an app is attached, within
+/// `ROUTE_WITHIN`; None when it cannot be read.
+fn local_view() -> Option<ServerView> {
+    let dirs = zettyd::dirs::ServerDirs::resolve().ok()?;
+    let mut c = zetty_proto::client::Conn::connect_within(
+        &dirs.socket,
+        crate::client::CLIENT,
+        ROUTE_WITHIN,
+    )
+    .ok()?;
+    let workspace = match c.request(Msg::GetWorkspace).ok()? {
+        Msg::WorkspaceState { workspace } => serde_json::from_value(workspace).ok()?,
+        _ => return None,
+    };
+    let app = matches!(
+        c.request(Msg::GetSettings),
+        Ok(Msg::Settings { app: true, .. })
+    );
+    Some(ServerView {
+        workspace,
+        app,
+        here: std::env::var("ZETTY_PANE").ok(),
+    })
+}
 
 /// Whether the call is the app's command's: local (no `--server`, anywhere
 /// before a `--`, and `ZETTY_SERVER` unset or `local`) and not one of
@@ -87,6 +220,20 @@ pub fn hand_to_app(own_help: impl FnOnce() -> String) -> Result<Option<u8>, CliE
     if !app_route(&args, server.as_deref()) {
         return Ok(None);
     }
+    // An agent verb for what zettyd holds stays here.
+    let words: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if let Some(at) = words
+        .iter()
+        .take_while(|a| *a != "--")
+        .position(|a| !a.starts_with('-'))
+        && AGENT_VERBS.contains(&words[at].as_str())
+        && route(&words[at], &words[at + 1..], local_view().as_ref()) == Route::Server
+    {
+        return Ok(None);
+    }
     let cannot = |failure: std::io::Error| {
         CliError::new(
             EXIT_NO_SERVER,
@@ -110,7 +257,7 @@ pub fn hand_to_app(own_help: impl FnOnce() -> String) -> Result<Option<u8>, CliE
 mod tests {
     use super::*;
 
-    fn route(args: &[&str], server: Option<&str>) -> bool {
+    fn apps(args: &[&str], server: Option<&str>) -> bool {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         app_route(&args, server)
     }
@@ -125,13 +272,13 @@ mod tests {
             &["-V"],
             &["send", "--pane", "ab", "x"],
         ] {
-            assert!(route(args, None), "{args:?}");
+            assert!(apps(args, None), "{args:?}");
         }
-        assert!(route(&["status"], Some("local")));
+        assert!(apps(&["status"], Some("local")));
         // As `Target::parse` reads it: blanks around it, or only blanks.
-        assert!(route(&["status"], Some(" local\n")));
-        assert!(route(&["status"], Some("  ")));
-        assert!(!route(&["status"], Some(" beam ")));
+        assert!(apps(&["status"], Some(" local\n")));
+        assert!(apps(&["status"], Some("  ")));
+        assert!(!apps(&["status"], Some(" beam ")));
     }
 
     #[test]
@@ -149,9 +296,104 @@ mod tests {
             &["--server", "beam", "status"],
             &["--server=beam", "status"],
         ] {
-            assert!(!route(args, None), "{args:?}");
+            assert!(!apps(args, None), "{args:?}");
         }
-        assert!(!route(&["status"], Some("beam")));
+        assert!(!apps(&["status"], Some("beam")));
+    }
+
+    /// A server with project "api" (one pane it holds) and project "web"
+    /// (one pane in zmx); with the ids of their panes.
+    fn view(app: bool, here_api: bool) -> (ServerView, String, String) {
+        use zetty_model::{Edit, Elsewhere, Node, Owner};
+        let mut ws = Workspace::default();
+        let mut pane_of = |name: &str| {
+            let p = ws
+                .apply(Edit::NewProject {
+                    name: name.into(),
+                    root: "/tmp".into(),
+                    preserve: true,
+                    clone_source: None,
+                })
+                .unwrap()
+                .project
+                .unwrap();
+            ws.apply(Edit::NewTab {
+                project: p,
+                cwd: "/tmp".into(),
+                owner: Owner::Server,
+                account: None,
+            })
+            .unwrap()
+            .created[0]
+                .id
+                .to_string()
+        };
+        let api = pane_of("api");
+        let web = pane_of("web");
+        if let Node::Pane(p) = &mut ws.projects[1].tabs[0].root {
+            p.elsewhere = Some(Elsewhere::Zmx {
+                session: "zetty-x".into(),
+                binary: "zmx".into(),
+            });
+        }
+        let view = ServerView {
+            workspace: ws,
+            app,
+            here: here_api.then(|| api.clone()),
+        };
+        (view, api, web)
+    }
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn agent_verbs_follow_where_the_pane_or_project_lives() {
+        let (v, api, web) = view(true, false);
+        let r = |verb: &str, a: &[&str]| route(verb, &args(a), Some(&v));
+        assert_eq!(r("restart-agent", &["--pane", &api[..4]]), Route::Server);
+        let eq = format!("--pane={}", &api[..8]);
+        assert_eq!(r("handoff", &[&eq, "--to", "x"]), Route::Server);
+        assert_eq!(r("handoff", &["--pane", &web[..8]]), Route::App);
+        assert_eq!(r("handoff", &["--pane", "ffffffff"]), Route::App);
+        assert_eq!(r("hibernate", &["--self", &api[..8], "api"]), Route::Server);
+        assert_eq!(r("wake", &["api", "--pane", &api[..8]]), Route::Server);
+        assert_eq!(r("wake", &["web"]), Route::App);
+        assert_eq!(r("wake", &["nope"]), Route::App);
+        // The pane it was typed in.
+        let (here, _, _) = view(true, true);
+        assert_eq!(route("restart-agent", &[], Some(&here)), Route::Server);
+        assert_eq!(route("restart-agent", &[], Some(&v)), Route::App);
+    }
+
+    #[test]
+    fn scratch_is_the_apps_while_one_is_attached() {
+        assert_eq!(
+            route("scratch", &[], Some(&view(true, false).0)),
+            Route::App
+        );
+        assert_eq!(
+            route("scratch", &[], Some(&view(false, false).0)),
+            Route::Server
+        );
+        assert_eq!(
+            route("scratch-clear", &[], Some(&view(false, false).0)),
+            Route::Server
+        );
+    }
+
+    #[test]
+    fn without_a_server_or_for_other_verbs_it_is_the_app() {
+        assert_eq!(
+            route("restart-agent", &args(&["--pane", "aaaa"]), None),
+            Route::App
+        );
+        assert_eq!(
+            route("status", &[], Some(&view(false, false).0)),
+            Route::App
+        );
+        assert_eq!(route("session", &[], None), Route::Own);
     }
 
     #[test]

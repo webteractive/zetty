@@ -70,7 +70,7 @@ pub fn plain(e: &io::Error) -> String {
     }
 }
 
-const CLIENT: &str = concat!("zetty-rs ", env!("CARGO_PKG_VERSION"));
+pub const CLIENT: &str = concat!("zetty-rs ", env!("CARGO_PKG_VERSION"));
 
 /// How long a server's answer may take: its own waits run to 60 s (an
 /// app call), and an edit starts its holders one after another (5 s

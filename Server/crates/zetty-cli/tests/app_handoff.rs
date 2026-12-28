@@ -30,12 +30,19 @@ fn bundle(tmp: &Path, app: bool) -> std::path::PathBuf {
 /// script just written here can still be open for writing in a child that
 /// another test thread forked meanwhile, until that child execs (ETXTBSY).
 fn run(link: &Path, args: &[&str]) -> std::process::Output {
+    run_env(link, args, &[])
+}
+
+fn run_env(link: &Path, args: &[&str], env: &[(&str, &Path)]) -> std::process::Output {
     for _ in 0..100 {
-        match Command::new(link)
-            .args(args)
+        let mut c = Command::new(link);
+        c.args(args)
             .env_remove("ZETTY_SERVER")
-            .output()
-        {
+            .env_remove("ZETTY_PANE");
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        match c.output() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 std::thread::sleep(std::time::Duration::from_millis(20))
             }
@@ -105,4 +112,76 @@ fn top_level_help_also_lists_its_own_verbs() {
     // A verb's help is the verb's alone.
     let out = run(&link, &["status", "--help"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "app: status --help\n");
+}
+
+/// Whether the call ran in zetty-rs, not the stand-in app (which prints
+/// `app: …` and exits 7).
+fn stayed(out: &std::process::Output) -> bool {
+    !String::from_utf8_lossy(&out.stdout).starts_with("app:") && out.status.code() != Some(7)
+}
+
+#[test]
+fn a_server_pane_restart_stays_with_zetty_rs() {
+    let s = common::plain();
+    let pane = common::project(&s, "api");
+    let tmp = tempfile::tempdir().unwrap();
+    let link = bundle(tmp.path(), true);
+    let dir = s.dir.path();
+    let out = run_env(
+        &link,
+        &["restart-agent", "--pane", &pane[..8]],
+        &[("ZETTY_SERVER_DIR", dir)],
+    );
+    assert!(stayed(&out), "{out:?}");
+}
+
+#[test]
+fn a_zmx_pane_handoff_goes_to_the_app() {
+    let s = common::plain();
+    common::project(&s, "api");
+    let tmp = tempfile::tempdir().unwrap();
+    let link = bundle(tmp.path(), true);
+    // A pane zettyd does not hold: one in zmx or the app.
+    let out = run_env(
+        &link,
+        &["handoff", "--pane", "deadbeef"],
+        &[("ZETTY_SERVER_DIR", s.dir.path())],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "app: handoff --pane deadbeef\n"
+    );
+    assert_eq!(out.status.code(), Some(7));
+}
+
+#[test]
+fn hibernate_of_a_server_project_stays_with_zetty_rs() {
+    let s = common::plain();
+    common::project(&s, "api");
+    let tmp = tempfile::tempdir().unwrap();
+    let link = bundle(tmp.path(), true);
+    let out = run_env(
+        &link,
+        &["hibernate", "api", "--force", "--no-handoff"],
+        &[("ZETTY_SERVER_DIR", s.dir.path())],
+    );
+    assert!(stayed(&out), "{out:?}");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+#[test]
+fn an_unreachable_server_hands_the_verb_to_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let link = bundle(tmp.path(), true);
+    let none = tempfile::tempdir().unwrap();
+    let out = run_env(
+        &link,
+        &["restart-agent", "--pane", "abcd1234"],
+        &[("ZETTY_SERVER_DIR", none.path())],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "app: restart-agent --pane abcd1234\n"
+    );
+    assert_eq!(out.status.code(), Some(7));
 }
