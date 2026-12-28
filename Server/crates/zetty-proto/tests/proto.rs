@@ -167,3 +167,39 @@ fn a_device_waiting_for_its_admin_says_so() {
         "waiting for your tailnet's admin to approve this device"
     );
 }
+
+// The agent core's additions: each new message round-trips, and an older
+// client's Busy (no `hibernating`) still reads.
+#[test]
+fn agent_core_messages_round_trip() {
+    for m in [
+        Msg::Busy {
+            panes: vec!["0123456789abcdef0123456789abcdef".into()],
+            hibernating: true,
+        },
+        Msg::AgentAttention {
+            pane: "0123456789abcdef0123456789abcdef".into(),
+            raised: false,
+            finished: true,
+        },
+    ] {
+        let bytes = encode(&Frame::Control(m.clone()));
+        assert_eq!(
+            read_frame(&mut &bytes[..]).unwrap().unwrap(),
+            Frame::Control(m)
+        );
+    }
+    let old: Msg = serde_json::from_str(r#"{"type":"busy","panes":[]}"#).unwrap();
+    assert_eq!(
+        old,
+        Msg::Busy {
+            panes: vec![],
+            hibernating: false
+        }
+    );
+    let at: Msg = serde_json::from_str(
+        r#"{"type":"agent_attention","pane":"p","raised":true,"finished":false}"#,
+    )
+    .unwrap();
+    assert!(matches!(at, Msg::AgentAttention { raised: true, .. }));
+}

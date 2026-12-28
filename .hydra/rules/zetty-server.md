@@ -109,10 +109,12 @@ bundled as the fallback whenever it is off.
   List / Create / Resolve / `To { name, msg }` (Info, Capture, Kill passed to
   that holder), Join / Dial / Peers / the tailnet messages (Reach), and
   `Busy` (which of some panes run a program in front, read fresh from
-  each holder, 1 s each; a front that cannot be read, a stopped holder
-  included, is busy as "unknown"; `close`, `remove-project` and later
-  `hibernate` refuse busy panes in the app's `BusyPaneGate` words unless
-  `--force`), `OpenProject` (the folder is made and `git init`ed on the server's
+  each holder through `HolderPane::foreground`, 2 s each, answered in the
+  order asked; a front that cannot be read, a stopped holder included, is
+  busy as "unknown"; with `hibernating` an idle Claude with nothing of its
+  own running is left out, the core's `hands_off_quietly`; `close`,
+  `remove-project` and `hibernate` refuse busy panes in the core's
+  `busy::refusal` words, the app's `BusyPaneGate`, unless `--force`), `OpenProject` (the folder is made and `git init`ed on the server's
   machine, so `new-project` over SSH makes it there; an absolute path, and a
   relative one only from the local CLI), `AppRequest` (forwarded to
   the attached app, below; "no Zetty app is attached" without one), and
@@ -815,9 +817,15 @@ here too). How each is carried out:
   has confirmed for 15 minutes ages to idle on the first miss
   (`age_stale_on_miss`). It lives in memory; statuses are pushed
   (`AgentStatus`) only when what shows changes, and `GetAgents` answers
-  them all.
-- **Presence comes from the pty**: zettyd reads what is in front from the
-  process group a holder's `Info` sends (`agents::front`): the shell, a
+  them all. A question or a finished turn the board reports
+  (`ApplyResult.raised_attention` / `finished`) is pushed as
+  `AgentAttention { pane, raised, finished }`, for the app's notification
+  and banner.
+- **Presence comes from the pty**: zettyd's probe reads what is in front
+  through `HolderPane::foreground` (the core's `front_from_holder`; a
+  nested shell is the shell, an unreadable front is no reading at all).
+  Restart still reads `agents::front` (until the core's restart takes
+  over): the shell, a
   program, or **unknown** (no group: never read as either, so a failed read
   or an older holder never ends an agent or gets typed into). The name
   (`foreground`) only names it, from the leader's argv by the app's

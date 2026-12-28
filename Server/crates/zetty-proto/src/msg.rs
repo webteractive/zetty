@@ -95,12 +95,16 @@ pub enum Msg {
         status: serde_json::Value,
     },
     /// Which of `panes` (full ids) run a program in front of their shell,
-    /// read fresh from each holder; one that cannot be read counts as busy.
+    /// read fresh from each holder; one that cannot be read counts as busy
+    /// ("unknown"). For a hibernate (`hibernating`), an idle Claude with
+    /// nothing of its own running is not: its conversation is handed off.
     Busy {
         panes: Vec<String>,
+        #[serde(default)]
+        hibernating: bool,
     },
     BusyPanes {
-        /// `{pane (short id), command}` each, in workspace order.
+        /// `{pane (short id), command}` each, in the order asked.
         busy: Vec<serde_json::Value>,
     },
     /// A project for the folder at `path` (absolute, on the server's
@@ -245,6 +249,14 @@ pub enum Msg {
     AgentStatus {
         pane: String,
         agent: serde_json::Value,
+    },
+    /// Pushed to subscribers when a pane's agent asks for the person
+    /// (`raised`) or ends a turn (`finished`): the app's notification and
+    /// banner.
+    AgentAttention {
+        pane: String,
+        raised: bool,
+        finished: bool,
     },
     /// Turns this supervisor connection into one to the session's holder:
     /// after `Joined` every byte goes to the holder and back, starting with

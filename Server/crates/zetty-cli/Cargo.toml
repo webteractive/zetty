@@ -14,6 +14,7 @@ path = "src/main.rs"
 zetty-proto.workspace = true
 zetty-model.workspace = true
 zettyd.workspace = true
+zetty-agent-core.workspace = true
 nix.workspace = true
 libc.workspace = true
 serde.workspace = true

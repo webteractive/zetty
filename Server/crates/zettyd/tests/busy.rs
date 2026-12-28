@@ -5,7 +5,7 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{Server, server_dir};
+use common::{Server, fake_harness, server_dir};
 use serde_json::{Value, json};
 use zetty_proto::{Frame, Msg};
 use zettyd::client::Conn;
@@ -36,9 +36,14 @@ fn pane(conn: &mut Conn) -> (String, String) {
 }
 
 fn busy(conn: &mut Conn, panes: &[&str]) -> Vec<(String, String)> {
+    busy_for(conn, panes, false)
+}
+
+fn busy_for(conn: &mut Conn, panes: &[&str], hibernating: bool) -> Vec<(String, String)> {
     match conn
         .request(Msg::Busy {
             panes: panes.iter().map(|p| p.to_string()).collect(),
+            hibernating,
         })
         .unwrap()
     {
@@ -137,4 +142,95 @@ fn a_hibernated_or_unknown_pane_is_not_busy() {
         json!({"type": "set_hibernated", "project": project, "hibernated": true}),
     );
     assert!(busy(&mut c, &[&id, "0123456789abcdef0123456789abcdef"]).is_empty());
+}
+
+fn wait_busy(c: &mut Conn, panes: &[&str], hibernating: bool, want: &[(String, String)]) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let b = busy_for(c, panes, hibernating);
+        if b == want {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{b:?}, wanted {want:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn report(c: &mut Conn, pane: &str, state: &str) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let m = Msg::AgentReport {
+        report: json!({"pane": pane, "harness": "claude", "state": state, "at": at,
+                       "session": "conv-1", "cwd": "/tmp", "config": ""}),
+    };
+    assert!(matches!(c.request(m).unwrap(), Msg::Reported));
+}
+
+// B1: a hibernate ends an idle Claude without asking: its conversation is
+// handed off, not lost. Anything else still asks.
+#[test]
+fn an_idle_claude_at_an_empty_box_is_not_busy_for_hibernate() {
+    let dir = server_dir();
+    let shell = fake_harness(dir.path(), false);
+    let s = Server::start_env(dir.path(), &[("SHELL", shell.as_str())]);
+    let mut c = s.conn();
+    let (id, session) = pane(&mut c);
+    type_into(&s, &session, "claude\r");
+    let claude = vec![(id[..8].to_owned(), "claude".to_owned())];
+    wait_busy(&mut c, &[&id], false, &claude);
+    report(&mut c, &id, "idle");
+    wait_busy(&mut c, &[&id], true, &[]);
+    assert_eq!(
+        busy_for(&mut c, &[&id], false),
+        claude,
+        "a plain gate still asks"
+    );
+    report(&mut c, &id, "running");
+    assert_eq!(
+        busy_for(&mut c, &[&id], true),
+        claude,
+        "a working Claude is busy"
+    );
+}
+
+// B2: what could not be read is busy, a hibernate included.
+#[test]
+fn an_unreadable_pane_is_busy_as_unknown() {
+    let dir = server_dir();
+    let s = plain(dir.path());
+    let mut c = s.conn();
+    let (id, session) = pane(&mut c);
+    let holder = match c.request(Msg::List).unwrap() {
+        Msg::Sessions { sessions } => {
+            sessions
+                .into_iter()
+                .find(|i| i.name == session)
+                .unwrap()
+                .holder_pid
+        }
+        other => panic!("{other:?}"),
+    };
+    unsafe { libc::kill(holder, libc::SIGSTOP) };
+    let b = busy_for(&mut c, &[&id], true);
+    unsafe { libc::kill(holder, libc::SIGCONT) };
+    assert_eq!(b, vec![(id[..8].to_owned(), "unknown".to_owned())]);
+}
+
+// D10: the answer follows the question, not the workspace.
+#[test]
+fn busy_panes_come_back_in_the_order_asked() {
+    let dir = server_dir();
+    let s = plain(dir.path());
+    let mut c = s.conn();
+    let (a, sa) = pane(&mut c);
+    let (b, sb) = pane(&mut c);
+    type_into(&s, &sa, "sleep 30\r");
+    type_into(&s, &sb, "sleep 31\r");
+    let want = vec![
+        (b[..8].to_owned(), "sleep".to_owned()),
+        (a[..8].to_owned(), "sleep".to_owned()),
+    ];
+    wait_busy(&mut c, &[&b, &a], false, &want);
 }

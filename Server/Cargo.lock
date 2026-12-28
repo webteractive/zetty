@@ -554,6 +554,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zetty-agent-core",
  "zetty-model",
  "zetty-proto",
  "zettyd",

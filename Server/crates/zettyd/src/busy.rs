@@ -3,25 +3,26 @@
 //! cannot be read counts as busy, so nothing unforced ends it blind.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
+use zetty_agent_core::busy::hands_off_quietly;
+use zetty_agent_core::foreground::PaneForeground;
+use zetty_agent_core::seams::Pane;
 use zetty_model::{Elsewhere, Id};
 use zetty_proto::Msg;
 
-use crate::agents::{Front, front};
 use crate::api::State;
-use crate::registry::holder_call;
-
-/// How long one holder gets to answer.
-const READ_TIMEOUT: Duration = Duration::from_secs(1);
+use crate::holder_pane::HolderPane;
 
 /// `{pane, command}` for every busy one of `panes` (full ids), with the
-/// pane's short id. A hibernated pane, or one with no session, is not busy.
-pub async fn busy(state: &Arc<State>, panes: Vec<String>) -> Msg {
+/// pane's short id, in the order asked. A hibernated pane, or one with no
+/// session, is not busy. For a hibernate, an idle Claude with nothing of
+/// its own running is not either: its conversation is handed off (B1).
+pub async fn busy(state: &Arc<State>, panes: Vec<String>, hibernating: bool) -> Msg {
     let ws = state.workspace.workspace();
     let mut asks = JoinSet::new();
+    let mut asked: Vec<Id> = Vec::new();
     for wanted in panes {
         let Some(id) = Id::parse(&wanted) else {
             continue;
@@ -29,9 +30,10 @@ pub async fn busy(state: &Arc<State>, panes: Vec<String>) -> Msg {
         let Some((project, _, pane)) = ws.find_pane(id) else {
             continue;
         };
-        if project.hibernated {
+        if project.hibernated || asked.contains(&id) {
             continue;
         }
+        asked.push(id);
         // Its front cannot be read from here: busy, named where it lives.
         if let Some(e) = &pane.elsewhere {
             let place = match e {
@@ -44,17 +46,24 @@ pub async fn busy(state: &Arc<State>, panes: Vec<String>) -> Msg {
         if state.registry.get(&pane.session).is_none() {
             continue;
         }
-        let (holders, session) = (state.registry.holders().to_path_buf(), pane.session.clone());
+        let handle = HolderPane {
+            holders: state.registry.holders().to_path_buf(),
+            session: pane.session.clone(),
+        };
+        let status = state.agents.state_of(id);
         asks.spawn_blocking(move || {
-            let command = match holder_call(&holders, &session, Msg::Info, READ_TIMEOUT) {
-                Ok(Msg::InfoReply(info)) => match front(&info) {
-                    Front::Shell => None,
-                    Front::Program(Some(name)) => Some(name),
-                    Front::Program(None) | Front::Unknown => Some("unknown".to_owned()),
-                },
-                _ => Some("unknown".to_owned()),
+            let front = handle.foreground();
+            let command = match &front {
+                PaneForeground::Shell => return None,
+                // Unreadable is busy (B2).
+                PaneForeground::Unknown => "unknown".to_owned(),
+                PaneForeground::Tool { name, .. } => name.clone(),
             };
-            command.map(|c| (id, c))
+            // `ps` is read only where it can change the answer.
+            if hibernating && hands_off_quietly(&front, status, false) && !handle.detached_work() {
+                return None;
+            }
+            Some((id, command))
         });
     }
     let mut found: Vec<(Id, String)> = Vec::new();
@@ -63,9 +72,8 @@ pub async fn busy(state: &Arc<State>, panes: Vec<String>) -> Msg {
             found.push(one);
         }
     }
-    // In the workspace's order, not the order the holders answered in.
-    let order: Vec<Id> = ws.panes().map(|(_, _, p)| p.id).collect();
-    found.sort_by_key(|(id, _)| order.iter().position(|o| o == id));
+    // In the order asked (D10), not the order the holders answered in.
+    found.sort_by_key(|(id, _)| asked.iter().position(|o| o == id));
     let busy: Vec<Value> = found
         .into_iter()
         .map(|(id, command)| json!({"pane": &id.to_string()[..8], "command": command}))

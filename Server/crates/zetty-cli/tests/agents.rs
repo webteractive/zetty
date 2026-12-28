@@ -56,25 +56,36 @@ fn hibernate_ends_sessions_keeps_layout() {
     });
 }
 
+/// A stand-in Claude: a script named `claude`, which is what the pane's
+/// front reads as (an interpreter's tool is its script).
+fn fake_claude(s: &Server) -> String {
+    let path = s.dir.path().join("claude");
+    std::fs::write(&path, "#!/usr/bin/perl\nsleep 60;\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path.display().to_string()
+}
+
+// B1: an idle Claude's conversation is handed off, so hibernate needs no
+// --force for it; a working one is still busy.
 #[test]
-fn hibernate_refuses_an_agent_pane() {
+fn hibernate_spares_an_idle_claude() {
     let s = plain();
     let pane = project(&s, "a");
-    ok(s.run(&["send", "--pane", &pane[..8], "sleep", "30", "--enter"]));
-    agent_reports(&s, &pane, "running");
-    wait("the program to be in front", || {
-        status(&s)["projects"][0]["tabs"][0]["panes"][0]["tool"] == "sleep"
+    prompt_drawn(&s, &pane);
+    let claude = fake_claude(&s);
+    ok(s.run(&["send", "--pane", &pane[..8], &claude, "--enter"]));
+    wait("Claude to be in front", || {
+        status(&s)["projects"][0]["tabs"][0]["panes"][0]["tool"] == "claude"
     });
+    agent_reports(&s, &pane, "running");
     let o = s.run(&["hibernate", "a"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
     assert!(
-        String::from_utf8_lossy(&o.stderr).contains("1 busy pane"),
+        String::from_utf8_lossy(&o.stderr).contains("1 busy pane: "),
         "{o:?}"
     );
-    let o = s.run(&["hibernate", "a", "--force"]);
-    let note = String::from_utf8_lossy(&o.stderr).into_owned();
-    ok(o);
-    assert_eq!(note.matches("resume").count(), 1, "said once: {note}");
+    agent_reports(&s, &pane, "idle");
+    ok(s.run(&["hibernate", "a"]));
     assert_eq!(status(&s)["projects"][0]["hibernated"], true);
     // --no-handoff keeps quiet.
     ok(s.run(&["wake", "a", "--shell"]));

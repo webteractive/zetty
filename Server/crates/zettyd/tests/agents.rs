@@ -333,3 +333,31 @@ fn a_stale_waiting_status_ages_to_idle_on_the_first_miss() {
     assert!(age_stale_on_miss(&mut b, p, later));
     assert_eq!(b.status(p).map(|a| a.state), Some(AgentState::Idle));
 }
+
+// D6: the turn's end and a question are pushed, for the app's banner and
+// notification.
+#[test]
+fn a_finished_turn_is_pushed() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let (pane, _) = pane(&mut c);
+    let mut sub = subscriber(&s);
+    send_report(&mut c, &pane, "running");
+    send_report(&mut c, &pane, "idle");
+    let seen = drain(&mut sub, 1.0);
+    assert!(
+        seen.iter().any(
+            |m| matches!(m, Msg::AgentAttention { pane: p, finished: true, .. } if *p == pane)
+        ),
+        "{seen:?}"
+    );
+    send_report(&mut c, &pane, "running");
+    send_report(&mut c, &pane, "needs_attention");
+    let seen = drain(&mut sub, 1.0);
+    assert!(
+        seen.iter()
+            .any(|m| matches!(m, Msg::AgentAttention { pane: p, raised: true, .. } if *p == pane)),
+        "{seen:?}"
+    );
+}

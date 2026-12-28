@@ -254,6 +254,7 @@ fn busy_and_restart_agent_name_where_it_lives() {
     let mut ask = || match c
         .request(Msg::Busy {
             panes: vec![A.into(), B.into(), D.into()],
+            hibernating: false,
         })
         .unwrap()
     {

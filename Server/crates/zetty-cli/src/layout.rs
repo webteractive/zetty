@@ -2,6 +2,7 @@
 //! and `new-project`, each printing the pane it made or moved.
 
 use serde_json::json;
+use zetty_agent_core::busy::{BusyPane, refusal};
 use zetty_model::{Owner, Workspace};
 use zetty_proto::Msg;
 use zettyd::client::Conn;
@@ -210,39 +211,32 @@ pub fn open_project(
 }
 
 /// Refuses, in the app's words (`BusyPaneGate.refusal`), when any of
-/// `panes` (full ids) runs a program and nothing was forced.
-pub fn gate(sup: &mut Conn, panes: Vec<String>, force: bool) -> Result<(), CliError> {
+/// `panes` (full ids) runs a program and nothing was forced. A hibernate
+/// (`hibernating`) spares an idle Claude, whose conversation is handed off.
+pub fn gate(
+    sup: &mut Conn,
+    panes: Vec<String>,
+    force: bool,
+    hibernating: bool,
+) -> Result<(), CliError> {
     if force || panes.is_empty() {
         return Ok(());
     }
-    let busy = match request(sup, Msg::Busy { panes })? {
+    let busy = match request(sup, Msg::Busy { panes, hibernating })? {
         Msg::BusyPanes { busy } => busy,
         other => return Err(unexpected(&other)),
     };
-    if busy.is_empty() {
-        return Ok(());
-    }
-    let one = busy.len() == 1;
-    let list: Vec<String> = busy
+    let busy: Vec<BusyPane> = busy
         .iter()
-        .map(|b| {
-            format!(
-                "{} ({})",
-                b["pane"].as_str().unwrap_or("?"),
-                b["command"].as_str().unwrap_or("?")
-            )
+        .map(|b| BusyPane {
+            pane: b["pane"].as_str().unwrap_or("?").to_owned(),
+            command: b["command"].as_str().unwrap_or("?").to_owned(),
         })
         .collect();
-    Err(CliError::new(
-        EXIT_ERROR,
-        format!(
-            "{} busy {}: {} — pass --force to close {} anyway",
-            busy.len(),
-            if one { "pane" } else { "panes" },
-            list.join(", "),
-            if one { "it" } else { "them" }
-        ),
-    ))
+    match refusal(&busy, force) {
+        Some(message) => Err(CliError::new(EXIT_ERROR, message)),
+        None => Ok(()),
+    }
 }
 
 /// `close`: the pane, or with `tab` its whole tab.
@@ -266,7 +260,7 @@ pub fn close(args: &PaneArgs, tab: bool, force: bool) -> Result<(), CliError> {
     } else {
         vec![pane.id.clone()]
     };
-    gate(&mut sup, ending, force)?;
+    gate(&mut sup, ending, force, false)?;
     let e = if tab {
         json!({"type": "close_tab", "tab": pane.tab_id})
     } else {
@@ -295,7 +289,7 @@ pub fn remove_project(name: &str, force: bool, fetch: bool, discard: bool) -> Re
         .filter(|(q, _, _)| q.id == p.id)
         .map(|(_, _, pane)| pane.id.to_string())
         .collect();
-    gate(&mut sup, ending, force)?;
+    gate(&mut sup, ending, force, false)?;
     if p.clone_source.is_some() {
         return crate::clones::remove(&mut sup, p, fetch, discard);
     }

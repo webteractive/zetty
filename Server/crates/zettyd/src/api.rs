@@ -23,7 +23,6 @@ use crate::registry::{Registry, holder_call, nobody_listening};
 use crate::sessions::{self, KILL_TIMEOUT, SessionSpec};
 use crate::transport::{self, Transport};
 use crate::workspace::{Change, Workspaces};
-use zetty_model::agents::StatusChange;
 use zetty_model::peers::{self, Status};
 
 /// A holder's Info or Capture reply deadline.
@@ -957,12 +956,12 @@ async fn next_call(calls: &mut Option<mpsc::UnboundedReceiver<Msg>>) -> Option<M
 #[derive(Default)]
 struct Pushes {
     changes: Option<broadcast::Receiver<Change>>,
-    statuses: Option<broadcast::Receiver<StatusChange>>,
+    statuses: Option<broadcast::Receiver<Msg>>,
     last_seq: u64,
 }
 
 enum Push {
-    Status(Result<StatusChange, broadcast::error::RecvError>),
+    Status(Result<Msg, broadcast::error::RecvError>),
     Change(Result<Change, broadcast::error::RecvError>),
 }
 
@@ -992,7 +991,7 @@ impl Pushes {
         state: &State,
     ) -> io::Result<()> {
         match push {
-            Push::Status(Ok(c)) => send(wr, agents::status_msg(&c)).await?,
+            Push::Status(Ok(m)) => send(wr, m).await?,
             // Fell behind: every status again.
             Push::Status(Err(broadcast::error::RecvError::Lagged(_))) => {
                 for m in state.agents.all_msgs() {
@@ -1160,7 +1159,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             },
             Err(e) => error(ErrorCode::Unsupported, format!("not an edit: {e}")),
         },
-        Msg::Busy { panes } => crate::busy::busy(state, panes).await,
+        Msg::Busy { panes, hibernating } => crate::busy::busy(state, panes, hibernating).await,
         Msg::Clone { project, name } => crate::clone::clone(state, &project, name).await,
         Msg::UpdateClone { project } => crate::clone::sync(state, &project, "update").await,
         Msg::MergeClone { project } => crate::clone::sync(state, &project, "merge").await,

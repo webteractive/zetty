@@ -93,6 +93,7 @@ pub fn hibernate(name: &str, args: &HibernateArgs) -> Result<String, CliError> {
             .filter(|q| Some(q) != own.as_ref())
             .collect(),
         args.force,
+        true,
     );
     if let Err(busy) = gated {
         // Its agents are busy writing their handoffs: that is the reason,

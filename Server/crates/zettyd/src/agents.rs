@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
 use zetty_model::agents::{
-    AgentBoard, AgentInfo, AgentReport, AgentState, Harness, PaneAgent, ReportSource, StatusChange,
+    AgentBoard, AgentInfo, AgentReport, AgentState, ApplyResult, Harness, PaneAgent, ReportSource,
+    StatusChange,
 };
 use zetty_model::{Edit, Id};
 use zetty_proto::local::socket_path;
@@ -18,8 +19,11 @@ use zetty_proto::{ErrorCode, Frame, Msg, SessionInfo};
 
 use crate::api::State;
 use crate::client::Conn;
+use crate::holder_pane::HolderPane;
 use crate::recovery;
 use crate::registry::holder_call;
+use zetty_agent_core::foreground::PaneForeground;
+use zetty_agent_core::seams::Pane;
 
 /// How often each pane with an agent is probed (the app's tick).
 /// `ZETTY_PROBE_SECS` overrides it.
@@ -28,7 +32,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct Agents {
     board: Mutex<AgentBoard>,
-    changes: broadcast::Sender<StatusChange>,
+    /// What subscribers are pushed: `AgentStatus` and `AgentAttention`.
+    changes: broadcast::Sender<Msg>,
     /// Panes whose agent reported its own end, and how many probes in a row
     /// have since seen the shell in front. The saved conversation is
     /// forgotten only once the probe confirms it: a shutdown's SIGTERM runs
@@ -100,7 +105,7 @@ impl Agents {
         locked(&self.board)
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<StatusChange> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Msg> {
         self.changes.subscribe()
     }
 
@@ -155,6 +160,17 @@ fn change_of(
             Some(StatusChange { pane, agent })
         }
         (None, None) => None,
+    }
+}
+
+/// Pushes a question or a finished turn the board just saw (D6).
+fn attention(state: &Arc<State>, pane: Id, result: &ApplyResult) {
+    if result.raised_attention || result.finished {
+        let _ = state.agents.changes.send(Msg::AgentAttention {
+            pane: pane.to_string(),
+            raised: result.raised_attention,
+            finished: result.finished,
+        });
     }
 }
 
@@ -234,6 +250,7 @@ pub async fn report(state: &Arc<State>, report: serde_json::Value) -> Msg {
         } else {
             End::None
         };
+        attention(state, pane, &result);
         (change_of(pane, before, board.status(pane).cloned(), t), end)
     };
     settle(state, pane, change, end).await;
@@ -246,7 +263,7 @@ pub async fn report(state: &Arc<State>, report: serde_json::Value) -> Msg {
 /// probe (`Agents::ending`).
 async fn settle(state: &Arc<State>, pane: Id, change: Option<StatusChange>, end: End) {
     if let Some(c) = &change {
-        let _ = state.agents.changes.send(c.clone());
+        let _ = state.agents.changes.send(status_msg(c));
     }
     let status = state.agents.board().status(pane).cloned();
     match (status, end) {
@@ -339,21 +356,17 @@ async fn probe_round(state: &Arc<State>) {
         let Some(session) = session.filter(|s| state.registry.get(s).is_some()) else {
             continue;
         };
-        let holders = state.registry.holders().to_path_buf();
-        let answer = tokio::task::spawn_blocking(move || {
-            holder_call(&holders, &session, Msg::Info, PROBE_TIMEOUT)
-        })
-        .await;
-        // A holder that did not answer, or could not tell, says nothing
-        // either way.
-        let Ok(Ok(Msg::InfoReply(info))) = answer else {
-            continue;
+        let pane_handle = HolderPane {
+            holders: state.registry.holders().to_path_buf(),
+            session,
         };
-        // A program the holder could not name is still presence.
-        let reading = match front(&info) {
-            Front::Shell => String::new(),
-            Front::Program(name) => name.unwrap_or_else(|| "?".into()),
-            Front::Unknown => continue,
+        let front = tokio::task::spawn_blocking(move || pane_handle.foreground()).await;
+        // What could not be read says nothing either way (D9); a nested
+        // shell is the shell, as in the app (D8).
+        let reading = match front {
+            Ok(PaneForeground::Shell) => String::new(),
+            Ok(PaneForeground::Tool { name, .. }) => name,
+            Ok(PaneForeground::Unknown) | Err(_) => continue,
         };
         let present = !reading.is_empty();
         let confirmed_end = {
@@ -380,6 +393,9 @@ async fn probe_round(state: &Arc<State>) {
             let before = board.status(pane).cloned();
             let t = now();
             let result = board.observe_foreground(pane, Some(&reading), t);
+            if let Some(r) = &result {
+                attention(state, pane, r);
+            }
             if !present && result.as_ref().is_some_and(|r| !r.accepted) {
                 age_stale_on_miss(&mut board, pane, t);
             }
