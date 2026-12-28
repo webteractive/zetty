@@ -175,3 +175,108 @@ pub fn read_from(path: &Path, offset: u64) -> io::Result<(String, u64)> {
         offset + whole as u64,
     ))
 }
+
+/// Lines of a Claude transcript read for the `cwd` it records.
+const CWD_PROBE_LINES: usize = 40;
+/// Codex rollouts opened, newest first, before a search gives up.
+const CODEX_SCAN_LIMIT: usize = 250;
+
+/// The newest conversation the harness's own store holds for `cwd`, for a
+/// pane whose hooks never said which one it is (`AgentSessionLookup`).
+/// `claimed` ids belong to other panes and are never handed out as a guess.
+/// Claude's folder name is a guess confirmed by the `cwd` the transcript
+/// records; Codex's rollouts are matched by their first line.
+pub fn latest_session(
+    home: &Path,
+    harness: &Harness,
+    cwd: &str,
+    config: Option<&str>,
+    claimed: &std::collections::BTreeSet<String>,
+) -> Option<String> {
+    let root = store(home, harness, config);
+    // A harness records getcwd(3): `/tmp/w`'s conversations are filed
+    // under `/private/tmp/w`.
+    let mut accepted = vec![cwd.to_owned()];
+    if let Ok(p) = std::fs::canonicalize(cwd) {
+        let p = p.display().to_string();
+        if p != cwd {
+            accepted.push(p);
+        }
+    }
+    let free = |id: &str| zetty_model::agents::valid_session_id(id) && !claimed.contains(id);
+    match harness {
+        Harness::Claude => {
+            let mut files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+            let mut slugs: Vec<String> = accepted.iter().map(|c| slug(c)).collect();
+            slugs.dedup();
+            for s in slugs {
+                let Ok(dir) = std::fs::read_dir(root.join("projects").join(s)) else {
+                    continue;
+                };
+                for entry in dir.filter_map(Result::ok) {
+                    let path = entry.path();
+                    if path.extension().is_some_and(|e| e == "jsonl")
+                        && let Ok(modified) = entry.metadata().and_then(|m| m.modified())
+                    {
+                        files.push((modified, path));
+                    }
+                }
+            }
+            files.sort_by_key(|f| std::cmp::Reverse(f.0));
+            files.into_iter().find_map(|(_, path)| {
+                let id = path.file_stem()?.to_str()?.to_owned();
+                if !free(&id) {
+                    return None;
+                }
+                let head = read_head(&path, 64 * 1024).ok()?;
+                let recorded = head
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .take(CWD_PROBE_LINES)
+                    .find_map(|l| json_str(l, &["cwd"]))?;
+                accepted.contains(&recorded).then_some(id)
+            })
+        }
+        Harness::Codex => {
+            let mut files = Vec::new();
+            let mut stack = vec![root.join("sessions")];
+            let mut seen = 0;
+            'walk: while let Some(dir) = stack.pop() {
+                let Ok(read) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                for entry in read.filter_map(Result::ok) {
+                    seen += 1;
+                    if seen > WALK_LIMIT {
+                        break 'walk;
+                    }
+                    let path = entry.path();
+                    match entry.file_type() {
+                        Ok(t) if t.is_dir() => stack.push(path),
+                        Ok(_) if path.extension().is_some_and(|e| e == "jsonl") => files.push(path),
+                        _ => {}
+                    }
+                }
+            }
+            // Names start with a timestamp under <yyyy>/<mm>/<dd>: newest last.
+            files.sort_by(|a, b| b.cmp(a));
+            files.into_iter().take(CODEX_SCAN_LIMIT).find_map(|path| {
+                let head = read_head(&path, 256 * 1024).ok()?;
+                let first = head.lines().find(|l| !l.trim().is_empty())?;
+                let id = json_str(first, &["payload", "id"])?;
+                let recorded = json_str(first, &["payload", "cwd"])?;
+                (free(&id) && accepted.contains(&recorded)).then_some(id)
+            })
+        }
+        Harness::Other(_) => None,
+    }
+}
+
+/// The string at `path` in a JSON line.
+fn json_str(line: &str, path: &[&str]) -> Option<String> {
+    let mut v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    for key in path {
+        v = v.get_mut(*key)?.take();
+    }
+    v.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
+}

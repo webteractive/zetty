@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use zetty_agent_core::transcripts::{conversation_exists, find, read_from, read_head, read_tail};
+use zetty_agent_core::transcripts::{
+    conversation_exists, find, latest_session, read_from, read_head, read_tail,
+};
 use zetty_model::accounts::Account;
 use zetty_model::agents::{AgentInfo, Harness};
 
@@ -146,4 +148,82 @@ fn private_dir(prefix: &str) -> tempfile::TempDir {
     )
     .unwrap();
     d
+}
+
+fn rollout(home: &Path, day: &str, time: &str, id: &str, cwd: &str) {
+    let dir = home.join(".codex/sessions").join(day);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(format!("rollout-{time}-{id}.jsonl")),
+        format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"{cwd}\"}}}}\n"
+        ),
+    )
+    .unwrap();
+}
+
+const OLD: &str = "11111111-1111-4111-8111-111111111111";
+const NEW: &str = "22222222-2222-4222-8222-222222222222";
+
+// A Codex rollout's path does not say its folder: its first line does.
+#[test]
+fn the_newest_codex_rollout_for_the_folder_is_found() {
+    let home = private_dir("ls");
+    rollout(home.path(), "2026/12/28", "2026-12-28T10-00-00", OLD, "/w");
+    rollout(home.path(), "2026/12/29", "2026-12-29T09-00-00", NEW, "/w");
+    rollout(
+        home.path(),
+        "2026/12/29",
+        "2026-12-29T11-00-00",
+        "33333333-3333-4333-8333-333333333333",
+        "/elsewhere",
+    );
+    let none = std::collections::BTreeSet::new();
+    assert_eq!(
+        latest_session(home.path(), &Harness::Codex, "/w", None, &none).as_deref(),
+        Some(NEW)
+    );
+}
+
+// An id another pane's hooks already named is not handed out as a guess.
+#[test]
+fn a_claimed_conversation_is_never_handed_out() {
+    let home = private_dir("ls");
+    rollout(home.path(), "2026/12/28", "2026-12-28T10-00-00", OLD, "/w");
+    rollout(home.path(), "2026/12/29", "2026-12-29T09-00-00", NEW, "/w");
+    let claimed = std::collections::BTreeSet::from([NEW.to_owned()]);
+    assert_eq!(
+        latest_session(home.path(), &Harness::Codex, "/w", None, &claimed).as_deref(),
+        Some(OLD)
+    );
+    let both = std::collections::BTreeSet::from([NEW.to_owned(), OLD.to_owned()]);
+    assert_eq!(
+        latest_session(home.path(), &Harness::Codex, "/w", None, &both),
+        None
+    );
+}
+
+// The account's store, not the default one, holds an account's conversations.
+#[test]
+fn an_accounts_conversations_are_looked_for_in_its_own_store() {
+    let home = private_dir("ls");
+    let account = home.path().join("acct");
+    std::fs::create_dir_all(account.join("sessions/2026/12/29")).unwrap();
+    std::fs::write(
+        account.join(format!(
+            "sessions/2026/12/29/rollout-2026-12-29T09-00-00-{NEW}.jsonl"
+        )),
+        format!("{{\"payload\":{{\"id\":\"{NEW}\",\"cwd\":\"/w\"}}}}\n"),
+    )
+    .unwrap();
+    let none = std::collections::BTreeSet::new();
+    let dir = account.display().to_string();
+    assert_eq!(
+        latest_session(home.path(), &Harness::Codex, "/w", Some(&dir), &none).as_deref(),
+        Some(NEW)
+    );
+    assert_eq!(
+        latest_session(home.path(), &Harness::Codex, "/w", None, &none),
+        None
+    );
 }

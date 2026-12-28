@@ -18,6 +18,7 @@ pub struct ScriptedPane {
     sent: Mutex<Vec<Vec<u8>>>,
     front: Mutex<PaneForeground>,
     detached: Mutex<bool>,
+    reactions: Mutex<Vec<(Vec<u8>, PaneForeground)>>,
 }
 
 impl ScriptedPane {
@@ -28,6 +29,7 @@ impl ScriptedPane {
             sent: Mutex::new(Vec::new()),
             front: Mutex::new(PaneForeground::Shell),
             detached: Mutex::new(false),
+            reactions: Mutex::new(Vec::new()),
         }
     }
 
@@ -51,6 +53,12 @@ impl ScriptedPane {
 
     pub fn set_detached(&self, detached: bool) {
         *self.detached.lock().unwrap() = detached;
+    }
+
+    /// Puts `front` in front once exactly `bytes` are sent: an agent that
+    /// comes up when its line is typed.
+    pub fn when_sent(&self, bytes: Vec<u8>, front: PaneForeground) {
+        self.reactions.lock().unwrap().push((bytes, front));
     }
 
     /// Every key sent so far, one entry per `send`.
@@ -78,6 +86,16 @@ impl Pane for ScriptedPane {
     }
 
     fn send(&self, bytes: &[u8]) -> io::Result<()> {
+        let react = self
+            .reactions
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(b, _)| b == bytes)
+            .map(|(_, f)| f.clone());
+        if let Some(front) = react {
+            self.set_foreground(front);
+        }
         self.sent.lock().unwrap().push(bytes.to_vec());
         Ok(())
     }

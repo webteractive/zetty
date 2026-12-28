@@ -7,6 +7,7 @@ pub mod compact;
 pub mod foreground;
 pub mod lines;
 pub mod relaunch;
+pub mod restart;
 pub mod seams;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

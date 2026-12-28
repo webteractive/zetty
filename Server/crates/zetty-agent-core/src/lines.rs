@@ -135,6 +135,19 @@ pub fn resume_login(
     }
 }
 
+/// The config folder `harness` keeps its conversations in for this pane's
+/// login (the running login, else the spawn one); `None` for the default.
+pub fn login_config_dir(
+    harness: &Harness,
+    running_account: Option<&str>,
+    spawned_account: Option<&str>,
+    accounts: &AccountList,
+) -> Option<String> {
+    harness_login(harness, running_account, spawned_account, accounts)
+        .1
+        .map(|(_, dir)| dir)
+}
+
 /// `AgentAccountResolver.harnessAccount`: the running override, then the
 /// spawn account, each only when it is this harness's; the account's id and
 /// its variable, or the default login (no variable).

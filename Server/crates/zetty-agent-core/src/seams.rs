@@ -3,11 +3,15 @@
 //! them over holders, the app over zmx (through `zetty-client`'s callbacks).
 
 use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::AccountList;
 use crate::foreground::PaneForeground;
+use crate::relaunch::Finish;
 
 /// A pane to read and type into.
 pub trait Pane: Send + Sync {
@@ -36,7 +40,38 @@ pub trait Events: Send + Sync {
 /// Something the core reports while a flow runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum Event {}
+pub enum Event {
+    /// A job took a pane over: it is covered until the job finishes.
+    JobStarted { pane: String, job: JobKind },
+    /// How it ended; `message` says why when it did not go well.
+    JobFinished {
+        pane: String,
+        job: JobKind,
+        finish: Finish,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+}
+
+/// A job that relaunches a pane's agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Restart,
+    Handoff,
+}
+
+/// What every flow is run with: the host's clock and events, the home the
+/// harness stores live under, the logins, and how a process is signalled.
+#[derive(Clone)]
+pub struct CoreCtx {
+    pub clock: Arc<dyn Clock>,
+    pub events: Arc<dyn Events>,
+    pub home: PathBuf,
+    pub accounts: AccountList,
+    /// SIGTERM to a pid; false when it could not be sent.
+    pub kill: Arc<dyn Fn(i32) -> bool + Send + Sync>,
+}
 
 /// The real clock.
 pub struct SystemClock;
