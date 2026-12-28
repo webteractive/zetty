@@ -152,6 +152,9 @@ copy-bind = n copy-cursor-down
   Project** hands the whole project to the server (preview): its layout is
   kept there too, its panes move to the server as they next start or wake,
   and unticking it hands the project back with every pane still running.
+  `zetty migrate` does all of that at once: it turns the server on, switches
+  every project (Home gets Server Panes) and moves each idle pane there in
+  place, agents resumed on their conversations.
 - **Hibernate** — right-click → **Hibernate Project**, or the moon in the
   gutter of any of its panes, frees a project's processes and keeps its
   layout; it leaves the sidebar until you wake it (⌘K → **Wake Project**, or
@@ -536,6 +539,7 @@ zetty accounts                           # list agent accounts
 zetty run personal                       # run that account's agent here
 zetty zmx list                           # Zetty's own zmx: list its sessions
 zetty zmx migrate --all                  # move panes still on an older zmx now (--force: busy ones too)
+zetty migrate --dry-run                  # move this Mac's zmx panes onto Zetty's server (--project, a pane, --force)
 zetty attach mini:1a2b3c4d               # another Mac's pane in this terminal
 zetty remote list                        # your other Macs, their state and projects (and why, if Tailscale is down)
 zetty remote open mini api               # show another Mac's project here (remote close: back)

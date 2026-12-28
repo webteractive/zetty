@@ -548,6 +548,12 @@ downloads and `~/.zetty/bin/zmx` are no longer used for new sessions.
     version (`StatusSnapshot.Pane.zmx`, absent when bundled).
   - **`zetty-zmx-auto-migrate = false`** stops the automatic pass; the verb
     still works.
+  - **The pipeline has a second target, `.server`** (`zetty migrate`,
+    `ZmxMigrationPolicy.Target`): the same rules without the version test,
+    and a replacement that is a server pane, not reported through
+    `onPaneReplaced`. See `zetty-server.md`, "Server panes". The first
+    pass's settle (20 s after launch) now runs whether or not an older zmx
+    was found, so moves queued on a Mac with none still start.
   - The isolated test app gets no hook events, so its Claude is never
     "idle" and only `--force` moves one there.
 - **macOS privacy grants (Accessibility, Screen Recording) reach a pane's

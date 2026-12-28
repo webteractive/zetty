@@ -16,8 +16,9 @@ final class ZmxMigrationState {
     /// Sessions the automatic pass leaves alone until then: their move failed
     /// or their agent had no conversation to resume.
     var backoffUntil: [String: Date] = [:]
-    /// Moves `zetty zmx migrate` asked for, run before the automatic pass.
-    var queued: [(surface: UUID, mode: ZmxMigrationPolicy.Mode)] = []
+    /// Moves `zetty zmx migrate` and `zetty migrate` asked for, run before
+    /// the automatic pass.
+    var queued: [(surface: UUID, mode: ZmxMigrationPolicy.Mode, target: ZmxMigrationPolicy.Target)] = []
     /// The slow pass, while any pane still runs an older zmx.
     var timer: Timer?
     /// Launch has settled (the first pass's delay is over): until then
@@ -34,6 +35,11 @@ final class ZmxMigrationAnswer: @unchecked Sendable {
     var result: Result<ZmxMigrationReport, ControlError>?
 }
 
+/// The answer to `zetty migrate`, handed over the same way.
+final class ServerMigrationAnswer: @unchecked Sendable {
+    var result: Result<ServerMigrationReport, ControlError>?
+}
+
 /// Moving panes whose session runs an older zmx onto the bundled one (spec
 /// `docs/superpowers/specs/2026-12-09-zmx-auto-migration-design.md`; the
 /// rules are in `.hydra/rules/session-preservation.md`, "The bundled zmx").
@@ -43,6 +49,11 @@ final class ZmxMigrationAnswer: @unchecked Sendable {
 /// construction. The old screen is captured first with the old session's own
 /// binary and replayed into the new pane; an agent is resumed on its
 /// conversation; then the old session is ended through the routed kill.
+///
+/// `zetty migrate` uses the same move with target `.server`: the replacement
+/// is a server pane (`ServerPanes.backend` picks the server for a new pane
+/// of a project with Server Panes on), replaying the old screen through
+/// `ServerPanes.replaying`.
 extension TerminalViewController {
 
     /// One pane on an older zmx, with what main knows about it. The probe,
@@ -71,6 +82,7 @@ extension TerminalViewController {
     private static let zmxMigrationSpacing: TimeInterval = 3
     /// What covers a moved agent pane until its agent is back.
     static let zmxMovingMessage = "Moving to the bundled zmx…"
+    static let serverMovingMessage = "Moving to Zetty's server…"
 
     // MARK: - Scheduling
 
@@ -79,6 +91,12 @@ extension TerminalViewController {
     /// launch has settled. Nothing runs otherwise: no session can start on
     /// an older zmx after launch.
     func startZmxMigration() {
+        // Settles whatever is found: `zetty migrate` queues moves on a Mac
+        // with no older zmx too, and they wait for this like the rest.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.zmxMigrationLaunchSettle) { [weak self] in
+            self?.zmxMigration.settled = true
+            self?.runZmxMigrationPass()
+        }
         let stale = ZmxBinaries.staleSessions
         guard !stale.isEmpty, zmxMigration.timer == nil else { return }
         ZettyLog.lifecycle.log("zmx: \(stale.count) session(s) on an older zmx; moving them once at rest")
@@ -86,10 +104,6 @@ extension TerminalViewController {
                                                   repeats: true) { [weak self] _ in
             // A scheduled Timer fires on the main run loop.
             MainActor.assumeIsolated { self?.zmxMigrationTick() }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.zmxMigrationLaunchSettle) { [weak self] in
-            self?.zmxMigration.settled = true
-            self?.runZmxMigrationPass()
         }
     }
 
@@ -134,7 +148,7 @@ extension TerminalViewController {
         guard zmxMigration.settled, zmxMigration.inFlight == nil, !zmxMigration.passRunning else { return }
         if !zmxMigration.queued.isEmpty {
             let job = zmxMigration.queued.removeFirst()
-            startZmxMove(job.surface, mode: job.mode)
+            startZmxMove(job.surface, mode: job.mode, target: job.target)
             return
         }
         guard zmxAutoMigrate?() ?? true else { return }
@@ -142,7 +156,7 @@ extension TerminalViewController {
         zmxMigration.lastKeyInput = zmxMigration.lastKeyInput.filter { live.contains($0.key) }
         guard case .success(let candidates) = zmxMigrationCandidates(matching: nil), !candidates.isEmpty else { return }
         zmxMigration.passRunning = true
-        decideZmxMigration(candidates, mode: .automatic) { [weak self] decisions in
+        decideZmxMigration(candidates, mode: .automatic, target: .bundledZmx) { [weak self] decisions in
             guard let self else { return }
             self.zmxMigration.passRunning = false
             for decision in decisions {
@@ -154,7 +168,7 @@ extension TerminalViewController {
                   let next = decisions.first(where: { if case .move = $0.verdict { return true }; return false })
             else { return }
             self.zmxMigration.inFlight = next.candidate.surfaceID
-            self.captureAndMove(next, mode: .automatic)
+            self.captureAndMove(next, mode: .automatic, target: .bundledZmx)
         }
     }
 
@@ -170,7 +184,7 @@ extension TerminalViewController {
         case .success(let found): candidates = found
         }
         let mode: ZmxMigrationPolicy.Mode = force ? .forced : .manual
-        decideZmxMigration(candidates, mode: mode) { [weak self] decisions in
+        decideZmxMigration(candidates, mode: mode, target: .bundledZmx) { [weak self] decisions in
             guard let self else { return }
             var moving: [ZmxMigrationReport.Pane] = []
             var left: [ZmxMigrationReport.Pane] = []
@@ -183,7 +197,7 @@ extension TerminalViewController {
                     moving.append(.init(pane: id, version: decision.candidate.version))
                     if self.zmxMigration.inFlight != decision.candidate.surfaceID,
                        !self.zmxMigration.queued.contains(where: { $0.surface == decision.candidate.surfaceID }) {
-                        self.zmxMigration.queued.append((decision.candidate.surfaceID, mode))
+                        self.zmxMigration.queued.append((decision.candidate.surfaceID, mode, .bundledZmx))
                     }
                 case .wait(let reason):
                     var why = reason.description
@@ -220,18 +234,7 @@ extension TerminalViewController {
                     let session = SessionPersistence.sessionName(for: id)
                     guard let version = ZmxBinaries.version(for: session),
                           !ZmxBinaries.isOnBundledVersion(session) else { continue }
-                    let facts = ZmxMigrationPolicy.Pane(
-                        sessionVersion: version, bundledVersion: bundled, foreground: nil,
-                        agentStatus: agentDetector.state(for: id).status,
-                        isFocused: keyboardSurfaceID == id,
-                        sinceKeyInput: zmxMigration.lastKeyInput[id].map { now.timeIntervalSince($0) },
-                        remoteViewer: isSessionViewedRemotely?(session) ?? false,
-                        projectHibernated: project.isHibernated,
-                        scratch: project.isScratch,
-                        unreachable: ZmxBinaries.isUnreachable(session),
-                        jobInFlight: zmxJobInFlight(id, in: project),
-                        backingOff: zmxMigration.backoffUntil[session].map { $0 > now } ?? false)
-                    found.append(ZmxMigrationCandidate(surfaceID: id, session: session, version: version, facts: facts))
+                    found.append(migrationCandidate(for: id, in: project, version: version, bundled: bundled, now: now))
                 }
             }
         }
@@ -242,6 +245,96 @@ extension TerminalViewController {
             }
         }
         return .success(found)
+    }
+
+    /// What main knows about one pane, for the move policy.
+    private func migrationCandidate(for id: UUID, in project: ProjectRuntime, version: String,
+                                    bundled: String?, now: Date) -> ZmxMigrationCandidate {
+        let session = SessionPersistence.sessionName(for: id)
+        let facts = ZmxMigrationPolicy.Pane(
+            sessionVersion: version, bundledVersion: bundled, foreground: nil,
+            agentStatus: agentDetector.state(for: id).status,
+            isFocused: keyboardSurfaceID == id,
+            sinceKeyInput: zmxMigration.lastKeyInput[id].map { now.timeIntervalSince($0) },
+            remoteViewer: isSessionViewedRemotely?(session) ?? false,
+            projectHibernated: project.isHibernated,
+            scratch: project.isScratch,
+            unreachable: ZmxBinaries.isUnreachable(session),
+            jobInFlight: zmxJobInFlight(id, in: project),
+            backingOff: zmxMigration.backoffUntil[session].map { $0 > now } ?? false)
+        return ZmxMigrationCandidate(surfaceID: id, session: session, version: version, facts: facts)
+    }
+
+    /// The panes among `ids` that may still move onto the server: in the
+    /// workspace, not on it already, in an awake project that isn't scratch.
+    func serverMigrationCandidates(_ ids: Set<UUID>) -> [ZmxMigrationCandidate] {
+        let bundled = ZmxBinaries.version
+        let now = Date()
+        var found: [ZmxMigrationCandidate] = []
+        for project in workspace.projects where !project.isHibernated && !project.isScratch {
+            for tree in project.tabList.trees {
+                for surface in tree.layout.surfaces where ids.contains(surface.id) && !surface.onServer {
+                    let session = SessionPersistence.sessionName(for: surface.id)
+                    let version = ZmxBinaries.version(for: session) ?? bundled ?? ""
+                    found.append(migrationCandidate(for: surface.id, in: project, version: version,
+                                                    bundled: bundled, now: now))
+                }
+            }
+        }
+        return found
+    }
+
+    /// The candidate for one pane as it stands now, for `target`.
+    private func freshMigrationCandidate(_ id: UUID, target: ZmxMigrationPolicy.Target) -> ZmxMigrationCandidate? {
+        switch target {
+        case .bundledZmx:
+            guard case .success(let candidates) = zmxMigrationCandidates(matching: nil) else { return nil }
+            return candidates.first { $0.surfaceID == id }
+        case .server:
+            return serverMigrationCandidates([id]).first
+        }
+    }
+
+    /// `zetty migrate`'s moves: decides each pane in `panes` for the server
+    /// now and, unless `dryRun`, queues those that may move. A pane already
+    /// moving is reported as moving; one gone, or on the server already, is
+    /// in neither list. Calls back on main, before the panes move.
+    func requestServerMoves(_ panes: [UUID], force: Bool, dryRun: Bool,
+                            completion: @escaping (_ moving: [ServerMigrationReport.Pane],
+                                                   _ left: [ServerMigrationReport.Pane]) -> Void) {
+        let mode: ZmxMigrationPolicy.Mode = force ? .forced : .manual
+        decideZmxMigration(serverMigrationCandidates(Set(panes)), mode: mode, target: .server) { [weak self] decisions in
+            guard let self else { return }
+            var moving: [ServerMigrationReport.Pane] = []
+            var left: [ServerMigrationReport.Pane] = []
+            for decision in decisions {
+                let id = decision.candidate.surfaceID
+                let entry = { (reason: String?) in
+                    ServerMigrationReport.Pane(pane: SessionPersistence.shortID(for: id),
+                                               project: self.workspace.project(containing: id)?.name ?? "",
+                                               reason: reason)
+                }
+                if self.zmxMigration.inFlight == id || self.zmxMigration.queued.contains(where: { $0.surface == id }) {
+                    moving.append(entry(nil))
+                    continue
+                }
+                switch decision.verdict {
+                case .current:
+                    continue
+                case .move:
+                    moving.append(entry(nil))
+                    if !dryRun { self.zmxMigration.queued.append((id, mode, .server)) }
+                case .wait(let reason):
+                    var why = reason.description
+                    if case .busy = reason, !force { why += "; --force moves it anyway" }
+                    left.append(entry(why))
+                }
+            }
+            completion(moving, left)
+            if !dryRun, !moving.isEmpty {
+                DispatchQueue.main.async { [weak self] in self?.runZmxMigrationPass() }
+            }
+        }
     }
 
     /// Something else is working on the pane: a restart, a handoff, a wake
@@ -256,11 +349,12 @@ extension TerminalViewController {
     /// conversation (its store off main, when hooks and the mod named none),
     /// and decides each with `ZmxMigrationPolicy`. Calls back on main.
     func decideZmxMigration(_ candidates: [ZmxMigrationCandidate], mode: ZmxMigrationPolicy.Mode,
+                            target: ZmxMigrationPolicy.Target,
                             completion: @escaping ([ZmxMigrationDecision]) -> Void) {
         guard !candidates.isEmpty else { return completion([]) }
         guard let zmx = ZmxRunner.locate() else {
             return completion(candidates.map {
-                ZmxMigrationDecision(candidate: $0, verdict: ZmxMigrationPolicy.decide($0.facts, mode: mode),
+                ZmxMigrationDecision(candidate: $0, verdict: ZmxMigrationPolicy.decide($0.facts, mode: mode, target: target),
                                      resumeLine: nil, conversation: nil)
             })
         }
@@ -310,7 +404,7 @@ extension TerminalViewController {
                         let line = conversation != nil ? self.agentResumeCommand(for: id, using: foreground) : nil
                         facts.resumable = line != nil
                         return ZmxMigrationDecision(candidate: candidate,
-                                                    verdict: ZmxMigrationPolicy.decide(facts, mode: mode),
+                                                    verdict: ZmxMigrationPolicy.decide(facts, mode: mode, target: target),
                                                     resumeLine: line, conversation: conversation)
                     })
                 }
@@ -326,27 +420,27 @@ extension TerminalViewController {
     // MARK: - Moving
 
     /// Decides the one pane again and moves it if it still may.
-    private func startZmxMove(_ surfaceID: UUID, mode: ZmxMigrationPolicy.Mode) {
-        guard case .success(let candidates) = zmxMigrationCandidates(matching: nil),
-              let candidate = candidates.first(where: { $0.surfaceID == surfaceID }) else {
+    private func startZmxMove(_ surfaceID: UUID, mode: ZmxMigrationPolicy.Mode, target: ZmxMigrationPolicy.Target) {
+        guard let candidate = freshMigrationCandidate(surfaceID, target: target) else {
             return continueZmxMigration()
         }
         zmxMigration.inFlight = surfaceID
-        decideZmxMigration([candidate], mode: mode) { [weak self] decisions in
+        decideZmxMigration([candidate], mode: mode, target: target) { [weak self] decisions in
             guard let self else { return }
             guard let decision = decisions.first, case .move = decision.verdict else {
                 if let decision = decisions.first, case .wait(let reason) = decision.verdict {
-                    ZettyLog.lifecycle.log("zmx: left \(candidate.session) (\(candidate.version)): \(reason.description)")
+                    ZettyLog.lifecycle.log("\(Self.logPrefix(target)): left \(candidate.session) (\(candidate.version)): \(reason.description)")
                 }
                 return self.finishZmxMove()
             }
-            self.captureAndMove(decision, mode: mode)
+            self.captureAndMove(decision, mode: mode, target: target)
         }
     }
 
     /// Captures the old screen with the old session's own binary (off main),
     /// decides once more on a fresh reading, and moves. `inFlight` is set.
-    private func captureAndMove(_ decision: ZmxMigrationDecision, mode: ZmxMigrationPolicy.Mode) {
+    private func captureAndMove(_ decision: ZmxMigrationDecision, mode: ZmxMigrationPolicy.Mode,
+                                target: ZmxMigrationPolicy.Target) {
         let candidate = decision.candidate
         let newID = UUID()
         let path = RestartRecoveryRunner.snapshotPath(for: newID)
@@ -357,22 +451,21 @@ extension TerminalViewController {
                 guard let self else { return }
                 func leave(_ why: String) {
                     if captured { try? FileManager.default.removeItem(atPath: path) }
-                    ZettyLog.lifecycle.log("zmx: left \(candidate.session) (\(candidate.version)): \(why)")
+                    ZettyLog.lifecycle.log("\(Self.logPrefix(target)): left \(candidate.session) (\(candidate.version)): \(why)")
                     if mode == .automatic { self.backOffZmxMove(candidate.session) }
                     self.finishZmxMove()
                 }
                 // Right before acting: closed, hibernating, or busy since?
-                guard case .success(let again) = self.zmxMigrationCandidates(matching: nil),
-                      let fresh = again.first(where: { $0.surfaceID == candidate.surfaceID }) else {
+                guard let fresh = self.freshMigrationCandidate(candidate.surfaceID, target: target) else {
                     return leave("it closed, or its session ended")
                 }
-                self.decideZmxMigration([fresh], mode: mode) { [weak self] decisions in
+                self.decideZmxMigration([fresh], mode: mode, target: target) { [weak self] decisions in
                     guard let self else { return }
                     guard let now = decisions.first, now.verdict == decision.verdict else {
                         if case .wait(let reason) = decisions.first?.verdict { return leave(reason.description) }
                         return leave("it changed while its screen was read")
                     }
-                    if self.completeZmxMove(now, newID: newID, snapshot: captured ? path : nil) {
+                    if self.completeZmxMove(now, newID: newID, snapshot: captured ? path : nil, target: target) {
                         self.finishZmxMove()
                     } else {
                         leave("it could not be replaced")
@@ -403,12 +496,16 @@ extension TerminalViewController {
     /// and ends the old session through the routed kill. False, with nothing
     /// changed, when the pane is gone, its project is going away, or another
     /// job has started on it since it was decided.
-    private func completeZmxMove(_ decision: ZmxMigrationDecision, newID: UUID, snapshot: String?) -> Bool {
+    private func completeZmxMove(_ decision: ZmxMigrationDecision, newID: UUID, snapshot: String?,
+                                 target: ZmxMigrationPolicy.Target) -> Bool {
         let oldID = decision.candidate.surfaceID
         guard case .move(let resume) = decision.verdict,
               let old = workspace.surface(with: oldID),
               let project = workspace.project(containing: oldID),
               !project.isHibernated, hibernationsInProgress[project.id] == nil,
+              // A server move needs the project's new panes on the server,
+              // else the replacement would start in zmx again.
+              target == .bundledZmx || project.newPanesOnServer,
               // A restart or handoff the person started while the screen
               // was read and the pane decided again owns the session now.
               !zmxJobInFlight(oldID, in: project)
@@ -423,12 +520,14 @@ extension TerminalViewController {
                                   fileTreeVisible: old.fileTreeVisible, fileTreeWidth: old.fileTreeWidth,
                                   accountID: old.accountID, currentDirectory: directory)
         guard swapPaneSurface(oldID, with: replacement) else { return false }
-        onPaneReplaced?(oldID, newID)
+        // A zmx move's replacement keeps zmx (`ServerPanes.ExistingPanes`); a
+        // server move's is a new pane, so the server takes it.
+        if target == .bundledZmx { onPaneReplaced?(oldID, newID) }
         if let snapshot { zmxMigration.snapshots[newID] = snapshot }
         if let stamp = zmxMigration.lastKeyInput.removeValue(forKey: oldID) { zmxMigration.lastKeyInput[newID] = stamp }
         if resume, let line = decision.resumeLine {
             // Covered while the agent comes back, as a handoff wake is.
-            handoffBootSurfaces[newID] = Self.zmxMovingMessage
+            handoffBootSurfaces[newID] = target == .server ? Self.serverMovingMessage : Self.zmxMovingMessage
             queueStartupCommands([newID: line], asAgentResume: true)
             // The line carries the login it ran as; the chip keeps saying so
             // until the agent is seen.
@@ -452,9 +551,18 @@ extension TerminalViewController {
             view.window?.makeFirstResponder(terminal)
         }
         onWorkspaceDidChange?()
-        ZettyLog.lifecycle.log("zmx: moved \(decision.candidate.session) (\(decision.candidate.version)) to "
-            + "\(SessionPersistence.sessionName(for: newID)) (\(ZmxBinaries.version ?? "bundled"))")
+        switch target {
+        case .bundledZmx:
+            ZettyLog.lifecycle.log("zmx: moved \(decision.candidate.session) (\(decision.candidate.version)) to "
+                + "\(SessionPersistence.sessionName(for: newID)) (\(ZmxBinaries.version ?? "bundled"))")
+        case .server:
+            ZettyLog.lifecycle.log("migrate: moved \(decision.candidate.session) to \(ServerPanes.sessionName(for: newID))")
+        }
         return true
+    }
+
+    private static func logPrefix(_ target: ZmxMigrationPolicy.Target) -> String {
+        target == .server ? "migrate" : "zmx"
     }
 
     private func backOffZmxMove(_ session: String) {

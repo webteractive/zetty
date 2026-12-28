@@ -223,7 +223,23 @@ bundled as the fallback whenever it is off.
   project's NEW panes on the server; a pane in the workspace at launch
   keeps its zmx session or plain shell, and so does the pane the zmx
   auto-migration puts in its place (`ServerPanes.ExistingPanes`, fed by
-  `onPaneReplaced`; the `zmxSessionLive` input of `ServerPanes.backend`). A server pane is
+  `onPaneReplaced`; the `zmxSessionLive` input of `ServerPanes.backend`). **`zetty migrate`**
+  (`AppDelegate+ServerMigration`, plan in `ServerMigration`) turns
+  `zetty-server` on through `zetty config`'s path and waits up to
+  `serverStartWait` (20 s) for the server to answer (else nothing is
+  switched), sets Home's Server Panes, switches each other project with
+  `setServerOwned(…, reportFailure: .toCaller)` one after another (a
+  refused one keeps every pane in zmx; a hibernated one only switches, and
+  `forgetZmxPanes` drops its panes from `ExistingPanes` so they wake on the
+  server, as the server's import starts nothing for it), then queues the
+  zmx move pipeline with target `.server` for each awake preserved pane.
+  That replacement is NOT reported through `onPaneReplaced`, so `backend`
+  puts it on the server; its launch is wrapped by `ServerPanes.replaying`,
+  which prints the screen the zmx move captured under a faint `── moved to
+  Zetty's server ──` and execs the pane's command (the file and the divider
+  are positional arguments, never script text). A server move refuses a
+  project whose Server Panes is off at the swap. The asking pane is busy, so
+  it is left; running it again moves what was left. A server pane is
   `Surface.onServer` for good, setting off or not: never both paths.
   `SurfaceRegistry.surfaceBackend` gives it libghostty's in-memory backend
   and no `command`/`env`; `ServerPaneHost` opens its session

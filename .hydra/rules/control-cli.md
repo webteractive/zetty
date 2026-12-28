@@ -281,6 +281,16 @@ it that way:
   it probes and reads agent stores off main) before any pane moves. `--json`
   is decided in the CLI. Exit 1 when a named pane was left. Refused over
   `remote run` (`RemoteRunPolicy`).
+- **`zetty migrate [--all | --project <name> | <pane>] [--force] [--dry-run]
+  [--json]`** sends `migrate` (`ControlRequest.serverMigrate`); no target is
+  `--all`, and two targets are a usage error (exit 2). The app answers
+  `.serverMigration(ServerMigrationReport)` from the socket queue (a slow
+  verb) before any pane moves; the CLI and the socket both wait
+  `ServerMigration.serverStartWait` + 30 s, since the answer may follow
+  turning the server on and a switch per project. Exit 1 when a named pane
+  was left. Refused over `remote run`. With `zetty-server` on, `zetty-rs`
+  forwards it to the app (`app_verb("migrate")`, `ServerAppCalls.verbs`).
+  The rules of the move are in `zetty-server.md`, "Server panes".
 - **A bare `-h` or `--help` token is never data.** `zetty send ls -h --enter`
   prints send's help rather than typing `ls -h`; quote it with other text
   (`zetty send 'ls -h' --enter`) to send it.

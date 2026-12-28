@@ -69,6 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let serverService = ServerServiceRunner()
     /// Panes on Zetty's own server (`Surface.onServer`). Idle, with no
     /// server call, until a pane is on the server.
+    /// The server's socket, for `zetty migrate` (`AppDelegate+ServerMigration`).
+    var serverSocket: String { serverPanes.socket }
+
+    /// A hibernated project `zetty migrate` switched: its panes wake on the
+    /// server, as those of one put away after its switch do (`onProjectPutAway`).
+    func forgetZmxPanes(of project: ProjectRuntime) {
+        let panes = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
+        existingPanes.forget(panes)
+        startedOffServer.subtract(panes)
+    }
     private lazy var serverPanes = ServerPaneHost(socket: ServerPanes.socketPath(
         serverDir: ServerServiceRunner.serverDir, uid: getuid()))
     /// Every pane in the workspace at launch, and the zmx migration's
@@ -1630,7 +1640,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 tvc.updateSurfaceAnywhere(surface.id) { $0.onServer = true }
                 self.scheduleSave()
             }
-            let launch = self.serverPaneLaunch(for: surface, in: tvc)
+            var launch = self.serverPaneLaunch(for: surface, in: tvc)
+            // A pane `zetty migrate` just moved off zmx replays the old
+            // screen first; the file is the only copy of it.
+            if let moved = tvc.takeZmxMigrationSnapshot(for: surface.id) {
+                launch = ServerPanes.replaying(launch, snapshotPath: moved)
+            }
             // The registry asks on main, as it builds the pane's view.
             return MainActor.assumeIsolated {
                 self.serverPanes.backend(for: surface.id, cwd: surface.workingDir,
@@ -2791,6 +2806,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 case .failure(let error): return .error(error.localizedDescription)
                 case .success(let report): return .zmxMigration(report)
                 }
+            case .serverMigrate(let pane, let project, let force, let dryRun):
+                // Started on main, the server waited for off it; the answer
+                // comes before the panes move. Waited for HERE, off main.
+                let answer = ServerMigrationAnswer()
+                let done = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async {
+                    self.requestServerMigration(pane: pane, project: project, force: force, dryRun: dryRun) { result in
+                        answer.result = result
+                        done.signal()
+                    }
+                }
+                let wait = ServerMigration.serverStartWait + 30
+                guard done.wait(timeout: .now() + wait) == .success, let result = answer.result else {
+                    return .error("migrate took longer than \(Int(wait)) s to answer; run zetty status to see where it got")
+                }
+                switch result {
+                case .failure(let error): return .error(error.localizedDescription)
+                case .success(let report): return .serverMigration(report)
+                }
             case .capture(let target, let lines):
                 let resolved = DispatchQueue.main.sync { () -> Result<TerminalViewController.CaptureSource, ControlError> in
                     guard let tvc = self.terminalViewController else {
@@ -3209,7 +3243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .failure(let error): return .error(error.localizedDescription)
             }
         case .capture, .quit, .cloneProject, .removeProject, .updateClone, .mergeClone,
-             .pushClone, .accounts, .handoffAgent, .zmxMigrate:
+             .pushClone, .accounts, .handoffAgent, .zmxMigrate, .serverMigrate:
             // Slow verbs — handled on the socket queue in startControlSocket.
             return .error("internal: slow verb routed to the main handler")
         }
@@ -3563,17 +3597,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// How a failed switch is reported: the sheet's own path waits on a modal
     /// alert; one `zetty config` started attaches it to the window, since a
     /// modal on the main thread would hold every later `zetty` command.
-    enum SwitchFailureReport { case modal, windowSheet }
+    /// `toCaller`: no alert; `zetty migrate` puts the failure in its answer.
+    enum SwitchFailureReport { case modal, windowSheet, toCaller }
 
+    /// `completion` is called once, on main, when the switch is over: nil
+    /// when it went through, else why not.
     func setServerOwned(_ on: Bool, _ project: ProjectRuntime, panesChoice: Bool? = nil,
-                        reportFailure: SwitchFailureReport = .modal) {
-        guard let tvc = terminalViewController else { return }
+                        reportFailure: SwitchFailureReport = .modal,
+                        completion: ((Error?) -> Void)? = nil) {
+        guard let tvc = terminalViewController else {
+            completion?(ControlError.protocolError("Zetty is still starting up"))
+            return
+        }
         let socket = serverPanes.socket
         let finish: @MainActor (Error?) -> Void = { [weak self] error in
+            defer { completion?(error) }
             guard let self else { return }
             self.serverSwitchesRunning.remove(project.id)
             defer { self.serverProjects.settle(project.id) }
             if let error {
+                guard reportFailure != .toCaller else { return }
                 let alert = NSAlert()
                 alert.messageText = on ? "Couldn't switch “\(project.name)” to Zetty's server"
                                        : "Couldn't take “\(project.name)” back from Zetty's server"
@@ -3593,7 +3636,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.scheduleSave()
         }
         if on {
-            guard let copy = serverCopy(of: project, in: tvc) else { return }
+            guard let copy = serverCopy(of: project, in: tvc) else {
+                completion?(ControlError.protocolError("\(project.name) is no longer in the workspace"))
+                return
+            }
             let live = Set(ServerPane.holderPIDs(socket: socket).keys)
             serverSwitchesRunning.insert(project.id)
             serverProjects.switchOn(socket: socket, project: copy,
