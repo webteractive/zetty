@@ -3,6 +3,7 @@
 //! Design: `docs/superpowers/specs/2026-12-29-server-run-agent-features-design.md`.
 
 pub mod accounts;
+pub mod auto_hibernate;
 pub mod busy;
 pub mod compact;
 pub mod foreground;

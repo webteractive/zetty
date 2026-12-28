@@ -130,6 +130,28 @@ pub fn conversation_exists(home: &Path, agent: &AgentInfo, accounts: &[Account])
     })
 }
 
+/// When the conversation was last written (seconds since 1970): the newest
+/// of its transcript and its subagents' (`<session>/subagents/*`). Claude
+/// runs subagents in its own process, so one still working after the main
+/// turn ended shows nowhere else.
+pub fn modification_date(home: &Path, agent: &AgentInfo) -> Option<f64> {
+    let path = find(home, agent)?;
+    let mtime = |p: &Path| {
+        std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64())
+    };
+    let subagents = path.with_extension("").join("subagents");
+    let subs = std::fs::read_dir(subagents)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| mtime(&e.path()));
+    mtime(&path).into_iter().chain(subs).reduce(f64::max)
+}
+
 /// The last `limit` bytes, from the first line start in them.
 pub fn read_tail(path: &Path, limit: u64) -> io::Result<String> {
     let mut f = std::fs::File::open(path)?;
