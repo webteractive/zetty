@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use zetty_agent_core::compact::SCREEN_READ;
+use zetty_agent_core::foreground::{PaneForeground, front_from_holder};
 use zetty_agent_core::seams::Pane;
 use zetty_model::prompt_box;
 use zetty_proto::local::socket_path;
@@ -41,5 +42,21 @@ impl Pane for HolderPane {
             HOLDER_TIMEOUT,
         )?;
         conn.send(&Frame::Input(bytes.to_vec()))
+    }
+
+    fn foreground(&self) -> PaneForeground {
+        match holder_call(&self.holders, &self.session, Msg::Info, HOLDER_TIMEOUT) {
+            Ok(Msg::InfoReply(info)) => front_from_holder(
+                info.foreground_pgid,
+                info.child_pid,
+                info.foreground.as_deref(),
+            ),
+            _ => PaneForeground::Unknown,
+        }
+    }
+
+    /// The holder does not report its children yet (Task 12).
+    fn detached_work(&self) -> bool {
+        false
     }
 }

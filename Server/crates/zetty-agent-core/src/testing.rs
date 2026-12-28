@@ -7,6 +7,7 @@ use std::io;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::foreground::PaneForeground;
 use crate::seams::{Clock, Event, Events, Pane};
 
 /// Plays its screens back in order, repeating the last one; keeps every
@@ -15,6 +16,8 @@ pub struct ScriptedPane {
     screens: Mutex<VecDeque<Option<String>>>,
     last: Mutex<Option<String>>,
     sent: Mutex<Vec<Vec<u8>>>,
+    front: Mutex<PaneForeground>,
+    detached: Mutex<bool>,
 }
 
 impl ScriptedPane {
@@ -23,6 +26,8 @@ impl ScriptedPane {
             screens: Mutex::new(screens.into_iter().map(|s| Some(s.to_owned())).collect()),
             last: Mutex::new(None),
             sent: Mutex::new(Vec::new()),
+            front: Mutex::new(PaneForeground::Shell),
+            detached: Mutex::new(false),
         }
     }
 
@@ -37,6 +42,15 @@ impl ScriptedPane {
     /// Queues a read that fails.
     pub fn push_unreadable(&self) {
         self.screens.lock().unwrap().push_back(None);
+    }
+
+    /// What `foreground` answers from now on (a shell to begin with).
+    pub fn set_foreground(&self, front: PaneForeground) {
+        *self.front.lock().unwrap() = front;
+    }
+
+    pub fn set_detached(&self, detached: bool) {
+        *self.detached.lock().unwrap() = detached;
     }
 
     /// Every key sent so far, one entry per `send`.
@@ -66,6 +80,14 @@ impl Pane for ScriptedPane {
     fn send(&self, bytes: &[u8]) -> io::Result<()> {
         self.sent.lock().unwrap().push(bytes.to_vec());
         Ok(())
+    }
+
+    fn foreground(&self) -> PaneForeground {
+        self.front.lock().unwrap().clone()
+    }
+
+    fn detached_work(&self) -> bool {
+        *self.detached.lock().unwrap()
     }
 }
 

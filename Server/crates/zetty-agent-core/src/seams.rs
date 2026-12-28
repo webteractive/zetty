@@ -7,11 +7,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::foreground::PaneForeground;
+
 /// A pane to read and type into.
 pub trait Pane: Send + Sync {
     /// The screen and recent history, styles included (the last 64 KiB).
     fn screen(&self) -> io::Result<String>;
     fn send(&self, bytes: &[u8]) -> io::Result<()>;
+    /// What has the pane's terminal; `Unknown` when it cannot be read.
+    fn foreground(&self) -> PaneForeground;
+    /// Whether the program in front has work of its own still running.
+    fn detached_work(&self) -> bool;
 }
 
 /// Time, so the flows' waits can be run instantly in tests.

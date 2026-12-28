@@ -111,6 +111,13 @@ impl Pane for FakeAgent {
         }
         Ok(())
     }
+    fn foreground(&self) -> zetty_agent_core::foreground::PaneForeground {
+        zetty_agent_core::foreground::PaneForeground::Unknown
+    }
+
+    fn detached_work(&self) -> bool {
+        false
+    }
 }
 
 const CLAUDE_CHAT: &str = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n\
@@ -319,6 +326,13 @@ impl Pane for KeysFail {
             return Err(std::io::Error::other("gone"));
         }
         self.0.send(bytes)
+    }
+    fn foreground(&self) -> zetty_agent_core::foreground::PaneForeground {
+        zetty_agent_core::foreground::PaneForeground::Unknown
+    }
+
+    fn detached_work(&self) -> bool {
+        false
     }
 }
 
