@@ -270,6 +270,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Move this Mac's zmx panes onto Zetty's server (the Zetty app's; refused until one is attached)
+    Migrate {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Attach to a pane's session: --pane/--cwd, or MACHINE:PANE on
     /// another server (as --server MACHINE)
     Attach {
@@ -567,6 +572,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         Command::Scratch { args } => app_verb("scratch", &args)?,
         Command::ScratchClear { args } => app_verb("scratch-clear", &args)?,
         Command::Handoff { args } => app_verb("handoff", &args)?,
+        Command::Migrate { args } => app_verb("migrate", &args)?,
         Command::Attach { target, pane } => {
             let args = match target {
                 // MACHINE:PANE was handled in main: only PANE is left.

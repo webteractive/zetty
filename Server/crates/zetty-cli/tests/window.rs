@@ -31,6 +31,7 @@ fn window_verbs_say_no_app_is_attached() {
         &["scratch"],
         &["scratch-clear", "--force"],
         &["handoff", "--pane", "ab12"],
+        &["migrate", "--dry-run"],
     ] {
         let o = s.run(verb);
         let err = String::from_utf8_lossy(&o.stderr);

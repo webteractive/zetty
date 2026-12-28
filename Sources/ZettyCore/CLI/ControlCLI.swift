@@ -56,6 +56,12 @@ public enum ControlCLI {
                                               onto the bundled one now; busy
                                               panes are left (and why) unless
                                               --force, which ends what they run
+      zetty migrate [--all | --project <name> | <pane>] [--force] [--dry-run] [--json]
+                                              move this Mac's zmx panes onto
+                                              Zetty's server in place: turns
+                                              the server on, switches the
+                                              projects, resumes agents; busy
+                                              panes are left (and why)
       zetty run <account> [args …]            run that account's agent in THIS
                                               terminal (execs it; the app need
                                               not be running). Everything after
@@ -263,7 +269,7 @@ public enum ControlCLI {
         "status", "ls", "send", "capture", "view", "new-tab", "add-project", "new-project",
         "clone", "update-clone", "merge-clone", "push-clone",
         "remove-project", "hibernate", "wake", "split", "break", "focus", "close",
-        "restart-agent", "handoff", "edit", "reload", "config", "tiles",
+        "restart-agent", "handoff", "migrate", "edit", "reload", "config", "tiles",
         "scratch", "scratch-clear", "quit", "accounts", "run",
         "new-space", "rename-space", "remove-space", "move-to-space",
         "attach", "remote", "zmx",
@@ -432,6 +438,8 @@ public enum ControlCLI {
             return runRestartAgent(arguments)
         case "handoff":
             return runHandoff(arguments)
+        case "migrate":
+            return runMigrate(arguments)
         case "edit":
             return runEdit(arguments)
         case "reload":
@@ -1063,6 +1071,30 @@ public enum ControlCLI {
         `zetty zmx list` and `zetty zmx history <session>` only read; `kill`
         ends sessions.
         """,
+        "migrate": """
+        usage: zetty migrate [--all | --project <name> | <pane>] [--force] [--dry-run] [--json]
+
+        Move this Mac's panes from zmx onto Zetty's server, in place. Turns
+        `zetty-server` on if it is off, makes each project a Server Project
+        (Home gets Server Panes), then moves its panes one at a time: an idle
+        shell keeps its directory with its old screen shown above, and a
+        Claude or Codex is resumed on its conversation. A hibernated project
+        is only switched; it wakes on the server. The answer comes before the
+        panes move; run it again to move the ones it left.
+
+          --all             every project (the default)
+          --project <name>  one project (its name or id)
+          <pane>            one pane (a unique prefix of its 8-hex id)
+          --force           also move busy panes, ending what runs in them
+          --dry-run         say what it would do, and do nothing
+          --json            print the answer as JSON
+
+        Without --force a pane is left, with the reason, while anything but an
+        idle shell or an agent at rest runs in it (the pane you run this from
+        included), or another Mac shows it. Scratch projects stay as they are.
+
+        DESTRUCTIVE with --force: ends the commands busy panes are running.
+        """,
         "zmx migrate": """
         usage: zetty zmx migrate (<pane> | --all) [--force] [--json]
 
@@ -1504,6 +1536,62 @@ public enum ControlCLI {
                 if let data = try? encoder.encode(report) { print(String(data: data, encoding: .utf8) ?? "{}") }
             } else {
                 for line in zmxMigrationLines(report) { print(line) }
+            }
+            // A named pane that stays put is the caller's error.
+            return pane != nil && !report.left.isEmpty ? 1 : 0
+        case .error(let message): return failure(message)
+        default: return failure("unexpected response")
+        }
+    }
+
+    /// `zetty migrate [--all | --project <name> | <pane>] [--force]
+    /// [--dry-run] [--json]`: sent to the app, which answers before the
+    /// panes move. Its wait covers starting the server and the switches.
+    private static func runMigrate(_ arguments: [String]) -> Int32 {
+        var pane: String?
+        var project: String?
+        var all = false
+        var force = false
+        var dryRun = false
+        var json = false
+        var index = 0
+        func usage(_ message: String) -> Int32 {
+            FileHandle.standardError.write(Data("Zetty: \(message)\n".utf8))
+            return 2
+        }
+        while index < arguments.count {
+            let argument = arguments[index]
+            switch argument {
+            case "--all": all = true
+            case "--force": force = true
+            case "--dry-run": dryRun = true
+            case "--json": json = true
+            case "--project":
+                index += 1
+                guard index < arguments.count, project == nil else { return usage("--project needs one value") }
+                project = arguments[index]
+            default:
+                guard !argument.hasPrefix("-"), pane == nil else {
+                    return usage("unexpected argument \"\(argument)\"")
+                }
+                pane = argument
+            }
+            index += 1
+        }
+        guard [all, pane != nil, project != nil].filter({ $0 }).count <= 1 else {
+            return usage("name one pane, one --project, or --all")
+        }
+        let request = ControlRequest.serverMigrate(pane: pane, project: project, force: force, dryRun: dryRun)
+        let response = transport.map { $0.send(request) }
+            ?? socketRoundTrip(request, timeout: ServerMigration.serverStartWait + 30)
+        switch response {
+        case .serverMigration(let report):
+            if json {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                if let data = try? encoder.encode(report) { print(String(data: data, encoding: .utf8) ?? "{}") }
+            } else {
+                for line in serverMigrationLines(report) { print(line) }
             }
             // A named pane that stays put is the caller's error.
             return pane != nil && !report.left.isEmpty ? 1 : 0
