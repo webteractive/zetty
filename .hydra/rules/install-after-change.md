@@ -73,7 +73,9 @@ zetty --version    # afterwards: the new version, and the commit with a `*` (the
   --strict`, `spctl`, the version in its Info.plist): until the relaunch,
   the old process still runs, so a bad copy can still be fixed.
 - **Before `zetty quit`, confirm this session's own surface is in
-  `zetty status`** (`${ZMX_SESSION#zetty-}`). The startup reap kills every
+  `zetty status`**: its short id is the first 8 characters of
+  `ZETTY_SURFACE`, lowercased, which every pane has; a server pane has no
+  `ZMX_SESSION` (a zmx pane's is `zetty-<short id>`). The startup reap kills every
   `zetty-*` session no restored surface owns, so an untracked one is killed on
   relaunch — taking the agent doing the install with it. Quitting ends the
   pane's shell, so steps typed after it never run: hence the detached script.
