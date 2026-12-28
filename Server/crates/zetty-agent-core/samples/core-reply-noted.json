@@ -1,0 +1,15 @@
+{
+  "type": "noted",
+  "project": {
+    "id": "5E6F7A8B-0000-4000-8000-000000000003",
+    "is_home": false,
+    "active": false,
+    "hibernated": false,
+    "auto_disabled": false,
+    "kept_awake": false,
+    "on_screen": false,
+    "last_used_at": 1767225600.0,
+    "preparing": false
+  },
+  "cancelled": false
+}

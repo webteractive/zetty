@@ -1,0 +1,8 @@
+{
+  "type": "applied",
+  "accepted": true,
+  "previous": "idle",
+  "state": "running",
+  "raised_attention": false,
+  "finished": false
+}

@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod auto_hibernate;
+pub mod bridge;
 pub mod busy;
 pub mod compact;
 pub mod foreground;

@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use zetty_model::Id;
 use zetty_model::agents::{Harness, harness_from_name};
 use zetty_model::handoff::compaction_line;
@@ -27,7 +28,8 @@ pub const SHELL_WITHIN: f64 = 10.0;
 const SETTLE_POLL: Duration = Duration::from_millis(500);
 
 /// What a woken pane's shell is given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WakeLine {
     /// Typed once the shell is up. `resuming` is the agent's own
     /// conversation coming back ("Resuming handoff…"), else a new one.
@@ -114,7 +116,8 @@ pub fn waiting_handoffs(
 }
 
 /// What the one pane of a waking project starts with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum PaneStart {
     /// The waiting handoff filed under this pane id.
     Handoff(String),
@@ -123,7 +126,7 @@ pub enum PaneStart {
     Shell,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnePaneWake {
     /// The pane the layout collapses to.
     pub keep_pane: String,
@@ -133,6 +136,7 @@ pub struct OnePaneWake {
     pub rekey: Vec<(String, String)>,
     pub line: WakeLine,
     /// The picked record, spent by this wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remove_record: Option<String>,
 }
 

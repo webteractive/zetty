@@ -1,0 +1,10 @@
+{
+  "type": "busy",
+  "panes": [
+    {
+      "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+      "session_pid": 4200
+    }
+  ],
+  "hibernating": true
+}

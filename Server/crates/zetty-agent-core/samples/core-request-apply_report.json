@@ -1,0 +1,13 @@
+{
+  "type": "apply_report",
+  "report": {
+    "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+    "harness": "claude",
+    "state": "running",
+    "at": 1767225600.5,
+    "source": "hook",
+    "session": "0b1c2d3e-aaaa-bbbb-cccc-000000000001",
+    "cwd": "/Users/me/work"
+  },
+  "replay": false
+}

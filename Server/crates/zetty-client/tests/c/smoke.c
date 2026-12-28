@@ -21,6 +21,12 @@ static void on_event(void *ctx, uint8_t kind, const uint8_t *bytes, size_t len) 
     pthread_mutex_unlock(&lock);
 }
 
+static char *no_host(void *ctx, const char *request_json) {
+    (void)ctx;
+    (void)request_json;
+    return NULL;
+}
+
 static int fail(const char *what, char *error) {
     fprintf(stderr, "smoke: %s: %s\n", what, error ? error : "(no error)");
     zc_string_free(error);
@@ -59,6 +65,21 @@ int main(int argc, char **argv) {
     }
     zc_stream_close(s);
     if (!found) return fail("output", NULL);
+
+    /* The agent core: opened over a host that knows nothing, asked once. */
+    char config[1024];
+    snprintf(config, sizeof config,
+        "{\"home\":\"/tmp\",\"handoffs_dir\":\"/tmp/zcore-smoke/h\","
+        "\"transfers_dir\":\"/tmp/zcore-smoke/t\","
+        "\"app_accounts\":\"/tmp/zcore-smoke/a.json\","
+        "\"server_accounts\":\"/tmp/zcore-smoke/s.json\"}");
+    ZcCore *core = zcore_open(config, no_host, NULL, NULL, &error);
+    if (!core) return fail("zcore_open", error);
+    reply = zcore_call(core, "{\"type\":\"targets\"}", &error);
+    if (!reply) return fail("zcore_call", error);
+    if (!strstr(reply, "\"targets\"")) return fail("zcore reply", reply);
+    zc_string_free(reply);
+    zcore_close(core);
 
     char *p = zc_protocol();
     printf("ok %s\n", p);

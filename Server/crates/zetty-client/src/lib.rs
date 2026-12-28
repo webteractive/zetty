@@ -23,8 +23,10 @@ use zetty_proto::Msg;
 use zetty_proto::client::Conn;
 
 mod app_link;
+mod core;
 mod stream;
 pub use app_link::*;
+pub use core::*;
 pub use stream::*;
 
 /// How long a request waits for its reply unless `zc_set_timeout` says

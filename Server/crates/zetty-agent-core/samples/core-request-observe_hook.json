@@ -1,0 +1,7 @@
+{
+  "type": "observe_hook",
+  "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+  "harness": "claude",
+  "state": "idle",
+  "session": "0b1c2d3e-aaaa-bbbb-cccc-000000000001"
+}

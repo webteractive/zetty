@@ -6,6 +6,7 @@
 //! An idle agent at its prompt does not keep its project awake: those are
 //! the projects holding the most memory.
 
+use serde::{Deserialize, Serialize};
 use zetty_model::agents::{AgentState, harness_from_name};
 use zetty_model::handoff::compaction_line;
 
@@ -18,16 +19,19 @@ pub const PASS_EVERY: f64 = 60.0;
 pub const PASS_STALE: f64 = 300.0;
 
 /// One pane, as a pass read it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaneRest {
     pub front: PaneForeground,
     /// The hook state, never the displayed one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<AgentState>,
     /// The program in front has a command of its own still running.
     pub background_work: bool,
     /// `None` when the box was not read, or could not be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_box_empty: Option<bool>,
     /// When its conversation was last written, subagents included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_at: Option<f64>,
 }
 
@@ -71,7 +75,7 @@ pub fn needs_prompt_box(p: &PaneRest) -> bool {
 }
 
 /// A project, as a pass sees it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectUse {
     pub id: String,
     pub is_home: bool,
@@ -85,6 +89,7 @@ pub struct ProjectUse {
     /// Shown in a window or tile now.
     pub on_screen: bool,
     /// When it was last on screen or typed into (seconds since 1970).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<f64>,
     /// A hibernate of it is under way.
     pub preparing: bool,

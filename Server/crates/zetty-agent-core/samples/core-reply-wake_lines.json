@@ -1,0 +1,21 @@
+{
+  "type": "wake_lines",
+  "lines": [
+    {
+      "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+      "harness": "claude",
+      "line": {
+        "kind": "agent",
+        "line": "cd '/Users/me/work' && claude --resume '0b1c2d3e-aaaa-bbbb-cccc-000000000001'",
+        "resuming": true
+      }
+    },
+    {
+      "pane": "1A2B3C4D-0000-4000-8000-000000000002",
+      "harness": "codex",
+      "line": {
+        "kind": "shell"
+      }
+    }
+  ]
+}

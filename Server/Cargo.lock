@@ -567,6 +567,7 @@ dependencies = [
  "libc",
  "serde_json",
  "tempfile",
+ "zetty-agent-core",
  "zetty-proto",
 ]
 

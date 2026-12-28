@@ -1,0 +1,21 @@
+{
+  "type": "handoff",
+  "facts": {
+    "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+    "harness": "claude",
+    "status": "idle",
+    "session": {
+      "id": "0b1c2d3e-aaaa-bbbb-cccc-000000000001",
+      "cwd": "/Users/me/work"
+    },
+    "spawned_account": "@default",
+    "cwd": "/Users/me/work"
+  },
+  "session": "zetty-1a2b3c4d",
+  "request": {
+    "to": "codex",
+    "asking": false,
+    "force": false,
+    "mode": "relaunch"
+  }
+}

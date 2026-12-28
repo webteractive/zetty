@@ -1,0 +1,5 @@
+{
+  "type": "send",
+  "session": "zetty-1a2b3c4d",
+  "text": "\u0005\u0015claude --resume 'x'\r"
+}

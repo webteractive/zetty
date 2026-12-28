@@ -22,6 +22,13 @@
  *  - zc_stream_close waits for a running callback to return. A callback
  *    must therefore never wait (e.g. a synchronous hop to the main thread)
  *    on a thread that may close its stream.
+ *  - The agent core (zcore_*) calls its host and event callbacks on core
+ *    threads, any of them at any time until zcore_close returns, never
+ *    re-entrantly for one event. zcore_call blocks while the core asks the
+ *    host: keep it off the main thread, and a host callback must never
+ *    wait on a thread that is inside zcore_call or zcore_close.
+ *    zcore_close waits for every callback running and every answer
+ *    zcore_call_async owes; none runs after it returns.
  */
 #ifndef ZETTY_CLIENT_H
 #define ZETTY_CLIENT_H
@@ -187,6 +194,42 @@ bool zc_app_link_interrupt(ZcAppLink *link);
 
 /* Frees the link; call once nothing is inside zc_app_link_next. */
 void zc_app_link_close(ZcAppLink *link);
+
+/* The agent core, run in the app for its zmx panes. Requests, replies,
+ * events and the host's messages are JSON tagged by "type"
+ * (zetty-agent-core's bridge.rs; a sample of each in its samples/). */
+typedef struct ZcCore ZcCore;
+
+/* The host answers one HostRequest (JSON) with a HostReply (JSON) it
+ * allocated with malloc, or NULL when it cannot; the library frees it. */
+typedef char *(*zcore_host_call)(void *ctx, const char *request_json);
+
+/* One CoreEvent (JSON), valid only during the call. */
+typedef void (*zcore_on_event)(void *ctx, const char *event_json);
+
+/* One reply (JSON), or `error` (reply NULL) when the request could not be
+ * read; both valid only during the call. */
+typedef void (*zcore_on_reply)(void *ctx, const char *reply_json, const char *error);
+
+/* Opens the core with a CoreConfig (JSON: home, handoffs_dir,
+ * transfers_dir, app_accounts, server_accounts). `host` is required,
+ * `on_event` may be NULL. NULL with *error on failure. */
+ZcCore *zcore_open(const char *config_json, zcore_host_call host,
+                   zcore_on_event on_event, void *ctx, char **error);
+
+/* Answers a CoreRequest with a CoreReply; free it. Blocks briefly while the
+ * core asks the host: never on the main thread. NULL with *error when the
+ * request cannot be read. */
+char *zcore_call(ZcCore *core, const char *request_json, char **error);
+
+/* Answers on a core thread: `done` runs once, before zcore_close returns.
+ * False (and `done` never runs) when the arguments are not usable. */
+bool zcore_call_async(ZcCore *core, const char *request_json,
+                      zcore_on_reply done, void *done_ctx);
+
+/* Stops the core's jobs and frees it: once, after every other call on it
+ * returned. Waits for running callbacks and owed answers. */
+void zcore_close(ZcCore *core);
 
 #ifdef __cplusplus
 }

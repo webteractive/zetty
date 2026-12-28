@@ -1,0 +1,7 @@
+{
+  "type": "hibernation_finished",
+  "project": "5E6F7A8B-0000-4000-8000-000000000003",
+  "outcome": "left_awake",
+  "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+  "reason": "its agent did not compact"
+}

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use zetty_model::agents::AgentState;
 
 use crate::accounts::AccountList;
 use crate::foreground::PaneForeground;
@@ -50,6 +51,32 @@ pub enum Event {
         finish: Finish,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
+    },
+    /// A pane's agent status moved (the app's board, through the bridge):
+    /// `state` None is no agent.
+    AgentStatus {
+        pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        previous: Option<AgentState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<AgentState>,
+        /// Post "needs you" now.
+        #[serde(default)]
+        raised_attention: bool,
+        /// Post the finished-turn banner now.
+        #[serde(default)]
+        finished: bool,
+    },
+    /// A hibernate the bridge ran is over: `put_away` (its records are
+    /// saved; the host tears the panes down), `left_awake` (`pane` could
+    /// not hand off, `reason` says why) or `cancelled`.
+    HibernationFinished {
+        project: String,
+        outcome: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
 }
 

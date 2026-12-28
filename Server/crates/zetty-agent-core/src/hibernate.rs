@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use zetty_model::agents::{AgentInfo, AgentState};
 use zetty_model::handoff::{PaneResult, compaction_line, title};
 use zetty_model::prompt_box::{CodexStopStep, codex_stop_step, keys};
@@ -32,7 +33,8 @@ pub const TEARDOWN_GRACE: f64 = 3.0;
 pub const EXIT_INPUT: &[u8] = b"\x05\x15exit\r";
 const TITLE_READ: u64 = 1 << 20;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HibernateKind {
     /// Somebody asked.
     Manual,

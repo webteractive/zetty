@@ -56,6 +56,9 @@ impl Events for Pushes {
                     .and_then(|v| v.as_str().map(str::to_owned)),
                 message,
             },
+            // The app's bridge only: zettyd pushes status and hibernation
+            // its own way.
+            Event::AgentStatus { .. } | Event::HibernationFinished { .. } => return,
         };
         let _ = self.0.send(msg);
     }

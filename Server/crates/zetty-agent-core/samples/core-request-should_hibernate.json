@@ -1,0 +1,28 @@
+{
+  "type": "should_hibernate",
+  "project": {
+    "id": "5E6F7A8B-0000-4000-8000-000000000003",
+    "is_home": false,
+    "active": false,
+    "hibernated": false,
+    "auto_disabled": false,
+    "kept_awake": false,
+    "on_screen": false,
+    "last_used_at": 1767225600.0,
+    "preparing": false
+  },
+  "panes": [
+    {
+      "front": {
+        "kind": "tool",
+        "name": "claude",
+        "pid": 4242
+      },
+      "status": "idle",
+      "background_work": false,
+      "prompt_box_empty": true,
+      "transcript_at": 1767225000.0
+    }
+  ],
+  "after": 7200.0
+}

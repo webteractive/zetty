@@ -7,7 +7,7 @@ use zetty_model::agents::{AgentState, Harness, harness_from_name};
 use crate::foreground::PaneForeground;
 
 /// A pane with something running in front of its shell.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BusyPane {
     /// The pane's short id, as `status` shows it.
     pub pane: String,

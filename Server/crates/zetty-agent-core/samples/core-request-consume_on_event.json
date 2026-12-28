@@ -1,0 +1,5 @@
+{
+  "type": "consume_on_event",
+  "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+  "replay": false
+}

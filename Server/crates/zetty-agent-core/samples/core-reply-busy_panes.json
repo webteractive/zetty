@@ -1,0 +1,9 @@
+{
+  "type": "busy_panes",
+  "busy": [
+    {
+      "pane": "1a2b3c4d",
+      "command": "vim"
+    }
+  ]
+}

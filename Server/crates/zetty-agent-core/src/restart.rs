@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use zetty_model::agents::{AgentState, Harness};
 
 use crate::lines::{login_config_dir, resume_command, resume_login};
@@ -15,25 +16,32 @@ use crate::seams::{CoreCtx, Event, JobKind, Pane};
 use crate::transcripts::latest_session;
 
 /// A conversation as the hooks named it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSessionRef {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 }
 
 /// What the host knows about a pane when a restart is asked for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PaneFacts {
     pub pane: String,
     /// The harness in front of the pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<Harness>,
     /// The hook status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<AgentState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<AgentSessionRef>,
     /// The account the pane's shell was spawned under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawned_account: Option<String>,
     /// The account the agent reported running as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 }
 
@@ -109,6 +117,13 @@ impl Restarts {
     /// Stops a pane's job at its next tick; it ends `Cancelled`.
     pub fn cancel(&self, pane: &str) {
         if let Some(flag) = self.running.lock().unwrap().get(pane) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Stops every running job at its next tick (a host closing).
+    pub fn cancel_all(&self) {
+        for flag in self.running.lock().unwrap().values() {
             flag.store(true, Ordering::SeqCst);
         }
     }

@@ -156,6 +156,13 @@ impl Handoffs {
         }
     }
 
+    /// Calls off every handoff still waiting on its brief (a host closing).
+    pub fn cancel_all(&self) {
+        for (_, w) in self.inner.waiting.lock().unwrap().drain() {
+            w.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+
     pub fn start(
         &self,
         facts: PaneFacts,

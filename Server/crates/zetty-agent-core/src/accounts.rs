@@ -9,7 +9,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use zetty_model::agents::Harness;
 
 /// The account id that means a harness's own default login.
@@ -147,7 +147,7 @@ fn slug(name: &str) -> String {
 }
 
 /// Which harness a handed-off session runs, and under which login.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub harness: Harness,
     /// `DEFAULT_ID` for the harness's own login.
@@ -156,7 +156,7 @@ pub struct Target {
 
 /// One entry of the handoff menu: the name `resolve_target` takes, the title
 /// shown, and where it lands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetEntry {
     pub name: String,
     pub title: String,

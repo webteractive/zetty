@@ -1,0 +1,11 @@
+{
+  "type": "hibernation_state",
+  "running": true,
+  "writing": [
+    "1A2B3C4D-0000-4000-8000-000000000001"
+  ],
+  "failure": {
+    "pane": "1A2B3C4D-0000-4000-8000-000000000002",
+    "reason": "its agent did not compact"
+  }
+}

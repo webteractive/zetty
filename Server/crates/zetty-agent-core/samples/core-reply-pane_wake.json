@@ -1,0 +1,18 @@
+{
+  "type": "pane_wake",
+  "wake": {
+    "keep_pane": "1A2B3C4D-0000-4000-8000-000000000001",
+    "rekey": [
+      [
+        "1A2B3C4D-0000-4000-8000-000000000002",
+        "9C8B7A6D-0000-4000-8000-000000000004"
+      ]
+    ],
+    "line": {
+      "kind": "agent",
+      "line": "claude --resume '0b1c2d3e-aaaa-bbbb-cccc-000000000001'",
+      "resuming": true
+    },
+    "remove_record": "1A2B3C4D-0000-4000-8000-000000000001"
+  }
+}

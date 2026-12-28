@@ -348,9 +348,24 @@ bundled as the fallback whenever it is off.
   thread, never blocking); a close frees the handle and comes after every
   other call on it has returned. The header's "Threads" note is the
   contract the Swift side is written against. It depends on `zetty-proto`
-  alone (the blocking `client::Conn` lives there; `zettyd::client`
-  re-exports it), so no tokio and no `tailnet` bridge reaches the app,
-  whatever one cargo build unifies (`deps.rs` pins it). Its writes never
+  and `zetty-agent-core` alone (the blocking `client::Conn` lives in the
+  first; `zettyd::client` re-exports it), so no tokio and no `tailnet`
+  bridge reaches the app, whatever one cargo build unifies (`deps.rs` pins
+  it). **The agent core for the app's zmx panes** (`core.rs`, over the
+  core's `bridge.rs`): `zcore_open(config, host, on_event, ctx)`,
+  `zcore_call` (blocking), `zcore_call_async` (answered on its own thread)
+  and `zcore_close`. Requests (`CoreRequest`), replies (`CoreReply`),
+  events (`seams::Event`, which gained `agent_status` and
+  `hibernation_finished`; zettyd ignores both) and the host's messages
+  (`HostRequest`: `process_table`, `session_pid`, `screen`, `send`, `kill`)
+  are JSON tagged by `type`, one sample each in
+  `zetty-agent-core/samples/` that `tests/samples.rs` round-trips (the
+  Swift side reads them too). The host's reply is malloc'd and freed by
+  the library. Every callback holds a read lock that `zcore_close` takes
+  for writing after joining the async calls and cancelling the core's jobs
+  (`Restarts`/`Handoffs::cancel_all`, each hibernation), so none runs after
+  it returns. The board keys a pane by the app's UUID without hyphens,
+  lowercased; replies and events give back the app's own spelling. Its writes never
   raise SIGPIPE (`SO_NOSIGPIPE` at each hello on Apple, `MSG_NOSIGNAL` per
   send on Linux), since the app does not ignore the signal. Local servers
   only for now: attaching another machine's pane comes with the

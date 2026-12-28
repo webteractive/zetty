@@ -1,0 +1,7 @@
+{
+  "type": "job_finished",
+  "pane": "1A2B3C4D-0000-4000-8000-000000000001",
+  "job": "handoff",
+  "finish": "did_not_come_back",
+  "message": "Codex did not come back within 60 s."
+}

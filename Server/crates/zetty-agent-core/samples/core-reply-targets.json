@@ -1,0 +1,13 @@
+{
+  "type": "targets",
+  "targets": [
+    {
+      "name": "codex",
+      "title": "Codex",
+      "target": {
+        "harness": "codex",
+        "account_id": "@default"
+      }
+    }
+  ]
+}
