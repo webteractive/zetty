@@ -369,8 +369,8 @@ bundled as the fallback whenever it is off.
   `Dir::Vertical`). `--focus` on the pane verbs is an `AppRequest`; without
   an app it is a warning and the verb still succeeds.
 - **Window verbs are the app's**: `view`, `focus`, `tiles`, `edit`,
-  `reload`, `config`, `quit`, the Space verbs, `scratch`, `scratch-clear` and
-  `handoff` send `AppRequest { verb, args: {"argv": [...]} }` with the
+  `reload`, `config`, `quit`, the Space verbs, `scratch` and
+  `scratch-clear` send `AppRequest { verb, args: {"argv": [...]} }` with the
   arguments as typed (the app parses them; `--help`/`-h` anywhere before
   `--` prints the verb's help here and sends nothing, except for `config`,
   where only a flag before the key does: after it, it is the value's) and print
@@ -397,16 +397,17 @@ here too). How each is carried out:
 | `new-tab`, `split`, `break`, `add-project`, `new-project` | `Edit`, `OpenProject` | print the new pane; `--focus` asks the app |
 | `close`, `remove-project` | `Busy`, then `Edit` / `RemoveClone` | busy panes refused without `--force` |
 | `hibernate` | `Busy`, then `Hibernate` / `CancelHibernate` | busy panes refused without `--force` (`--self`'s pane is not counted), unless one is writing its handoff (`GetStatus`): then "already being hibernated", as the app says first; prints `compacting N agents; …`, or for `--self` only `compact` / `none`; `--cancel` |
-| `wake`, `restart-agent` | `Wake`, `RestartAgent` | resume, `--fresh` or `--shell`; a turn in progress refuses a restart |
+| `wake`, `restart-agent` | `Wake`, `RestartAgent` | resume, `--fresh` or `--shell`; a turn in progress refuses a restart; `restart-agent` prints `restarting` once it has started (`--force` also discards the box) |
 | `accounts`, `run` | `GetAccounts` | `run` execs the harness here; local only |
 | `permissions [--request KIND]` | `GetPermissions`, `RequestPermission` | the holder identity's Full Disk Access, Accessibility and Screen Recording, read (and asked for) by a holder zettyd starts disclaimed; `--request` may show macOS's prompt |
 | `clone`, `update-clone`, `merge-clone`, `push-clone` | `Clone`, `UpdateClone`, `MergeClone`, `PushClone` | see Clones |
 | `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
-| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs, `scratch`, `scratch-clear`, `handoff` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one |
+| `handoff` | `Handoff` | the server's own (no app needed); prints the app's words: `handing off`, `cancelled`, or for `--self` the prompt; `--brief-only` quits the agent and starts nothing |
+| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs, `scratch`, `scratch-clear` | `AppRequest` | the app's alone: forwarded to the attached app, refused without one |
 
 - **The window verbs go to the app** because they act on its window or
-  view state (focus, tiles, Spaces, the viewer), or need its handoff writer
-  and its scratch panes, none of which the server holds. **The app link**
+  view state (focus, tiles, Spaces, the viewer), or need its scratch
+  panes, none of which the server holds. **The app link**
   (`app_link.rs`, 7b): this machine's app opens a local connection and
   says `AttachApp` (one at a time; refused over the relay or from a peer,
   `Refused`; a second app `Exists` until the first's connection ends).
@@ -910,16 +911,43 @@ here too). How each is carried out:
   why. It runs under the login the hook last reported (`""` unsets the
   variable, whatever zettyd's own environment holds), else the pane's
   account.
-- **Restart in place** (`RestartAgent`): only when the program in front is
-  the pane's harness (by name; anything else, or a program it cannot name,
-  is left alone). SIGTERM to Claude's own process, or Ctrl-U, `/quit` and
-  Enter typed into Codex as three writes 0.3 s apart (sent together Codex
-  reads them as a paste and keeps them); up to 8 s from the request for the
-  shell to be back in front (inside the 10 s a raw `Conn` waits), then
-  the resume line. One restart per pane at a time (a second is `Exists`).
-  An agent that does not quit is left as it was and nothing is typed.
-  Refused (`Refused`, the app's `agentMidTurn` words) while the board says
-  `running` or `needsAttention`, unless `force`.
+- **Restart in place** (`RestartAgent { pane, force, keep_input }`) is
+  the agent core's (`zetty-agent-core::restart`, host in
+  `zettyd/src/pane_handoff.rs`), as the app's ⟳ is. The pane's front
+  decides the harness: a Claude or Codex in front is it; the shell means
+  the agent already left and the one the pane kept is resumed; any other
+  program is refused (`Unsupported`), and a front that cannot be read is
+  refused too. No conversation kept is `Unsupported`; one restart or
+  handoff per pane at a time (`Exists`). Declined (`Refused`, the app's
+  `agentMidTurn` words) only while the board says `running`, unless
+  `force`: a question waiting is caught on the screen, not by the status.
+  Answered `Restarted` as soon as it has started (R1); the job runs on a
+  thread of its own and its start and end are pushed to subscribers as
+  `AgentJob { pane, job, phase, finish, message }` (`finish` is the core's
+  `Finish` in snake case: `back`, `did_not_quit`, `kept_input`, …). With
+  `keep_input` (the default; the CLI sends `!force`) a draft or question in
+  the box ends it as `kept_input` before anything is sent. SIGTERM to
+  Claude's own process, or `/quit` typed into a Codex composer cleared
+  first; 30 s for the agent to go and 60 s for the new one to draw its
+  input, the app's budgets (the zettyd tests' fake agents draw a box and a
+  `›` composer for this). An agent that does not quit is left as it was
+  and nothing is typed. The logins it may run under are the app's
+  (`~/Library/Application Support/zetty/agent-accounts.json`), else
+  zettyd's `accounts.json`.
+- **Pane handoff** (`Handoff { pane, to, asking, force, cancel,
+  brief_only }`, `zetty-rs handoff`): the core's
+  `pane_handoff::Handoffs`, needing no app. Its agent is asked to write
+  `~/.zetty/transfers/<pane>.md` (typed into its box, never over a draft;
+  with `asking` nothing is typed and the prompt comes back as
+  `HandoffAsked`), and once the brief is there and the hooks report the
+  agent at rest it quits and a session under `to` starts on the brief, as
+  a restart does (pushed as `AgentJob` with `job: handoff`).
+  `brief_only` leaves the shell and the brief (`zetty move`). `cancel`
+  calls off one still waiting on its brief (`HandoffCancelled`, else
+  `NotFound`); an unknown `to` is `NotFound`, naming the choices. Hook
+  reports reach the waiting job through `pane_handoff::observe`. A job
+  waiting when zettyd stops is not resumed: its agent keeps running and a
+  new handoff can start; briefs over a day old go at zettyd's start.
 - **Hibernate keeps the conversation; `Wake` gives it back.** The CLI's
   busy check comes first (an agent in front counts as busy; `--self`'s
   pane does not). The pane's `agent` stays, since the probe never confirms
@@ -1000,7 +1028,12 @@ here too). How each is carried out:
   holder. The handoff tests use `zettyd/tests/fixtures/fake-claude.pl`
   (shared with zetty-cli's), which draws Claude's box and, asked to
   `/compact`, writes the marker, keeps a draft, or compacts forever, in a
-  temp `HOME`; compaction itself is tested on a scripted `Pane`. `ZETTY_PROBE_SECS` speeds up the probe.
+  temp `HOME`; asked to write a handoff brief it writes one (not with
+  `FAKE_MODE=nobrief`). The plain fakes draw their input too (a box after
+  Claude's args line, Codex's `›`), as a restart waits for it; the one
+  that ignores SIGTERM sleeps past the 30 s quit budget. A test that
+  starts zettyd again keeps the old `Server` handle until it ends:
+  dropping it ends the holders in its folder. Compaction itself is tested on a scripted `Pane`. `ZETTY_PROBE_SECS` speeds up the probe.
   A test that runs a script the moment it writes it, while other tests
   spawn, writes it from a child process (`write_program` in
   zetty-client's `ssh.rs`): written by the test process, a child forked

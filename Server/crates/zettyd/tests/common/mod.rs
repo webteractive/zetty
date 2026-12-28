@@ -256,8 +256,11 @@ pub fn fake_harness_rc(dir: &Path, ignores_term: bool, rc: Option<&str>) -> Stri
     std::fs::write(
         &claude,
         format!(
-            "#!/usr/bin/perl\n$| = 1;\n{}print \"fake-claude args=@ARGV cfg=\" . (exists $ENV{{CLAUDE_CONFIG_DIR}} ? $ENV{{CLAUDE_CONFIG_DIR}} : \"unset\") . \".\\n\";\nsleep 30;\n",
-            if ignores_term { "$SIG{TERM} = 'IGNORE';\n" } else { "" }
+            "#!/usr/bin/perl\n$| = 1;\n{}print \"fake-claude args=@ARGV cfg=\" . (exists $ENV{{CLAUDE_CONFIG_DIR}} ? $ENV{{CLAUDE_CONFIG_DIR}} : \"unset\") . \".\\n\";\nbinmode STDOUT, ':utf8';\nprint \"{rule}\\n\\x{{276f}} \\n{rule}\\n\";\nsleep {secs};\n",
+            if ignores_term { "$SIG{TERM} = 'IGNORE';\n" } else { "" },
+            rule = "\\x{2500}".repeat(24),
+            // One that will not quit outlasts the 30 seconds it is given.
+            secs = if ignores_term { 90 } else { 30 },
         ),
     )
     .unwrap();
@@ -267,6 +270,7 @@ pub fn fake_harness_rc(dir: &Path, ignores_term: bool, rc: Option<&str>) -> Stri
         concat!(
             "#!/usr/bin/perl\n$| = 1;\n",
             "print \"fake-codex args=@ARGV cfg=\" . (exists $ENV{CODEX_HOME} ? $ENV{CODEX_HOME} : \"unset\") . \".\\n\";\n",
+            "binmode STDOUT, ':utf8';\nprint \"\\x{203a} \";\n",
             "system('stty raw -echo');\nmy $q = 0;\n",
             "while (sysread(STDIN, my $c, 256)) {\n",
             "  if ($c eq '/quit') { $q = 1 }\n",

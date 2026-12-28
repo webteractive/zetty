@@ -518,7 +518,7 @@ zetty break --pane 1a2b3c4d              # move a pane into its own tab
 zetty focus --cwd ~/work/api             # switch to a pane
 zetty close --pane 1a2b3c4d --tab        # close a pane, or its whole tab
 zetty restart-agent --pane 1a2b3c4d      # the pane's ⟳: restart its Claude/Codex
-zetty handoff --pane 1a2b3c4d --to work  # a fresh session on "work" takes over from a brief
+zetty handoff --pane 1a2b3c4d --to work  # a fresh session on "work" takes over from a brief (server panes need no app)
 zetty edit --pane 1a2b3c4d               # open the pane's project in your editor
 zetty add-project ~/work/api             # add a folder as a project
 zetty new-project ~/work/new --git       # create a folder and add it

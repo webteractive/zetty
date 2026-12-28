@@ -272,3 +272,24 @@ fn permissions_prints_a_row_per_grant() {
         assert!(rows.contains("not macOS"), "{rows}");
     }
 }
+
+// `handoff` is the server's own: with no app attached it reaches the pane
+// and answers in the core's words, not "no app".
+#[test]
+fn handoff_runs_without_an_app() {
+    let s = plain();
+    let pane = project(&s, "a");
+    prompt_drawn(&s, &pane);
+    let o = s.run(&["handoff", "--pane", &pane[..8]]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("No Claude or Codex is running in this pane."),
+        "{err}"
+    );
+    let o = s.run(&["handoff", "--pane", &pane[..8], "--cancel"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("no handoff is waiting"),
+        "{o:?}"
+    );
+}

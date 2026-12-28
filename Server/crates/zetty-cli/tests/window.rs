@@ -30,7 +30,6 @@ fn window_verbs_say_no_app_is_attached() {
         &["move-to-space", "api", "A"],
         &["scratch"],
         &["scratch-clear", "--force"],
-        &["handoff", "--pane", "ab12"],
         &["migrate", "--dry-run"],
     ] {
         let o = s.run(verb);

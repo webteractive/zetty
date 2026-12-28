@@ -23,6 +23,7 @@ pub mod loopback;
 #[cfg(feature = "tailnet")]
 pub mod node_state;
 pub mod owners;
+pub mod pane_handoff;
 pub mod permissions;
 pub mod pipe;
 pub mod projects;

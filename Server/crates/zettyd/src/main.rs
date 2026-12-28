@@ -409,6 +409,8 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         let registry = registry.clone();
         move || zettyd::sessions::end_left_over(&registry)
     });
+    // Handoff briefs no job of this run waits on, past their day.
+    std::thread::spawn(zettyd::pane_handoff::sweep_at_start);
     let state = Arc::new(State {
         registry,
         holder_exe: Arc::new(holder_exe),

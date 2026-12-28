@@ -280,6 +280,7 @@ fn busy_and_restart_agent_name_where_it_lives() {
         .request(Msg::RestartAgent {
             pane: A.into(),
             force: true,
+            keep_input: false,
         })
         .unwrap()
     {

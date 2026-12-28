@@ -1180,7 +1180,12 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             "no Zetty app is attached to this server",
         ),
         Msg::AgentReport { report } => agents::report(state, report).await,
-        Msg::RestartAgent { pane, force } => agents::restart(state, &pane, force).await,
+        Msg::RestartAgent {
+            pane,
+            force,
+            keep_input,
+        } => crate::pane_handoff::restart(state, &pane, force, keep_input).await,
+        m @ Msg::Handoff { .. } => crate::pane_handoff::handoff(state, m).await,
         Msg::Wake { project, mode } => crate::wake::wake(state, &project, &mode).await,
         Msg::Hibernate {
             project,

@@ -3,32 +3,28 @@
 //! there, and status changes go out to subscribers. The conversation (what
 //! resuming needs) is saved with the workspace, only when it changes.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
 use zetty_model::agents::{
-    AgentBoard, AgentInfo, AgentReport, AgentState, ApplyResult, Harness, PaneAgent, ReportSource,
+    AgentBoard, AgentInfo, AgentReport, AgentState, ApplyResult, PaneAgent, ReportSource,
     StatusChange,
 };
 use zetty_model::{Edit, Id};
-use zetty_proto::local::socket_path;
-use zetty_proto::{ErrorCode, Frame, Msg, SessionInfo};
+use zetty_proto::{ErrorCode, Msg, SessionInfo};
 
 use crate::api::State;
-use crate::client::Conn;
 use crate::holder_pane::HolderPane;
-use crate::recovery;
-use crate::registry::holder_call;
 use zetty_agent_core::foreground::PaneForeground;
+use zetty_agent_core::pane_handoff::Handoffs;
+use zetty_agent_core::restart::Restarts;
 use zetty_agent_core::seams::Pane;
 
 /// How often each pane with an agent is probed (the app's tick).
 /// `ZETTY_PROBE_SECS` overrides it.
 pub const PROBE_EVERY: Duration = Duration::from_secs(2);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct Agents {
     board: Mutex<AgentBoard>,
@@ -39,8 +35,9 @@ pub struct Agents {
     /// forgotten only once the probe confirms it: a shutdown's SIGTERM runs
     /// Claude's SessionEnd hook too, and that conversation must resume.
     ending: Mutex<HashMap<Id, u32>>,
-    /// Panes with a restart under way: one at a time, or two resume lines.
-    restarting: Mutex<HashSet<Id>>,
+    /// The core's restarts and handoffs, one job per pane at a time.
+    pub restarts: Restarts,
+    pub handoffs: Handoffs,
 }
 
 impl Default for Agents {
@@ -49,7 +46,8 @@ impl Default for Agents {
             board: Mutex::new(AgentBoard::default()),
             changes: broadcast::channel(256).0,
             ending: Mutex::new(HashMap::new()),
-            restarting: Mutex::new(HashSet::new()),
+            restarts: Restarts::default(),
+            handoffs: Handoffs::default(),
         }
     }
 }
@@ -91,18 +89,19 @@ pub fn front(info: &SessionInfo) -> Front {
     }
 }
 
-/// Whether a program named `name` is the harness `h`: its own name, or its
-/// script's (`codex.js`).
-fn is_harness(name: &str, harness: &str) -> bool {
-    name == harness
-        || name
-            .strip_prefix(harness)
-            .is_some_and(|rest| rest.starts_with('.'))
-}
-
 impl Agents {
     fn board(&self) -> MutexGuard<'_, AgentBoard> {
         locked(&self.board)
+    }
+
+    /// Where pushes go, for the core's job events.
+    pub fn pushes(&self) -> broadcast::Sender<Msg> {
+        self.changes.clone()
+    }
+
+    /// What the board shows for the pane's agent.
+    pub fn status_of(&self, pane: Id) -> Option<PaneAgent> {
+        self.board().status(pane).cloned()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Msg> {
@@ -240,6 +239,7 @@ pub async fn report(state: &Arc<State>, report: serde_json::Value) -> Msg {
         return error(ErrorCode::NotFound, format!("no pane {pane}"));
     }
     let reported_end = r.state == AgentState::Ended;
+    crate::pane_handoff::observe(state, pane, &r.harness, r.state, r.session.as_deref());
     let (change, end) = {
         let mut board = state.agents.board();
         let before = board.status(pane).cloned();
@@ -413,35 +413,6 @@ async fn probe_round(state: &Arc<State>) {
     }
 }
 
-/// How long an agent gets to quit before a restart gives up: inside a
-/// client's default reply timeout (`client::DEFAULT_TIMEOUT`), so the
-/// refusal reaches it.
-pub const QUIT_WITHIN: Duration = Duration::from_secs(8);
-
-/// How a harness is made to quit inside its pane, keeping the session.
-enum Quit {
-    /// SIGTERM to the agent's own process (Claude quits as on `/exit`).
-    Terminate,
-    /// Keys typed into its input box, each a write of its own (Codex reads
-    /// a quit line and its Enter sent together as a paste, and keeps it).
-    Typed(&'static [&'static str]),
-}
-
-/// The pause between the keys of a typed quit: the app's `enterDelay`.
-const KEY_GAP: Duration = Duration::from_millis(300);
-
-/// Ends the pane's place in `Agents::restarting` however a restart ends.
-struct RestartGuard<'a> {
-    agents: &'a Agents,
-    pane: Id,
-}
-
-impl Drop for RestartGuard<'_> {
-    fn drop(&mut self) {
-        locked(&self.agents.restarting).remove(&self.pane);
-    }
-}
-
 /// Why the server cannot reach a pane in zmx or the app.
 pub fn lives_elsewhere(e: &zetty_model::Elsewhere) -> &'static str {
     match e {
@@ -452,142 +423,4 @@ pub fn lives_elsewhere(e: &zetty_model::Elsewhere) -> &'static str {
             "the pane lives in the app until it next restarts or hibernates; ask the app"
         }
     }
-}
-
-/// Quits the pane's agent, waits for the shell to be back in front, and
-/// types the line that resumes the same conversation. Nothing is done
-/// unless the program in front is that agent, and nothing typed if it does
-/// not quit; one restart per pane at a time.
-pub async fn restart(state: &Arc<State>, pane: &str, force: bool) -> Msg {
-    let Ok(pane) = serde_json::from_value::<Id>(serde_json::Value::String(pane.to_owned())) else {
-        return error(ErrorCode::Unsupported, format!("not a pane id: {pane}"));
-    };
-    let ws = state.workspace.workspace();
-    let Some((project, _, p)) = ws.find_pane(pane) else {
-        return error(ErrorCode::NotFound, format!("no pane {pane}"));
-    };
-    if project.hibernated {
-        return error(ErrorCode::Unsupported, "the pane's project is hibernated");
-    }
-    if let Some(e) = &p.elsewhere {
-        return error(ErrorCode::Refused, lives_elsewhere(e));
-    }
-    let Some(agent) = &p.agent else {
-        return error(
-            ErrorCode::Unsupported,
-            "no agent conversation to resume in this pane",
-        );
-    };
-    if !force
-        && matches!(
-            state.agents.state_of(pane),
-            Some(AgentState::Running | AgentState::NeedsAttention)
-        )
-    {
-        return error(
-            ErrorCode::Refused,
-            format!(
-                "the agent in pane {} is running a turn — pass --force to restart it anyway",
-                &pane.to_string()[..8]
-            ),
-        );
-    }
-    let quit = match agent.harness {
-        Harness::Claude => Quit::Terminate,
-        Harness::Codex => Quit::Typed(&["\u{15}", "/quit", "\r"]),
-        Harness::Other(ref h) => {
-            return error(ErrorCode::Unsupported, format!("{h} cannot be restarted"));
-        }
-    };
-    let Some(line) = recovery::resume_for(p, &state.workspace.accounts().all()) else {
-        return error(
-            ErrorCode::Unsupported,
-            "this conversation cannot be resumed safely",
-        );
-    };
-    if !locked(&state.agents.restarting).insert(pane) {
-        return error(ErrorCode::Exists, "this pane's agent is already restarting");
-    }
-    let _guard = RestartGuard {
-        agents: &state.agents,
-        pane,
-    };
-    let harness = agent.harness.clone();
-    let (holders, session) = (state.registry.holders().to_path_buf(), p.session.clone());
-    let job = move || restart_in(&holders, &session, &harness, &quit, &line);
-    match tokio::task::spawn_blocking(job).await {
-        Ok(Ok(())) => Msg::Restarted,
-        Ok(Err(e)) => error(ErrorCode::Internal, e),
-        Err(e) => error(ErrorCode::Internal, e.to_string()),
-    }
-}
-
-fn restart_in(
-    holders: &Path,
-    session: &str,
-    harness: &Harness,
-    quit: &Quit,
-    line: &str,
-) -> Result<(), String> {
-    let started = Instant::now();
-    let harness = String::from(harness.clone());
-    let info = |what: &str| match holder_call(holders, session, Msg::Info, PROBE_TIMEOUT) {
-        Ok(Msg::InfoReply(i)) => Ok(i),
-        Ok(other) => Err(format!("{what}: unexpected answer {other:?}")),
-        Err(e) => Err(format!("{what}: {e}")),
-    };
-    let type_in = |text: &str| -> Result<(), String> {
-        let mut conn = Conn::to_holder(&socket_path(holders, session), "zettyd", PROBE_TIMEOUT)
-            .map_err(|e| e.to_string())?;
-        conn.send(&Frame::Input(text.as_bytes().to_vec()))
-            .map_err(|e| e.to_string())
-    };
-    let now = info("the session did not answer")?;
-    match front(&now) {
-        Front::Shell => {} // already gone: only the resume is left
-        Front::Unknown => {
-            return Err("cannot tell what is running in the pane; nothing was done".into());
-        }
-        Front::Program(name) => {
-            if !name.as_deref().is_some_and(|n| is_harness(n, &harness)) {
-                let what = name.unwrap_or_else(|| "a program it cannot name".into());
-                return Err(format!(
-                    "{what} is in front, not {harness}; nothing was done"
-                ));
-            }
-            match quit {
-                Quit::Terminate => {
-                    let Some(pg) = now.foreground_pgid.filter(|&pg| pg > 1) else {
-                        return Err("could not tell which process is the agent".into());
-                    };
-                    // SAFETY: a signal to the agent's own process, the leader
-                    // of the job in front of the pane's terminal.
-                    unsafe { libc::kill(pg, libc::SIGTERM) };
-                }
-                Quit::Typed(keys) => {
-                    for (i, key) in keys.iter().enumerate() {
-                        if i > 0 {
-                            std::thread::sleep(KEY_GAP);
-                        }
-                        type_in(key)?;
-                    }
-                }
-            }
-            // Counted from the request, so the answer beats the client's
-            // reply timeout.
-            let deadline = started + QUIT_WITHIN;
-            while front(&*info("the session stopped answering")?) != Front::Shell {
-                if Instant::now() > deadline {
-                    return Err(match quit {
-                        Quit::Terminate => "the agent did not quit; nothing was typed".into(),
-                        Quit::Typed(_) => format!(
-                            "{harness} did not quit; its quit line was typed and may still be in its box"
-                        ),
-                    });
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-    }
-    type_in(&format!("{}{line}\r", crate::recovery::CLEAR_LINE))
 }

@@ -265,10 +265,30 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Hand a pane's agent work to a fresh session (the Zetty app's; refused until one is attached)
+    /// Hand a pane's agent work to a fresh session in the same pane: its
+    /// agent writes a brief to ~/.zetty/transfers/<pane>.md, quits, and a
+    /// new session starts on it. Returns once it has started
     Handoff {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
+        #[command(flatten)]
+        target: drive::PaneArgs,
+        /// An account (handle, name or id), or claude / codex for that
+        /// harness's default login. Default: the same login
+        #[arg(long, value_name = "NAME")]
+        to: Option<String>,
+        /// Hand off even while the agent runs a turn (it is interrupted)
+        #[arg(long)]
+        force: bool,
+        /// The pane's own agent is asking (Claude's /z-handoff): nothing is
+        /// typed into it, and the prompt it must submit is printed
+        #[arg(long = "self")]
+        asking: bool,
+        /// Stop a handoff still waiting on its brief
+        #[arg(long, conflicts_with_all = ["to", "force", "asking", "brief_only"])]
+        cancel: bool,
+        /// Quit the agent once the brief is written and start nothing
+        /// (another machine picks it up)
+        #[arg(long)]
+        brief_only: bool,
     },
     /// Move this Mac's zmx panes onto Zetty's server (the Zetty app's; refused until one is attached)
     Migrate {
@@ -326,8 +346,9 @@ enum Command {
         #[arg(long)]
         shell: bool,
     },
-    /// Quit a pane's agent and resume the same conversation; refused while
-    /// it runs a turn unless --force
+    /// Quit a pane's agent and resume the same conversation. Returns once it
+    /// has started; refused while it runs a turn unless --force, which also
+    /// discards a draft in its box
     RestartAgent {
         #[command(flatten)]
         target: drive::PaneArgs,
@@ -571,7 +592,17 @@ fn run(cmd: Command) -> Result<u8, CliError> {
         Command::MoveToSpace { args } => app_verb("move-to-space", &args)?,
         Command::Scratch { args } => app_verb("scratch", &args)?,
         Command::ScratchClear { args } => app_verb("scratch-clear", &args)?,
-        Command::Handoff { args } => app_verb("handoff", &args)?,
+        Command::Handoff {
+            target,
+            to,
+            force,
+            asking,
+            cancel,
+            brief_only,
+        } => outln!(
+            "{}",
+            agent_verbs::handoff(&target, to, asking, force, cancel, brief_only)?
+        ),
         Command::Migrate { args } => app_verb("migrate", &args)?,
         Command::Attach { target, pane } => {
             let args = match target {

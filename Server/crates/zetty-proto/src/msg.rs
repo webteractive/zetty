@@ -2,6 +2,21 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Which of the agent core's jobs an `AgentJob` push is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentJobKind {
+    Restart,
+    Handoff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobPhase {
+    Started,
+    Finished,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Msg {
@@ -343,13 +358,55 @@ pub enum Msg {
     },
     /// Quits the pane's agent and resumes its conversation in the same
     /// pane, keeping the session and its scrollback. Answered with
-    /// `Restarted` once the resume line is typed.
-    /// Refused while the agent runs a turn or waits on its user, unless
-    /// `force`.
+    /// `Restarted` as soon as it has started; how it ended is pushed to
+    /// subscribers as `AgentJob`. Declined while the agent runs a turn,
+    /// unless `force`; with `keep_input` (the default) a draft or a question
+    /// in its box ends it before anything is sent.
     RestartAgent {
         pane: String,
         #[serde(default)]
         force: bool,
+        #[serde(default = "yes")]
+        keep_input: bool,
+    },
+    /// Hands the pane's work to a fresh agent session: its agent writes a
+    /// brief to `~/.zetty/transfers/<pane>.md`, quits, and a new session
+    /// starts on it under `to` (an account or harness; `None` is the same
+    /// login). `asking`: the pane's own agent asked, nothing is typed into
+    /// it and the prompt comes back (`HandoffAsked`). `brief_only`: the
+    /// agent quits and no session starts (`zetty move`). `cancel` calls off
+    /// one still waiting on its brief.
+    Handoff {
+        pane: String,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        asking: bool,
+        #[serde(default)]
+        force: bool,
+        #[serde(default)]
+        cancel: bool,
+        #[serde(default)]
+        brief_only: bool,
+    },
+    HandoffAsked {
+        prompt: String,
+    },
+    HandoffStarted,
+    HandoffCancelled,
+    /// Pushed to subscribers as a restart or handoff job starts relaunching
+    /// a pane's agent and when it ends: `job` is `restart` or `handoff`,
+    /// `phase` `started` or `finished`; a finished one carries the core's
+    /// `finish` (`back`, `did_not_quit`, `kept_input`, …) and the message to
+    /// show, if any.
+    AgentJob {
+        pane: String,
+        job: AgentJobKind,
+        phase: JobPhase,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finish: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// Wakes a hibernated project; each pane that kept an agent's
     /// conversation gets it back as `mode` says: `resume` it, start the

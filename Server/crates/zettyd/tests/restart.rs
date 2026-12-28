@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use common::{Server, fake_harness, server_dir};
 use serde_json::{Value, json};
-use zetty_proto::{ErrorCode, Frame, Msg};
+use zetty_proto::{AgentJobKind, ErrorCode, Frame, JobPhase, Msg};
 use zettyd::client::Conn;
 
 fn edit(conn: &mut Conn, e: Value) -> Value {
@@ -118,6 +118,7 @@ fn restart_quits_and_resumes_the_same_conversation() {
         .request(Msg::RestartAgent {
             pane: pane.clone(),
             force: true,
+            keep_input: false,
         })
         .unwrap()
     {
@@ -133,11 +134,21 @@ fn an_agent_that_will_not_quit_is_left_alone() {
     let (s, pane, session) = server_with_pane(dir.path(), true);
     let mut c = s.conn();
     run_agent(&s, &mut c, &pane, &session);
-    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
-        Msg::Error { code, .. } => assert_eq!(code, ErrorCode::Internal),
+    let mut sub = subscribe(&s);
+    match c
+        .request(Msg::RestartAgent {
+            pane,
+            force: true,
+            keep_input: false,
+        })
+        .unwrap()
+    {
+        Msg::Restarted => {}
         other => panic!("{other:?}"),
     }
-    std::thread::sleep(Duration::from_millis(500));
+    // The app's 30 seconds for an agent to go.
+    let (finish, message) = job_finished(&mut sub, 40);
+    assert_eq!(finish, "did_not_quit", "{message:?}");
     let shown = screen(&mut c, &session);
     assert!(
         !shown.contains("--resume"),
@@ -150,7 +161,14 @@ fn restart_without_a_conversation_is_refused() {
     let dir = server_dir();
     let (s, pane, _) = server_with_pane(dir.path(), false);
     let mut c = s.conn();
-    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
+    match c
+        .request(Msg::RestartAgent {
+            pane,
+            force: true,
+            keep_input: false,
+        })
+        .unwrap()
+    {
         Msg::Error { code, .. } => assert_eq!(code, ErrorCode::Unsupported),
         other => panic!("{other:?}"),
     }
@@ -158,6 +176,7 @@ fn restart_without_a_conversation_is_refused() {
         .request(Msg::RestartAgent {
             pane: "0123456789abcdef0123456789abcdef".into(),
             force: true,
+            keep_input: false,
         })
         .unwrap()
     {
@@ -172,7 +191,14 @@ fn restart_quits_and_resumes_codex() {
     let (s, pane, session) = server_with_pane(dir.path(), false);
     let mut c = s.conn();
     run_harness(&s, &mut c, &pane, &session, "codex");
-    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
+    match c
+        .request(Msg::RestartAgent {
+            pane,
+            force: true,
+            keep_input: false,
+        })
+        .unwrap()
+    {
         Msg::Restarted => {}
         other => panic!("{other:?}: {}", screen(&mut c, &session)),
     }
@@ -189,7 +215,14 @@ fn two_restarts_at_once_resume_once() {
         let ask = || {
             let mut c = s.conn();
             let pane = pane.clone();
-            move || c.request(Msg::RestartAgent { pane, force: true }).unwrap()
+            move || {
+                c.request(Msg::RestartAgent {
+                    pane,
+                    force: true,
+                    keep_input: false,
+                })
+                .unwrap()
+            }
         };
         let a = t.spawn(ask());
         let b = t.spawn(ask());
@@ -240,7 +273,14 @@ fn restart_leaves_another_program_alone() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let front = info(&mut c, &session).foreground_pgid;
-    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
+    match c
+        .request(Msg::RestartAgent {
+            pane,
+            force: true,
+            keep_input: false,
+        })
+        .unwrap()
+    {
         Msg::Error { .. } => {}
         other => panic!("restarted over another program: {other:?}"),
     }
@@ -266,7 +306,14 @@ fn restart_types_nothing_into_an_old_holder() {
     old.foreground = None;
     let socket = zetty_proto::local::socket_path(&dir.path().join("holders"), &session);
     let fake = common::FakeHolder::start(&socket, old);
-    match c.request(Msg::RestartAgent { pane, force: true }).unwrap() {
+    match c
+        .request(Msg::RestartAgent {
+            pane,
+            force: true,
+            keep_input: false,
+        })
+        .unwrap()
+    {
         Msg::Error { .. } => {}
         other => panic!("{other:?}"),
     }
@@ -291,6 +338,7 @@ fn a_half_typed_shell_line_is_cleared_before_the_resume() {
         .request(Msg::RestartAgent {
             pane: pane.clone(),
             force: true,
+            keep_input: false,
         })
         .unwrap()
     {
@@ -363,4 +411,133 @@ fn sessions_left_to_end_are_ended_after_a_restart() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(listed(&mut c).iter().any(|i| i.name == kept.name));
+}
+
+/// The restart job's end, as pushed to a subscriber: (finish, message).
+fn job_finished(sub: &mut Conn, secs: u64) -> (String, Option<String>) {
+    sub.set_timeout(Some(Duration::from_millis(200))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    let mut seen = Vec::new();
+    while Instant::now() < deadline {
+        match sub.recv() {
+            Ok(Some(Frame::Control(Msg::AgentJob {
+                job,
+                phase,
+                finish,
+                message,
+                ..
+            }))) if job == AgentJobKind::Restart && phase == JobPhase::Finished => {
+                return (finish.unwrap_or_default(), message);
+            }
+            Ok(Some(Frame::Control(m))) => seen.push(m),
+            _ => {}
+        }
+    }
+    panic!("no restart finished within {secs}s; saw {seen:?}");
+}
+
+fn subscribe(s: &Server) -> Conn {
+    let mut sub = s.conn();
+    assert!(matches!(
+        sub.request(Msg::Subscribe).unwrap(),
+        Msg::WorkspaceChanged { .. }
+    ));
+    sub
+}
+
+// R1: the answer comes as the restart starts; how it went is pushed.
+#[test]
+fn restart_answers_at_once_and_pushes_the_outcome() {
+    let dir = server_dir();
+    let (s, pane, session) = server_with_pane(dir.path(), false);
+    let mut c = s.conn();
+    run_agent(&s, &mut c, &pane, &session);
+    let mut sub = subscribe(&s);
+    let asked = Instant::now();
+    match c
+        .request(Msg::RestartAgent {
+            pane: pane.clone(),
+            force: true,
+            keep_input: false,
+        })
+        .unwrap()
+    {
+        Msg::Restarted => {}
+        other => panic!("{other:?}"),
+    }
+    assert!(asked.elapsed() < Duration::from_secs(2), "answered at once");
+    let (finish, message) = job_finished(&mut sub, 20);
+    assert_eq!(finish, "back", "{message:?}: {}", screen(&mut c, &session));
+    wait_for_screen(&mut c, &session, "fake-claude args=--resume conv-1", 1);
+}
+
+// R7: a draft in the agent's box is never discarded unasked: the restart
+// ends before anything is sent, and says why.
+#[test]
+fn restart_refuses_a_draft_without_force() {
+    let dir = server_dir();
+    let root = dir.path().to_owned();
+    let home = common::private_dirs(&root, "home");
+    let bin = common::private_dirs(&root, "fakebin");
+    std::fs::write(bin.join("claude"), include_str!("fixtures/fake-claude.pl")).unwrap();
+    let shell = bin.join("shell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\nPATH='{}':$PATH\nexport PATH\nexec /bin/sh -i\n",
+            bin.display()
+        ),
+    )
+    .unwrap();
+    for f in [bin.join("claude"), shell.clone()] {
+        std::fs::set_permissions(f, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    }
+    let s = Server::start_env(
+        &root.join("server"),
+        &[
+            ("SHELL", shell.to_str().unwrap()),
+            ("HOME", home.to_str().unwrap()),
+        ],
+    );
+    let mut c = s.conn();
+    let a = edit(
+        &mut c,
+        json!({"type": "new_project", "name": "p", "root": "/tmp", "preserve": true}),
+    );
+    let project = a["project"].as_str().unwrap().to_owned();
+    let a = edit(
+        &mut c,
+        json!({"type": "new_tab", "project": project, "cwd": "/tmp", "owner": "server"}),
+    );
+    let pane = a["created"][0]["id"].as_str().unwrap().to_owned();
+    let session = a["created"][0]["session"].as_str().unwrap().to_owned();
+    type_into(&s, &session, "FAKE_MODE=draft FAKE_SESSION=conv-1 claude\r");
+    wait_for_screen(&mut c, &session, "half typed", 1);
+    let report = json!({"pane": pane, "harness": "claude", "state": "idle", "at": 1.0,
+                        "session": "conv-1", "cwd": "/tmp", "config": ""});
+    assert!(matches!(
+        c.request(Msg::AgentReport { report }).unwrap(),
+        Msg::Reported
+    ));
+    let mut sub = subscribe(&s);
+    match c
+        .request(Msg::RestartAgent {
+            pane: pane.clone(),
+            force: false,
+            keep_input: true,
+        })
+        .unwrap()
+    {
+        Msg::Restarted => {}
+        other => panic!("{other:?}"),
+    }
+    let (finish, message) = job_finished(&mut sub, 20);
+    assert_eq!(finish, "kept_input");
+    assert!(
+        message
+            .unwrap_or_default()
+            .contains("restart with --force to discard it")
+    );
+    let starts = std::fs::read_to_string(home.join("claude-starts.log")).unwrap_or_default();
+    assert_eq!(starts.lines().count(), 1, "nothing was restarted: {starts}");
 }

@@ -182,6 +182,31 @@ fn agent_core_messages_round_trip() {
             raised: false,
             finished: true,
         },
+        Msg::RestartAgent {
+            pane: "p".into(),
+            force: false,
+            keep_input: false,
+        },
+        Msg::Handoff {
+            pane: "p".into(),
+            to: Some("codex".into()),
+            asking: true,
+            force: false,
+            cancel: false,
+            brief_only: true,
+        },
+        Msg::HandoffAsked {
+            prompt: "Write a handoff brief".into(),
+        },
+        Msg::HandoffStarted,
+        Msg::HandoffCancelled,
+        Msg::AgentJob {
+            pane: "p".into(),
+            job: zetty_proto::AgentJobKind::Restart,
+            phase: zetty_proto::JobPhase::Finished,
+            finish: Some("back".into()),
+            message: None,
+        },
     ] {
         let bytes = encode(&Frame::Control(m.clone()));
         assert_eq!(
@@ -197,6 +222,25 @@ fn agent_core_messages_round_trip() {
             hibernating: false
         }
     );
+    // An older client's restart keeps what the box holds.
+    let old: Msg = serde_json::from_str(r#"{"type":"restart_agent","pane":"p"}"#).unwrap();
+    assert!(matches!(
+        old,
+        Msg::RestartAgent {
+            keep_input: true,
+            force: false,
+            ..
+        }
+    ));
+    let old: Msg = serde_json::from_str(r#"{"type":"handoff","pane":"p"}"#).unwrap();
+    assert!(matches!(
+        old,
+        Msg::Handoff {
+            to: None,
+            brief_only: false,
+            ..
+        }
+    ));
     let at: Msg = serde_json::from_str(
         r#"{"type":"agent_attention","pane":"p","raised":true,"finished":false}"#,
     )

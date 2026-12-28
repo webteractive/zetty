@@ -238,6 +238,7 @@ fn restart_agent_refuses_a_running_turn() {
         .request(Msg::RestartAgent {
             pane: x.pane.clone(),
             force: false,
+            keep_input: true,
         })
         .unwrap()
     {
@@ -253,20 +254,15 @@ fn restart_agent_refuses_a_running_turn() {
         }
         other => panic!("{other:?}"),
     }
-    report(&mut x.c, &x.pane, "needs_attention");
-    assert!(matches!(
-        x.c.request(Msg::RestartAgent {
-            pane: x.pane.clone(),
-            force: false
-        })
-        .unwrap(),
-        Msg::Error { .. }
-    ));
+    // A question waiting is not refused by its status, as in the app: the
+    // restart reads the box and ends before sending anything when the
+    // question is on it (`restart_refuses_a_draft_without_force`).
     report(&mut x.c, &x.pane, "idle");
     assert!(matches!(
         x.c.request(Msg::RestartAgent {
             pane: x.pane.clone(),
-            force: false
+            force: false,
+            keep_input: true
         })
         .unwrap(),
         Msg::Restarted

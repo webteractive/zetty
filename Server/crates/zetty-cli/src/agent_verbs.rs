@@ -182,9 +182,44 @@ pub fn restart_agent(args: &PaneArgs, force: bool) -> Result<String, CliError> {
         Msg::RestartAgent {
             pane: pane.id,
             force,
+            // --force discards what the box holds, as the app's does.
+            keep_input: !force,
         },
     )? {
-        Msg::Restarted => Ok(format!("Restarted the agent in pane {}.", pane.short)),
+        // Answered once it has started, in the app's word.
+        Msg::Restarted => Ok("restarting".into()),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// `handoff`: hands the pane's agent work to a fresh session, through the
+/// server, in the app's words: "handing off", "cancelled", or for `--self`
+/// the prompt the asking agent submits itself.
+pub fn handoff(
+    args: &PaneArgs,
+    to: Option<String>,
+    asking: bool,
+    force: bool,
+    cancel: bool,
+    brief_only: bool,
+) -> Result<String, CliError> {
+    let mut sup = client::supervisor()?;
+    let pane = drive::find(&mut sup, args)?;
+    pane.reachable()?;
+    match request(
+        &mut sup,
+        Msg::Handoff {
+            pane: pane.id,
+            to,
+            asking,
+            force,
+            cancel,
+            brief_only,
+        },
+    )? {
+        Msg::HandoffAsked { prompt } => Ok(prompt),
+        Msg::HandoffStarted => Ok("handing off".into()),
+        Msg::HandoffCancelled => Ok("cancelled".into()),
         other => Err(unexpected(&other)),
     }
 }
