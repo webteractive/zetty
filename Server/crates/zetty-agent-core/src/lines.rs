@@ -148,6 +148,17 @@ pub fn login_config_dir(
         .map(|(_, dir)| dir)
 }
 
+/// The account id `harness` runs under in this pane (`DEFAULT_ID` for its
+/// own login).
+pub fn login_account_id(
+    harness: &Harness,
+    running_account: Option<&str>,
+    spawned_account: Option<&str>,
+    accounts: &AccountList,
+) -> String {
+    harness_login(harness, running_account, spawned_account, accounts).0
+}
+
 /// `AgentAccountResolver.harnessAccount`: the running override, then the
 /// spawn account, each only when it is this harness's; the account's id and
 /// its variable, or the default login (no variable).

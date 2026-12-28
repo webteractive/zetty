@@ -6,6 +6,7 @@ pub mod accounts;
 pub mod compact;
 pub mod foreground;
 pub mod lines;
+pub mod pane_handoff;
 pub mod relaunch;
 pub mod restart;
 pub mod seams;

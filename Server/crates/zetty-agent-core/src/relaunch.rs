@@ -336,7 +336,9 @@ pub struct RelaunchJob<'a> {
     pub clock: &'a dyn Clock,
     pub old: Harness,
     pub returning: Harness,
-    /// The resume (or launch) line, or `find_line` looks it up first.
+    /// The resume (or launch) line, or `find_line` looks it up first. With
+    /// neither, the job only quits the agent: it ends `Back` once the shell
+    /// is in front (a brief-only handoff).
     pub line: Option<String>,
     pub find_line: Option<Box<dyn FnOnce() -> Option<String> + Send + 'a>>,
     /// The word the new agent's input is looked for below.
@@ -352,12 +354,13 @@ pub struct RelaunchJob<'a> {
 pub fn run_relaunch(job: RelaunchJob, t: &RelaunchTiming) -> Finish {
     let pane = job.pane;
     // The way back is settled before the way out is taken.
-    let line = match job.line {
-        Some(l) => l,
-        None => match job.find_line.and_then(|f| f()) {
-            Some(l) => l,
+    let line = match (job.line, job.find_line) {
+        (Some(l), _) => Some(l),
+        (None, Some(find)) => match find() {
+            Some(l) => Some(l),
             None => return Finish::NoLine,
         },
+        (None, None) => None,
     };
     if job.keeping_input
         && let Ok(screen) = pane.screen()
@@ -410,9 +413,12 @@ pub fn run_relaunch(job: RelaunchJob, t: &RelaunchTiming) -> Finish {
                     let _ = pane.send(keys::ENTER);
                 }
             }
-            Step::SendLine => {
-                let _ = pane.send(&typed(&line));
-            }
+            Step::SendLine => match &line {
+                Some(line) => {
+                    let _ = pane.send(&typed(line));
+                }
+                None => return Finish::Back,
+            },
             Step::Finish(f) => return f,
         }
         job.clock.sleep(t.poll);

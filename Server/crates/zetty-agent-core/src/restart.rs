@@ -63,7 +63,7 @@ pub const NO_SESSION: &str = "No session to resume was found for this pane.";
 pub const KEPT_INPUT: &str = "Its prompt box holds text that has not been sent, or a question \
 waiting for an answer. Send or clear it, or restart with --force to discard it.";
 
-fn display_name(h: &Harness) -> String {
+pub(crate) fn display_name(h: &Harness) -> String {
     match h {
         Harness::Claude => "Claude".into(),
         Harness::Codex => "Codex".into(),
@@ -93,7 +93,7 @@ pub struct Restarts {
 }
 
 /// Takes the pane off the in-flight set however the job ends.
-struct Claim {
+pub(crate) struct Claim {
     running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pane: String,
 }
@@ -117,7 +117,7 @@ impl Restarts {
     }
 
     /// Takes the pane for a job, or `None` when one already runs there.
-    fn claim(&self, pane: &str) -> Option<(Claim, Arc<AtomicBool>)> {
+    pub(crate) fn claim(&self, pane: &str) -> Option<(Claim, Arc<AtomicBool>)> {
         let mut running = self.running.lock().unwrap();
         if running.contains_key(pane) {
             return None;
