@@ -94,7 +94,8 @@ final class ServerAppLinkRunner: @unchecked Sendable {
     }
 
     private func carry(_ call: ServerAppLink.Call, on link: ServerAppLink) {
-        switch ServerAppCalls.plan(verb: call.verb, argv: call.argv, cwd: call.cwd, origin: call.origin) {
+        switch ServerAppCalls.plan(verb: call.verb, argv: call.argv, cwd: call.cwd, pane: call.pane,
+                                   origin: call.origin) {
         case .refuse(let why):
             link.reply(call.id, output: "", error: why)
         case let .run(arguments, cwd):

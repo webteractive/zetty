@@ -8,7 +8,7 @@ import ZettyServer
 /// `ServerMigration`'s; the moves are the zmx move pipeline with target
 /// `.server`. Main thread; the server is only ever waited for off it.
 extension AppDelegate {
-    func requestServerMigration(pane: String?, project: String?, force: Bool, dryRun: Bool,
+    func requestServerMigration(pane: String?, project: String?, force: Bool, dryRun: Bool, asker: String?,
                                 completion: @escaping (Result<ServerMigrationReport, ControlError>) -> Void) {
         guard let tvc = terminalViewController else {
             return completion(.failure(.protocolError("Zetty is still starting up")))
@@ -25,14 +25,20 @@ extension AppDelegate {
         }
         let scope: ServerMigration.Scope = pane.map { .pane($0) } ?? project.map { .project($0) } ?? .all
         let plan: ServerMigration.Plan
-        switch ServerMigration.plan(facts, scope: scope, matchProject: { workspace.project(matching: $0).map(\.id) }) {
+        // `--asker` from zetty-rs may be a short id; the full one from the env.
+        let askerID = asker.flatMap { asker in
+            UUID(uuidString: asker) ?? facts.flatMap(\.panes).map(\.id)
+                .first { SessionPersistence.shortID(for: $0) == asker.lowercased().prefix(8) }
+        }
+        switch ServerMigration.plan(facts, scope: scope, asker: askerID,
+                                    matchProject: { workspace.project(matching: $0).map(\.id) }) {
         case .failure(let error): return completion(.failure(error))
         case .success(let planned): plan = planned
         }
+        let names = { (ids: [UUID]) in ids.compactMap { id in workspace.projects.first { $0.id == id }?.name } }
         let report = ServerMigrationReport(
             dryRun: dryRun, serverTurnedOn: !appConfig.serverEnabled,
-            switched: plan.switchOn.compactMap { id in workspace.projects.first { $0.id == id }?.name },
-            homePanes: plan.homePanes != nil, left: plan.left)
+            switched: names(plan.switchOn), serverPanes: names(plan.serverPanesOn), left: plan.left)
         if dryRun {
             return tvc.requestServerMoves(Array(plan.panes.keys), force: force, dryRun: true) { moving, left in
                 var report = report
@@ -45,11 +51,14 @@ extension AppDelegate {
             guard let self else { return }
             self.switchAndMove(plan, report: report, force: force, completion: completion)
         }
-        guard !appConfig.serverEnabled else { return proceed() }
-        // The same path as `zetty config set zetty-server true`.
-        if case .error(let message) = handleConfigCommand(ConfigCommand(action: .set, key: "zetty-server", value: "true")) {
+        let turnedOn = !appConfig.serverEnabled
+        if turnedOn, case .error(let message) = handleConfigCommand(
+            ConfigCommand(action: .set, key: "zetty-server", value: "true")) {
+            // The same path as `zetty config set zetty-server true`.
             return completion(.failure(.protocolError("couldn't turn on zetty-server: \(message)")))
         }
+        // Asked every time, the setting on or not: a pane moved onto a
+        // server that doesn't answer loses its session for a dead one.
         let socket = serverSocket
         DispatchQueue.global(qos: .userInitiated).async {
             let deadline = Date().addingTimeInterval(ServerMigration.serverStartWait)
@@ -61,8 +70,9 @@ extension AppDelegate {
             DispatchQueue.main.async {
                 guard answered else {
                     let wait = Int(ServerMigration.serverStartWait)
-                    return completion(.failure(.protocolError(
-                        "Zetty's server didn't answer within \(wait) s; nothing was switched")))
+                    return completion(.failure(.protocolError(turnedOn
+                        ? "Zetty's server didn't answer within \(wait) s of being turned on; nothing was switched"
+                        : "Zetty's server isn't answering (waited \(wait) s); nothing was switched")))
                 }
                 proceed()
             }
@@ -78,10 +88,9 @@ extension AppDelegate {
         }
         var report = report
         report.switched = []
-        if let home = plan.homePanes, let runtime = tvc.workspace.projects.first(where: { $0.id == home }) {
-            runtime.newPanesOnServer = true
-            scheduleSave()
-        }
+        let panesOn = tvc.workspace.projects.filter { plan.serverPanesOn.contains($0.id) }
+        for runtime in panesOn { runtime.newPanesOnServer = true }
+        if !panesOn.isEmpty { scheduleSave() }
         var refused: Set<UUID> = []
         var pending = plan.switchOn
         func next() {

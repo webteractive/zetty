@@ -1084,14 +1084,17 @@ public enum ControlCLI {
 
           --all             every project (the default)
           --project <name>  one project (its name or id)
-          <pane>            one pane (a unique prefix of its 8-hex id)
+          <pane>            one pane (a unique prefix of its 8-hex id); its
+                            project is switched whole
           --force           also move busy panes, ending what runs in them
           --dry-run         say what it would do, and do nothing
           --json            print the answer as JSON
 
         Without --force a pane is left, with the reason, while anything but an
-        idle shell or an agent at rest runs in it (the pane you run this from
-        included), or another Mac shows it. Scratch projects stay as they are.
+        idle shell or an agent at rest runs in it, or another Mac shows it. A
+        pane being typed in moves once it has been quiet for 30 seconds. The
+        pane you run this from never moves. Scratch projects stay as they are.
+        It exits 1 when a project can't be switched or a named pane is left.
 
         DESTRUCTIVE with --force: ends the commands busy panes are running.
         """,
@@ -1554,6 +1557,9 @@ public enum ControlCLI {
         var force = false
         var dryRun = false
         var json = false
+        // The pane this runs in, never moved: given by the app when zetty-rs
+        // forwarded the verb, else this process's own.
+        var asker = ProcessInfo.processInfo.environment["ZETTY_SURFACE"].flatMap { $0.isEmpty ? nil : $0 }
         var index = 0
         func usage(_ message: String) -> Int32 {
             FileHandle.standardError.write(Data("Zetty: \(message)\n".utf8))
@@ -1570,6 +1576,10 @@ public enum ControlCLI {
                 index += 1
                 guard index < arguments.count, project == nil else { return usage("--project needs one value") }
                 project = arguments[index]
+            case "--asker":
+                index += 1
+                guard index < arguments.count else { return usage("--asker needs a pane") }
+                asker = arguments[index]
             default:
                 guard !argument.hasPrefix("-"), pane == nil else {
                     return usage("unexpected argument \"\(argument)\"")
@@ -1581,7 +1591,8 @@ public enum ControlCLI {
         guard [all, pane != nil, project != nil].filter({ $0 }).count <= 1 else {
             return usage("name one pane, one --project, or --all")
         }
-        let request = ControlRequest.serverMigrate(pane: pane, project: project, force: force, dryRun: dryRun)
+        let request = ControlRequest.serverMigrate(pane: pane, project: project, force: force,
+                                                   dryRun: dryRun, asker: asker)
         let response = transport.map { $0.send(request) }
             ?? socketRoundTrip(request, timeout: ServerMigration.serverStartWait + 30)
         switch response {
@@ -1593,8 +1604,10 @@ public enum ControlCLI {
             } else {
                 for line in serverMigrationLines(report) { print(line) }
             }
-            // A named pane that stays put is the caller's error.
-            return pane != nil && !report.left.isEmpty ? 1 : 0
+            // A refused project, or a named pane that stays put, is the
+            // caller's error, said on stderr too.
+            if let why = serverMigrationFailure(report, namedPane: pane != nil) { return failure(why) }
+            return 0
         case .error(let message): return failure(message)
         default: return failure("unexpected response")
         }
@@ -1745,17 +1758,33 @@ public enum ControlCLI {
         var lines: [String] = []
         if report.serverTurnedOn { lines.append(dry ? "would turn on Zetty's server" : "turned on Zetty's server") }
         lines += report.switched.map { dry ? "would switch \($0) to Zetty's server" : "switched \($0) to Zetty's server" }
-        if report.homePanes {
-            lines.append(dry ? "Home: new panes would start on Zetty's server" : "Home: new panes start on Zetty's server")
+        lines += report.serverPanes.map {
+            dry ? "\($0): new panes would start on Zetty's server" : "\($0): new panes start on Zetty's server"
         }
-        lines += report.refused.map { "couldn't switch \($0.project): \($0.reason); its panes stay in zmx" }
+        lines += report.refused.map(refusalLine)
         lines += report.moving.map {
             (dry ? "would move " : "moving ") + "\($0.pane) (\($0.project)) to Zetty's server"
         }
-        lines += report.left.map { "left \($0.pane) (\($0.project)): \($0.reason ?? "not moved")" }
+        lines += report.left.map(leftLine)
         guard !lines.isEmpty else { return ["every pane already runs on Zetty's server"] }
-        if !dry, !report.left.isEmpty { lines.append("run zetty migrate again to move the ones left") }
+        let retryable = report.left.contains { !ServerMigration.permanentReasons.contains($0.reason ?? "") }
+        if !dry, retryable { lines.append("run zetty migrate again to move the ones left") }
         return lines
+    }
+
+    private static func refusalLine(_ refusal: ServerMigrationReport.Refusal) -> String {
+        "couldn't switch \(refusal.project): \(refusal.reason); its panes stay in zmx"
+    }
+
+    private static func leftLine(_ pane: ServerMigrationReport.Pane) -> String {
+        "left \(pane.pane) (\(pane.project)): \(pane.reason ?? "not moved")"
+    }
+
+    /// Why `zetty migrate` exits 1, for stderr (all `zetty-rs` carries back):
+    /// a project it could not switch, or the named pane left. nil: exit 0.
+    public static func serverMigrationFailure(_ report: ServerMigrationReport, namedPane: Bool) -> String? {
+        let lines = report.refused.map(refusalLine) + (namedPane ? report.left.map(leftLine) : [])
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     private static func runNewTab(_ arguments: [String]) -> Int32 {

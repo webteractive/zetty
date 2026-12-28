@@ -225,9 +225,11 @@ bundled as the fallback whenever it is off.
   auto-migration puts in its place (`ServerPanes.ExistingPanes`, fed by
   `onPaneReplaced`; the `zmxSessionLive` input of `ServerPanes.backend`). **`zetty migrate`**
   (`AppDelegate+ServerMigration`, plan in `ServerMigration`) turns
-  `zetty-server` on through `zetty config`'s path and waits up to
-  `serverStartWait` (20 s) for the server to answer (else nothing is
-  switched), sets Home's Server Panes, switches each other project with
+  `zetty-server` on through `zetty config`'s path if needed and, on or not,
+  waits up to `serverStartWait` (20 s) for the server to answer (else
+  nothing is switched: a pane moved onto a dead server loses its session),
+  turns Server Panes on for Home and for any Server Project that had it
+  unticked (`serverPanesOn`), switches each other project with
   `setServerOwned(…, reportFailure: .toCaller)` one after another (a
   refused one keeps every pane in zmx; a hibernated one only switches, and
   `forgetZmxPanes` drops its panes from `ExistingPanes` so they wake on the
@@ -237,9 +239,18 @@ bundled as the fallback whenever it is off.
   puts it on the server; its launch is wrapped by `ServerPanes.replaying`,
   which prints the screen the zmx move captured under a faint `── moved to
   Zetty's server ──` and execs the pane's command (the file and the divider
-  are positional arguments, never script text). A server move refuses a
-  project whose Server Panes is off at the swap. The asking pane is busy, so
-  it is left; running it again moves what was left. A server pane is
+  are positional arguments, never script text). A server move refuses, at
+  the swap, a project whose Server Panes is off or a server turned off. The
+  asking pane is never moved: the CLI sends it (`asker`, `$ZETTY_SURFACE`;
+  through `zetty-rs`, `ServerAppCalls` adds `--asker` from the call's pane,
+  `$ZETTY_PANE` else `$ZETTY_SURFACE`). The server target applies the typing
+  rule in every mode: a pane typed in within 30 s is queued anyway and goes
+  back in the queue each time it is still being typed in
+  (`requeueTypedServerMove`). A pane already moved while a second run was
+  deciding is reported as neither. Running it again moves what a rerun can
+  (the hint is left out for `ServerMigration.permanentReasons`); a refused
+  project or a named pane left exits 1 with the reason on stderr, which is
+  all `zetty-rs` carries back. A server pane is
   `Surface.onServer` for good, setting off or not: never both paths.
   `SurfaceRegistry.surfaceBackend` gives it libghostty's in-memory backend
   and no `command`/`env`; `ServerPaneHost` opens its session

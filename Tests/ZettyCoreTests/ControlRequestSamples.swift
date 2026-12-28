@@ -54,7 +54,7 @@ enum ControlRequestSamples {
         .remoteSignIn,
         .remoteRun(machine: "mini", request: .focus(target: .pane("ab12cd34"))),
         .zmxMigrate(pane: "ab12cd34", force: true),
-        .serverMigrate(pane: "ab12cd34", project: "web", force: true, dryRun: true),
+        .serverMigrate(pane: "ab12cd34", project: "web", force: true, dryRun: true, asker: "C82E9D78-C121-4F71-9C9F-35468E8E08D7"),
         .config(ConfigCommand(action: .set, key: "color", value: "sky", add: true, all: true, project: "web")),
     ]
 

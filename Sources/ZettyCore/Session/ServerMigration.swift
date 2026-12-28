@@ -12,6 +12,11 @@ public enum ServerMigration {
     /// The reason a pane of a project that doesn't preserve its sessions is
     /// left: it runs a plain shell, so moving it would only end that shell.
     public static let notPreserved = "it isn't preserved, so it has no session to move"
+    /// The reason the pane `zetty migrate` runs in is left.
+    public static let askingPane = "it is running zetty migrate; run it from another pane to move this one"
+
+    /// Reasons a rerun cannot change: no "run it again" hint for them.
+    public static let permanentReasons: Set<String> = [notPreserved, askingPane]
 
     public struct PaneFacts: Equatable, Sendable {
         public let id: UUID
@@ -60,8 +65,10 @@ public enum ServerMigration {
         /// Projects to make Server Projects, hibernated ones included (they
         /// wake on the server).
         public var switchOn: [UUID] = []
-        /// Home, when its Server Panes is off: Home is never a Server Project.
-        public var homePanes: UUID?
+        /// Projects whose Server Panes is turned on: Home (never a Server
+        /// Project), and a Server Project whose Server Panes was unticked,
+        /// else its moved panes would start in zmx again.
+        public var serverPanesOn: [UUID] = []
         /// Each pane to move, with its project.
         public var panes: [UUID: UUID] = [:]
         /// Panes that cannot move at all, with the reason.
@@ -70,9 +77,10 @@ public enum ServerMigration {
 
     /// What `scope` switches and moves. Scratch projects are never in it;
     /// panes come only from awake projects, and one already on the server
-    /// is skipped. `matchProject` resolves a project name (the workspace's
-    /// `project(matching:)`).
-    public static func plan(_ projects: [ProjectFacts], scope: Scope,
+    /// is skipped. `asker`, the pane running the command, is left whatever
+    /// the probe sees. `matchProject` resolves a project name (the
+    /// workspace's `project(matching:)`).
+    public static func plan(_ projects: [ProjectFacts], scope: Scope, asker: UUID? = nil,
                             matchProject: (String) -> Result<UUID, SettingRefusal>)
         -> Result<Plan, ControlError> {
         let eligible = projects.filter { !$0.isScratch }
@@ -105,14 +113,18 @@ public enum ServerMigration {
         }
         var plan = Plan()
         for project in targets {
-            if project.isHome {
-                if !project.newPanesOnServer { plan.homePanes = project.id }
-            } else if !project.serverOwned {
+            if !project.isHome, !project.serverOwned {
+                // The switch turns Server Panes on itself.
                 plan.switchOn.append(project.id)
+            } else if !project.newPanesOnServer {
+                plan.serverPanesOn.append(project.id)
             }
             guard !project.isHibernated else { continue }
             for pane in project.panes where !pane.onServer && (onlyPane == nil || onlyPane == pane.id) {
-                if project.preserves {
+                if pane.id == asker {
+                    plan.left.append(.init(pane: SessionPersistence.shortID(for: pane.id),
+                                           project: project.name, reason: askingPane))
+                } else if project.preserves {
                     plan.panes[pane.id] = project.id
                 } else {
                     plan.left.append(.init(pane: SessionPersistence.shortID(for: pane.id),

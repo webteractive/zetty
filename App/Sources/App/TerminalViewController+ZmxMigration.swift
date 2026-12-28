@@ -10,6 +10,8 @@ final class ZmxMigrationState {
     /// The pane being moved now. One at a time, so a failure can't cascade
     /// and the screen never churns.
     var inFlight: UUID?
+    /// Where `inFlight` is going.
+    var inFlightTarget: ZmxMigrationPolicy.Target = .bundledZmx
     /// A pass is reading the panes (off main).
     var passRunning = false
     var passScheduled = false
@@ -168,6 +170,7 @@ extension TerminalViewController {
                   let next = decisions.first(where: { if case .move = $0.verdict { return true }; return false })
             else { return }
             self.zmxMigration.inFlight = next.candidate.surfaceID
+            self.zmxMigration.inFlightTarget = .bundledZmx
             self.captureAndMove(next, mode: .automatic, target: .bundledZmx)
         }
     }
@@ -309,19 +312,28 @@ extension TerminalViewController {
             var left: [ServerMigrationReport.Pane] = []
             for decision in decisions {
                 let id = decision.candidate.surfaceID
+                // Moved while this was decided (a run still going): neither
+                // moving nor left, it is done.
+                guard self.workspace.surface(with: id).map({ !$0.onServer }) ?? false else { continue }
                 let entry = { (reason: String?) in
                     ServerMigrationReport.Pane(pane: SessionPersistence.shortID(for: id),
                                                project: self.workspace.project(containing: id)?.name ?? "",
                                                reason: reason)
                 }
-                if self.zmxMigration.inFlight == id || self.zmxMigration.queued.contains(where: { $0.surface == id }) {
-                    moving.append(entry(nil))
+                let queued = self.zmxMigration.queued.first { $0.surface == id }?.target
+                if let already = self.zmxMigration.inFlight == id ? self.zmxMigration.inFlightTarget : queued {
+                    if already == .server {
+                        moving.append(entry(nil))
+                    } else {
+                        left.append(entry("it is moving onto the bundled zmx now; run zetty migrate again after"))
+                    }
                     continue
                 }
                 switch decision.verdict {
                 case .current:
                     continue
-                case .move:
+                case .move, .wait(.typing):
+                    // One being typed in moves once it has been quiet a while.
                     moving.append(entry(nil))
                     if !dryRun { self.zmxMigration.queued.append((id, mode, .server)) }
                 case .wait(let reason):
@@ -425,10 +437,12 @@ extension TerminalViewController {
             return continueZmxMigration()
         }
         zmxMigration.inFlight = surfaceID
+        zmxMigration.inFlightTarget = target
         decideZmxMigration([candidate], mode: mode, target: target) { [weak self] decisions in
             guard let self else { return }
             guard let decision = decisions.first, case .move = decision.verdict else {
                 if let decision = decisions.first, case .wait(let reason) = decision.verdict {
+                    if target == .server, reason == .typing { self.requeueTypedServerMove(surfaceID, mode: mode) }
                     ZettyLog.lifecycle.log("\(Self.logPrefix(target)): left \(candidate.session) (\(candidate.version)): \(reason.description)")
                 }
                 return self.finishZmxMove()
@@ -462,7 +476,12 @@ extension TerminalViewController {
                 self.decideZmxMigration([fresh], mode: mode, target: target) { [weak self] decisions in
                     guard let self else { return }
                     guard let now = decisions.first, now.verdict == decision.verdict else {
-                        if case .wait(let reason) = decisions.first?.verdict { return leave(reason.description) }
+                        if case .wait(let reason) = decisions.first?.verdict {
+                            if target == .server, reason == .typing {
+                                self.requeueTypedServerMove(candidate.surfaceID, mode: mode)
+                            }
+                            return leave(reason.description)
+                        }
                         return leave("it changed while its screen was read")
                     }
                     if self.completeZmxMove(now, newID: newID, snapshot: captured ? path : nil, target: target) {
@@ -504,8 +523,8 @@ extension TerminalViewController {
               let project = workspace.project(containing: oldID),
               !project.isHibernated, hibernationsInProgress[project.id] == nil,
               // A server move needs the project's new panes on the server,
-              // else the replacement would start in zmx again.
-              target == .bundledZmx || project.newPanesOnServer,
+              // and the server on, else the replacement would start in zmx.
+              target == .bundledZmx || (project.newPanesOnServer && serverPanes?.serverEnabled == true),
               // A restart or handoff the person started while the screen
               // was read and the pane decided again owns the session now.
               !zmxJobInFlight(oldID, in: project)
@@ -559,6 +578,17 @@ extension TerminalViewController {
             ZettyLog.lifecycle.log("migrate: moved \(decision.candidate.session) to \(ServerPanes.sessionName(for: newID))")
         }
         return true
+    }
+
+    /// A server move held back by typing goes back in the queue once the
+    /// pane could be quiet, rather than being dropped.
+    private func requeueTypedServerMove(_ id: UUID, mode: ZmxMigrationPolicy.Mode) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + ZmxMigrationPolicy.typingQuietPeriod) { [weak self] in
+            guard let self, self.workspace.surface(with: id).map({ !$0.onServer }) ?? false,
+                  !self.zmxMigration.queued.contains(where: { $0.surface == id }) else { return }
+            self.zmxMigration.queued.append((id, mode, .server))
+            self.runZmxMigrationPass()
+        }
     }
 
     private static func logPrefix(_ target: ZmxMigrationPolicy.Target) -> String {

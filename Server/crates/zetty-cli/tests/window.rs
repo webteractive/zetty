@@ -208,6 +208,26 @@ fn a_window_verb_prints_what_the_app_says() {
     );
 }
 
+/// A pane the app opened on the server has no `ZETTY_PANE`, only
+/// `ZETTY_SURFACE`: that names the caller's pane instead (`migrate` never
+/// moves the pane it runs in).
+#[test]
+fn the_callers_surface_names_the_pane_without_zetty_pane() {
+    let s = plain();
+    let app = stand_in_app(&s, ("ok\n", None, None), Duration::ZERO);
+    let o = s
+        .cli()
+        .env_remove("ZETTY_PANE")
+        .env("ZETTY_SURFACE", "C82E9D78-C121-4F71-9C9F-35468E8E08D7")
+        .args(["migrate", "--dry-run"])
+        .output()
+        .unwrap();
+    assert_eq!(ok(o), "ok\n");
+    let (verb, args) = app.join().unwrap();
+    assert_eq!(verb, "migrate");
+    assert_eq!(args["pane"], "C82E9D78-C121-4F71-9C9F-35468E8E08D7");
+}
+
 #[test]
 fn a_slow_app_is_waited_for() {
     let s = plain();

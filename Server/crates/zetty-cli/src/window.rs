@@ -20,7 +20,8 @@ pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
         if let Ok(cwd) = std::env::current_dir() {
             args["cwd"] = json!(cwd);
         }
-        if let Ok(pane) = std::env::var("ZETTY_PANE") {
+        // A pane the app opened on the server has only ZETTY_SURFACE.
+        if let Ok(pane) = std::env::var("ZETTY_PANE").or_else(|_| std::env::var("ZETTY_SURFACE")) {
             args["pane"] = json!(pane);
         }
     }

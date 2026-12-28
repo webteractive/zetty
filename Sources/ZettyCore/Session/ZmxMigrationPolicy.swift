@@ -152,11 +152,12 @@ public enum ZmxMigrationPolicy {
         if pane.projectHibernated { return .wait(.hibernated) }
         if pane.jobInFlight { return .wait(.inFlight) }
         if pane.remoteViewer { return .wait(.remoteViewer) }
-        if mode == .automatic {
-            if pane.backingOff { return .wait(.backingOff) }
-            if pane.isFocused, let since = pane.sinceKeyInput, since < typingQuietPeriod {
-                return .wait(.typing)
-            }
+        if mode == .automatic, pane.backingOff { return .wait(.backingOff) }
+        // A whole-Mac `zetty migrate` runs while you keep working, so a pane
+        // being typed in waits there in every mode (--force is about busy).
+        if mode == .automatic || target == .server,
+           pane.isFocused, let since = pane.sinceKeyInput, since < typingQuietPeriod {
+            return .wait(.typing)
         }
         guard let foreground = pane.foreground else { return .wait(.unprobed) }
         if foreground.isEmpty {

@@ -231,7 +231,9 @@ public enum ControlRequest: Equatable, Sendable {
     /// `pane`. Turns `zetty-server` on and switches the projects first;
     /// `dryRun` only says what it would do. Answered with `.serverMigration`
     /// before the panes move (`ServerMigration`).
-    case serverMigrate(pane: String?, project: String?, force: Bool = false, dryRun: Bool = false)
+    /// `asker` is the asking pane's surface id (`ZETTY_SURFACE`): never moved.
+    case serverMigrate(pane: String?, project: String?, force: Bool = false, dryRun: Bool = false,
+                       asker: String? = nil)
     /// Open the targeted pane's project (its root; a scratch pane's working
     /// directory) in the configured `editor`, Finder without one. Response
     /// `.text` naming what was opened, and with what.
@@ -495,7 +497,8 @@ extension ControlRequest: Codable {
             self = .serverMigrate(pane: try container.decodeIfPresent(String.self, forKey: .pane),
                                   project: try container.decodeIfPresent(String.self, forKey: .project),
                                   force: try decodeForce(),
-                                  dryRun: try container.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false)
+                                  dryRun: try container.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false,
+                                  asker: try container.decodeIfPresent(String.self, forKey: .asker))
         case "edit":
             self = .openInEditor(
                 target: try container.decodeIfPresent(PaneSelector.self, forKey: .target) ?? .focused)
@@ -706,8 +709,9 @@ extension ControlRequest: Codable {
             try container.encode("zmx-migrate", forKey: .command)
             try container.encodeIfPresent(pane, forKey: .pane)
             try container.encode(force, forKey: .force)
-        case .serverMigrate(let pane, let project, let force, let dryRun):
+        case .serverMigrate(let pane, let project, let force, let dryRun, let asker):
             try container.encode("migrate", forKey: .command)
+            try container.encodeIfPresent(asker, forKey: .asker)
             try container.encodeIfPresent(pane, forKey: .pane)
             try container.encodeIfPresent(project, forKey: .project)
             try container.encode(force, forKey: .force)
@@ -843,31 +847,32 @@ public struct ServerMigrationReport: Codable, Equatable, Sendable {
     public var serverTurnedOn: Bool
     /// Projects switched to Zetty's server now, by name.
     public var switched: [String]
-    /// Home's Server Panes was turned on.
-    public var homePanes: Bool
+    /// Projects whose Server Panes was turned on (Home's, or a Server
+    /// Project's that was unticked), by name.
+    public var serverPanes: [String]
     public var refused: [Refusal]
     public var moving: [Pane]
     public var left: [Pane]
 
     public init(dryRun: Bool = false, serverTurnedOn: Bool = false, switched: [String] = [],
-                homePanes: Bool = false, refused: [Refusal] = [], moving: [Pane] = [], left: [Pane] = []) {
+                serverPanes: [String] = [], refused: [Refusal] = [], moving: [Pane] = [], left: [Pane] = []) {
         self.dryRun = dryRun
         self.serverTurnedOn = serverTurnedOn
         self.switched = switched
-        self.homePanes = homePanes
+        self.serverPanes = serverPanes
         self.refused = refused
         self.moving = moving
         self.left = left
     }
 
-    private enum CodingKeys: String, CodingKey { case dryRun, serverTurnedOn, switched, homePanes, refused, moving, left }
+    private enum CodingKeys: String, CodingKey { case dryRun, serverTurnedOn, switched, serverPanes, refused, moving, left }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         dryRun = try c.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false
         serverTurnedOn = try c.decodeIfPresent(Bool.self, forKey: .serverTurnedOn) ?? false
         switched = try c.decodeIfPresent([String].self, forKey: .switched) ?? []
-        homePanes = try c.decodeIfPresent(Bool.self, forKey: .homePanes) ?? false
+        serverPanes = try c.decodeIfPresent([String].self, forKey: .serverPanes) ?? []
         refused = try c.decodeIfPresent([Refusal].self, forKey: .refused) ?? []
         moving = try c.decodeIfPresent([Pane].self, forKey: .moving) ?? []
         left = try c.decodeIfPresent([Pane].self, forKey: .left) ?? []

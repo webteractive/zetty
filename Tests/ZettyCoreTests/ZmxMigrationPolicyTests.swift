@@ -178,3 +178,15 @@ private func pane(_ change: (inout Policy.Pane) -> Void = { _ in }) -> Policy.Pa
     #expect(Policy.decide(working, mode: .manual, target: .server) == .wait(.busy("claude")))
     #expect(Policy.decide(pane { $0.remoteViewer = true }, mode: .forced, target: .server) == .wait(.remoteViewer))
 }
+
+/// A whole-Mac migrate runs while you keep working: a pane being typed in
+/// waits, even with --force (which overrides "busy" only).
+@Test func serverTargetWaitsWhileAPaneIsTypedIn() {
+    let typed = pane { $0.isFocused = true; $0.sinceKeyInput = 5 }
+    #expect(Policy.decide(typed, mode: .manual, target: .server) == .wait(.typing))
+    #expect(Policy.decide(typed, mode: .forced, target: .server) == .wait(.typing))
+    let quiet = pane { $0.isFocused = true; $0.sinceKeyInput = 60 }
+    #expect(Policy.decide(quiet, mode: .manual, target: .server) == .move(resume: false))
+    // `zetty zmx migrate` keeps its old behavior.
+    #expect(Policy.decide(typed, mode: .manual) == .move(resume: false))
+}

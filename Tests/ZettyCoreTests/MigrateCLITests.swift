@@ -17,6 +17,15 @@ import Testing
     }
 }
 
+/// The pane it runs in is named, so the app never moves it.
+@Test func migrateNamesTheAskingPane() {
+    let id = "C82E9D78-C121-4F71-9C9F-35468E8E08D7"
+    setenv("ZETTY_SURFACE", id, 1)
+    defer { unsetenv("ZETTY_SURFACE") }
+    let (_, recorder) = runIsolated(["migrate", "--dry-run"])
+    #expect(recorder.requests == [.serverMigrate(pane: nil, project: nil, dryRun: true, asker: id)])
+}
+
 @Test func migrateRefusesTwoTargets() {
     for arguments in [["migrate", "--all", "ab12"], ["migrate", "--project"], ["migrate", "ab12", "cd34"],
                       ["migrate", "--project", "web", "ab12"], ["migrate", "--bogus"]] {
@@ -36,4 +45,21 @@ import Testing
 @Test func migrateIsAWindowVerb() {
     #expect(ServerAppCalls.plan(verb: "migrate", argv: ["--dry-run"], cwd: nil, origin: "local")
         == .run(arguments: ["migrate", "--dry-run"], cwd: nil))
+}
+
+/// Through zetty-rs the app runs `zetty migrate` itself, with its own
+/// environment: the caller's pane goes along as `--asker`.
+@Test func migrateFromZettyRsCarriesTheAskingPane() {
+    #expect(ServerAppCalls.plan(verb: "migrate", argv: ["--dry-run"], cwd: nil, pane: "c82e9d78-c121", origin: "local")
+        == .run(arguments: ["migrate", "--dry-run", "--asker", "c82e9d78-c121"], cwd: nil))
+    // Other verbs never read the caller's pane.
+    #expect(ServerAppCalls.plan(verb: "view", argv: ["a"], cwd: nil, pane: "c82e9d78-c121", origin: "local")
+        == .run(arguments: ["view", "a"], cwd: nil))
+}
+
+@Test func anAskerFlagWinsOverTheEnvironment() {
+    setenv("ZETTY_SURFACE", "from-env", 1)
+    defer { unsetenv("ZETTY_SURFACE") }
+    let (_, recorder) = runIsolated(["migrate", "--asker", "from-flag"])
+    #expect(recorder.requests == [.serverMigrate(pane: nil, project: nil, asker: "from-flag")])
 }

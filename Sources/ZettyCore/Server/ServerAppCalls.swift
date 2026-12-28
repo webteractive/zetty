@@ -18,7 +18,11 @@ public enum ServerAppCalls {
         "remove-space", "move-to-space", "scratch", "scratch-clear", "handoff", "migrate",
     ]
 
-    public static func plan(verb: String, argv: [String], cwd: String?, origin: String) -> Plan {
+    /// `pane` is the caller's (`$ZETTY_PANE`, else `$ZETTY_SURFACE`): only
+    /// `migrate` reads it, as `--asker`, so it never moves the pane it runs
+    /// in (the app runs the verb with its own environment).
+    public static func plan(verb: String, argv: [String], cwd: String?, pane: String? = nil,
+                            origin: String) -> Plan {
         // Other Macs keep their own path, with `RemoteRunPolicy` and the
         // serving opt-in, until Tailscale moves into the server.
         guard origin == "local" else {
@@ -26,6 +30,9 @@ public enum ServerAppCalls {
         }
         guard verbs.contains(verb) else {
             return .refuse("\(verb) is not one of the app's verbs")
+        }
+        if verb == "migrate", let pane, !pane.isEmpty {
+            return .run(arguments: [verb] + argv + ["--asker", pane], cwd: cwd)
         }
         return .run(arguments: [verb] + argv, cwd: cwd)
     }

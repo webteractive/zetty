@@ -17,8 +17,9 @@ private func project(_ name: String, home: Bool = false, scratch: Bool = false, 
 
 private func pane(onServer: Bool = false) -> PaneFacts { PaneFacts(id: UUID(), onServer: onServer) }
 
-private func plan(_ projects: [Facts], _ scope: ServerMigration.Scope = .all) -> Result<ServerMigration.Plan, ControlError> {
-    ServerMigration.plan(projects, scope: scope) { query in
+private func plan(_ projects: [Facts], _ scope: ServerMigration.Scope = .all,
+                  asker: UUID? = nil) -> Result<ServerMigration.Plan, ControlError> {
+    ServerMigration.plan(projects, scope: scope, asker: asker) { query in
         if let found = projects.first(where: { $0.name == query }) { return .success(found.id) }
         return .failure(SettingRefusal("no project named \"\(query)\""))
     }
@@ -34,17 +35,17 @@ private func short(_ id: UUID) -> String { SessionPersistence.shortID(for: id) }
     #expect(result.switchOn == [a.id, b.id])
     #expect(result.panes == [a.panes[0].id: a.id])
     #expect(result.left.isEmpty)
-    #expect(result.homePanes == nil)
+    #expect(result.serverPanesOn.isEmpty)
 }
 
 @Test func homeGetsServerPanesNotAServerProject() throws {
     let home = project("Home", home: true, panes: [pane()])
     let result = try plan([home]).get()
-    #expect(result.homePanes == home.id)
+    #expect(result.serverPanesOn == [home.id])
     #expect(result.switchOn.isEmpty)
     #expect(result.panes == [home.panes[0].id: home.id])
     let already = project("Home", home: true, newPanes: true, panes: [pane()])
-    #expect(try plan([already]).get().homePanes == nil)
+    #expect(try plan([already]).get().serverPanesOn.isEmpty)
 }
 
 @Test func alreadySwitchedProjectsAndServerPanesAreSkipped() throws {
@@ -53,6 +54,26 @@ private func short(_ id: UUID) -> String { SessionPersistence.shortID(for: id) }
     let result = try plan([p]).get()
     #expect(result.switchOn.isEmpty)
     #expect(result.panes == [y.id: p.id])
+}
+
+/// A Server Project whose Server Panes was unticked would start the moved
+/// panes in zmx again: it gets Server Panes back.
+@Test func aServerProjectWithServerPanesOffGetsThemOn() throws {
+    let p = project("p", owned: true, newPanes: false, panes: [pane()])
+    let result = try plan([p]).get()
+    #expect(result.switchOn.isEmpty)
+    #expect(result.serverPanesOn == [p.id])
+    #expect(result.panes == [p.panes[0].id: p.id])
+}
+
+/// The pane running `zetty migrate` is never moved, whatever the probe saw.
+@Test func theAskingPaneIsLeft() throws {
+    let asking = pane(), other = pane()
+    let p = project("p", panes: [asking, other])
+    let result = try plan([p], asker: asking.id).get()
+    #expect(result.panes == [other.id: p.id])
+    #expect(result.left == [ServerMigrationReport.Pane(
+        pane: short(asking.id), project: "p", reason: ServerMigration.askingPane)])
 }
 
 @Test func unpreservedPanesAreLeft() throws {
@@ -98,7 +119,7 @@ private func short(_ id: UUID) -> String { SessionPersistence.shortID(for: id) }
 
 @Test func reportLinesSayWhatHappened() {
     let report = ServerMigrationReport(
-        dryRun: false, serverTurnedOn: true, switched: ["web"], homePanes: true,
+        dryRun: false, serverTurnedOn: true, switched: ["web"], serverPanes: ["Home"],
         refused: [.init(project: "api", reason: "the server refused it")],
         moving: [.init(pane: "ab12cd34", project: "web")],
         left: [.init(pane: "ef56ab78", project: "web", reason: "busy (npm)")])
@@ -130,4 +151,25 @@ private func short(_ id: UUID) -> String { SessionPersistence.shortID(for: id) }
     let response = try ControlWire.decodeResponse(
         try ControlWire.encodeLine(.serverMigration(ServerMigrationReport(switched: ["web"]))))
     #expect(response == .serverMigration(ServerMigrationReport(switched: ["web"])))
+}
+
+/// "Run it again" only when a rerun can move something: not for a pane that
+/// has no session, nor the one that asked.
+@Test func theHintIsOnlyForPanesARerunCanMove() {
+    let permanent = ServerMigrationReport(left: [
+        .init(pane: "ab12cd34", project: "p", reason: ServerMigration.notPreserved),
+        .init(pane: "ef56ab78", project: "p", reason: ServerMigration.askingPane)])
+    #expect(!ControlCLI.serverMigrationLines(permanent).contains("run zetty migrate again to move the ones left"))
+}
+
+/// What a failed `zetty migrate` says on stderr (and so through zetty-rs,
+/// which carries only that): a named pane left, or a project refused.
+@Test func aFailureSaysWhy() {
+    let left = ServerMigrationReport(left: [.init(pane: "ab12cd34", project: "web", reason: "busy (npm)")])
+    #expect(ControlCLI.serverMigrationFailure(left, namedPane: true) == "left ab12cd34 (web): busy (npm)")
+    #expect(ControlCLI.serverMigrationFailure(left, namedPane: false) == nil)
+    let refused = ServerMigrationReport(refused: [.init(project: "api", reason: "the server refused it")])
+    #expect(ControlCLI.serverMigrationFailure(refused, namedPane: false)
+        == "couldn't switch api: the server refused it; its panes stay in zmx")
+    #expect(ControlCLI.serverMigrationFailure(ServerMigrationReport(), namedPane: true) == nil)
 }

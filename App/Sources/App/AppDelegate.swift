@@ -2806,13 +2806,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 case .failure(let error): return .error(error.localizedDescription)
                 case .success(let report): return .zmxMigration(report)
                 }
-            case .serverMigrate(let pane, let project, let force, let dryRun):
+            case .serverMigrate(let pane, let project, let force, let dryRun, let asker):
                 // Started on main, the server waited for off it; the answer
                 // comes before the panes move. Waited for HERE, off main.
                 let answer = ServerMigrationAnswer()
                 let done = DispatchSemaphore(value: 0)
                 DispatchQueue.main.async {
-                    self.requestServerMigration(pane: pane, project: project, force: force, dryRun: dryRun) { result in
+                    self.requestServerMigration(pane: pane, project: project, force: force, dryRun: dryRun,
+                                                asker: asker) { result in
                         answer.result = result
                         done.signal()
                     }
