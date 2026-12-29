@@ -75,14 +75,49 @@ pub fn scan_counting(root: &Path) -> io::Result<(Manifest, Vec<String>)> {
 }
 
 /// A regular file of `root` opened for sending, never through a symlink:
-/// not the file itself, not a folder on the way to it.
+/// not the file itself, not a folder on the way to it. Each folder is
+/// opened from the one before (`openat`, `O_NOFOLLOW`), so one swapped for
+/// a link mid-move is refused, and a pipe or device is refused without
+/// waiting on it (`O_NONBLOCK`, then a regular-file check).
 pub fn open_for_send(root: &Path, e: &Entry) -> io::Result<File> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
     let rel = safe_relative(&e.path).map_err(invalid)?;
-    real_parents(root, &rel, false)?;
-    let f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(root.join(rel))?;
+    let c = |p: &std::ffi::OsStr| {
+        std::ffi::CString::new(p.as_bytes()).map_err(|_| invalid("a path with a NUL"))
+    };
+    let open_at = |dir: libc::c_int, name: &std::ffi::CStr, flags: libc::c_int| {
+        // SAFETY: a valid C string and an open folder (or AT_FDCWD).
+        let fd = unsafe { libc::openat(dir, name.as_ptr(), flags | libc::O_CLOEXEC) };
+        if fd < 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            // SAFETY: a descriptor just opened, owned by nothing else.
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        }
+    };
+    let mut dir = open_at(
+        libc::AT_FDCWD,
+        &c(root.as_os_str())?,
+        libc::O_RDONLY | libc::O_DIRECTORY,
+    )?;
+    let parts: Vec<_> = rel.components().collect();
+    let Some((last, parents)) = parts.split_last() else {
+        return Err(invalid("an empty path"));
+    };
+    for part in parents {
+        dir = open_at(
+            std::os::fd::AsRawFd::as_raw_fd(&dir),
+            &c(part.as_os_str())?,
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
+        )?;
+    }
+    let fd = open_at(
+        std::os::fd::AsRawFd::as_raw_fd(&dir),
+        &c(last.as_os_str())?,
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    )?;
+    let f = File::from(fd);
     if !f.metadata()?.file_type().is_file() {
         return Err(invalid(format!("{} is not a file", e.path)));
     }
@@ -91,7 +126,11 @@ pub fn open_for_send(root: &Path, e: &Entry) -> io::Result<File> {
 
 /// The permission bits of a project folder, for `Staging::finish_full`.
 pub fn root_mode(root: &Path) -> io::Result<u32> {
-    Ok(fs::symlink_metadata(root)?.mode() & MODE_BITS)
+    let m = fs::metadata(root)?;
+    if !m.is_dir() {
+        return Err(invalid(format!("{} is not a folder", root.display())));
+    }
+    Ok(m.mode() & MODE_BITS)
 }
 
 /// Sets a path's modification (and access) time without following a link.
@@ -483,5 +522,39 @@ mod tests {
         assert_eq!(mode(&root), 0o700, "an unknown mode stays private");
         let m = scan(&root).unwrap();
         assert!(m.entries.iter().all(|e| e.mode & !0o777 == 0));
+    }
+
+    // Security review 2026-12-29: a pipe in the project fails at once
+    // instead of blocking the send forever.
+    #[test]
+    fn open_for_send_refuses_a_pipe_without_waiting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fifo = tmp.path().join("f");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let root = tmp.path().to_path_buf();
+        std::thread::spawn(move || {
+            let _ = tx.send(open_for_send(&root, &file("f", 0, 0o600, 0)).is_err());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap(),
+            "a pipe was opened for sending"
+        );
+    }
+
+    // Security review 2026-12-29: the mode is the folder's that is read,
+    // through a symlinked root.
+    #[test]
+    fn root_mode_reads_through_a_linked_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+        symlink(&real, tmp.path().join("link")).unwrap();
+        assert_eq!(root_mode(&tmp.path().join("link")).unwrap(), 0o700);
+        std::fs::write(tmp.path().join("plain"), "").unwrap();
+        assert!(root_mode(&tmp.path().join("plain")).is_err());
     }
 }

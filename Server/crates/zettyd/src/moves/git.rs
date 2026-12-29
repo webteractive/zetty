@@ -2,7 +2,7 @@
 //! and its uncommitted work into a bundle; the target lands it by Glen's
 //! branch rule (`zetty_model::moves::git_landing`), never throwing work away.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -284,6 +284,56 @@ fn rfc3339_now() -> String {
     )
 }
 
+/// Paths the tree `worktree` tracks that this copy has as ignored files:
+/// the same path, or one a folder of the other. Writing them in would throw
+/// away what is kept here (its `.env`, a build folder).
+fn tracked_over_ignored(root: &Path, worktree: &str) -> Result<Vec<String>, String> {
+    let split = |s: String| -> BTreeSet<String> {
+        s.split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let ignored = split(git(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+        ],
+    )?);
+    if ignored.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tracked = split(git(
+        root,
+        &["ls-tree", "-r", "-z", "--name-only", worktree],
+    )?);
+    let mut over = Vec::new();
+    for t in &tracked {
+        let mut hit = ignored.contains(t);
+        // An ignored file where the tree has a folder.
+        let mut at = 0;
+        while !hit && let Some(i) = t[at..].find('/') {
+            hit = ignored.contains(&t[..at + i]);
+            at += i + 1;
+        }
+        // Ignored files inside a folder where the tree has a file.
+        let below = format!("{t}/");
+        hit = hit
+            || ignored
+                .range(below.clone()..)
+                .next()
+                .is_some_and(|i| i.starts_with(&below));
+        if hit {
+            over.push(t.clone());
+        }
+    }
+    Ok(over)
+}
+
 /// Lands a bundle in the repository at `root`, from the Mac called `mac`.
 /// The bundle is fetched into private refs first (nothing anyone sees
 /// changes); then Glen's rule decides, or the move refuses with nothing
@@ -335,6 +385,16 @@ fn land_inner(
         ],
     )?;
     let landing = git_landing(&target, &source, |tip| contains(root, tip, &pack.head))?;
+    let over = tracked_over_ignored(root, &pack.worktree)?;
+    if !over.is_empty() {
+        let shown: Vec<&str> = over.iter().take(5).map(String::as_str).collect();
+        return Err(format!(
+            "the incoming work tracks files this copy ignores and keeps ({}{}): \
+             move or delete them here first",
+            shown.join(", "),
+            if over.len() > 5 { ", …" } else { "" }
+        ));
+    }
     let saved = match landing {
         GitLanding::CommitThenCheckOut => {
             git(root, &["add", "-A"])?;
@@ -618,5 +678,33 @@ mod tests {
         repo(&detached);
         sh(&detached, &["checkout", "-q", "--detach"]);
         assert!(refusal(&detached).unwrap().contains("detached"));
+    }
+
+    // Security review 2026-12-29: a file the source now tracks at a path
+    // this copy ignores (its own `.env`, a build folder) is never written
+    // over; the move refuses before saving anything.
+    #[test]
+    fn a_tracked_path_over_an_ignored_one_refuses() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        clone_of(&src, &dst);
+        std::fs::write(dst.join(".env"), "MINE=1\n").unwrap();
+        std::fs::write(dst.join("b.txt"), "dirty there\n").unwrap();
+        std::fs::write(src.join(".gitignore"), "").unwrap();
+        std::fs::write(src.join(".env"), "THEIRS=1\n").unwrap();
+        sh(&src, &["add", "-A"]);
+        sh(&src, &["commit", "-q", "-m", "track env"]);
+        let err = move_over(&src, &dst, "m7").unwrap_err();
+        assert!(err.contains(".env"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(dst.join(".env")).unwrap(),
+            "MINE=1\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("b.txt")).unwrap(),
+            "dirty there\n"
+        );
+        assert_eq!(sh(&dst, &["stash", "list"]), "");
     }
 }
