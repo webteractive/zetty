@@ -89,12 +89,22 @@ security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/t
   copy installs it under a label of its own,
   `co.webteractive.zetty.server.home-<hash of the home>`, with
   `ZETTY_SERVER_DIR=/tmp/zti/zs`, `ZETTY_STATE_DIR=/tmp/zti/zs-state` and
-  `ZETTY_APP_HOME=/tmp/zti` (the app files it reads: handoffs, logins)
-  pinned in, and the plist in `/tmp/zti/Library/LaunchAgents`
+  `ZETTY_APP_HOME=/tmp/zti` (the app files it reads: handoffs, logins),
+  `ZETTY_CONFIG_FILE=/tmp/zti/.config/zetty/config` and
+  `ZETTY_APP_SUPPORT_DIR` (the config and project settings it reads, since
+  slice 2) pinned in, and the plist in `/tmp/zti/Library/LaunchAgents`
   (`ServerService.identity`), so the real `co.webteractive.zetty.server` is
   never touched; `ZETTY_SERVICE_LABEL` names one outright. Turn the setting
   off before quitting (Settings shows the label's status), or `launchctl
   bootout gui/$UID/<label>` after, before `rm -rf /tmp/zti` (2026-12-19).
+- **The test copy's `zetty-rs` needs the test home too.** It hands every
+  verb that isn't its own to the app binary beside it, and that binary
+  without `CFFIXED_USER_HOME=/tmp/zti` talks to the REAL app (a `status`
+  from a pane printed Glen's workspace, 2026-12-30). Run it with
+  `CFFIXED_USER_HOME`, `HOME=/tmp/zti`, the five `ZETTY_*` paths the
+  LaunchAgent pins, and without the pane's `ZETTY_BIN`/`ZETTY_SURFACE`
+  (`env -u`). Its `hibernate` and `wake` go through the app; with the app
+  quit, send `hibernate`/`wake` to `/tmp/zti/zs/zettyd.sock` directly.
 
 - **`zetty-server` on runs `zettyd setup`**: Claude hooks and Codex's
   `notify` naming the test copy's `zetty-rs`, written into the test home

@@ -78,7 +78,10 @@ bundled as the fallback whenever it is off.
   app-owned projects stay visible: zetty-rs alone only sees the server's
   workspace. The agent verbs are the exception (7l as changed by the
   agent-core spec, 2026-12-29): they go by where their target lives (next
-  bullet), so a server pane's is zettyd's whether or not the app runs. A missing app is exit 3, naming its path.
+  bullet), so a server pane's is zettyd's whether or not the app runs.
+  `config` too: it goes to the app only while the app is running
+  (`app_running`), else zetty-rs edits the config file itself (the
+  window-verbs bullet below). A missing app is exit 3, naming its path.
   The top-level help (`-h`/`--help`, no verb) runs the app's help as a
   child, then lists zetty-rs's own verbs (not the hidden `hook`), with the
   app's exit code.
@@ -380,7 +383,20 @@ bundled as the fallback whenever it is off.
   raise SIGPIPE (`SO_NOSIGPIPE` at each hello on Apple, `MSG_NOSIGNAL` per
   send on Linux), since the app does not ignore the signal. Local servers
   only for now: attaching another machine's pane comes with the
-  switch-over.
+  switch-over. **The config core rides the same handle** (slice 2):
+  `zcore_open` also opens zetty-config's `ConfigCore` with the app's
+  config file and support folder, and `zcore_call` gives a request whose
+  `type` is in `ConfigRequest::TYPES` to it. A pure one (`is_pure`: it
+  computes and touches no file or lock) may run on main (`configPure`);
+  the rest read or write files and run off main (`configCall`,
+  `configCallAsync`), save the launch load and the few the app waits for
+  on purpose (`configWaiting`, which never needs main to answer). Its
+  `config_changed` events come through `on_event`. Its questions for the
+  window (the Window seam: `trust_commands`, a repo's startup commands)
+  go to the host as `{"type":"window","ask":N,"request":…}`, answered
+  `shown` at once; the person's answer comes later as a `window_answer`
+  request. One sample per type in `zetty-config/samples/`, round-tripped by
+  its `tests/samples.rs` and Swift's `ConfigBridgeTests`.
 - `zetty-cli` (binary `zetty-rs`, to become `zetty` at the switch-over):
   the app's `zetty` verbs on top, raw sessions by name under `zetty-rs
   session …`; a pane is named by `--pane <prefix>`, `--cwd` or
@@ -409,12 +425,17 @@ bundled as the fallback whenever it is off.
   `--` prints the verb's help here and sends nothing, except for `config`,
   where only a flag before the key does: after it, it is the value's) and print
   the app's `AppDone.output`. With no app attached the server refuses them
-  ("no Zetty app is attached to this server", exit 1), except `config`,
-  which then works on the server's own settings (`GetSettings` says
-  whether an app is attached): `list`, `get`, `set` and `unset` of
-  `hibernate-after`, `zetty-hibernate-handoffs` and `preserve-sessions`,
-  `--json` for scripts (`scope: "server"`); any other key, `--project`,
-  `--all` or `--add` is refused, naming those three.
+  ("no Zetty app is attached to this server", exit 1), except `config`
+  (since slice 2): with no app attached (`GetSettings` says) and none
+  running, zetty-rs edits the config file itself (`local_config.rs`,
+  through zetty-config's editors, so a key reads, sets and prints as the
+  app's `zetty config` would, `--json` included). A key only the app can
+  check (a Ghostty line, `prefix`/`bind`/`copy-bind`, a color scheme) is
+  refused, naming the app. `--project` edits the app's
+  `project-settings.json` for a project zettyd knows; its action keys
+  (`layout`, `server-panes`, `server-project`) need the app. While the app
+  runs unattached it is refused ("the Zetty app is running; its `zetty
+  config` changes this"): the app's next save would overwrite the file.
 - **`attach MACHINE:PANE` is `--server MACHINE attach PANE`** and `remote run
   MACHINE VERB …` is `--server MACHINE VERB …`, both rewritten in `main`
   before the target is set (with `--server` as well, refused); `attach`
@@ -444,7 +465,7 @@ here too). How each is carried out:
 | `handoff` | `Handoff` | the server's own (no app needed); prints the app's words: `handing off`, `cancelled`, or for `--self` the prompt; `--brief-only` quits the agent and starts nothing |
 | `scratch [--focus]`, `scratch-clear [--force]` | `Scratch`, `ScratchClear` | the server's own (no app needed); `scratch` prints the pane's short id, `scratch-clear` prints `cleared` and refuses busy panes without `--force`; `--focus` asks an attached app, ignored without one |
 | `move` | `AppRequest` | the app's: it plans and sends through this server (`MovePlan`, `MoveSend`) and asks the other Mac's app to open what landed; the call waits `MOVE_CALL_TIMEOUT` (1 h, `app_call_timeout`), and a refused, failed or uncertain move keeps its output and exit status (`AppDone { failure, status }`); see `project-move.md` |
-| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs | `AppRequest` | the app's alone: forwarded to the attached app, refused without one (`config` then sets the server's three keys: `GetSettings` / `SetSettings`) |
+| `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs | `AppRequest` | the app's alone: forwarded to the attached app, refused without one (`config` then edits the config file itself, `local_config.rs`) |
 
 - **The window verbs go to the app** because they act on its window or
   view state (focus, tiles, Spaces, the viewer), none of which the
@@ -1153,8 +1174,10 @@ here too). How each is carried out:
 - **The app hands a Server Project's hibernation over**
   (`TerminalViewController+ServerHibernation.swift`, `ServerHibernation`
   in `ZettyServer`). With `zetty-server` on, `AppDelegate` sends
-  `SetSettings` (its `hibernate-after`, `zetty-hibernate-handoffs`,
-  `preserve-sessions`) then `OwnHibernation`, again at each config change
+  `OwnHibernation` (first `SetSettings` with its `hibernate-after`,
+  `zetty-hibernate-handoffs` and `preserve-sessions`, but only to a zettyd
+  whose `GetSettings` lacks `from_file`: the previous release's, which
+  does not read the file), again at each config change
   and each minute's pass (a restarted zettyd has forgotten both), and only
   then sets `serverOwnsHibernation`; until then the app's core runs it.
   zettyd keeps the handover across restarts (`<state>/hibernation-handed-over`),

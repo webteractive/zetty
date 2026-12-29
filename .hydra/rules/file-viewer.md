@@ -165,7 +165,8 @@ line lands in **two** sinks:
 ## Gotchas, all deliberate
 
 - **`viewer-highlight-command` / `viewer-max-bytes` are reserved keys.** They must
-  stay in `AppConfig`'s `switch`; forwarded to ghostty, either would fail its
+  stay in the config core's parser (`AppConfig::parse`'s `match` in
+  `zetty-config`'s `app_config.rs`); forwarded to ghostty, either would fail its
   all-or-nothing validation and drop the whole config including the per-surface
   `command`, stranding preserved sessions. Regression-tested.
 - **Detection needs preserve-sessions.** Text comes from zmx capture (the same

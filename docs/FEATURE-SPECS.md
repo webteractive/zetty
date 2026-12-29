@@ -161,7 +161,7 @@ Additive over the defaults like every other binding. No new reserved key
 needed — `copy-bind` already exists.
 
 Add one reserved key if we want regex opt-in: `search-regex = true|false`
-(default false, literal substring). **Must** go in `AppConfig`'s switch.
+(default false, literal substring). **Must** go in the parser's `match` (`app_config.rs`).
 
 ### Edge cases
 
@@ -271,7 +271,7 @@ needs-attention.
 - New reserved key `notify-command-done = <duration|off>` (default `off`).
   When set, a foreground process that ran longer than the threshold and then
   exits, in a pane that is not the focused pane, fires the same notification
-  path as an agent needing attention. **Add it to `AppConfig`'s switch.**
+  path as an agent needing attention. **Add it to the parser's `match` (`app_config.rs`).**
   Note the `notify-` prefix is already swallowed by
   `isReservedButUnsupported` for forward-compat, so an older build ignores it
   safely — that mechanism was built for exactly this.
@@ -444,7 +444,7 @@ quick-terminal-height = 0.4      # fraction of screen height
 quick-terminal-screen = mouse|main
 ```
 
-All three are reserved keys — **add them to `AppConfig`'s switch.** Parse the
+All three are reserved keys — **add them to the parser's `match` (`app_config.rs`).** Parse the
 chord with the existing `KeyChord` parser so the syntax matches `prefix` and
 `bind`.
 

@@ -38,8 +38,9 @@ user-added `~` project — including one at the same path as a custom
 `zetty-home-path`. `isHome` is persisted in `workspace.json`.
 
 **`zetty-home-path` re-roots Home, and the CONFIG wins over
-`workspace.json`.** `AppConfig.homePath` (raw, `~` unexpanded) resolves through
-the pure `resolvedHomePath(defaultHome:)`; the App layer's
+`workspace.json`.** `AppConfig.homePath` (raw, `~` unexpanded) is resolved by
+the config core (`AppConfig::resolved_home_path`, handed to the app as the
+snapshot's `derived.homePathResolved`); the App layer's
 `AppDelegate.resolvedHomeRoot` is what checks the directory exists, falling back
 to `NSHomeDirectory()` with a `ZettyLog.config` line rather than an alert (Home
 is the sidebar's guaranteed floor and must always open somewhere, and ⇧⌘, re-reads
@@ -57,8 +58,9 @@ present **only for Home** (`homeDirectory != nil` builds the row; every other
 project is rooted where it was added, so it's absent rather than disabled). It
 does NOT go through `ProjectSettings`: the sheet takes a second output channel
 (`onSaveHomeDirectory`) straight to `AppDelegate.setHomeDirectory`, which writes
-the global key via the pure `AppConfig.homePathValue(for:defaultHome:)` — the
-inverse of `resolvedHomePath`, tilde-abbreviating so the file stays portable and
+the global key from the core's pure `home_path_value` request
+(`AppConfig::home_path_value`) — the inverse of `resolved_home_path`,
+tilde-abbreviating so the file stays portable and
 returning nil when the pick IS the home directory (so "Use Default" clears the
 key instead of pinning `~`). Storing it in `project-settings.json` instead would
 create a second source of truth and a precedence rule for the same value.

@@ -33,12 +33,12 @@ seeded with a documented default on first launch. The config core
   frees the WHOLE config if any key yields a diagnostic, so a single stray
   directive silently drops every custom setting *including the per-surface
   `command`*, which strands preserved sessions (panes launch plain shells).
-  Two guards, both regression-tested: `AppConfig.isReservedButUnsupported`
+  Two guards, both regression-tested: `is_reserved_but_unsupported`
   swallows Zetty's own keys this build lacks (the `zetty-` namespace — which
   **all new keys must use** — plus the grandfathered `notify-` one and
-  `retiredReservedKeys`; add a retired key there, don't just delete its
+  `RETIRED_RESERVED_KEYS`; add a retired key there, don't just delete its
   `case`, since deleting it makes old configs *forward* the key rather than
-  ignore it. They're recorded in `unsupportedKeys` and dropped by `rendered()`),
+  ignore it. They're recorded in `unsupported_keys` and dropped by `render`),
   and `SurfaceRegistry.pair(for:)` retries with a Zetty-only config when
   `setTerminalConfiguration` returns false, reporting via
   `onConfigurationRejected` → one-time alert. Real cause of a
@@ -69,6 +69,15 @@ seeded with a documented default on first launch. The config core
   (`ture`, an unknown scheme, an ssh host starting with `-`).
   `every_parsed_key_has_a_descriptor` reads the parser's `match` arms and
   fails on a key without one.
+- **How the core reads a file the Swift parser read differently** (slice 2,
+  P1–P5, approved 2026-12-30): a CRLF file reads line by line (Swift read it
+  as one line, whose first key swallowed the rest); a non-finite number, or
+  one whose seconds or width do not fit `i64` (`inf`, `1e300`), is unreadable,
+  so a duration is off and a width keeps its default (the app used to trap on
+  its next save); hex floats (`0x10`) are unreadable; every `prefix`/`bind`/
+  `copy-bind` line is kept verbatim on a save, a bad one included (Settings
+  and `zetty config` still refuse writing one); and `zetty config` prints
+  numbers whole (`1000000000000000`, not `1e+15`).
 - **The app reads, watches and writes the file through the config core**
   (zetty-config, since slice 2's Task 14; `AppDelegate+CoreConfig`). Launch
   reads it once on main (`configWaiting(.loadConfig)`), the core watches it

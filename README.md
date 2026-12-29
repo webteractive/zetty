@@ -487,7 +487,8 @@ turns both off and removes the stand-in.
 
 Zetty reads `~/.config/zetty/config` (or `$XDG_CONFIG_HOME/zetty/config`), seeded
 with a documented starter file on first launch. Lines are `key = value`;
-comments are full-line `#`. Reload with **⇧⌘,**.
+comments are full-line `#`. Reload with **⇧⌘,**. Each pane gets the file's
+path as `ZETTY_CONFIG_FILE`, which Zetty's server and `zetty-rs` read too.
 
 Every key below can also be set from **Settings (⌘,)**, whose pages are listed
 down its left side: General (Home directory, update checks), Appearance,

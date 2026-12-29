@@ -91,7 +91,7 @@ v2/v3 additions (same design doc):
   behind the prompt, and by the time it is answered one may run `claude` or
   `ssh`, which would get the command. A pane hibernated meanwhile gets it when
   it wakes. The prompt (`StartupCommandPrompt`) shows commands through
-  `StartupCommandDisplay`, which turns control characters into their control
+  `StartupCommandDisplay` (it stays Swift: the prompt is the app's), which turns control characters into their control
   pictures; bidi controls, zero-width and other invisible characters, line
   and paragraph separators and unusual spaces into `<U+XXXX>`, by Unicode
   category (format, separators, private use, unassigned) as well as a list
@@ -123,6 +123,11 @@ v2/v3 additions (same design doc):
   to zettyd with its copy (`ServerProjectScope.payload`'s `env`), so the
   panes zettyd starts itself get it too (`zetty-server.md`, the payload's
   `env`); its values are then also in zettyd's private `workspace.json`.
+  Since slice 2 zettyd also reads `env` and `autoHibernate` straight from
+  `project-settings.json` on every lookup (`project_settings.rs`), so a
+  change made with no app (`zetty-rs config set --project …`) reaches the
+  next pane it starts or wakes; what the app sent counts only where the
+  file has no entry.
 
 ## From the CLI (`zetty config --project`, 2026-12-23)
 
@@ -144,6 +149,6 @@ layout (the global default is Settings'), and in a repo without
 `switching` while a switch the app started runs, and another `set` is refused
 until it ends (`AppDelegate.serverSwitchesRunning`). A project's sheet open
 refuses changes to it, so neither the sheet's Save nor the CLI silently
-undoes the other. `ProjectFile.startupCommand`/`envNames` have no keys:
+undoes the other. The repo file's `startupCommand`/`envNames` have no keys:
 nothing reads them. A name two projects share is refused with each one's
 short id (`WorkspaceModel.project(matching:)`).

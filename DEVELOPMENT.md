@@ -243,10 +243,18 @@ cargo test --locked                   # everything; starts real zettyd and holde
 cargo build -p zetty-holder && cargo test -p zettyd   # one crate: build the holder first, its tests spawn target/debug's
 cargo test -p zetty-client            # the app's client library and the agent core's zcore_*, its C header included (needs cc)
 cargo test -p zetty-agent-core --test samples   # the bridge's JSON samples, one per message (the app's Swift tests read them too)
+cargo test -p zetty-config            # the config core: the config file, project settings, layouts, trust
+ZETTY_WRITE_SAMPLES=1 cargo test -p zetty-config --test samples   # rewrite its samples/ after changing a request (Swift's ConfigBridgeTests reads them; list a new type there too)
 cargo deny check                      # after any Cargo.lock change
 cargo clippy --all-targets -- -D warnings
 cargo test --locked --features zettyd/tailnet   # links the Tailscale node: needs Go (brew install go)
 ```
+
+The config core's fixtures (`zetty-config/tests/fixtures`) pin what the
+Swift config code wrote, and `ConfigFixtureTests` checks the Swift code that
+still reads them (env pairs, canonical keys, SSH hosts, `zetty config`'s
+arguments); `ZETTY_WRITE_CONFIG_FIXTURES=1 mise exec -- swift test --filter
+ConfigFixtureTests` rewrites its half.
 
 Trying it by hand:
 

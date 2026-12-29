@@ -85,7 +85,11 @@ Commands (see `zetty --help` for full grammar and agent notes):
   `effective` what is in force. `list` masks env values; `get env.<NAME>`
   prints one. **Remote run refuses every `config` request**, `list` and
   `get` included (Glen, 2026-12-22): settings, agent commands and env values
-  stay each Mac's. The app refuses changes a window holds unapplied (an open
+  stay each Mac's. **With no app running, `zetty-rs config` edits the file
+  itself** (slice 2, `local_config.rs`): most keys, and `--project` for a
+  project zettyd knows; Ghostty lines, bindings, color schemes and the
+  project action keys need the app (`zetty-server.md`, the window verbs).
+  The app refuses changes a window holds unapplied (an open
   Project Settings sheet, the Settings bindings or Ghostty editor's
   unapplied text), and checks Ghostty lines with libghostty before saving.
 - `tiles [--on|--off] [--profile <name>]` toggles the grid. `tiles list|open|

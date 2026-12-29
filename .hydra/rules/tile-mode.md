@@ -101,12 +101,13 @@ sheet's steppers and `zetty-tiles-grid`.
   READING `layouts`/`seededLayoutNames`, so an old library converts itself on
   the next write — the same one-way migration the legacy `grid` key gets, and
   profiles in that file are untouched.
-- **Deleting the `zetty-tiles-grid` case needed no `retiredReservedKeys`
+- **Deleting the `zetty-tiles-grid` case needed no `RETIRED_RESERVED_KEYS`
   entry**, because the key is in the `zetty-` namespace and
-  `isReservedButUnsupported` swallows that whole prefix. This is precisely why
+  `is_reserved_but_unsupported` (the config core's `app_config.rs`) swallows
+  that whole prefix. This is precisely why
   new keys must use it: the retired list exists for the grandfathered
   unprefixed ones. Regression-tested from both ends — the key is swallowed
-  rather than forwarded, and it is dropped from `rendered()`.
+  rather than forwarded, and it is dropped from `render`.
 - **`TileShapeImage` is all that survives of `TileConfigSheet`.** The chooser
   still draws an arrangement as its silhouette; it just no longer asks for one.
 

@@ -64,7 +64,7 @@ defaults in `BindingCommand.default*Table`; no unbind). Chords are
 case-sensitive for characters (`G` = shift+g), case-insensitive for modifier
 words/named keys; bad lines are skipped and collected in
 `KeyBindingConfiguration.issues`. Accepted lines re-emit through
-`AppConfig.rendered()` so runtime persists don't drop them. Reload (⇧⌘,)
+the core's `AppConfig::render` so runtime persists don't drop them. Reload (⇧⌘,)
 rebuilds the tables and exits any armed/copy state.
 
 ## Adding a keyboard shortcut

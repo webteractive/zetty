@@ -120,7 +120,8 @@ manager's drawer (⇧⌘J) uses the same slot, so opening either one closes the
 other. See `.hydra/rules/tile-mode.md`.
 
 **The toggle IS the setting.** Detaching and docking rewrite
-`zetty-sessions-view` through `AppConfig.rendered()`, so the form it is left in
+`zetty-sessions-view` through the config core (`set_values`, written by
+`AppConfig::render` in `zetty-config`'s `app_config.rs`), so the form it is left in
 survives a relaunch, and there is no runtime state that can disagree with the
 file. An unrecognised value keeps the default rather than failing, because
 ghostty validates all-or-nothing and a typo must not cost the whole config.
