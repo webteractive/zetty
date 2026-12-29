@@ -311,6 +311,104 @@ pub enum Msg {
         app: bool,
     },
     Dialed,
+    /// What moving the project at `root` to `peer` would do (`zetty move
+    /// --dry-run`), changing nothing on either Mac: `mode` (`full`, `git`,
+    /// `sync`), the target `path`, `files` and `bytes` to send, the git
+    /// `landing`, or the `refusal`. This machine's own clients only.
+    /// Answered `MovePlanned`.
+    MovePlan {
+        root: String,
+        peer: String,
+    },
+    MovePlanned {
+        plan: serde_json::Value,
+    },
+    /// Moves the project at `root` to `peer`, carrying the app's
+    /// `manifest` (layout and briefs) unread. Takes the connection: zero or
+    /// more `MoveProgress`, then `MoveSent` or `Error`. This machine's own
+    /// clients only.
+    MoveSend {
+        id: String,
+        root: String,
+        peer: String,
+        #[serde(default)]
+        manifest: serde_json::Value,
+    },
+    MoveProgress {
+        sent: u64,
+        total: u64,
+        files: u64,
+    },
+    MoveSent {
+        path: String,
+        #[serde(default)]
+        summary: serde_json::Value,
+    },
+    /// From another Mac's zettyd: the project at `rel_or_abs` (`~/…`, or
+    /// an absolute path outside the home folder; also the key its records
+    /// are kept under) is arriving, `mode` `git` or `files`.
+    /// Takes the connection for the exchange in `moves/receive.rs`:
+    /// `MoveProbe`, the manifest (`MoveEntries`) and need list
+    /// (`MoveNeed`), each file (`MoveFile` then its bytes as `Input`
+    /// frames) or the bundle (`MoveBundle`), then `MoveLand`, answered
+    /// `MoveLanded` or `Error`. Tailnet peers only.
+    MoveIn {
+        id: String,
+        rel_or_abs: String,
+        mode: String,
+        #[serde(default)]
+        source: serde_json::Value,
+    },
+    /// The target's answer to `MoveIn`: `mode`, `path`, `free` bytes, and
+    /// for git its `git` state.
+    MoveProbe {
+        plan: serde_json::Value,
+    },
+    /// Part of the source's manifest; `last` ends it.
+    MoveEntries {
+        entries: serde_json::Value,
+        #[serde(default)]
+        last: bool,
+    },
+    /// Part of the paths the target wants sent; `last` ends it.
+    MoveNeed {
+        paths: Vec<String>,
+        #[serde(default)]
+        last: bool,
+    },
+    /// One entry; a file's `size` bytes follow as `Input` frames.
+    MoveFile {
+        entry: serde_json::Value,
+    },
+    /// The git bundle; its `size` bytes follow as `Input` frames.
+    MoveBundle {
+        size: u64,
+        info: serde_json::Value,
+    },
+    /// Everything is sent: land it.
+    MoveLand {
+        #[serde(default)]
+        manifest: serde_json::Value,
+        #[serde(default)]
+        root_mode: Option<u32>,
+        #[serde(default)]
+        git: serde_json::Value,
+    },
+    MoveLanded {
+        path: String,
+        #[serde(default)]
+        summary: serde_json::Value,
+    },
+    /// A move that landed here: where, and the app's manifest with each
+    /// brief's path. This machine's own clients only.
+    GetMove {
+        id: String,
+    },
+    MoveInfo {
+        path: String,
+        #[serde(default)]
+        manifest: serde_json::Value,
+    },
     /// Sent by `zettyd relay` before its client's first byte: the
     /// connection comes over SSH.
     Relayed,

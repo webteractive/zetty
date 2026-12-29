@@ -651,6 +651,27 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                             reading.0 = tokio::spawn(read_requests(rd, tx));
                             continue;
                         }
+                        Some(Incoming::Move(_, rd)) if state.app.is_app(conn) => {
+                            send(&mut wr, link_only()).await?;
+                            let (tx, rx) = mpsc::channel::<Incoming>(16);
+                            requests = rx;
+                            reading.0 = tokio::spawn(read_requests(rd, tx));
+                            continue;
+                        }
+                        Some(Incoming::Move(take, rd)) => match move_refusal(&take, origin) {
+                            Some(refusal) => {
+                                send(&mut wr, refusal).await?;
+                                let (tx, rx) = mpsc::channel::<Incoming>(16);
+                                requests = rx;
+                                reading.0 = tokio::spawn(read_requests(rd, tx));
+                                continue;
+                            }
+                            None => {
+                                let stream = rd.reunite(wr).map_err(io::Error::other)?;
+                                run_move(state, take, stream).await;
+                                return Ok(());
+                            }
+                        },
                         Some(Incoming::Take(take, rd)) => match take_over(state, take, origin).await {
                             Ok((answer, other)) => {
                                 send(&mut wr, answer).await?;
@@ -735,6 +756,15 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                                 "only this machine's app hands hibernation over",
                             )
                         }
+                        // A move starts, and is read, only on this machine.
+                        Frame::Control(Msg::MovePlan { .. } | Msg::GetMove { .. })
+                            if origin != Origin::Local =>
+                        {
+                            error(
+                                ErrorCode::Refused,
+                                "only this machine's own clients start or read a move",
+                            )
+                        }
                         // The settings are this machine's own.
                         Frame::Control(Msg::SetSettings { .. }) if origin != Origin::Local => {
                             error(
@@ -798,6 +828,21 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
 enum Incoming {
     Frame(Frame),
     Take(Take, OwnedReadHalf),
+    /// A move, which runs the rest of the connection itself.
+    Move(MoveTake, OwnedReadHalf),
+}
+
+/// A move request that takes the connection.
+enum MoveTake {
+    /// From this machine's own client: send a project to `peer`.
+    Send {
+        id: String,
+        root: String,
+        peer: String,
+        manifest: serde_json::Value,
+    },
+    /// From a peer's zettyd: a project arriving.
+    In(crate::moves::receive::Incoming),
 }
 
 /// A request that hands the connection to someone else.
@@ -822,6 +867,36 @@ async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
             }
             Frame::Control(Msg::TakeIncoming { id }) => {
                 let _ = tx.send(Incoming::Take(Take::Incoming(id), rd)).await;
+                return;
+            }
+            Frame::Control(Msg::MoveSend {
+                id,
+                root,
+                peer,
+                manifest,
+            }) => {
+                let take = MoveTake::Send {
+                    id,
+                    root,
+                    peer,
+                    manifest,
+                };
+                let _ = tx.send(Incoming::Move(take, rd)).await;
+                return;
+            }
+            Frame::Control(Msg::MoveIn {
+                id,
+                rel_or_abs,
+                mode,
+                source,
+            }) => {
+                let take = MoveTake::In(crate::moves::receive::Incoming {
+                    id,
+                    rel_or_abs,
+                    mode,
+                    source,
+                });
+                let _ = tx.send(Incoming::Move(take, rd)).await;
                 return;
             }
             frame => Incoming::Frame(frame),
@@ -858,6 +933,175 @@ async fn take_over(
             caller.set_nonblocking(true).map_err(io_error)?;
             let caller = UnixStream::from_std(caller).map_err(io_error)?;
             Ok((Msg::Taken, caller))
+        }
+    }
+}
+
+/// Why a move that takes the connection is refused from `origin`: a send
+/// only from this machine's own clients, an arrival only from a peer.
+fn move_refusal(take: &MoveTake, origin: Origin) -> Option<Msg> {
+    match take {
+        MoveTake::Send { .. } if origin != Origin::Local => Some(error(
+            ErrorCode::Refused,
+            "only this machine's own clients start or read a move",
+        )),
+        MoveTake::In(_) if origin != Origin::Peer => Some(error(
+            ErrorCode::Refused,
+            "a move arrives only from another Mac's server",
+        )),
+        _ => None,
+    }
+}
+
+/// This machine's home folder, where projects land and briefs go.
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// This server's own name on the tailnet, for the target's records and
+/// the commit that saves its work.
+async fn own_name(state: &Arc<State>) -> String {
+    let Some(t) = settled_node(state).await else {
+        return "another Mac".to_owned();
+    };
+    match blocking(move || t.status()).await {
+        Ok(Ok(status)) => status
+            .me
+            .map(|me| me.host_name)
+            .unwrap_or_else(|| "another Mac".to_owned()),
+        _ => "another Mac".to_owned(),
+    }
+}
+
+/// How long the source waits on the target's hello.
+const MOVE_HELLO: Duration = Duration::from_secs(10);
+
+/// Dials `peer` and runs `ask` against it on a blocking thread; the
+/// connection to `peer` is said hello to first.
+async fn move_against(
+    state: &Arc<State>,
+    peer: &str,
+    id: String,
+    root: String,
+    manifest: serde_json::Value,
+    plan_only: bool,
+    mut progress: impl FnMut(u64, u64, u64) + Send + 'static,
+) -> Result<crate::moves::send::Done, String> {
+    let Some(home) = home_dir() else {
+        return Err("this server has no home folder".to_owned());
+    };
+    let stream = dial(state, peer, false, Origin::Local)
+        .await
+        .map_err(|m| match m {
+            Msg::Error { message, .. } => message,
+            other => format!("{other:?}"),
+        })?;
+    let me = own_name(state).await;
+    let state_root = state.state_root.clone();
+    let peer = peer.to_owned();
+    blocking(move || {
+        let stream = stream.into_std().map_err(|e| e.to_string())?;
+        stream.set_nonblocking(false).map_err(|e| e.to_string())?;
+        let conn = crate::client::Conn::over(stream, "zettyd-move", MOVE_HELLO)
+            .map_err(|e| format!("{peer} did not answer: {e}"))?;
+        let mut link =
+            crate::moves::link::Link::new(conn.into_stream()).map_err(|e| e.to_string())?;
+        let ask = crate::moves::send::Ask {
+            id: &id,
+            root: std::path::Path::new(&root),
+            home: &home,
+            state_root: &state_root,
+            me: &me,
+            peer: &peer,
+            manifest,
+            plan_only,
+        };
+        crate::moves::send::run(&mut link, ask, &mut progress)
+    })
+    .await
+    .map_err(|m| format!("{m:?}"))?
+}
+
+/// `MovePlan`: what a move would do, or why it can't.
+async fn move_plan(state: &Arc<State>, root: String, peer: String) -> Msg {
+    let id = format!("plan-{}", std::process::id());
+    let id = format!(
+        "{id}-{}",
+        CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    match move_against(
+        state,
+        &peer,
+        id,
+        root,
+        serde_json::Value::Null,
+        true,
+        |_, _, _| {},
+    )
+    .await
+    {
+        Ok(crate::moves::send::Done::Planned(plan)) => Msg::MovePlanned { plan },
+        Ok(crate::moves::send::Done::Moved { .. }) => error(ErrorCode::Internal, "a plan moved"),
+        Err(why) => Msg::MovePlanned {
+            plan: serde_json::json!({ "refusal": why }),
+        },
+    }
+}
+
+/// Runs a move that took the connection, to its end.
+async fn run_move(state: &Arc<State>, take: MoveTake, stream: UnixStream) {
+    match take {
+        MoveTake::Send {
+            id,
+            root,
+            peer,
+            manifest,
+        } => {
+            let Ok(client) = stream.into_std() else {
+                return;
+            };
+            let _ = client.set_nonblocking(false);
+            let Ok(out) = client.try_clone() else { return };
+            let Ok(mut out) = crate::moves::link::Link::new(out) else {
+                return;
+            };
+            let Ok(progress_out) = client.try_clone() else {
+                return;
+            };
+            let Ok(mut progress_out) = crate::moves::link::Link::new(progress_out) else {
+                return;
+            };
+            let mut last = std::time::Instant::now() - Duration::from_secs(1);
+            let progress = move |sent: u64, total: u64, files: u64| {
+                if last.elapsed() >= Duration::from_millis(200) || sent == total {
+                    last = std::time::Instant::now();
+                    let _ = progress_out.send(Msg::MoveProgress { sent, total, files });
+                }
+            };
+            let answer = match move_against(state, &peer, id, root, manifest, false, progress).await
+            {
+                Ok(crate::moves::send::Done::Moved { path, summary }) => {
+                    Msg::MoveSent { path, summary }
+                }
+                Ok(crate::moves::send::Done::Planned(_)) => {
+                    error(ErrorCode::Internal, "a move only planned")
+                }
+                Err(why) => error(ErrorCode::Refused, why),
+            };
+            let _ = blocking(move || out.send(answer)).await;
+        }
+        MoveTake::In(incoming) => {
+            let Some(home) = home_dir() else { return };
+            let state_root = state.state_root.clone();
+            let Ok(peer) = stream.into_std() else { return };
+            let _ = blocking(move || {
+                if let Ok(link) = crate::moves::link::Link::new(peer) {
+                    crate::moves::receive::serve(link, &state_root, &home, incoming);
+                }
+            })
+            .await;
         }
     }
 }
@@ -1120,6 +1364,11 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 
 async fn handle(m: Msg, state: &Arc<State>) -> Msg {
     match m {
+        Msg::MovePlan { root, peer } => move_plan(state, root, peer).await,
+        Msg::GetMove { id } => match crate::moves::receive::landed(&state.state_root, &id) {
+            Some((path, manifest)) => Msg::MoveInfo { path, manifest },
+            None => error(ErrorCode::NotFound, format!("no move {id:?} landed here")),
+        },
         Msg::GetTailnet => tailnet_info(state).await,
         Msg::TailnetLogin => tailnet_login(state).await,
         Msg::Peers => match settled_node(state).await {
