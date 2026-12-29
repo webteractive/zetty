@@ -52,7 +52,11 @@ hibernation is zettyd's once the app has handed it over (`zetty-server.md`,
 "The app hands a Server Project's hibernation over"): the app asks zettyd
 and mirrors its feed (`TerminalViewController+ServerHibernation.swift`),
 with no boot cover (zettyd types the wake line) and the waiting handoffs
-read through `GetHandoffs`.
+read through `GetHandoffs`, re-read after each wake. **An awake Server
+Project offers its waiting handoffs in the new-pane chooser too**, as a zmx
+project does: a pick is `TakeHandoff` (zettyd plans the line on the new
+pane's login and spends the record; `takeServerHandoff`). Ruling 177 had
+dropped them while awake; reversed 2026-12-29 (Glen: "decide for me").
 Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 `hibernate-after` behave as they did before.
 

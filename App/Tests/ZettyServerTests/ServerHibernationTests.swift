@@ -72,6 +72,16 @@ import Testing
         #expect(error?.code == "not_found", "\(String(describing: error))")
     }
 
+    /// The chooser's take of a waiting handoff, on the wire: one that is not
+    /// there is not found (zettyd's tests take a real one).
+    @Test func takingAHandoffThatIsNotThereIsNotFound() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let error = #expect(throws: ServerError.self) {
+            _ = try ServerHibernation.takeHandoff(socket: s.serverSocket, pane: serverID, account: nil, timeout: 5)
+        }
+        #expect(error?.code == "not_found", "\(String(describing: error))")
+    }
+
     @Test func settingsSentAreTheServersSettings() throws {
         let s = try ServerFixture(); defer { s.stop() }
         try ServerHibernation.setSettings(socket: s.serverSocket, values: ["hibernate-after": "2h"], timeout: 5)

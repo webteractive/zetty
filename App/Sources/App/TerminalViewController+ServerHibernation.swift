@@ -79,6 +79,7 @@ extension TerminalViewController {
                 ZettyLog.lifecycle.log("handoff: \(project.name) woken by the server")
                 serverWoken.insert(id)
                 wakeProject(project, movesView: false, keeps: false)
+                refreshServerHandoffs(for: project)
                 changed = true
             } else if state.hibernated, serverHandoffRecords[id] == nil {
                 refreshServerHandoffs(for: project)
@@ -155,6 +156,7 @@ extension TerminalViewController {
                 }
                 self.serverWoken.insert(id)
                 self.wakeProject(project, movesView: movesView, keeps: keeps, then: then)
+                self.refreshServerHandoffs(for: project)
             }
         }
     }
@@ -182,8 +184,8 @@ extension TerminalViewController {
                     return
                 }
                 self.serverWoken.insert(id)
-                self.serverHandoffRecords[id] = nil
                 self.wakeProject(project)
+                self.refreshServerHandoffs(for: project)
             }
         }
     }
@@ -207,8 +209,9 @@ extension TerminalViewController {
 
     // MARK: - Records
 
-    /// Reads a hibernated Server Project's records from zettyd, off main,
-    /// and redraws what lists them.
+    /// Reads a Server Project's records from zettyd, off main, and redraws
+    /// what lists them: the hibernated screen, and the new-pane chooser of
+    /// an awake one (a wake re-files the handoffs it did not pick).
     func refreshServerHandoffs(for project: ProjectRuntime) {
         guard let socket = hibernationServer(for: project) else { return }
         let id = project.id
@@ -224,16 +227,41 @@ extension TerminalViewController {
         }
     }
 
-    /// A Server Project's handoffs waiting to be picked, newest first:
-    /// those of a hibernated one. An awake one offers none in its chooser
-    /// (starting one in a new pane is the app core's, which does not hold
-    /// zettyd's records); they are offered again once it is hibernated.
+    /// A Server Project's handoffs waiting to be picked, newest first,
+    /// hibernated or awake: an awake one's are offered in its new-pane
+    /// chooser and taken through zettyd (`takeServerHandoff`). Ruling 177,
+    /// which offered none while awake, reversed (Glen: "decide for me",
+    /// 2026-12-29).
     func serverWaitingHandoffs(for project: ProjectRuntime) -> [HandoffRecord] {
-        guard project.isHibernated else { return [] }
         let panes = Set(project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id.serverID) })
         return (serverHandoffRecords[project.id] ?? [])
             .filter { $0.isWaiting(in: project.id.serverID, panes: panes) }
             .sorted { ($0.requestedAt, $0.surface) > ($1.requestedAt, $1.surface) }
+    }
+
+    /// `startWaitingHandoff` for a record of a Server Project's: zettyd
+    /// plans the line on the new pane's login and spends the record. False
+    /// when it is not one.
+    func takeServerHandoff(_ record: HandoffRecord, account: String?,
+                           done: @escaping (String?, Bool) -> Void) -> Bool {
+        guard let project = workspace.projects.first(where: { $0.id.serverID == record.project }),
+              let socket = hibernationServer(for: project) else { return false }
+        serverHandoffRecords[project.id]?.removeAll { $0.surface == record.surface }
+        let pane = record.surface
+        DispatchQueue.global(qos: .userInitiated).async {
+            var taken: (line: String?, resuming: Bool) = (nil, false)
+            do {
+                taken = try ServerHibernation.takeHandoff(socket: socket, pane: pane, account: account,
+                                                          timeout: Self.serverRequestTimeout)
+            } catch {
+                ZettyLog.lifecycle.error("handoff: the server did not start \(pane.prefix(8)): \(error)")
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.setNeedsChromeRefresh(tabBar: false, sidebar: true)
+                done(taken.line, taken.resuming)
+            }
+        }
+        return true
     }
 
     /// `deleteHandoff` for a record of a Server Project's: false when it is

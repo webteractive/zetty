@@ -484,6 +484,50 @@ pub async fn handoffs_of(state: &Arc<State>, project: &str) -> Msg {
     Msg::HandoffList { records: found }
 }
 
+/// `TakeHandoff`: a handoff left waiting on an awake project, started in a
+/// new pane on `account`'s login. The line is planned as the app core's
+/// `PlanWake` plans it, and the record is spent: the new pane is the
+/// app's, and zettyd types nothing into it.
+pub async fn take_handoff(state: &Arc<State>, pane: &str, account: Option<&str>) -> Msg {
+    let records: RecordStore = hibernate::store(&state.state_root);
+    let accounts = pane_handoff::ctx(state).accounts.clone();
+    let model_accounts = state.workspace.accounts().all();
+    let (pane, account) = (pane.to_owned(), account.map(str::to_owned));
+    let taken = tokio::task::spawn_blocking(move || {
+        let r = records
+            .all()
+            .into_iter()
+            .find(|r| r.surface.eq_ignore_ascii_case(&pane))?;
+        let login = resume_login(
+            &r.agent,
+            r.account_id.as_deref(),
+            account.as_deref(),
+            &accounts,
+        );
+        let exists = transcripts::conversation_exists(&home(), &r.agent_info(), &model_accounts);
+        let line = plan_pane(Some(&r), Some(WakeChoice::Resume), &login, exists);
+        records.remove(&r.surface);
+        Some(line)
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(line) = taken else {
+        return error(ErrorCode::NotFound, "no handoff of that pane is waiting");
+    };
+    state.hibernations.touched();
+    match line {
+        WakeLine::Agent { line, resuming } => Msg::HandoffLine {
+            line: Some(line),
+            resuming,
+        },
+        WakeLine::Shell => Msg::HandoffLine {
+            line: None,
+            resuming: false,
+        },
+    }
+}
+
 /// At start: a wake line a stopped zettyd had not typed yet is typed now,
 /// once, into each awake pane whose record is on its way back (W3). An
 /// agent already in front is left alone.

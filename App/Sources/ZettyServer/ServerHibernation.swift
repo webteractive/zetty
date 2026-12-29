@@ -61,6 +61,18 @@ public enum ServerHibernation {
         return try JSONDecoder().decode([AgentCore.HandoffRecord].self, from: data)
     }
 
+    /// `TakeHandoff`: a handoff left waiting on an awake project, started in
+    /// a new pane on `account`'s login: the line to type there (nil: a
+    /// shell), and whether it resumes the agent's own conversation. zettyd
+    /// spends the record.
+    public static func takeHandoff(socket: String, pane: String, account: String?,
+                                   timeout: TimeInterval) throws -> (line: String?, resuming: Bool) {
+        var msg: [String: Any] = ["type": "take_handoff", "pane": pane]
+        if let account { msg["account"] = account }
+        let reply = try ask(socket: socket, msg, expecting: "handoff_line", timeout: timeout)
+        return (reply["line"] as? String, reply["resuming"] as? Bool ?? false)
+    }
+
     /// `OwnHibernation`: from now on the server keeps its own `hibernated`
     /// flag through the app's `ReplaceProject`s. Until zettyd restarts.
     public static func ownHibernation(socket: String, timeout: TimeInterval) throws {

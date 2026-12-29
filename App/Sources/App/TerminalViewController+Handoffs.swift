@@ -772,6 +772,8 @@ extension TerminalViewController {
     /// spawns on the handoff's own login: off main, then `done` on main with
     /// the line (nil when none) and whether it resumes. The record is spent.
     func startWaitingHandoff(_ record: HandoffRecord, done: @escaping (String?, Bool) -> Void) {
+        // The new pane is spawned on the handoff's own login (`onProceed`).
+        if takeServerHandoff(record, account: record.accountID, done: done) { return }
         guard let core = agentCore else { done(nil, false); return }
         let ask = AgentCore.WakeAsk(pane: record.surface, spawnedAccount: record.accountID)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in

@@ -1149,3 +1149,63 @@ fn the_apps_handoffs_are_brought_in_at_the_handover() {
         format!("--resume {conv} {}", zetty_model::handoff::WAKE_LINE)
     );
 }
+
+// Ruling 177 reversed (Glen: "decide for me", 2026-12-29): a handoff left
+// waiting on an awake Server Project is offered in the new-pane chooser, as
+// a zmx project's is. Taking one answers the line to start it with in the
+// new pane, on the login asked for, and spends its record.
+#[test]
+fn a_waiting_handoff_of_an_awake_project_is_taken_for_a_new_pane() {
+    let mut w = world(&["compacts", "compacts"]);
+    w.hibernate_with_handoffs();
+    let kept = w.panes[0].0.clone();
+    let project = w.project.clone();
+    assert!(matches!(
+        w.c.request(Msg::WakePane {
+            project: project.clone(),
+            pane: kept.clone(),
+            start: format!("handoff:{kept}"),
+        })
+        .unwrap(),
+        Msg::Woke { agents: 1 }
+    ));
+    let waiting = match w.c.request(Msg::GetHandoffs { project }).unwrap() {
+        Msg::HandoffList { records } => records,
+        other => panic!("{other:?}"),
+    };
+    let other = waiting
+        .iter()
+        .find(|r| r["sessionID"] == json!(format!("conv-1-{}", &w.panes[1].0[..8])))
+        .expect("pane 1's handoff waits")["surface"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    match w
+        .c
+        .request(Msg::TakeHandoff {
+            pane: other.clone(),
+            account: None,
+        })
+        .unwrap()
+    {
+        Msg::HandoffLine { line, resuming } => {
+            let line = line.expect("an agent line");
+            assert!(
+                line.contains(&format!("conv-1-{}", &w.panes[1].0[..8])),
+                "{line}"
+            );
+            assert!(resuming);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!w.records().contains(&format!("{other}.json")), "spent");
+    // Taken once.
+    assert!(matches!(
+        w.c.request(Msg::TakeHandoff {
+            pane: other,
+            account: None,
+        })
+        .unwrap(),
+        Msg::Error { .. }
+    ));
+}

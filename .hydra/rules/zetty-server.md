@@ -1096,7 +1096,11 @@ here too). How each is carried out:
   under a new id). `DeleteHandoff { pane }` throws a waiting one away
   (`Edited`). `GetHandoffs { project }` → `HandoffList { records }`: every
   record of the project in the core's wire shape (titles, agents, ages),
-  for the app's chooser and placeholder.
+  for the app's chooser and placeholder. `TakeHandoff { pane, account? }`
+  → `HandoffLine { line?, resuming }`: a handoff waiting on an awake
+  project, started in a new pane (the chooser): the line planned as the
+  core's `PlanWake` plans it on `account`'s login, and the record spent;
+  zettyd types nothing (the new pane is the app's to start).
 - **Settings and hibernate-after** (`settings.rs`, `auto_hibernate.rs`).
   zettyd keeps `hibernate-after`, `zetty-hibernate-handoffs` and
   `preserve-sessions` in `<state>/settings.json` (a durable write; nothing
@@ -1141,7 +1145,7 @@ here too). How each is carried out:
   from them.
   From then a Server Project's hibernate, cancel, wake, one-pane wake,
   handoff list and delete are zettyd's (`Hibernate`, `CancelHibernate`,
-  `Wake`, `WakePane`, `GetHandoffs`, `DeleteHandoff`); the app's own
+  `Wake`, `WakePane`, `GetHandoffs`, `DeleteHandoff`, `TakeHandoff`); the app's own
   `hibernate-after` pass skips them (`ServerProjectScope.appTimed`) and
   reports use instead (`ServerUseReporter`: `AppUse` on a held connection,
   the shown panes and those typed into, at most every 5 s while typing,

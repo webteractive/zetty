@@ -557,6 +557,22 @@ pub enum Msg {
     HandoffList {
         records: Vec<serde_json::Value>,
     },
+    /// Starts a handoff left waiting on an awake project in a new pane (the
+    /// new-pane chooser): the line to type there, planned on `account`'s
+    /// login (the new pane's), and the record is spent. Answered
+    /// `HandoffLine`.
+    TakeHandoff {
+        pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
+    /// `line`: nothing when the handoff starts as a shell. `resuming`: the
+    /// agent's own conversation comes back.
+    HandoffLine {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+        resuming: bool,
+    },
     /// Sets the settings zettyd keeps for the agent features it runs
     /// (`hibernate-after`, `zetty-hibernate-handoffs`, `preserve-sessions`,
     /// as the config file writes them): pushed by an attached app at attach
