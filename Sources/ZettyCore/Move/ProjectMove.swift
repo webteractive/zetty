@@ -53,13 +53,22 @@ public struct MoveAgent: Codable, Equatable, Sendable {
     /// The account's handle (its name); nil for the default login.
     public var account: String?
     public var brief: String
+    /// Where the target's zettyd wrote `brief` (`GetMove`'s manifest only).
+    public var briefPath: String?
 
-    public init(tab: Int, leaf: Int, harness: AgentKind, account: String?, brief: String) {
+    public init(tab: Int, leaf: Int, harness: AgentKind, account: String?, brief: String,
+                briefPath: String? = nil) {
         self.tab = tab
         self.leaf = leaf
         self.harness = harness
         self.account = account
         self.brief = brief
+        self.briefPath = briefPath
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case tab, leaf, harness, account, brief
+        case briefPath = "brief_path"
     }
 }
 
@@ -92,13 +101,50 @@ public struct ProjectMoveMark: Codable, Equatable, Sendable {
     public var machineID: String
     public var at: Date
     public var id: String
+    /// The briefs kept for `zetty move --resume` (a failed or uncertain move).
+    public var briefs: [PaneBrief]
 
-    public init(state: State, machine: String, machineID: String, at: Date, id: String) {
+    public init(state: State, machine: String, machineID: String, at: Date, id: String,
+                briefs: [PaneBrief] = []) {
         self.state = state
         self.machine = machine
         self.machineID = machineID
         self.at = at
         self.id = id
+        self.briefs = briefs
+    }
+
+    private enum CodingKeys: String, CodingKey { case state, machine, machineID, at, id, briefs }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(State.self, forKey: .state)
+        machine = try c.decode(String.self, forKey: .machine)
+        machineID = try c.decodeIfPresent(String.self, forKey: .machineID) ?? ""
+        at = try c.decode(Date.self, forKey: .at)
+        id = try c.decode(String.self, forKey: .id)
+        briefs = try c.decodeIfPresent([PaneBrief].self, forKey: .briefs) ?? []
+    }
+}
+
+/// An agent pane's brief, written for a move: where it is, and what to
+/// start on it again here (`zetty move --resume`).
+public struct PaneBrief: Codable, Equatable, Sendable {
+    /// The pane's surface id.
+    public var pane: String
+    public var tab: Int
+    public var leaf: Int
+    public var harness: AgentKind
+    public var account: String?
+    public var path: String
+
+    public init(pane: String, tab: Int, leaf: Int, harness: AgentKind, account: String?, path: String) {
+        self.pane = pane
+        self.tab = tab
+        self.leaf = leaf
+        self.harness = harness
+        self.account = account
+        self.path = path
     }
 }
 
@@ -160,11 +206,11 @@ public struct MoveOutcome: Codable, Equatable, Sendable {
         self.next = next
     }
 
-    /// 0 moved or planned; 1 refused or failed, the source still holding
+    /// 0 moved, planned or resumed (`--resume`); 1 refused or failed, the source still holding
     /// the work; 3 uncertain ("may have moved"). Usage errors are 2.
     public static func exitCode(_ outcome: String) -> Int32 {
         switch outcome {
-        case "moved", "planned": return 0
+        case "moved", "planned", "resumed": return 0
         case "uncertain": return 3
         default: return 1
         }
@@ -172,6 +218,14 @@ public struct MoveOutcome: Codable, Equatable, Sendable {
 }
 
 public enum ProjectMove {
+    /// How long the source waits for zettyd's plan, and the target for the
+    /// move that landed.
+    public static let planWait: TimeInterval = 120
+    /// How long a hibernated project's agents get to come back before
+    /// writing their briefs.
+    public static let wakeWait: TimeInterval = 120
+    /// How long the agents get to write their briefs, all at once.
+    public static let briefWait: TimeInterval = 600
     /// How long `zetty move` may take to answer: it answers once the move has
     /// landed or failed. zettyd's `MOVE_CALL_TIMEOUT` is the same hour.
     public static let callLimit: TimeInterval = 3600
@@ -202,6 +256,16 @@ public enum ProjectMove {
                                 screens: [MoveScreen] = []) -> MoveManifest {
         MoveManifest(id: id, name: name, color: color, icon: icon, space: space,
                      layout: layout, agents: agents, screens: screens)
+    }
+
+    /// What an agent moving its own project is told to do first, as the
+    /// agent core's `lines::write_prompt` words a handoff's request.
+    public static func writePrompt(briefPath: String) -> String {
+        "Write a handoff brief to \(briefPath) for a fresh session that will take over this work in this "
+            + "directory. It starts with nothing but that file, so make it self-contained: the goal, what is "
+            + "done and what is verified, decisions made and why, the files involved, anything uncommitted "
+            + "or half-done, open questions, and the exact next step. Markdown, as long as it needs and no "
+            + "longer. Write the file and stop there: this session ends once it exists."
     }
 
     /// The prompt a moved agent starts on, worded as the agent core's

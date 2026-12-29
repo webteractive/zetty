@@ -3572,6 +3572,37 @@ final class TerminalViewController: NSViewController {
         LayoutTemplate.capture(from: project.tabList, rootPath: project.rootPath)
     }
 
+    /// A project moved here (`zetty move`): its tabs become `template`'s.
+    /// The commands are Zetty's own (each agent started on its brief), so
+    /// they are typed as each shell starts, never put to the startup-command
+    /// prompt. A parked project is woken, without moving the view. Returns
+    /// each tab's pane ids in leaf order, or nil for an empty template.
+    func openMoved(_ project: ProjectRuntime, with template: LayoutTemplate) -> [[UUID]]? {
+        guard let built = template.tabList(rootPath: project.rootPath) else { return nil }
+        let closing = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
+        project.tabList.replaceTrees(from: built.tabList)
+        project.moved = nil
+        stampAccounts(in: project)
+        pendingStartupCommands.merge(built.commands) { _, new in new }
+        onSurfacesClosed?(closing)
+        if project.isHibernated {
+            wakeProject(project, movesView: false)
+        } else {
+            refreshTabBar()
+            rebuildSurfaceNodeView()
+            refreshSidebar()
+        }
+        onWorkspaceDidChange?()
+        return project.tabList.trees.map { $0.layout.surfaces.map(\.id) }
+    }
+
+    /// Lines typed into these panes as their shells start: a hibernated
+    /// project's agents restarted from their briefs as it wakes
+    /// (`zetty move --resume`).
+    func typeOnStart(_ commands: [UUID: String]) {
+        pendingStartupCommands.merge(commands) { _, new in new }
+    }
+
     /// Fired whenever the number of attention panes changes (Dock badge).
     var onAttentionCountChanged: ((Int) -> Void)?
 
@@ -4941,7 +4972,11 @@ final class TerminalViewController: NSViewController {
                                          hibernated: project.isHibernated,
                                          space: effectiveSpaceID.flatMap { spaceNames[$0] },
                                          cloneOf: project.cloneSource,
-                                         id: project.id.uuidString, tabs: tabs)
+                                         id: project.id.uuidString, tabs: tabs,
+                                         movedTo: project.moved.flatMap { $0.state == .moved ? $0.machine : nil },
+                                         movedAt: project.moved.flatMap {
+                                             $0.state == .moved ? ISO8601DateFormatter().string(from: $0.at) : nil
+                                         })
         }
         return StatusSnapshot(projects: projects,
                                spaces: workspace.spaces.map { .init(name: $0.name, collapsed: $0.isCollapsed) },

@@ -2874,28 +2874,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// queue for the window's edits; it reads only the lock-guarded `relayClient`.
     nonisolated private func runRemoteCommand(machine query: String, request: ControlRequest,
                                   hello: RemoteHello) -> ControlResponse {
+        let (outcome, name) = remoteCommandOutcome(machine: query, request: request, hello: hello)
+        return outcome.response(machineName: name)
+    }
+
+    /// `runRemoteCommand`'s outcome before it is told to a CLI, with the
+    /// Mac's name: `zetty move` must tell a command that may have run there
+    /// from one that certainly did not.
+    nonisolated func remoteCommandOutcome(machine query: String, request: ControlRequest,
+                                          hello: RemoteHello) -> (RemoteCommandOutcome, String) {
         guard let client = relayClient.value else {
-            return .error(RemoteRunPolicy.serverHint(for: query, servers: serverNames.value)
-                ?? "Other Macs is off in this Zetty: turn on zetty-remote-machines")
+            return (.notRun(RemoteRunPolicy.serverHint(for: query, servers: serverNames.value)
+                ?? "Other Macs is off in this Zetty: turn on zetty-remote-machines"), query)
         }
         let target: RemoteRunTarget
         switch client.commandTarget(matching: query, servers: serverNames.value) {
         case .success(let found): target = found
-        case .failure(let refusal): return .error(refusal.message)
+        case .failure(let refusal): return (.notRun(refusal.message), query)
         }
         let fd: Int32
         switch client.dialForRelay(target.address) {
         case .success(let dialled): fd = dialled
         case .failure(let error):
             ZettyLog.remote.log("run: dialling \(target.name) failed: \(error.message)")
-            return .error("can't reach \(target.name) (\(error.message)); the command did not run")
+            return (.notRun("can't reach \(target.name) (\(error.message)); the command did not run"), target.name)
         }
         defer { Darwin.close(fd) }
         RemoteProtocol.configureLink(fd)
         let answer = ProjectMove.answerLimit(for: request, otherwise: RemoteCommandExchange.answerTimeout)
-        return RemoteCommandExchange.run(fd: fd, hello: hello, request: request, machineName: target.name,
-                                         answerTimeout: answer)
-            .response(machineName: target.name)
+        return (RemoteCommandExchange.run(fd: fd, hello: hello, request: request, machineName: target.name,
+                                          answerTimeout: answer), target.name)
     }
 
     // MARK: - Control socket (Zetty CLI)
@@ -2906,6 +2914,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The control socket for `RemoteServer`'s queue, which runs another
     /// Mac's `remote run` command through it (never the main-only property).
     private let controlSocketForRemote = LockedBox<ControlSocketServer>()
+    /// This Mac's hello for a move's `move-in` to the other Mac, read off main.
+    let moveHello = LockedValue<RemoteHello?>(nil)
 
     /// Hosts `~/.zetty/zetty.sock` for the `zetty` CLI: status snapshot,
     /// input injection (`send`), and config reload.
@@ -3036,8 +3046,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 case .success(let report): return .serverMigration(report)
                 }
             case .moveProject, .moveResume, .moveIn:
-                // Carried out off this serial queue by Task 8's MoveFlow.
-                return .error("zetty move is not ready in this build")
+                // Answered by the socket's move runner, off this serial queue.
+                return .error("Zetty is still starting up")
             case .capture(let target, let lines):
                 let resolved = DispatchQueue.main.sync { () -> Result<TerminalViewController.CaptureSource, ControlError> in
                     guard let tvc = self.terminalViewController else {
@@ -3266,6 +3276,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let hello = RemoteHello(machine: thisMachineName, zettyVersion: zettyVersion,
                                 protocolVersion: RemoteProtocol.version, machineID: machineID,
                                 features: RemoteFeature.all, command: true)
+        moveHello.value = hello
+        server.moveRunner = { [weak self] request, reply in
+            guard let self else { return reply(.error("Zetty is shutting down")) }
+            self.runMoveRequest(request, reply: reply)
+        }
         server.remoteRunner = { @Sendable [weak self] machine, request in
             self?.runRemoteCommand(machine: machine, request: request, hello: hello)
                 ?? .error("Zetty is shutting down")
@@ -3308,7 +3323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// shell. Either half unreadable — no `ps`, no core answer, server panes
     /// and no server to ask — makes the reading `.failed`: busy cannot be
     /// known (`BusyPaneGate.reading`).
-    private static func readForegroundForRequest(panes: (zmx: [UUID], server: [UUID]), core: AgentCore?,
+    static func readForegroundForRequest(panes: (zmx: [UUID], server: [UUID]), core: AgentCore?,
                                                  serverSocket: String?) -> BusyPaneGate.Reading? {
         var zmxPart = BusyPaneGate.ReadingPart.nothing
         var detached: Set<String> = []

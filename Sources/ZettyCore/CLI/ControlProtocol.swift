@@ -247,8 +247,9 @@ public enum ControlRequest: Equatable, Sendable {
     case moveResume(project: String)
     /// Sent by the moving Mac's app, through the remote channel, once its
     /// files landed here: open the project from move `id`'s manifest.
-    /// `check` only asks whether it could.
-    case moveIn(id: String, check: Bool = false)
+    /// `check` only asks whether it could, before anything is sent: `path`
+    /// is where the files would land (the plan's), `id` the move to come.
+    case moveIn(id: String, check: Bool = false, path: String? = nil)
     /// Open the targeted pane's project (its root; a scratch pane's working
     /// directory) in the configured `editor`, Finder without one. Response
     /// `.text` naming what was opened, and with what.
@@ -525,7 +526,8 @@ extension ControlRequest: Codable {
             self = .moveResume(project: try container.decode(String.self, forKey: .project))
         case "move-in":
             self = .moveIn(id: try container.decode(String.self, forKey: .id),
-                           check: try container.decodeIfPresent(Bool.self, forKey: .check) ?? false)
+                           check: try container.decodeIfPresent(Bool.self, forKey: .check) ?? false,
+                           path: try container.decodeIfPresent(String.self, forKey: .path))
         case "edit":
             self = .openInEditor(
                 target: try container.decodeIfPresent(PaneSelector.self, forKey: .target) ?? .focused)
@@ -754,10 +756,11 @@ extension ControlRequest: Codable {
         case .moveResume(let project):
             try container.encode("move-resume", forKey: .command)
             try container.encode(project, forKey: .project)
-        case .moveIn(let id, let check):
+        case .moveIn(let id, let check, let path):
             try container.encode("move-in", forKey: .command)
             try container.encode(id, forKey: .id)
             try container.encode(check, forKey: .check)
+            try container.encodeIfPresent(path, forKey: .path)
         case .openInEditor(let target):
             try container.encode("edit", forKey: .command)
             try container.encode(target, forKey: .target)
@@ -1194,9 +1197,14 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         /// another Mac's sidebar keys rows and colors by it.
         public let id: String?
         public let tabs: [Tab]
+        /// The Mac it was moved to (`zetty move`), while parked here.
+        public let movedTo: String?
+        /// When it was moved, ISO 8601.
+        public let movedAt: String?
 
         public init(name: String, isActive: Bool, hibernated: Bool, space: String? = nil,
-                    cloneOf: String? = nil, id: String? = nil, tabs: [Tab]) {
+                    cloneOf: String? = nil, id: String? = nil, tabs: [Tab],
+                    movedTo: String? = nil, movedAt: String? = nil) {
             self.name = name
             self.id = id
             self.isActive = isActive
@@ -1204,10 +1212,12 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
             self.space = space
             self.cloneOf = cloneOf
             self.tabs = tabs
+            self.movedTo = movedTo
+            self.movedAt = movedAt
         }
 
         private enum CodingKeys: String, CodingKey {
-            case name, isActive, hibernated, space, cloneOf, id, tabs
+            case name, isActive, hibernated, space, cloneOf, id, tabs, movedTo, movedAt
         }
 
         /// Hand-written for the same reason as `Pane.init(from:)`: `hibernated`
@@ -1221,6 +1231,8 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
             cloneOf = try c.decodeIfPresent(String.self, forKey: .cloneOf)
             id = try c.decodeIfPresent(String.self, forKey: .id)
             tabs = try c.decodeIfPresent([Tab].self, forKey: .tabs) ?? []
+            movedTo = try c.decodeIfPresent(String.self, forKey: .movedTo)
+            movedAt = try c.decodeIfPresent(String.self, forKey: .movedAt)
         }
     }
 

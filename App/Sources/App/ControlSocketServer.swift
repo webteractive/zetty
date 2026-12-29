@@ -33,6 +33,11 @@ final class ControlSocketServer {
     /// another Mac and waits up to two minutes for its answer, which must
     /// not hold the serial accept queue.
     var remoteRunner: ((String, ControlRequest) -> ControlResponse)?
+    /// Answers `move`, `move --resume` and `move-in` on `remoteQueue`: a
+    /// move may take an hour, which must not hold the serial accept queue.
+    /// It calls `reply` once, and may go on after (a move parks the project
+    /// only once the asking CLI has its answer).
+    var moveRunner: ((ControlRequest, _ reply: @escaping (ControlResponse) -> Void) -> Void)?
     private let queue = DispatchQueue(label: "co.webteractive.zetty.control-socket")
     private let remoteQueue = DispatchQueue(label: "co.webteractive.zetty.control-socket.remote",
                                             qos: .userInitiated, attributes: .concurrent)
@@ -61,6 +66,10 @@ final class ControlSocketServer {
     /// take turns and each gated one gets its own fresh foreground reading.
     /// Never waits: `completion` is called on that queue.
     func perform(_ request: ControlRequest, completion: @escaping (ControlResponse) -> Void) {
+        if Self.isMove(request), let runner = moveRunner {
+            remoteQueue.async { runner(request, completion) }
+            return
+        }
         let handler = handler
         queue.async { completion(handler(request)) }
     }
@@ -186,6 +195,10 @@ final class ControlSocketServer {
                 answerRemoteRun(machine: machine, request: inner, client: clientFD)
                 return
             }
+            if Self.isMove(request), let runner = moveRunner {
+                answerMove(request, runner: runner, client: clientFD)
+                return
+            }
             response = handler(request)
         } else {
             response = .error("malformed request")
@@ -233,6 +246,31 @@ extension ControlSocketServer {
 }
 
 extension ControlSocketServer {
+    private static func isMove(_ request: ControlRequest) -> Bool {
+        switch request {
+        case .moveProject, .moveResume, .moveIn: return true
+        default: return false
+        }
+    }
+
+    /// A move, answered on `remoteQueue`, off the accept queue. The client
+    /// is closed once answered, while the move may go on.
+    private func answerMove(_ request: ControlRequest,
+                            runner: @escaping (ControlRequest, @escaping (ControlResponse) -> Void) -> Void,
+                            client clientFD: Int32) {
+        let client = dup(clientFD)
+        guard client >= 0 else { return }
+        remoteQueue.async {
+            let answered = OSAllocatedUnfairLock(initialState: false)
+            runner(request) { response in
+                guard !answered.withLock({ was in defer { was = true }; return was }) else { return }
+                defer { close(client) }
+                guard let line = try? ControlWire.encodeLine(response) else { return }
+                ControlSocketIO.writeAll(Array(line.utf8), to: client, timeout: Self.exchangeTimeout)
+            }
+        }
+    }
+
     /// `remote-run`, answered off the accept queue. The CLI waits longer
     /// (`ControlCLI.remoteRunTimeout`) than the runner can take
     /// (`RemoteCommandExchange.worstCase`), so its answer always arrives.

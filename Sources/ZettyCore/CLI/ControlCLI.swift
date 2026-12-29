@@ -1763,6 +1763,8 @@ public enum ControlCLI {
             lines.append("moved \(outcome.project) to \(outcome.to)" + (outcome.path.map { " (\($0))" } ?? ""))
         case "planned":
             lines.append("would move \(outcome.project) to \(outcome.to)" + (outcome.path.map { " (\($0))" } ?? ""))
+        case "resumed":
+            lines.append("resumed \(outcome.project) here")
         case "uncertain":
             lines.append("\(outcome.project) may have moved to \(outcome.to): check \(outcome.to) before resuming here")
         default:
@@ -2869,7 +2871,8 @@ public enum ControlCLI {
                 currentSpace = .some(project.space)
             }
             let glyph = project.hibernated ? "☾" : (project.isActive ? "●" : "○")
-            lines.append("\(glyph) \(project.name)\(project.hibernated ? "  (hibernated)" : "")")
+            let state = project.movedTo.map { "  (moved to \($0))" } ?? (project.hibernated ? "  (hibernated)" : "")
+            lines.append("\(glyph) \(project.name)\(state)")
             for tab in project.tabs {
                 lines.append("  \(tab.isActive ? "▸" : " ") \(tab.title)")
                 for pane in tab.panes {

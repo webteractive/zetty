@@ -11,6 +11,12 @@ final class LockedValue<Value>: @unchecked Sendable {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
     }
+
+    /// Changes the value under the lock, returning what `change` returns.
+    @discardableResult
+    func mutate<T>(_ change: (inout Value) -> T) -> T {
+        lock.withLock { change(&stored) }
+    }
 }
 
 /// A reference read and written from any thread.

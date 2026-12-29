@@ -59,7 +59,7 @@ enum ControlRequestSamples {
         .moveProject(project: "api", to: "mini", dryRun: true, force: true, brief: "the brief",
                      asker: "C82E9D78-C121-4F71-9C9F-35468E8E08D7"),
         .moveResume(project: "api"),
-        .moveIn(id: "m1", check: true),
+        .moveIn(id: "m1", check: true, path: "/Users/me/api"),
     ]
 
     /// Each case's place in `all`. No `default`: a new case stops this
