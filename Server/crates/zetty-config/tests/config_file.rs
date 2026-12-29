@@ -241,3 +241,21 @@ fn the_config_file_keeps_its_mode() {
         0o600
     );
 }
+
+/// A new config file gets the umask like any other, never 0666 outright.
+#[test]
+fn a_new_config_file_is_not_writable_by_everyone() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = config_in(dir.path());
+    file.save(&AppConfig::default()).unwrap();
+    assert_eq!(
+        fs::metadata(&file.path).unwrap().permissions().mode() & 0o002,
+        0
+    );
+    let seeded = config_in(&dir.path().join("seeded"));
+    seeded.load_or_seed();
+    assert_eq!(
+        fs::metadata(&seeded.path).unwrap().permissions().mode() & 0o002,
+        0
+    );
+}

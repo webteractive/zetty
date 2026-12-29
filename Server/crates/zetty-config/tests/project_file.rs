@@ -117,3 +117,16 @@ fn layout_template_store_round_trips_and_tolerates_corrupt() {
     fs::write(dir.path().join("layout-template.json"), "broken").unwrap();
     assert_eq!(store.load(), None);
 }
+
+/// A new repo file gets the umask like any other, never 0666 outright.
+#[test]
+fn a_new_project_file_is_not_writable_by_everyone() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    save_project_file(root.path(), &ProjectFile::default()).unwrap();
+    let mode = fs::metadata(project_json(root.path()))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o002, 0, "{mode:o}");
+}

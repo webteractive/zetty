@@ -94,9 +94,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8], access: Access) -> io::Result<()>
             .create(dir)?,
         Access::Keep => fs::create_dir_all(dir)?,
     }
+    // An existing file's mode, set outright below (past the umask); a new
+    // file gets its default through the umask like any other.
+    let kept = match access {
+        Access::Private => None,
+        Access::Keep => fs::metadata(path)
+            .ok()
+            .map(|m| m.permissions().mode() & 0o777),
+    };
     let mode = match access {
         Access::Private => 0o600,
-        Access::Keep => fs::metadata(path).map_or(0o666, |m| m.permissions().mode() & 0o777),
+        Access::Keep => kept.unwrap_or(0o666),
     };
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let nanos = SystemTime::now()
@@ -129,8 +137,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8], access: Access) -> io::Result<()>
     let written = (|| {
         file.write_all(bytes)?;
         // The umask may have narrowed a mode being kept.
-        if access == Access::Keep {
-            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        if let Some(kept) = kept {
+            file.set_permissions(fs::Permissions::from_mode(kept))?;
         }
         file.sync_all()?;
         fs::rename(&tmp, path)
@@ -269,6 +277,23 @@ impl ConfigService {
         current.config = self.file.load().0;
         current.seq += 1;
         Some((current.seq, current.config.clone()))
+    }
+
+    /// The file read again now: written with the starter text first when
+    /// `seed` and there is none. The seq moves only when the file did.
+    pub fn reload(&self, seed: bool) -> (u64, AppConfig) {
+        let mut current = self.lock();
+        if seed && fs::symlink_metadata(&self.file.path).is_err() {
+            let _ = write_atomic(&self.file.path, DEFAULT_FILE.as_bytes(), Access::Keep);
+        }
+        self.refresh(&mut current);
+        (current.seq, current.config.clone())
+    }
+
+    #[doc(hidden)]
+    pub fn while_locked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _current = self.lock();
+        f()
     }
 
     /// Saves `config` if nothing changed since `seq` was read; the new seq.
