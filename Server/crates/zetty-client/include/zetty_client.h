@@ -29,6 +29,15 @@
  *    wait on a thread that is inside zcore_call or zcore_close.
  *    zcore_close waits for every callback running and every answer
  *    zcore_call_async owes; none runs after it returns.
+ *  - The config core shares the zcore handle. Its pure requests (describe,
+ *    report_config, resolve_project, report_project, plan_project_edit,
+ *    home_path_value, capture_layout, sanitize_env) may be called from any
+ *    thread, including main: no I/O and no lock. Its other requests read
+ *    and write files: keep them off the main thread. A host request of
+ *    type "window" ({"type":"window","ask":N,"request":{...}}) is answered
+ *    {"type":"shown"} at once, and the person's answer is sent later as a
+ *    window_answer request with the same ask; zcore_close declines any ask
+ *    still waiting.
  */
 #ifndef ZETTY_CLIENT_H
 #define ZETTY_CLIENT_H
@@ -223,13 +232,16 @@ typedef void (*zcore_on_event)(void *ctx, const char *event_json);
 typedef void (*zcore_on_reply)(void *ctx, const char *reply_json, const char *error);
 
 /* Opens the core with a CoreConfig (JSON: home, handoffs_dir,
- * transfers_dir, app_accounts, server_accounts). `host` is required,
- * `on_event` may be NULL. NULL with *error on failure. */
+ * transfers_dir, app_accounts, server_accounts, and optionally config_file
+ * and app_support, else the usual places). `host` is required, `on_event`
+ * may be NULL. NULL with *error on failure. */
 ZcCore *zcore_open(const char *config_json, zcore_host_call host,
                    zcore_on_event on_event, void *ctx, char **error);
 
-/* Answers a CoreRequest with a CoreReply; free it. Blocks briefly while the
- * core asks the host: never on the main thread. NULL with *error when the
+/* Answers a CoreRequest with a CoreReply, or a ConfigRequest with a
+ * ConfigReply (zetty-config's bridge.rs and samples/); free it. Blocks
+ * briefly while the core asks the host or reads files: never on the main
+ * thread, except a pure config request (above). NULL with *error when the
  * request cannot be read. */
 char *zcore_call(ZcCore *core, const char *request_json, char **error);
 

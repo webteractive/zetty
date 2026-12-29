@@ -1,0 +1,25 @@
+{
+  "commands": [
+    {
+      "command": "npm run dev",
+      "workingDir": "."
+    }
+  ],
+  "resolved": {
+    "source": "repo_file",
+    "template": {
+      "schemaVersion": 1,
+      "tabs": [
+        {
+          "root": {
+            "command": "npm run dev",
+            "type": "pane",
+            "workingDir": "/Users/me/web"
+          }
+        }
+      ]
+    }
+  },
+  "status": "Repo file — 1 tab",
+  "type": "layout_resolved"
+}

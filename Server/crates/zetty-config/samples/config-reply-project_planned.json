@@ -1,0 +1,10 @@
+{
+  "message": "web: color = sky",
+  "settings": {
+    "color": "sky",
+    "env": {
+      "A": "1"
+    }
+  },
+  "type": "project_planned"
+}

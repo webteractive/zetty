@@ -1,0 +1,17 @@
+{
+  "resolved": {
+    "account_id": null,
+    "appearance_override": null,
+    "color_id": null,
+    "env": {},
+    "icon": null,
+    "name": "web",
+    "notify_badge": true,
+    "notify_sound": true,
+    "notify_system": true,
+    "preserve_sessions": true,
+    "theme_dark_override": null,
+    "theme_light_override": null
+  },
+  "type": "resolved_project"
+}

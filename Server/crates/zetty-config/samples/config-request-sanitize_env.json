@@ -1,0 +1,7 @@
+{
+  "env": {
+    "A": "1",
+    "BAD=": "x"
+  },
+  "type": "sanitize_env"
+}

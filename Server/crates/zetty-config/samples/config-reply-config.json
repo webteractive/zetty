@@ -1,0 +1,99 @@
+{
+  "snapshot": {
+    "config": {
+      "appearance": "system",
+      "check_updates": true,
+      "claude_mod": true,
+      "claude_tools": true,
+      "editor": null,
+      "file_tree": {
+        "extra_ignores": [],
+        "respect_gitignore": false,
+        "show_hidden": true,
+        "width": 220.0
+      },
+      "free_background_panes_after": 0.0,
+      "ghostty": [],
+      "hibernate_after": 900.0,
+      "hibernate_handoffs": true,
+      "home_path": null,
+      "key_lines": [],
+      "notify_badge": true,
+      "notify_sound": true,
+      "notify_system": true,
+      "preserve_sessions": true,
+      "restart_recovery": true,
+      "restore_scrollback": true,
+      "serve_remote": false,
+      "server_enabled": false,
+      "server_ssh_hosts": [],
+      "sessions_view": "drawer",
+      "show_hibernating_in_sidebar": false,
+      "show_remote_machines": false,
+      "sidebar_position": "left",
+      "theme_dark": "Twilight",
+      "theme_light": "Daylight",
+      "tile_manager_view": "drawer",
+      "tmux_passthrough": true,
+      "unsupported_keys": [],
+      "viewer_highlight_command": "bat --style=plain --color=always --paging=never",
+      "viewer_max_bytes": 2097152,
+      "zmx_auto_migrate": true
+    },
+    "derived": {
+      "binding_lines_text": "",
+      "ghostty_directives": [
+        {
+          "key": "shell-integration",
+          "value": "zsh"
+        },
+        {
+          "key": "shell-integration-features",
+          "value": "ssh-env,ssh-terminfo"
+        }
+      ],
+      "ghostty_text": "",
+      "home_path_resolved": "/Users/me",
+      "values": {
+        "appearance": "system",
+        "bind": [],
+        "check-updates": true,
+        "copy-bind": [],
+        "editor": null,
+        "free-background-panes-after": 0,
+        "hibernate-after": 900,
+        "notify-badge": true,
+        "notify-sound": true,
+        "notify-system": true,
+        "prefix": null,
+        "preserve-sessions": true,
+        "restore-scrollback": true,
+        "sidebar-position": "left",
+        "theme-dark": "Twilight",
+        "theme-light": "Daylight",
+        "viewer-highlight-command": "bat --style=plain --color=always --paging=never",
+        "viewer-max-bytes": 2097152,
+        "zetty-claude-mod": true,
+        "zetty-claude-tools": true,
+        "zetty-file-tree-ignore": [],
+        "zetty-file-tree-respect-gitignore": false,
+        "zetty-file-tree-show-hidden": true,
+        "zetty-file-tree-width": 220,
+        "zetty-hibernate-handoffs": true,
+        "zetty-home-path": null,
+        "zetty-remote-machines": false,
+        "zetty-restart-recovery": true,
+        "zetty-serve": false,
+        "zetty-server": false,
+        "zetty-server-ssh-hosts": [],
+        "zetty-sessions-view": "drawer",
+        "zetty-sidebar-hibernating": false,
+        "zetty-tile-manager-view": "drawer",
+        "zetty-tmux-passthrough": true,
+        "zetty-zmx-auto-migrate": true
+      }
+    },
+    "seq": 3
+  },
+  "type": "config"
+}

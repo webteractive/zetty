@@ -1,0 +1,12 @@
+{
+  "commands": [
+    {
+      "command": "npm run dev",
+      "workingDir": "."
+    }
+  ],
+  "key": "/Users/me/web",
+  "project_name": "web",
+  "source": "repo_file",
+  "type": "approve_commands"
+}

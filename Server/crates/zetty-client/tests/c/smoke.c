@@ -79,6 +79,11 @@ int main(int argc, char **argv) {
     if (!reply) return fail("zcore_call", error);
     if (!strstr(reply, "\"targets\"")) return fail("zcore reply", reply);
     zc_string_free(reply);
+    /* The config core rides on the same handle: a pure call. */
+    reply = zcore_call(core, "{\"type\":\"describe\"}", &error);
+    if (!reply) return fail("zcore_call describe", error);
+    if (!strstr(reply, "\"descriptors\"")) return fail("zcore describe reply", reply);
+    zc_string_free(reply);
     zcore_close(core);
 
     char *p = zc_protocol();

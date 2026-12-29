@@ -1,0 +1,18 @@
+{
+  "report": {
+    "scope": "app",
+    "settings": [
+      {
+        "applies": "now",
+        "default": 0,
+        "effective": 900,
+        "group": "Sessions",
+        "isDefault": false,
+        "key": "hibernate-after",
+        "kind": "duration",
+        "value": 900
+      }
+    ]
+  },
+  "type": "report"
+}

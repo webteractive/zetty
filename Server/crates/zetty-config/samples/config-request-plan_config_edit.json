@@ -1,0 +1,34 @@
+{
+  "command": {
+    "action": "set",
+    "add": false,
+    "all": false,
+    "key": "hibernate-after",
+    "value": "15m"
+  },
+  "context": {
+    "accounts": [
+      {
+        "id": "a1",
+        "name": "work"
+      }
+    ],
+    "agent_ids": [
+      "claude",
+      "codex"
+    ],
+    "app": true,
+    "dark_schemes": [
+      "Zetty Dark"
+    ],
+    "icon_exists": null,
+    "light_schemes": [
+      "Zetty Light"
+    ],
+    "palette": [
+      "sky",
+      "rose"
+    ]
+  },
+  "type": "plan_config_edit"
+}

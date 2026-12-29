@@ -1,0 +1,10 @@
+{
+  "commands": [
+    {
+      "command": "npm run dev",
+      "workingDir": "."
+    }
+  ],
+  "kind": "trust_commands",
+  "project_name": "web"
+}

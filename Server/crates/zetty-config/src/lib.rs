@@ -5,6 +5,7 @@
 
 pub mod app_config;
 pub mod app_editor;
+pub mod bridge;
 pub mod descriptors;
 pub mod files;
 pub mod json;
@@ -12,6 +13,7 @@ pub mod layout;
 pub mod project;
 pub mod project_editor;
 pub mod report;
+pub mod seams;
 pub mod sha256;
 pub mod text;
 pub mod trust;

@@ -51,6 +51,13 @@ pub struct CoreConfig {
     pub app_accounts: PathBuf,
     /// zettyd's `accounts.json`, read when the app has none.
     pub server_accounts: PathBuf,
+    /// The config file, when not where `ZETTY_CONFIG_FILE` or the XDG
+    /// folders put it (the config core's; this core ignores it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_file: Option<PathBuf>,
+    /// The app's support folder, when not the usual one (the config core's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_support: Option<PathBuf>,
 }
 
 /// One pane's probe: its shell's pid, none when it is not running.

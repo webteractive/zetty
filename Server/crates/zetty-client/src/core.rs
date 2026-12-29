@@ -1,7 +1,9 @@
-//! The agent core (`zetty-agent-core`) behind `zcore_*`: the app asks in
-//! JSON (`bridge::CoreRequest`), the core answers in JSON and asks the app,
-//! through `host`, for what only it can read or do to its panes. Events go
-//! to `on_event`. After `zcore_close` returns, no callback runs again.
+//! The app's core behind `zcore_*`: the agent core (`zetty-agent-core`)
+//! and the config core (`zetty-config`), each asked in JSON and told apart
+//! by the request's `type`. The agent core asks the app, through `host`,
+//! for what only it can read or do to its panes; the config core asks it,
+//! the same way, to show a question in its window. Events go to
+//! `on_event`. After `zcore_close` returns, no callback runs again.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Mutex, RwLock};
@@ -11,6 +13,9 @@ use zetty_agent_core::bridge::{
     Core, CoreConfig, CoreReply, CoreRequest, Host, HostReply, HostRequest,
 };
 use zetty_agent_core::seams::{Event, Events};
+use zetty_config::bridge::{ConfigCore, ConfigEvent, ConfigRequest, WindowRequest};
+use zetty_config::files::Paths;
+use zetty_config::seams::{ConfigEvents, Window};
 
 use crate::{ErrorSlot, arg, c_string};
 
@@ -46,13 +51,14 @@ struct Callbacks {
     ctx: Ctx,
 }
 
-impl Host for Callbacks {
-    fn call(&self, request: &HostRequest) -> Option<HostReply> {
+impl Callbacks {
+    /// The host's answer to one request (JSON), none when closed or it has
+    /// none.
+    fn ask_host(&self, json: String) -> Option<String> {
         let open = self.open.read().unwrap_or_else(|e| e.into_inner());
         if !*open {
             return None;
         }
-        let json = serde_json::to_string(request).ok()?;
         let json = std::ffi::CString::new(json).ok()?;
         // SAFETY: the header's contract for `host`; open, so ctx is live.
         let reply = unsafe { (self.host)(self.ctx.0, json.as_ptr()) };
@@ -66,17 +72,13 @@ impl Host for Callbacks {
             .ok()
             .map(str::to_owned);
         unsafe { free(reply as *mut c_void) };
-        serde_json::from_str(&text?).ok()
+        text
     }
-}
 
-impl Events for Callbacks {
-    fn emit(&self, event: Event) {
+    /// One event (JSON) to `on_event`, unless closed.
+    fn tell(&self, json: String) {
         let open = self.open.read().unwrap_or_else(|e| e.into_inner());
         let (true, Some(on_event)) = (*open, self.on_event) else {
-            return;
-        };
-        let Ok(json) = serde_json::to_string(&event) else {
             return;
         };
         let Ok(json) = std::ffi::CString::new(json) else {
@@ -87,18 +89,70 @@ impl Events for Callbacks {
     }
 }
 
+impl Host for Callbacks {
+    fn call(&self, request: &HostRequest) -> Option<HostReply> {
+        let text = self.ask_host(serde_json::to_string(request).ok()?)?;
+        serde_json::from_str(&text).ok()
+    }
+}
+
+impl Events for Callbacks {
+    fn emit(&self, event: Event) {
+        if let Ok(json) = serde_json::to_string(&event) {
+            self.tell(json);
+        }
+    }
+}
+
+/// The host is sent `{"type":"window","ask":N,"request":{…}}` and answers
+/// `{"type":"shown"}` at once; the person's answer comes later, as a
+/// `window_answer` request.
+impl Window for Callbacks {
+    fn ask(&self, ask: u64, request: &WindowRequest) -> bool {
+        let json = serde_json::json!({"type": "window", "ask": ask, "request": request});
+        let Some(text) = self.ask_host(json.to_string()) else {
+            return false;
+        };
+        serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v["type"] == "shown")
+    }
+}
+
+impl ConfigEvents for Callbacks {
+    fn emit(&self, event: ConfigEvent) {
+        if let Ok(json) = serde_json::to_string(&event) {
+            self.tell(json);
+        }
+    }
+}
+
 /// An open core.
 pub struct ZcCore {
-    core: Arc<Core>,
+    cores: Arc<Cores>,
     callbacks: Arc<Callbacks>,
     /// The threads `zcore_call_async` started, joined at close.
     calls: Mutex<Vec<JoinHandle<()>>>,
 }
 
-fn answer(core: &Core, request: &str) -> Result<String, String> {
-    let request: CoreRequest =
+/// The two cores one handle carries.
+struct Cores {
+    agent: Core,
+    config: ConfigCore,
+}
+
+fn answer(cores: &Cores, request: &str) -> Result<String, String> {
+    let value: serde_json::Value =
         serde_json::from_str(request).map_err(|e| format!("not a core request: {e}"))?;
-    let reply: CoreReply = core.call(request);
+    let is_config = value["type"]
+        .as_str()
+        .is_some_and(|t| ConfigRequest::TYPES.contains(&t));
+    if is_config {
+        let request: ConfigRequest =
+            serde_json::from_value(value).map_err(|e| format!("not a config request: {e}"))?;
+        return serde_json::to_string(&cores.config.call(request)).map_err(|e| e.to_string());
+    }
+    let request: CoreRequest =
+        serde_json::from_value(value).map_err(|e| format!("not a core request: {e}"))?;
+    let reply: CoreReply = cores.agent.call(request);
     serde_json::to_string(&reply).map_err(|e| e.to_string())
 }
 
@@ -137,18 +191,29 @@ pub unsafe extern "C" fn zcore_open(
         on_event,
         ctx: Ctx(ctx),
     });
-    let core = Core::open(config, callbacks.clone(), callbacks.clone());
+    let defaults = Paths::current();
+    let paths = Paths {
+        config_file: config.config_file.clone().unwrap_or(defaults.config_file),
+        app_support: config.app_support.clone().unwrap_or(defaults.app_support),
+        home: config.home.clone(),
+    };
+    let config_core = ConfigCore::open(paths, callbacks.clone(), callbacks.clone());
+    let agent = Core::open(config, callbacks.clone(), callbacks.clone());
     Box::into_raw(Box::new(ZcCore {
-        core: Arc::new(core),
+        cores: Arc::new(Cores {
+            agent,
+            config: config_core,
+        }),
         callbacks,
         calls: Mutex::new(Vec::new()),
     }))
 }
 
-/// Answers `request_json` (`bridge::CoreRequest`) with a reply the caller
-/// frees with `zc_string_free`. Blocks while the core reads the host: never
-/// on the main thread. NULL, with `*error` set, when the request cannot be
-/// read.
+/// Answers `request_json` (an agent `CoreRequest` or a `ConfigRequest`)
+/// with a reply the caller frees with `zc_string_free`. A pure config
+/// request touches no file and no lock and may run on the main thread;
+/// the rest block on files or the host: never on the main thread. NULL,
+/// with `*error` set, when the request cannot be read.
 ///
 /// # Safety
 /// `core` is NULL or open; `request_json` is NULL or NUL-terminated;
@@ -171,7 +236,7 @@ pub unsafe extern "C" fn zcore_call(
         Ok(r) => r,
         Err(e) => return error.fail(&e),
     };
-    match answer(&core.core, request) {
+    match answer(&core.cores, request) {
         Ok(reply) => c_string(&reply),
         Err(e) => error.fail(&e),
     }
@@ -200,7 +265,7 @@ pub unsafe extern "C" fn zcore_call_async(
     let Ok(request) = (unsafe { arg(request_json, "request") }).map(str::to_owned) else {
         return false;
     };
-    let (core, ctx) = (zc.core.clone(), Ctx(done_ctx));
+    let (core, ctx) = (zc.cores.clone(), Ctx(done_ctx));
     let thread = std::thread::Builder::new()
         .name("zetty-core-call".into())
         .spawn(move || {
@@ -239,10 +304,12 @@ pub unsafe extern "C" fn zcore_close(core: *mut ZcCore) {
     }
     // SAFETY: this function's contract: ours, once.
     let zc = unsafe { Box::from_raw(core) };
+    // First, so a call waiting on the window's answer returns (declined).
+    zc.cores.config.shutdown();
     let calls = std::mem::take(&mut *zc.calls.lock().unwrap_or_else(|e| e.into_inner()));
     for t in calls {
         let _ = t.join();
     }
-    zc.core.shutdown();
+    zc.cores.agent.shutdown();
     *zc.callbacks.open.write().unwrap_or_else(|e| e.into_inner()) = false;
 }

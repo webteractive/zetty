@@ -1,0 +1,15 @@
+{
+  "template": {
+    "schemaVersion": 1,
+    "tabs": [
+      {
+        "root": {
+          "command": "npm run dev",
+          "type": "pane",
+          "workingDir": "."
+        }
+      }
+    ]
+  },
+  "type": "layout"
+}
