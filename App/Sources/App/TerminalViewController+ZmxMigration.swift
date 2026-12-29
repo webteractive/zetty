@@ -352,7 +352,7 @@ extension TerminalViewController {
     /// Something else is working on the pane: a restart, a handoff, a wake
     /// from one, a start still to be typed, or its project's hibernation.
     private func zmxJobInFlight(_ id: UUID, in project: ProjectRuntime) -> Bool {
-        agentRestartJobs[id] != nil || agentHandoffs[id] != nil || pendingBriefs[id] != nil
+        agentJobs[id] != nil
             || handoffBootSurfaces[id] != nil || handoffWakeSurfaces.contains(id)
             || hasPendingStartupCommand(for: id) || hibernationsInProgress[project.id] != nil
     }

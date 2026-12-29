@@ -179,10 +179,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sigterm.setEventHandler { NSApp.terminate(nil) }
         sigterm.resume()
         sigtermSource = sigterm
-        // Handoff briefs nobody read (their session took no turn, or hooks
-        // are off) are a day old before they go.
-        TerminalViewController.sweepStaleHandoffBriefs()
-
         // Load config and resolve the active scheme BEFORE the view controller
         // is created (it reads ZTheme.current in viewDidLoad).
         appConfig = configStore.load()
@@ -2358,12 +2354,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             serverAccounts: "\(serverState)/accounts.json")
         let host = ZmxPaneHost()
         do {
-            return try AgentCore(config: config, host: { host.answer($0) }, onEvent: { [weak tvc] event in
-                guard case .agentStatus(let pane, _, _, _, _, let agent) = event,
-                      let id = UUID(uuidString: pane) else { return }
-                let change = AgentStateChange(pane: id, source: .zmx, state: agent.flatMap(AgentState.init(core:)))
-                DispatchQueue.main.async { tvc?.agentStates.apply(change) }
+            let core = try AgentCore(config: config, host: { host.answer($0) }, onEvent: { [weak tvc] event in
+                switch event {
+                case .agentStatus(let pane, _, _, _, _, let agent):
+                    guard let id = UUID(uuidString: pane) else { return }
+                    let change = AgentStateChange(pane: id, source: .zmx,
+                                                  state: agent.flatMap(AgentState.init(core:)))
+                    DispatchQueue.main.async { tvc?.agentStates.apply(change) }
+                case .jobStarted(let pane, let job):
+                    guard let id = UUID(uuidString: pane) else { return }
+                    DispatchQueue.main.async { tvc?.agentJobStarted(id, kind: job) }
+                case .jobFinished(let pane, let job, let finish, let message):
+                    guard let id = UUID(uuidString: pane) else { return }
+                    DispatchQueue.main.async {
+                        tvc?.agentJobFinished(id, kind: job, finish: finish, message: message)
+                    }
+                default:
+                    break
+                }
             })
+            // Handoff briefs nobody read (their session took no turn, or hooks
+            // are off) are a day old before they go.
+            DispatchQueue.global(qos: .utility).async { _ = try? core.call(.sweepBriefs) }
+            DispatchQueue.main.async { [weak tvc] in tvc?.refreshHandoffTargets() }
+            return core
         } catch {
             ZettyLog.lifecycle.error("agent core: \(String(describing: error))")
             return nil
@@ -2817,26 +2831,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             switch request {
             case .handoffAgent(let target, let to, let asking, let force, let cancel):
-                // Started on main; the request is then typed HERE, off it, so a
-                // draft in the box is the caller's error rather than a dialog
-                // it never sees. The wait for the brief is a timer on main.
-                let answer = DispatchQueue.main.sync {
-                    () -> Result<TerminalViewController.AgentHandoffAnswer, ControlError> in
-                    guard let tvc = self.terminalViewController else {
-                        return .failure(.protocolError("Zetty is still starting up"))
+                // Resolved on main; asked HERE, off it: the core or zettyd
+                // types the request before answering, so a draft in the box
+                // is the caller's error rather than a dialog it never sees.
+                return Self.runCLIAgentJob(.handoff, target: target, cancel: cancel, to: to, tvc: {
+                    self.terminalViewController
+                }) { route, pane in
+                    let answer = TerminalViewController.requestHandoff(route, to: to, asking: asking,
+                                                                       force: force, cancel: cancel)
+                    switch answer {
+                    case .started: return (answer, .ok)
+                    case .asked(let prompt): return (answer, .text(prompt))
+                    case .cancelled(let waiting):
+                        return (answer, waiting ? .ok
+                            : .error("pane \(pane) has no handoff waiting on its brief"))
+                    case .refused(let message): return (answer, .error(message))
+                    case .declined:
+                        return (answer, .error(
+                            "the agent in pane \(pane) is running a turn — pass --force to interrupt it and hand off"))
                     }
-                    return tvc.handOffAgent(target: target, to: to, asking: asking, force: force, cancel: cancel)
                 }
-                switch answer {
-                case .failure(let error): return .error(error.localizedDescription)
-                case .success(.prompt(let prompt)): return .text(prompt)
-                case .success(.cancelled): return .ok
-                case .success(.typing(let typing)):
-                    guard let reason = typing.submit() else { return .ok }
-                    DispatchQueue.main.sync {
-                        _ = self.terminalViewController?.cancelAgentHandoff(typing.surfaceID, why: reason)
+            case .restartAgent(let target, let force):
+                // Covered on main; asked HERE, off it (zettyd is a socket away).
+                return Self.runCLIAgentJob(.restart, target: target, tvc: { self.terminalViewController }) { route, pane in
+                    let answer = TerminalViewController.requestRestart(route, force: force, keepingInput: !force)
+                    switch answer {
+                    case .started, .asked, .cancelled: return (answer, .ok)
+                    case .refused(let message): return (answer, .error(message))
+                    case .declined: return (answer, .error(BusyPaneGate.agentMidTurn(pane: pane)))
                     }
-                    return .error("nothing was handed off: \(reason)")
                 }
             case .zmxMigrate(let pane, let force):
                 // Decided on main from a fresh probe taken off it; the answer
@@ -3115,6 +3138,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controlSocketServer = server
     }
 
+    /// A CLI restart or handoff: the pane resolved (and covered) on main,
+    /// `ask` run here off it with the pane's short id, and its answer told
+    /// back to main, where a job that did not start uncovers the pane.
+    private static func runCLIAgentJob(
+        _ job: AgentJob, target: PaneSelector, cancel: Bool = false, to name: String? = nil,
+        tvc: @escaping () -> TerminalViewController?,
+        ask: (AgentJobRoute, String) -> (AgentJobAnswer, ControlResponse)
+    ) -> ControlResponse {
+        let prepared = DispatchQueue.main.sync { () -> Result<(UUID, AgentJobRoute), ControlError> in
+            guard let tvc = tvc() else { return .failure(.protocolError("Zetty is still starting up")) }
+            return tvc.prepareCLIAgentJob(target: target, job, cancel: cancel)
+        }
+        switch prepared {
+        case .failure(let error): return .error(error.localizedDescription)
+        case .success(let (id, route)):
+            let (answer, response) = ask(route, SessionPersistence.shortID(for: id))
+            DispatchQueue.main.async { tvc()?.agentJobAnswered(id, job, answer, to: name) }
+            return response
+        }
+    }
+
     /// What runs in front of every pane right now, for one request that may
     /// end busy panes: a zmx pane's from the agent core (one `zmx list` and
     /// one `ps`, each bounded; the table itself if the core is not open), a
@@ -3345,20 +3389,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return .error(message)
             }
             return .ok
-        case .restartAgent(let target, let force):
-            // Fast: this only STARTS the restart; the quit and resume are
-            // timers on main afterwards.
-            if let message = tvc.restartAgent(target: target, force: force) {
-                return .error(message)
-            }
-            return .ok
         case .openInEditor(let target):
             switch tvc.openProjectInEditor(target: target) {
             case .success(let text): return .text(text)
             case .failure(let error): return .error(error.localizedDescription)
             }
         case .capture, .quit, .cloneProject, .removeProject, .updateClone, .mergeClone,
-             .pushClone, .accounts, .handoffAgent, .zmxMigrate, .serverMigrate:
+             .pushClone, .accounts, .handoffAgent, .restartAgent, .zmxMigrate, .serverMigrate:
             // Slow verbs — handled on the socket queue in startControlSocket.
             return .error("internal: slow verb routed to the main handler")
         }

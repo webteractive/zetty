@@ -360,6 +360,8 @@ public enum CoreRequest: Codable, Sendable, Equatable {
     case prune(keeping: [String])
     /// A finish seen outside the reports; answered with `finishNoted`.
     case noteFinished(pane: String, at: Double)
+    /// Whether `harness`'s prompt box in the session is empty.
+    case boxEmpty(session: String, harness: String)
 
     enum K: String, CodingKey {
         case type, report, replay, readings, at, panes, hibernating, facts, session, force
@@ -423,6 +425,9 @@ public enum CoreRequest: Codable, Sendable, Equatable {
         case "prune": self = .prune(keeping: try c.decode([String].self, forKey: .keeping))
         case "note_finished":
             self = .noteFinished(pane: try c.decode(String.self, forKey: .pane), at: try c.decode(Double.self, forKey: .at))
+        case "box_empty":
+            self = .boxEmpty(session: try c.decode(String.self, forKey: .session),
+                             harness: try c.decode(String.self, forKey: .harness))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "no core request \(type)")
         }
@@ -480,6 +485,9 @@ public enum CoreRequest: Codable, Sendable, Equatable {
             try c.encode("prune", forKey: .type); try c.encode(keeping, forKey: .keeping)
         case .noteFinished(let pane, let at):
             try c.encode("note_finished", forKey: .type); try c.encode(pane, forKey: .pane); try c.encode(at, forKey: .at)
+        case .boxEmpty(let session, let harness):
+            try c.encode("box_empty", forKey: .type); try c.encode(session, forKey: .session)
+            try c.encode(harness, forKey: .harness)
         }
     }
 }
@@ -507,13 +515,15 @@ public enum CoreReply: Codable, Sendable, Equatable {
     case records([AgentCore.HandoffRecord])
     /// Post the finished banner, or one was posted for this finish already.
     case finishNoted(post: Bool)
+    /// The prompt box is empty (or could not be read).
+    case box(empty: Bool)
     case error(message: String)
 
     enum K: String, CodingKey {
         case type, accepted, previous, state, raisedAttention = "raised_attention", finished, changes, busy
         case prompt, message, wasRunning = "was_running", targets, compactSelf = "compact_self"
         case running, writing, failure, lines, wake, spent, projects, hibernate, project, cancelled, records
-        case agent, post
+        case agent, post, empty
     }
 
     public init(from decoder: Decoder) throws {
@@ -551,6 +561,7 @@ public enum CoreReply: Codable, Sendable, Equatable {
                           cancelled: try c.decode(Bool.self, forKey: .cancelled))
         case "records": self = .records(try c.decode([AgentCore.HandoffRecord].self, forKey: .records))
         case "finish_noted": self = .finishNoted(post: try c.decode(Bool.self, forKey: .post))
+        case "box": self = .box(empty: try c.decode(Bool.self, forKey: .empty))
         case "error": self = .error(message: try c.decode(String.self, forKey: .message))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "no core reply \(type)")
@@ -587,6 +598,7 @@ public enum CoreReply: Codable, Sendable, Equatable {
             try c.encode("noted", forKey: .type); try c.encode(project, forKey: .project); try c.encode(cancelled, forKey: .cancelled)
         case .records(let r): try c.encode("records", forKey: .type); try c.encode(r, forKey: .records)
         case .finishNoted(let post): try c.encode("finish_noted", forKey: .type); try c.encode(post, forKey: .post)
+        case .box(let empty): try c.encode("box", forKey: .type); try c.encode(empty, forKey: .empty)
         case .error(let message): try c.encode("error", forKey: .type); try c.encode(message, forKey: .message)
         }
     }

@@ -1002,6 +1002,15 @@ here too). How each is carried out:
   reports reach the waiting job through `pane_handoff::observe`. A job
   waiting when zettyd stops is not resumed: its agent keeps running and a
   new handoff can start; briefs over a day old go at zettyd's start.
+- **The app asks zettyd for a server pane's restart and handoff** and
+  shows its `AgentJob` pushes (`ServerAgentFeed.Update.job` →
+  `agentJobStarted` / `agentJobFinished`): the same cover, flash and sheet
+  as a zmx pane's, whose jobs run in the app's own copy of the core
+  (`agent-pane-refresh.md`, `agent-handoff.md`). It covers a pane before a
+  request it sends and lifts a cover no finish reached after 150 s. The
+  hook reports it forwards (`reportToServer`, the mod's turn readings
+  included) reach `pane_handoff::observe`, so a brief is deleted after the
+  new session's first turn with no zettyd hooks installed.
 - **Hibernate and wake run on the agent core** (`hibernate.rs` and
   `wake.rs` drive `zetty_agent_core::{hibernate, wake}`; the app's
   behavior is `hibernation-handoffs.md`). The CLI's busy check comes first

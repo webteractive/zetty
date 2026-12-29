@@ -32,6 +32,7 @@ const CORE_REQUEST: &[&str] = &[
     "delete_record",
     "prune",
     "note_finished",
+    "box_empty",
 ];
 
 const CORE_REPLY: &[&str] = &[
@@ -55,6 +56,7 @@ const CORE_REPLY: &[&str] = &[
     "noted",
     "records",
     "finish_noted",
+    "box",
     "error",
 ];
 

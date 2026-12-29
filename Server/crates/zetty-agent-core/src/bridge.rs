@@ -205,6 +205,12 @@ pub enum CoreRequest {
         pane: String,
         at: f64,
     },
+    /// Whether `harness`'s prompt box in the session is empty: the ⟳
+    /// restart asks before it discards a draft or a question.
+    BoxEmpty {
+        session: String,
+        harness: Harness,
+    },
 }
 
 /// A pane's status after a report or a probe.
@@ -304,6 +310,11 @@ pub enum CoreReply {
     /// finish already.
     FinishNoted {
         post: bool,
+    },
+    /// The box is empty; an unreadable screen reads as empty, as nothing
+    /// there can be shown to be lost.
+    Box {
+        empty: bool,
     },
     /// The project as typing left it; `cancelled` when a hibernate of it
     /// was called off.
@@ -703,6 +714,11 @@ impl Core {
                 self.board.lock().unwrap().prune(&keeping);
                 CoreReply::Done
             }
+            CoreRequest::BoxEmpty { session, harness } => CoreReply::Box {
+                empty: self.pane(session).screen().map_or(true, |vt| {
+                    zetty_model::prompt_box::box_is_empty(&vt, &harness)
+                }),
+            },
             CoreRequest::NoteFinished { pane, at } => match pane_id(&pane) {
                 Some(id) => CoreReply::FinishNoted {
                     post: self.board.lock().unwrap().note_finished(id, at),

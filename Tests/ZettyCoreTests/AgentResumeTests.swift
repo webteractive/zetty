@@ -43,7 +43,7 @@ private func state(_ kind: AgentKind?, id: String?, cwd: String = "/w/proj") -> 
     #expect(command == "cd '/w/my proj' && claude --resume 'abc'")
 }
 
-// The way out per harness is tested in AgentRelaunchTests.
+// The way out per harness is tested in zetty-agent-core (relaunch.rs).
 
 @Test func restartNeedsBothAWayOutAndAWayBack() {
     #expect(AgentResume.canRestart(.claude))

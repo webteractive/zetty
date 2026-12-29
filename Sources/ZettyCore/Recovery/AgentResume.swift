@@ -40,7 +40,7 @@ public enum AgentResume {
     /// draft and was SENT with it, and mid-turn it was queued into the turn as
     /// text. Codex on SIGTERM or SIGINT dies on the spot with its alternate
     /// screen, mouse tracking and kitty keyboard flags still on, so it is
-    /// typed out of, into a composer cleared first (`CodexBoxClearer`).
+    /// typed out of, into a composer cleared first (the core's `relaunch.rs`).
     public static func quit(for kind: AgentKind) -> AgentQuit? {
         switch kind {
         case .claude: return .terminate

@@ -24,6 +24,8 @@ struct Host {
     /// How long a process-table read takes.
     ps_delay: Mutex<Duration>,
     replies: AtomicUsize,
+    /// What the prompt box holds; empty for none.
+    draft: Mutex<String>,
 }
 
 fn malloced(s: &str) -> *mut c_char {
@@ -61,7 +63,8 @@ unsafe extern "C" fn host_call(ctx: *mut c_void, request: *const c_char) -> *mut
         "screen" => {
             let rule = "─".repeat(40);
             let line = "cd '/w' && claude --resume 'abc'";
-            serde_json::json!({"type": "screen", "vt": format!("➜ w {line}\n{rule}\n❯ \n{rule}\n")})
+            let draft = host.draft.lock().unwrap().clone();
+            serde_json::json!({"type": "screen", "vt": format!("➜ w {line}\n{rule}\n❯ {draft}\n{rule}\n")})
         }
         "send" => {
             host.sent
@@ -337,5 +340,24 @@ fn a_pruned_pane_is_forgotten_and_a_finish_is_posted_once() {
         "forgotten: {again}"
     );
     // SAFETY: every call has returned.
+    unsafe { zcore_close(o.core) };
+}
+
+#[test]
+fn the_box_is_read_through_the_core() {
+    let host = Host::default();
+    let o = open(&host);
+    let ask =
+        serde_json::json!({"type": "box_empty", "session": "zetty-1a2b3c4d", "harness": "claude"});
+    assert_eq!(
+        call(o.core, ask.clone()),
+        serde_json::json!({"type": "box", "empty": true})
+    );
+    *host.draft.lock().unwrap() = "half a thought".into();
+    assert_eq!(
+        call(o.core, ask),
+        serde_json::json!({"type": "box", "empty": false})
+    );
+    // SAFETY: opened above, closed once.
     unsafe { zcore_close(o.core) };
 }

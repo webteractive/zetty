@@ -207,7 +207,7 @@ public enum ControlRequest: Equatable, Sendable {
     /// STARTED: the quit and resume run afterwards, behind the pane's cover.
     /// An agent in the middle of a turn is refused unless `force`.
     case restartAgent(target: PaneSelector, force: Bool = false)
-    /// Hand the targeted pane's work to a fresh agent session (`AgentHandoff`):
+    /// Hand the targeted pane's work to a fresh agent session (the core's handoff):
     /// its agent writes a brief, quits, and a new session under `to` starts
     /// on it, in the same pane. `to` nil is the same login; `claude` / `codex`
     /// a harness's default login; else an account name. `.ok` means it

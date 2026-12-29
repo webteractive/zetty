@@ -4,6 +4,9 @@ paths:
     - "App/Sources/App/Tiles/RefreshSpinner.swift"
     - "App/Sources/App/Tiles/AgentRestartPresenting.swift"
     - "Sources/ZettyCore/Recovery/AgentResume.swift"
+    - "App/Sources/App/TerminalViewController+AgentJobs.swift"
+    - "Server/crates/zetty-agent-core/src/restart.rs"
+    - "Server/crates/zetty-agent-core/src/relaunch.rs"
 triggers:
     - "changing the pane refresh button or restarting an agent in place"
 ---
@@ -15,9 +18,28 @@ triggers:
 
 `⟳` in a pane's gutter restarts Claude or Codex on its existing conversation.
 `zetty restart-agent` and the Claude mod's `/z-reload` reach the same
-`startAgentRestart`; only the button asks before interrupting a turn.
+request; only the button asks before interrupting a turn.
 
-- **The relaunch is shared with the handoff** (`relaunchAgent`, see
+- **The restart is the agent core's** (`zetty-agent-core`, `restart.rs` and
+  `relaunch.rs`; 2026-12-29): run in the app's copy of the core for a zmx
+  pane (`CoreRequest.restart`) and in zettyd for a server pane
+  (`restart_agent`), so `zetty-rs restart-agent` works with the app quit.
+  The app asks off main (`+AgentJobs`: `agentJobRoute`, `requestRestart`)
+  and shows: the job's `jobStarted` covers the pane and spins ⟳, its
+  `jobFinished` uncovers it, flashes ⟳ green on `back` or red otherwise,
+  and shows the core's message (did not quit, not back yet, no session,
+  kept input) in the sheet. The app covers a pane BEFORE a request it sends
+  itself (so the cover is drawn before anything reaches the pty) and
+  uncovers it again on a refusal; a restart zettyd runs for someone else is
+  covered on its push. Before, this section's loop was Swift
+  (`AgentRestartJob`, `AgentRelaunch`), with the gotchas below.
+- **A cover never outlives the job's budgets.** The app's state now hangs
+  on a finish it is told about, and a finish can be lost (zettyd restarted
+  mid-job, `ServerAgentFeed` between subscriptions), so a cover still up
+  150 s after it went up (the core's 30 s quit and 60 s return budgets,
+  with room to spare) is lifted with a red flash and a `restart: no finish
+  heard` log line.
+- **The relaunch is shared with the handoff** (`relaunch.rs`, see
   `agent-handoff.md`): the same cover, quit and wait, with the line, the
   harness that comes back and the marker its input is looked for below as
   parameters. A handoff can bring back a different harness, so phase one
@@ -33,18 +55,20 @@ triggers:
   its alternate screen, mouse tracking and kitty keyboard flags still on
   (read off `zmx history --vt`, whose head is the terminal's current modes),
   so the pane would be blank and every key garbage. Codex is typed out of,
-  into a composer cleared first (`ZmxRunner.typeCodexQuit`,
-  `CodexBoxClearer`): each key is chosen from a fresh screen read, Escape
+  into a composer cleared first (the core's `relaunch.rs`, once
+  `ZmxRunner.typeCodexQuit` and `CodexBoxClearer`): each key is chosen from
+  a fresh screen read, Escape
   for a running turn, Ctrl+U a line at a time for a draft, Escape for a
   question's menu that Ctrl+U does not shift.
-- **Codex's quit line and its Enter are two writes** (`ZmxRunner.sendLine`).
+- **Codex's quit line and its Enter are two writes** (once `ZmxRunner.sendLine`).
   Sent as one, Codex read `/quit` and the Enter as a paste and kept the
   Enter as a newline: the line sat in its box, Codex kept running, and a
   handoff from it timed out (2026-10-18). Three seconds in, a box still
   holding the quit line (`PromptBox.boxHolds`) gets one kitty-encoded Enter;
   it is never pressed blind, since after a quit the screen is a shell.
-- **One serial loop per restart** (`AgentRestartJob`, decisions in the pure
-  `AgentRelaunch`). The first version ran a 0.5 s timer whose ticks
+- **One serial loop per restart** (now a thread in the core; once
+  `AgentRestartJob` with decisions in the pure `AgentRelaunch`). The first
+  version ran a 0.5 s timer whose ticks
   overlapped (a screen read takes up to 2 s), sharing its counters across
   threads: a restart logged "finished ok=true" four times (2026-10-18), and
   two ticks could both type the resume. Each tick now runs after the last
@@ -52,16 +76,19 @@ triggers:
 - **A draft or a question in the box is asked about, not thrown away.**
   Neither harness brings one back (a Claude draft was gone after SIGTERM and
   resume, claude 2.1.341), and `ZmxRunner.submit` already holds that a draft
-  is not Zetty's to discard. The button reads the screen off-main first and
-  asks ("Restart Claude?"); the CLI without `--force` lets the job read it
-  and stop before anything is sent, with a sheet saying why.
-- **One body, two front doors.** `startAgentRestart(surfaceID:allowRunning:)`
-  returns `.started`, `.refused(why)` or `.declined`, and never shows UI. The
-  button (`refreshAgentPane`) turns a refusal into the sheet and asks the busy
-  dialog as `allowRunning`; the CLI (`restartAgent(target:force:)`) returns the
-  text and answers `allowRunning` with `--force`, because a socket request
-  never waits on a dialog. Failures after it started (did not quit, did not
-  come back) are still the sheet, which does not block the socket.
+  is not Zetty's to discard. The button asks the core off-main first
+  (`CoreRequest.boxEmpty`, which reads a server pane's screen through the
+  route too) and asks ("Restart Claude?"); the CLI without `--force` sends
+  `keeping_input`, and the job reads the box and stops before anything is
+  sent, with a sheet saying why.
+- **One request, two front doors.** The core and zettyd answer `started`,
+  `refused(why)` or `declined` (zettyd's: its `refused` error with the
+  `BusyPaneGate.agentMidTurn` text), and never show UI. The button
+  (`refreshAgentPane`, `restartFromGutter`) turns a refusal into the sheet
+  and a `declined` into the busy dialog, then asks again with `force`; the
+  CLI (`runCLIAgentJob`) returns the text, because a socket request never
+  waits on a dialog. Failures after it started are still the sheet, which
+  does not block the socket.
 - **A pane restarting itself works because nothing is waited on.** The mod's
   command returns as soon as the CLI says `.ok`; `/exit` is typed a run-loop
   turn later, into a Claude that has finished the command. The mod passes
@@ -193,7 +220,7 @@ triggers:
 - **An in-flight button is pinned visible.** The probe stops reporting the agent
   the instant it quits — which is mid-restart — so the ordinary visibility rule
   would hide the control halfway through its own restart. Both the gutter and
-  the tile pass therefore OR in `agentRestartJobs[id] != nil`.
+  the tile pass therefore OR in `relaunchingAgents[id] != nil`.
 - **The button's visibility updates WITHOUT a rebuild.** The gutter is built
   once per `rebuildSurfaceNodeView`, but agents start and stop between
   rebuilds, so it would otherwise appear only after some unrelated structural
