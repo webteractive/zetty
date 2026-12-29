@@ -39,7 +39,7 @@ pub struct AppProject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_hibernate: Option<bool>,
     /// The project's environment, also from its settings file, added to
-    /// the copy the app sends as `autoHibernate` is.
+    /// the copy the app sends as `autoHibernate` is. Never exported back.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
 }
@@ -258,7 +258,8 @@ pub fn export(project: &Project) -> AppProject {
         kept_awake: project.kept_awake,
         last_used_at: project.last_used_at.map(|t| t - APPLE_EPOCH),
         auto_hibernate: project.auto_hibernate,
-        env: project.env.clone(),
+        // The app is its source; its values never leave the server.
+        env: BTreeMap::new(),
         sessions: vec![AppSession {
             id: uuid(project.id),
             title: project.name.clone(),

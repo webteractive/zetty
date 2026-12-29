@@ -563,4 +563,18 @@ fn a_pane_zettyd_starts_carries_the_project_environment() {
         "echo got=$ZT_FROM_PROJECT\r",
         "got=yes-it-came",
     );
+    // The values stay in the server: no client's view of the workspace,
+    // a tailnet peer's included, or a project taken back carries them.
+    let seen = workspace(&mut c).to_string();
+    assert!(!seen.contains("yes-it-came"), "{seen}");
+    let exported = format!(
+        "{:?}",
+        c.request(Msg::ExportProject {
+            project: project.into(),
+            release: false
+        })
+        .unwrap()
+    );
+    assert!(exported.contains("Exported"), "{exported}");
+    assert!(!exported.contains("yes-it-came"), "{exported}");
 }

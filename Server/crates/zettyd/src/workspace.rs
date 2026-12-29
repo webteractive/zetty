@@ -57,10 +57,19 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
     }
 }
 
+/// What clients see (`GetWorkspace`, `WorkspaceChanged`), a tailnet peer
+/// included: the workspace without each project's environment, whose
+/// values (often keys) stay in the server, which gives them to its panes.
 fn change(ws: &Workspace) -> Change {
+    let mut value = serde_json::to_value(ws).unwrap_or_default();
+    if let Some(projects) = value.get_mut("projects").and_then(|p| p.as_array_mut()) {
+        for p in projects.iter_mut().filter_map(|p| p.as_object_mut()) {
+            p.remove("env");
+        }
+    }
     Change {
         seq: ws.seq,
-        workspace: Arc::new(serde_json::to_value(ws).unwrap_or_default()),
+        workspace: Arc::new(value),
     }
 }
 

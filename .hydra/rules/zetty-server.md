@@ -1169,10 +1169,11 @@ here too). How each is carried out:
   before the pane's account, which wins a clash as in the app; a project's
   own `CLAUDE_CODE_PLUGIN_DIRS` gets the mod put back beside it
   (`setup::pane_env`). The values sit in zettyd's `workspace.json` (0600,
-  in a 0700 folder), as private as the app's store; a peer that could read
-  them through `GetWorkspace` is the same user's Zetty, which can already
-  type into the panes. A change to it is sent again (the payload's `data`
-  differs). The app
+  in a 0700 folder), as private as the app's store, and never leave it: the
+  view clients get (`GetWorkspace`, `WorkspaceChanged`, built in
+  `workspace::change`) drops each project's `env`, and `ExportProject`
+  (`app_format::export`) sends none back (commit security review,
+  2026-12-29). A change to it is sent again (the payload's `data` differs). The app
   mirrors the feed: a run it asked for is followed by its panes' handoff
   words (`ServerHibernationRun`: nothing writing is read again 3 s later,
   since the words turn `ready` just before the hibernated flag lands), a

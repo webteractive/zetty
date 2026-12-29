@@ -252,5 +252,8 @@ fn the_project_environment_comes_with_the_project() {
         p.env.get("API_BASE").map(String::as_str),
         Some("http://localhost:8000")
     );
-    assert_eq!(export(&p).env, p.env, "and goes back with it");
+    assert!(
+        export(&p).env.is_empty(),
+        "the app, its source, is never sent it back"
+    );
 }
