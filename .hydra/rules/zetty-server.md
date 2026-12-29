@@ -365,7 +365,15 @@ bundled as the fallback whenever it is off.
   for writing after joining the async calls and cancelling the core's jobs
   (`Restarts`/`Handoffs::cancel_all`, each hibernation), so none runs after
   it returns. The board keys a pane by the app's UUID without hyphens,
-  lowercased; replies and events give back the app's own spelling. Its writes never
+  lowercased; replies and events give back the app's own spelling.
+  On the Swift side `AgentCore` (ZettyServer) wraps it: `CoreRequest`,
+  `CoreReply`, `CoreEvent`, `HostRequest`, `HostReply` mirror the JSON
+  (their payload types are nested in `AgentCore`, since ZettyCore already
+  has a `PaneFacts`, `AgentState` and `HandoffRecord`), and
+  `AgentCoreTests` decodes every sample. `call` blocks and is refused on
+  the main thread; `close` waits for calls in flight. The app's host is
+  `ZmxPaneHost`: each answer is bounded by 2 s (ps, `zmx list`, the
+  screen's last 64 KiB, `zmx send`, SIGTERM). Its writes never
   raise SIGPIPE (`SO_NOSIGPIPE` at each hello on Apple, `MSG_NOSIGNAL` per
   send on Linux), since the app does not ignore the signal. Local servers
   only for now: attaching another machine's pane comes with the
