@@ -3,6 +3,8 @@
 
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use zetty_proto::{ErrorCode, Frame, Msg, read_frame, write_frame};
@@ -16,6 +18,8 @@ const WAIT: Duration = Duration::from_secs(600);
 
 pub struct Link {
     s: UnixStream,
+    /// Set when the connection was cut (`CutOnDrop`).
+    cut: Arc<AtomicBool>,
 }
 
 impl Link {
@@ -23,7 +27,21 @@ impl Link {
         s.set_nonblocking(false)?;
         s.set_read_timeout(Some(WAIT))?;
         s.set_write_timeout(Some(WAIT))?;
-        Ok(Link { s })
+        Ok(Link {
+            s,
+            cut: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Reads nothing more once the `CutOnDrop` that gave `flag` is dropped.
+    pub fn cancelled_by(mut self, flag: Arc<AtomicBool>) -> Link {
+        self.cut = flag;
+        self
+    }
+
+    /// Whether the connection was cut: nothing may land after that.
+    pub fn is_cut(&self) -> bool {
+        self.cut.load(Ordering::SeqCst)
     }
 
     pub fn send(&mut self, m: Msg) -> io::Result<()> {
@@ -42,8 +60,19 @@ impl Link {
         });
     }
 
+    fn refuse_if_cut(&self) -> io::Result<()> {
+        if self.is_cut() {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "the move was stopped: this Mac stopped serving",
+            ));
+        }
+        Ok(())
+    }
+
     /// The next control message.
     pub fn recv(&mut self) -> io::Result<Msg> {
+        self.refuse_if_cut()?;
         match read_frame(&mut &self.s) {
             Ok(Some(Frame::Control(m))) => Ok(m),
             Ok(Some(_)) => Err(io::Error::new(
@@ -83,6 +112,7 @@ impl Read for BytesIn<'_> {
             if self.left == 0 {
                 return Ok(0);
             }
+            self.link.refuse_if_cut()?;
             match read_frame(&mut &self.link.s) {
                 Ok(Some(Frame::Input(v))) if !v.is_empty() && v.len() as u64 <= self.left => {
                     self.left -= v.len() as u64;
@@ -114,17 +144,29 @@ impl Read for BytesIn<'_> {
 
 /// Holds a handle to a move's connection; dropped, it cuts the
 /// connection both ways, so the move's blocking reads and writes end.
-pub struct CutOnDrop(UnixStream);
+pub struct CutOnDrop {
+    s: UnixStream,
+    flag: Arc<AtomicBool>,
+}
 
 impl CutOnDrop {
     pub fn new(s: &UnixStream) -> io::Result<CutOnDrop> {
-        Ok(CutOnDrop(s.try_clone()?))
+        Ok(CutOnDrop {
+            s: s.try_clone()?,
+            flag: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    /// Set once this is dropped, for `Link::cancelled_by`.
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        self.flag.clone()
     }
 }
 
 impl Drop for CutOnDrop {
     fn drop(&mut self) {
-        let _ = self.0.shutdown(std::net::Shutdown::Both);
+        self.flag.store(true, Ordering::SeqCst);
+        let _ = self.s.shutdown(std::net::Shutdown::Both);
     }
 }
 
@@ -144,5 +186,25 @@ mod tests {
         let mut buf = [0u8; 1];
         assert_eq!((&b).read(&mut buf).unwrap(), 0);
         drop(a);
+    }
+
+    // Security review 2026-12-29: a message already queued (a MoveLand) is
+    // not acted on once the connection is cut.
+    #[test]
+    fn a_queued_message_is_not_read_after_the_cut() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let cut = CutOnDrop::new(&a).unwrap();
+        let mut link = Link::new(a).unwrap().cancelled_by(cut.flag());
+        let mut other = Link::new(b).unwrap();
+        other
+            .send(Msg::MoveLand {
+                manifest: serde_json::Value::Null,
+                root_mode: None,
+                git: serde_json::Value::Null,
+            })
+            .unwrap();
+        drop(cut);
+        assert!(link.recv().is_err());
+        assert!(link.is_cut());
     }
 }

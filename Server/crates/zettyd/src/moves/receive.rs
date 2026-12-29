@@ -233,6 +233,10 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
                 if !need.is_empty() {
                     return Err(format!("{} files never arrived", need.len()));
                 }
+                // The server may have been turned off since the last read.
+                if link.is_cut() {
+                    return Err("the move was stopped: this Mac stopped serving".to_owned());
+                }
                 let mut summary =
                     json!({ "mode": plan["mode"], "bytes": bytes_in, "files": files_in });
                 let record_git = match &mode {
