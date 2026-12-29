@@ -587,6 +587,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zetty-config"
+version = "0.1.64"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zetty-model",
+]
+
+[[package]]
 name = "zetty-holder"
 version = "0.1.64"
 dependencies = [

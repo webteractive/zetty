@@ -14,6 +14,7 @@ pub mod accounts;
 pub mod agents;
 pub mod app_format;
 pub mod clone;
+pub mod env;
 pub mod handoff;
 pub mod keys;
 pub mod moves;

@@ -9,6 +9,7 @@ members = [
     "crates/zetty-cli",
     "crates/zetty-client",
     "crates/zetty-agent-core",
+    "crates/zetty-config",
 ]
 
 [workspace.package]
@@ -20,6 +21,7 @@ publish = false
 [workspace.dependencies]
 zetty-model = { path = "crates/zetty-model" }
 zetty-agent-core = { path = "crates/zetty-agent-core" }
+zetty-config = { path = "crates/zetty-config" }
 zetty-proto = { path = "crates/zetty-proto" }
 zettyd = { path = "crates/zettyd" }
 # Pinned to a commit: the crates.io release (0.2.2) needs Ghostty built with Zig

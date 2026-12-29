@@ -1,0 +1,15 @@
+[package]
+name = "zetty-config"
+description = "Zetty's configuration and per-project settings: the config file, project settings, layout templates and startup-command trust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+zetty-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

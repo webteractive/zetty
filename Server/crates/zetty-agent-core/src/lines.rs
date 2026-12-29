@@ -46,7 +46,7 @@ impl ResumeLogin {
         let mut out: String = self
             .environment
             .iter()
-            .filter(|(k, v)| env_pair_valid(k, v) && shell_name(k) && quotable(v))
+            .filter(|(k, v)| zetty_model::env::pair_valid(k, v) && shell_name(k) && quotable(v))
             .map(|(k, v)| format!("{k}={} ", quote(v)))
             .collect();
         let mut removals: Vec<&String> = self.unsetting.iter().filter(|k| shell_name(k)).collect();
@@ -60,17 +60,6 @@ impl ResumeLogin {
         }
         out
     }
-}
-
-/// The app's `EnvDirective.isValid`: neither half blank, no `=` in the key,
-/// no control character in either.
-fn env_pair_valid(key: &str, value: &str) -> bool {
-    let control = |s: &str| s.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f);
-    !key.trim().is_empty()
-        && !value.trim().is_empty()
-        && !key.contains('=')
-        && !control(key)
-        && !control(value)
 }
 
 /// Text that can be typed and single-quoted for any shell the pane runs:
