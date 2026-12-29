@@ -234,6 +234,21 @@ public enum ControlRequest: Equatable, Sendable {
     /// `asker` is the asking pane's surface id (`ZETTY_SURFACE`): never moved.
     case serverMigrate(pane: String?, project: String?, force: Bool = false, dryRun: Bool = false,
                        asker: String? = nil)
+    /// Move `project`'s work to the Mac `to` (`zetty move`): its files, its
+    /// agents' briefs and its layout; answered with `.move` once it has
+    /// landed, failed or may have landed (`ProjectMove`). `dryRun` only
+    /// plans it; `force` interrupts busy agents. `brief` is the asking
+    /// agent's own brief, read by the CLI (≤ `ProjectMove.briefLimit`), for
+    /// an agent moving its own project: `asker` is its pane.
+    case moveProject(project: String, to: String, dryRun: Bool = false, force: Bool = false,
+                     brief: String? = nil, asker: String? = nil)
+    /// Bring a project whose move failed or may have landed back into use
+    /// on this Mac (`zetty move --resume`).
+    case moveResume(project: String)
+    /// Sent by the moving Mac's app, through the remote channel, once its
+    /// files landed here: open the project from move `id`'s manifest.
+    /// `check` only asks whether it could.
+    case moveIn(id: String, check: Bool = false)
     /// Open the targeted pane's project (its root; a scratch pane's working
     /// directory) in the configured `editor`, Finder without one. Response
     /// `.text` naming what was opened, and with what.
@@ -303,7 +318,7 @@ extension ControlRequest {
 
 extension ControlRequest: Codable {
     private enum CodingKeys: String, CodingKey {
-        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background, pane, config, dryRun
+        case command, target, text, enter, keys, project, wholeTab, killSessions, simulateRestart, simulatePowerLoss, vertical, lines, path, name, gitInit, focus, fetch, discard, line, column, space, newName, color, icon, account, probe, surface, on, profile, slot, collapse, view, force, handoff, wake, asker, asking, cancel, machine, address, request, background, pane, config, dryRun, to, brief, id, check
     }
 
     public init(from decoder: Decoder) throws {
@@ -499,6 +514,18 @@ extension ControlRequest: Codable {
                                   force: try decodeForce(),
                                   dryRun: try container.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false,
                                   asker: try container.decodeIfPresent(String.self, forKey: .asker))
+        case "move":
+            self = .moveProject(project: try container.decode(String.self, forKey: .project),
+                                to: try container.decode(String.self, forKey: .to),
+                                dryRun: try container.decodeIfPresent(Bool.self, forKey: .dryRun) ?? false,
+                                force: try decodeForce(),
+                                brief: try container.decodeIfPresent(String.self, forKey: .brief),
+                                asker: try container.decodeIfPresent(String.self, forKey: .asker))
+        case "move-resume":
+            self = .moveResume(project: try container.decode(String.self, forKey: .project))
+        case "move-in":
+            self = .moveIn(id: try container.decode(String.self, forKey: .id),
+                           check: try container.decodeIfPresent(Bool.self, forKey: .check) ?? false)
         case "edit":
             self = .openInEditor(
                 target: try container.decodeIfPresent(PaneSelector.self, forKey: .target) ?? .focused)
@@ -716,6 +743,21 @@ extension ControlRequest: Codable {
             try container.encodeIfPresent(project, forKey: .project)
             try container.encode(force, forKey: .force)
             try container.encode(dryRun, forKey: .dryRun)
+        case .moveProject(let project, let to, let dryRun, let force, let brief, let asker):
+            try container.encode("move", forKey: .command)
+            try container.encode(project, forKey: .project)
+            try container.encode(to, forKey: .to)
+            try container.encode(dryRun, forKey: .dryRun)
+            try container.encode(force, forKey: .force)
+            try container.encodeIfPresent(brief, forKey: .brief)
+            try container.encodeIfPresent(asker, forKey: .asker)
+        case .moveResume(let project):
+            try container.encode("move-resume", forKey: .command)
+            try container.encode(project, forKey: .project)
+        case .moveIn(let id, let check):
+            try container.encode("move-in", forKey: .command)
+            try container.encode(id, forKey: .id)
+            try container.encode(check, forKey: .check)
         case .openInEditor(let target):
             try container.encode("edit", forKey: .command)
             try container.encode(target, forKey: .target)
@@ -753,6 +795,8 @@ public enum ControlResponse: Equatable, Sendable {
     case serverMigration(ServerMigrationReport)
     /// What `zetty config` answers.
     case config(ConfigReport)
+    /// What `zetty move` answers.
+    case move(MoveOutcome)
     case error(String)
 }
 
@@ -941,7 +985,7 @@ public struct AccountsSnapshot: Codable, Equatable, Sendable {
 
 extension ControlResponse: Codable {
     private enum CodingKeys: String, CodingKey {
-        case ok, status, pane, text, error, accounts, remote, signIn, zmxMigration, serverMigration, config
+        case ok, status, pane, text, error, accounts, remote, signIn, zmxMigration, serverMigration, config, move
     }
 
     public init(from decoder: Decoder) throws {
@@ -966,6 +1010,8 @@ extension ControlResponse: Codable {
             self = .serverMigration(report)
         } else if let report = try container.decodeIfPresent(ConfigReport.self, forKey: .config) {
             self = .config(report)
+        } else if let outcome = try container.decodeIfPresent(MoveOutcome.self, forKey: .move) {
+            self = .move(outcome)
         } else {
             self = .ok
         }
@@ -1003,6 +1049,9 @@ extension ControlResponse: Codable {
         case .config(let report):
             try container.encode(true, forKey: .ok)
             try container.encode(report, forKey: .config)
+        case .move(let outcome):
+            try container.encode(MoveOutcome.exitCode(outcome.outcome) == 0, forKey: .ok)
+            try container.encode(outcome, forKey: .move)
         case .error(let message):
             try container.encode(false, forKey: .ok)
             try container.encode(message, forKey: .error)

@@ -38,6 +38,12 @@ public enum RemoteRunPolicy {
             return "migrate runs on this Mac only; run it on \(machine) itself"
         case .hibernateProject(_, _, _, let asker):
             return asker == nil ? nil : selfRefusal
+        case .moveProject(_, _, _, _, _, let asker):
+            // The asking pane is on the asking Mac; on this one it would be
+            // another pane (the CLI sends none for `remote run`).
+            return asker == nil ? nil : "--asker names a pane on this Mac; it means nothing on \(machine)"
+        case .moveResume, .moveIn:
+            return nil
         case .handoffAgent(let target, _, let asking, _, _):
             return asking ? selfRefusal : paneRefusal(target, machine: machine)
         case .send(let target, _, _, _), .capture(let target, _), .split(let target, _, _, _),
@@ -167,7 +173,7 @@ public enum RemoteRunPolicy {
              .mergeClone, .pushClone, .removeProject, .hibernateProject, .wakeProject, .newSpace,
              .renameSpace, .removeSpace, .moveToSpace, .hibernateSpace, .wakeSpace, .quit,
              .accountRunning, .config, .remoteList, .remoteOpen, .remoteClose, .remoteConnect, .remoteSignIn,
-             .remoteRun, .zmxMigrate, .serverMigrate:
+             .remoteRun, .zmxMigrate, .serverMigrate, .moveProject, .moveResume, .moveIn:
             return request
         }
     }

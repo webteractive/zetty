@@ -13,7 +13,7 @@ use zetty_proto::{ErrorCode, Msg};
 pub use zetty_proto::APP_CALL_TIMEOUT;
 
 /// What the verb printed, or why it failed and the app's exit status.
-type Answer = Result<String, (String, Option<i32>)>;
+type Answer = Result<String, (String, String, Option<i32>)>;
 
 /// A call's app connection, whether it is a `quit`, and its caller.
 type Pending = (u64, bool, oneshot::Sender<Answer>);
@@ -30,7 +30,7 @@ pub struct AppLink {
 
 /// How long a call waits for the app: `APP_CALL_TIMEOUT`, which tests
 /// shorten with `ZETTY_APP_CALL_MS` (debug builds only).
-fn call_timeout() -> std::time::Duration {
+fn call_timeout(verb: &str) -> std::time::Duration {
     #[cfg(debug_assertions)]
     if let Some(ms) = std::env::var("ZETTY_APP_CALL_MS")
         .ok()
@@ -38,7 +38,7 @@ fn call_timeout() -> std::time::Duration {
     {
         return std::time::Duration::from_millis(ms);
     }
-    APP_CALL_TIMEOUT
+    zetty_proto::app_call_timeout(verb)
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -91,7 +91,11 @@ impl AppLink {
                 let _ = caller.send(if quits {
                     Ok(String::new())
                 } else {
-                    Err(("the Zetty app went away before it answered".into(), None))
+                    Err((
+                        String::new(),
+                        "the Zetty app went away before it answered".into(),
+                        None,
+                    ))
                 });
             }
         }
@@ -125,6 +129,7 @@ impl AppLink {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let (answer_tx, answer) = oneshot::channel();
         let quits = verb == "quit";
+        let verb_name = verb.clone();
         lock(&self.pending).insert(id, (conn, quits, answer_tx));
         let call = Msg::AppCall {
             id,
@@ -139,12 +144,28 @@ impl AppLink {
                 "no Zetty app is attached to this server",
             );
         }
-        let limit = call_timeout();
+        let limit = call_timeout(&verb_name);
         match tokio::time::timeout(limit, answer).await {
-            Ok(Ok(Ok(output))) => Msg::AppDone { output },
+            Ok(Ok(Ok(output))) => Msg::AppDone {
+                output,
+                failure: None,
+                status: None,
+            },
             // The app's `zetty` refused the arguments: the caller's usage.
-            Ok(Ok(Err((message, Some(2))))) => error(ErrorCode::Usage, message),
-            Ok(Ok(Err((message, _)))) => error(ErrorCode::Internal, message),
+            Ok(Ok(Err((_, message, Some(2))))) => error(ErrorCode::Usage, message),
+            // A failure with an answer of its own (`move --json`) or an exit
+            // status that means something (3: a move that may have landed)
+            // keeps both.
+            Ok(Ok(Err((output, message, status))))
+                if !output.is_empty() || status.is_some_and(|s| s > 2) =>
+            {
+                Msg::AppDone {
+                    output,
+                    failure: Some(message),
+                    status,
+                }
+            }
+            Ok(Ok(Err((_, message, _)))) => error(ErrorCode::Internal, message),
             Ok(Err(_)) => error(
                 ErrorCode::Internal,
                 "the Zetty app went away before it answered",
@@ -174,7 +195,7 @@ impl AppLink {
             && let Some((_, _, caller)) = pending.remove(&id)
         {
             let _ = caller.send(match failure {
-                Some(message) => Err((message, status)),
+                Some(message) => Err((output, message, status)),
                 None => Ok(output),
             });
         }

@@ -2892,7 +2892,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         defer { Darwin.close(fd) }
         RemoteProtocol.configureLink(fd)
-        return RemoteCommandExchange.run(fd: fd, hello: hello, request: request, machineName: target.name)
+        let answer = ProjectMove.answerLimit(for: request, otherwise: RemoteCommandExchange.answerTimeout)
+        return RemoteCommandExchange.run(fd: fd, hello: hello, request: request, machineName: target.name,
+                                         answerTimeout: answer)
             .response(machineName: target.name)
     }
 
@@ -3033,6 +3035,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 case .failure(let error): return .error(error.localizedDescription)
                 case .success(let report): return .serverMigration(report)
                 }
+            case .moveProject, .moveResume, .moveIn:
+                // Carried out off this serial queue by Task 8's MoveFlow.
+                return .error("zetty move is not ready in this build")
             case .capture(let target, let lines):
                 let resolved = DispatchQueue.main.sync { () -> Result<TerminalViewController.CaptureSource, ControlError> in
                     guard let tvc = self.terminalViewController else {
@@ -3531,7 +3536,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .failure(let error): return .error(error.localizedDescription)
             }
         case .capture, .quit, .cloneProject, .removeProject, .updateClone, .mergeClone,
-             .pushClone, .accounts, .handoffAgent, .restartAgent, .zmxMigrate, .serverMigrate:
+             .pushClone, .accounts, .handoffAgent, .restartAgent, .zmxMigrate, .serverMigrate,
+             .moveProject, .moveResume, .moveIn:
             // Slow verbs — handled on the socket queue in startControlSocket.
             return .error("internal: slow verb routed to the main handler")
         }

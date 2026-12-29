@@ -62,6 +62,12 @@ public enum ControlCLI {
                                               the server on, switches the
                                               projects, resumes agents; busy
                                               panes are left (and why)
+      zetty move <project> --to <mac> [--dry-run] [--force] [--brief <file>] [--json]
+      zetty move --resume <project> [--json]
+                                              move a project's work to another
+                                              Mac: files, agents' briefs and
+                                              layout; exits 3 when it may have
+                                              moved (check <mac>)
       zetty run <account> [args …]            run that account's agent in THIS
                                               terminal (execs it; the app need
                                               not be running). Everything after
@@ -269,7 +275,7 @@ public enum ControlCLI {
         "status", "ls", "send", "capture", "view", "new-tab", "add-project", "new-project",
         "clone", "update-clone", "merge-clone", "push-clone",
         "remove-project", "hibernate", "wake", "split", "break", "focus", "close",
-        "restart-agent", "handoff", "migrate", "edit", "reload", "config", "tiles",
+        "restart-agent", "handoff", "migrate", "move", "edit", "reload", "config", "tiles",
         "scratch", "scratch-clear", "quit", "accounts", "run",
         "new-space", "rename-space", "remove-space", "move-to-space",
         "attach", "remote", "zmx",
@@ -288,6 +294,11 @@ public enum ControlCLI {
     /// binds it cannot capture another test's traffic. nil means the real
     /// socket.
     @TaskLocal public static var transport: ControlTransport?
+
+    /// The environment `move` reads its asking pane from, for the current
+    /// task; nil means the process's. Task-local, so parallel tests never
+    /// share it.
+    @TaskLocal static var environment: [String: String]?
 
     /// Where help text goes for the current task; nil means stdout.
     @TaskLocal public static var helpOutput: HelpSink?
@@ -323,7 +334,8 @@ public enum ControlCLI {
             if let reason = RemoteRunPolicy.refusal(request, machine: machine) { return .error(reason) }
             let wrapped = ControlRequest.remoteRun(
                 machine: machine, request: RemoteRunPolicy.portable(request, localHome: home))
-            return outer?.send(wrapped) ?? socketRoundTrip(wrapped, timeout: remoteRunTimeout)
+            return outer?.send(wrapped)
+                ?? socketRoundTrip(wrapped, timeout: ProjectMove.answerLimit(for: request, otherwise: remoteRunTimeout))
         }
         return $remoteMachine.withValue(machine) {
             $transport.withValue(ControlTransport(route)) { run(verbArguments) }
@@ -440,6 +452,8 @@ public enum ControlCLI {
             return runHandoff(arguments)
         case "migrate":
             return runMigrate(arguments)
+        case "move":
+            return runMove(arguments)
         case "edit":
             return runEdit(arguments)
         case "reload":
@@ -1098,6 +1112,30 @@ public enum ControlCLI {
 
         DESTRUCTIVE with --force: ends the commands busy panes are running.
         """,
+        "move": """
+        usage: zetty move <project> --to <mac> [--dry-run] [--force] [--brief <file>] [--json]
+               zetty move --resume <project> [--json]
+
+        Move a project's work to another Mac running Zetty, to carry on there:
+        its agents write handoff briefs and stop, its files go over (git work
+        by its commits, anything else copied), and the project opens on <mac>
+        with its layout and each agent resumed on its brief. Here it is
+        parked, marked as moved. Move it back the same way.
+
+          --to <mac>        the Mac to move to (zetty remote list shows them)
+          --dry-run         say what would go and how, and do nothing
+          --force           also interrupt agents in the middle of a turn
+          --brief <file>    the asking agent's own brief (up to 1 MiB): an
+                            agent moving its own project writes its brief
+                            first, since it can't be asked to mid-command
+          --resume          bring back into use here a project whose move
+                            failed or may have landed
+          --json            print the answer as one JSON object
+
+        Never prompts: a refusal says why and what to run instead. Exits 0
+        when moved (or planned), 1 when refused or failed with the work still
+        here, and 3 when it may have moved: check <mac> before resuming here.
+        """,
         "zmx migrate": """
         usage: zetty zmx migrate (<pane> | --all) [--force] [--json]
 
@@ -1611,6 +1649,145 @@ public enum ControlCLI {
         case .error(let message): return failure(message)
         default: return failure("unexpected response")
         }
+    }
+
+    /// `zetty move <project> --to <mac> [--dry-run] [--force] [--brief
+    /// <file>] [--json]` or `zetty move --resume <project> [--json]`: sent
+    /// to the app, which answers once the move has landed or failed.
+    private static func runMove(_ arguments: [String]) -> Int32 {
+        var project: String?
+        var to: String?
+        var dryRun = false
+        var force = false
+        var resume = false
+        var json = false
+        var briefPath: String?
+        // The pane this runs in: given by the app when zetty-rs forwarded
+        // the verb, else this process's own. Another Mac's pane means
+        // nothing to the Mac a `remote run` reaches.
+        let environment = Self.environment ?? ProcessInfo.processInfo.environment
+        var asker = remoteMachine != nil ? nil
+            : (environment["ZETTY_PANE"] ?? environment["ZETTY_SURFACE"]).flatMap { $0.isEmpty ? nil : $0 }
+        func usage(_ message: String) -> Int32 {
+            FileHandle.standardError.write(Data("Zetty: \(message)\n".utf8))
+            return 2
+        }
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            switch argument {
+            case "--dry-run": dryRun = true
+            case "--force": force = true
+            case "--resume": resume = true
+            case "--json": json = true
+            case "--to", "--brief", "--asker":
+                index += 1
+                guard index < arguments.count else { return usage("\(argument) needs a value") }
+                let value = arguments[index]
+                switch argument {
+                case "--to": to = value
+                case "--brief": briefPath = value
+                default: asker = value
+                }
+            default:
+                guard !argument.hasPrefix("-"), project == nil else {
+                    return usage("unexpected argument \"\(argument)\"")
+                }
+                project = argument
+            }
+            index += 1
+        }
+        guard let project else { return usage("name the project to move") }
+        let request: ControlRequest
+        if resume {
+            guard to == nil, !dryRun, !force, briefPath == nil else {
+                return usage("--resume takes only the project (and --json)")
+            }
+            request = .moveResume(project: project)
+        } else {
+            guard let to, !to.isEmpty else { return usage("name the Mac to move to with --to <mac>") }
+            var brief: String?
+            if let briefPath {
+                switch readBrief(briefPath) {
+                case .success(let text): brief = text
+                case .failure(let refusal): return usage(refusal.message)
+                }
+            }
+            request = .moveProject(project: project, to: to, dryRun: dryRun, force: force,
+                                   brief: brief, asker: asker)
+        }
+        let response = transport.map { $0.send(request) }
+            ?? socketRoundTrip(request, timeout: ProjectMove.callLimit + 30)
+        switch response {
+        case .move(let outcome):
+            if json {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                if let data = try? encoder.encode(outcome) { print(String(decoding: data, as: UTF8.self)) }
+            } else {
+                for line in moveLines(outcome) { print(line) }
+            }
+            let code = MoveOutcome.exitCode(outcome.outcome)
+            // zetty-rs carries back only stderr for a failure: say why there too.
+            if code != 0 {
+                FileHandle.standardError.write(Data("Zetty: \(moveFailure(outcome))\n".utf8))
+            }
+            return code
+        case .error(let message): return failure(message)
+        default: return failure("unexpected response")
+        }
+    }
+
+    /// The `--brief` file's text: up to `ProjectMove.briefLimit`, UTF-8.
+    static func readBrief(_ path: String) -> Result<String, RemoteRunRefusal> {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return .failure(RemoteRunRefusal(message: "can't read the brief at \(path)"))
+        }
+        defer { try? handle.close() }
+        let data = (try? handle.read(upToCount: ProjectMove.briefLimit + 1)) ?? Data()
+        guard data.count <= ProjectMove.briefLimit else {
+            return .failure(RemoteRunRefusal(message: "the brief at \(path) is over 1 MiB"))
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return .failure(RemoteRunRefusal(message: "the brief at \(path) is not UTF-8 text"))
+        }
+        return .success(text)
+    }
+
+    /// The human-readable `zetty move` answer. Pure, so it is testable.
+    public static func moveLines(_ outcome: MoveOutcome) -> [String] {
+        var lines: [String] = []
+        switch outcome.outcome {
+        case "moved":
+            lines.append("moved \(outcome.project) to \(outcome.to)" + (outcome.path.map { " (\($0))" } ?? ""))
+        case "planned":
+            lines.append("would move \(outcome.project) to \(outcome.to)" + (outcome.path.map { " (\($0))" } ?? ""))
+        case "uncertain":
+            lines.append("\(outcome.project) may have moved to \(outcome.to): check \(outcome.to) before resuming here")
+        default:
+            lines.append("\(outcome.project) did not move to \(outcome.to): \(outcome.reason ?? outcome.outcome)")
+        }
+        if let sent = outcome.sent {
+            lines.append("sent \(sent.files) files, \(sent.bytes) bytes (\(sent.mode))")
+        }
+        lines += outcome.panes.map { "tab \($0.tab + 1) pane \($0.leaf + 1) (\($0.kind)): \($0.result)" }
+        lines += outcome.notMoved.map { "not moved: \($0)" }
+        if outcome.outcome != "refused" && outcome.outcome != "failed", let reason = outcome.reason {
+            lines.append(reason)
+        }
+        if let next = outcome.next { lines.append("next: \(next)") }
+        return lines
+    }
+
+    /// Why `zetty move` did not exit 0, for stderr.
+    static func moveFailure(_ outcome: MoveOutcome) -> String {
+        if outcome.outcome == "uncertain" {
+            return "\(outcome.project) may have moved to \(outcome.to); check \(outcome.to)"
+                + (outcome.reason.map { " (\($0))" } ?? "")
+        }
+        return "\(outcome.project) did not move: \(outcome.reason ?? outcome.outcome)"
+            + (outcome.next.map { "; \($0)" } ?? "")
     }
 
     // MARK: - config

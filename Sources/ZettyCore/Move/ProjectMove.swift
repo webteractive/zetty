@@ -172,6 +172,23 @@ public struct MoveOutcome: Codable, Equatable, Sendable {
 }
 
 public enum ProjectMove {
+    /// How long `zetty move` may take to answer: it answers once the move has
+    /// landed or failed. zettyd's `MOVE_CALL_TIMEOUT` is the same hour.
+    public static let callLimit: TimeInterval = 3600
+
+    /// The largest `--brief` file the CLI sends.
+    public static let briefLimit = 1 << 20
+
+    /// How long to wait for `request`'s answer: `callLimit` for a move, else
+    /// `otherwise`.
+    public static func answerLimit(for request: ControlRequest, otherwise: TimeInterval) -> TimeInterval {
+        switch request {
+        case .moveProject, .moveResume, .moveIn: return callLimit
+        case .remoteRun(_, let inner): return answerLimit(for: inner, otherwise: otherwise)
+        default: return otherwise
+        }
+    }
+
     /// Why a project can't be moved at all, before any Mac is asked.
     public static func refusal(rootPath: String, isHome: Bool, isScratch: Bool, isClone: Bool) -> String? {
         if isHome { return "Home can't be moved" }

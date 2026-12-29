@@ -36,6 +36,7 @@ private let actingArguments: [String: [String]] = [
     "restart-agent": ["--pane", "abcd1234", "--force"],
     "handoff": ["--pane", "abcd1234", "--to", "work"],
     "migrate": ["--project", "web", "--dry-run"],
+    "move": ["api", "--to", "mini", "--dry-run"],
     "edit": ["--pane", "abcd1234"],
     "reload": [],
     "tiles": ["open", "Generic"],

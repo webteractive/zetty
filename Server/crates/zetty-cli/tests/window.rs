@@ -30,6 +30,7 @@ fn window_verbs_say_no_app_is_attached() {
         &["remove-space", "A"],
         &["move-to-space", "api", "A"],
         &["migrate", "--dry-run"],
+        &["move", "api", "--to", "mini"],
     ] {
         let o = s.run(verb);
         let err = String::from_utf8_lossy(&o.stderr);
@@ -136,6 +137,7 @@ fn help_after_a_window_verbs_arguments_stays_here() {
     for (verb, args) in [
         ("focus", &["--pane", "ab12", "--help"][..]),
         ("quit", &["--force", "-h"]),
+        ("move", &["api", "--to", "mini", "--help"]),
     ] {
         let o = s.run(&[&[verb][..], args].concat());
         let out = stdout(&o);
@@ -314,4 +316,48 @@ fn config_keeps_a_help_flag_after_the_key_in_the_value() {
             "{asks:?}: {o:?}"
         );
     }
+}
+
+#[test]
+fn forwards_move_to_the_app() {
+    let s = plain();
+    let app = stand_in_app(&s, ("moved api to mini\n", None, None), Duration::ZERO);
+    let o = s
+        .cli()
+        .env("ZETTY_PANE", "0a1b2c3d")
+        .args(["move", "api", "--to", "mini", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(ok(o), "moved api to mini\n");
+    let (verb, args) = app.join().unwrap();
+    assert_eq!(verb, "move");
+    assert_eq!(
+        args["argv"],
+        serde_json::json!(["api", "--to", "mini", "--json"])
+    );
+    assert_eq!(args["pane"], "0a1b2c3d");
+}
+
+/// A verb that fails but printed its answer (`move --json` refused or
+/// uncertain) keeps both: the answer on stdout, its exit status.
+#[test]
+fn a_failed_verb_keeps_its_output_and_status() {
+    let s = plain();
+    let app = stand_in_app(
+        &s,
+        (
+            "{\"outcome\":\"uncertain\"}\n",
+            Some("may have moved; check mini"),
+            Some(3),
+        ),
+        Duration::ZERO,
+    );
+    let o = s.run(&["move", "api", "--to", "mini", "--json"]);
+    app.join().unwrap();
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "{\"outcome\":\"uncertain\"}\n"
+    );
+    assert!(String::from_utf8_lossy(&o.stderr).contains("may have moved; check mini"));
 }

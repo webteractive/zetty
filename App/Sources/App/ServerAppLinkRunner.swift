@@ -34,8 +34,6 @@ final class ServerAppLinkRunner: @unchecked Sendable {
     let owner = UUID().uuidString.lowercased()
     /// How long to wait before attaching again (no server, another app).
     private static let retry: TimeInterval = 5
-    /// Under the server's own wait for the app (60 s).
-    private static let callLimit: TimeInterval = 55
     /// An Other Macs caller zettyd took on the machine's device, with the
     /// socket to take it from; on the callers queue (taking it blocks). Set
     /// before the first `apply`.
@@ -116,7 +114,7 @@ final class ServerAppLinkRunner: @unchecked Sendable {
                 link.reply(call.id, output: "", error: "no executable"); return
             }
             let result = CommandCapture.run(executable, arguments: arguments, cwd: Self.folder(cwd),
-                                            limit: Self.callLimit)
+                                            limit: ServerAppCalls.limit(verb: arguments[0]))
             if result.status == 0 {
                 link.reply(call.id, output: result.out, error: nil)
             } else {

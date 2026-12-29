@@ -56,6 +56,10 @@ enum ControlRequestSamples {
         .zmxMigrate(pane: "ab12cd34", force: true),
         .serverMigrate(pane: "ab12cd34", project: "web", force: true, dryRun: true, asker: "C82E9D78-C121-4F71-9C9F-35468E8E08D7"),
         .config(ConfigCommand(action: .set, key: "color", value: "sky", add: true, all: true, project: "web")),
+        .moveProject(project: "api", to: "mini", dryRun: true, force: true, brief: "the brief",
+                     asker: "C82E9D78-C121-4F71-9C9F-35468E8E08D7"),
+        .moveResume(project: "api"),
+        .moveIn(id: "m1", check: true),
     ]
 
     /// Each case's place in `all`. No `default`: a new case stops this
@@ -112,8 +116,11 @@ enum ControlRequestSamples {
         case .zmxMigrate: 47
         case .config: 48
         case .serverMigrate: 49
+        case .moveProject: 50
+        case .moveResume: 51
+        case .moveIn: 52
         }
     }
 
-    static let caseCount = 50
+    static let caseCount = 53
 }

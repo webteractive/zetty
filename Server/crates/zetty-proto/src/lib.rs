@@ -32,3 +32,16 @@ pub const HOLDER_ENV: &str = "ZETTY_HOLDER_ENV";
 /// `AppRequest`; a client waiting on one waits a little longer, so it
 /// hears the server's answer rather than its own timeout.
 pub const APP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `zetty move` answers once the move has landed or failed: an hour, as
+/// the app's `ProjectMove.callLimit`.
+pub const MOVE_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// How long the server waits for the app to answer `verb`.
+pub fn app_call_timeout(verb: &str) -> std::time::Duration {
+    if verb == "move" {
+        MOVE_CALL_TIMEOUT
+    } else {
+        APP_CALL_TIMEOUT
+    }
+}

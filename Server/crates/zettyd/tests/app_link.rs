@@ -72,7 +72,7 @@ fn a_request_reaches_the_attached_app_and_its_answer_comes_back() {
     assert_eq!(origin, "local");
     reply(&mut a, id, "shown README.md\n", None);
     match asked.join().unwrap() {
-        Msg::AppDone { output } => assert_eq!(output, "shown README.md\n"),
+        Msg::AppDone { output, .. } => assert_eq!(output, "shown README.md\n"),
         other => panic!("{other:?}"),
     }
     // Two at once: each answer goes to its own caller.
@@ -86,7 +86,7 @@ fn a_request_reaches_the_attached_app_and_its_answer_comes_back() {
     let answers: Vec<String> = [one, two]
         .into_iter()
         .map(|h| match h.join().unwrap() {
-            Msg::AppDone { output } => output,
+            Msg::AppDone { output, .. } => output,
             other => panic!("{other:?}"),
         })
         .collect();
@@ -217,7 +217,7 @@ fn a_reply_from_elsewhere_is_ignored() {
     assert!(!asked.is_finished(), "answered by someone else");
     reply(&mut a, id, "real", None);
     match asked.join().unwrap() {
-        Msg::AppDone { output } => assert_eq!(output, "real"),
+        Msg::AppDone { output, .. } => assert_eq!(output, "real"),
         other => panic!("{other:?}"),
     }
     // The server still answers both connections.
@@ -265,7 +265,7 @@ fn the_app_going_while_it_quits_is_the_quit_done() {
     assert_eq!(verb, "quit");
     drop(a);
     match asked.join().unwrap() {
-        Msg::AppDone { output } => assert_eq!(output, ""),
+        Msg::AppDone { output, .. } => assert_eq!(output, ""),
         other => panic!("{other:?}"),
     }
 }
@@ -310,7 +310,7 @@ fn a_caller_waiting_on_the_app_still_gets_workspace_changes() {
     reply(&mut a, id, "ok", None);
     loop {
         match sub.recv() {
-            Ok(Some(Frame::Control(Msg::AppDone { output }))) => {
+            Ok(Some(Frame::Control(Msg::AppDone { output, .. }))) => {
                 assert_eq!(output, "ok");
                 break;
             }
@@ -345,7 +345,7 @@ fn a_call_the_app_never_answers_times_out() {
     assert_eq!(verb, "focus");
     reply(&mut a, id, "on time", None);
     match asked.join().unwrap() {
-        Msg::AppDone { output } => assert_eq!(output, "on time"),
+        Msg::AppDone { output, .. } => assert_eq!(output, "on time"),
         other => panic!("{other:?}"),
     }
 }

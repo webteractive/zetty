@@ -189,6 +189,13 @@ pub enum Msg {
     AppDone {
         #[serde(default)]
         output: String,
+        /// Set when the verb failed but printed its answer (`zetty move
+        /// --json`, refused or uncertain): the error, for stderr.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<String>,
+        /// The verb's exit status, with `failure`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<i32>,
     },
     /// Sent by this machine's Zetty app: this connection is the app, and
     /// the server pushes it each `AppRequest` as an `AppCall`. One at a

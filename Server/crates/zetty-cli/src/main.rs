@@ -302,6 +302,14 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Move a project's work to another Mac (the Zetty app's): `move
+    /// <project> --to <mac> [--dry-run] [--force] [--brief <file>]
+    /// [--json]`, or `move --resume <project>`. Exits 3 when it may have
+    /// moved
+    Move {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Attach to a pane's session: --pane/--cwd, or MACHINE:PANE on
     /// another server (as --server MACHINE)
     Attach {
@@ -628,6 +636,7 @@ fn run(cmd: Command) -> Result<u8, CliError> {
             agent_verbs::handoff(&target, to, asking, force, cancel, brief_only)?
         ),
         Command::Migrate { args } => app_verb("migrate", &args)?,
+        Command::Move { args } => app_verb("move", &args)?,
         Command::Attach { target, pane } => {
             let args = match target {
                 // MACHINE:PANE was handled in main: only PANE is left.

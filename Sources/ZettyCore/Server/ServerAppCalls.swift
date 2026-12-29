@@ -15,12 +15,19 @@ public enum ServerAppCalls {
     /// The verbs `zetty-rs` sends to the app (`AppRequest`).
     public static let verbs: Set<String> = [
         "view", "focus", "tiles", "edit", "reload", "config", "quit", "new-space", "rename-space",
-        "remove-space", "move-to-space", "scratch", "scratch-clear", "handoff", "migrate",
+        "remove-space", "move-to-space", "scratch", "scratch-clear", "handoff", "migrate", "move",
     ]
 
+    /// How long the app lets a verb's `zetty` run: under zettyd's own wait
+    /// (`APP_CALL_TIMEOUT`, an hour for `move`), so its answer reaches it.
+    public static func limit(verb: String) -> TimeInterval {
+        (verb == "move" ? ProjectMove.callLimit : 60) - 5
+    }
+
     /// `pane` is the caller's (`$ZETTY_PANE`, else `$ZETTY_SURFACE`): only
-    /// `migrate` reads it, as `--asker`, so it never moves the pane it runs
-    /// in (the app runs the verb with its own environment).
+    /// `migrate` and `move` read it, as `--asker`: `migrate` never moves the
+    /// pane it runs in, and `move` knows an agent moving its own project
+    /// (the app runs the verb with its own environment).
     public static func plan(verb: String, argv: [String], cwd: String?, pane: String? = nil,
                             origin: String) -> Plan {
         // Other Macs keep their own path, with `RemoteRunPolicy` and the
@@ -31,7 +38,7 @@ public enum ServerAppCalls {
         guard verbs.contains(verb) else {
             return .refuse("\(verb) is not one of the app's verbs")
         }
-        if verb == "migrate", let pane, !pane.isEmpty {
+        if verb == "migrate" || verb == "move", let pane, !pane.isEmpty {
             return .run(arguments: [verb] + argv + ["--asker", pane], cwd: cwd)
         }
         return .run(arguments: [verb] + argv, cwd: cwd)

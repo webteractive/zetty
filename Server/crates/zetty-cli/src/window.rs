@@ -12,7 +12,7 @@ use crate::drive::{self, PaneArgs};
 /// says so.
 pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
     let mut sup = client::supervisor()?;
-    wait_for_the_app(&sup)?;
+    wait_for_the_app(&sup, verb)?;
     let mut args = json!({ "argv": argv });
     // Where it was asked from, so the app can read a relative path and
     // "this pane"; another machine's are no use to it.
@@ -30,9 +30,23 @@ pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
         args,
     };
     match request(&mut sup, req)? {
-        Msg::AppDone { output } => {
+        Msg::AppDone {
+            output,
+            failure,
+            status,
+        } => {
             out!("{}", crate::output::printable_text(&output));
-            Ok(())
+            match failure {
+                // Its own exit status (`move`'s 3: it may have landed).
+                Some(message) => Err(CliError::new(
+                    status
+                        .and_then(|s| u8::try_from(s).ok())
+                        .filter(|s| *s != 0)
+                        .unwrap_or(EXIT_ERROR),
+                    message,
+                )),
+                None => Ok(()),
+            }
         }
         other => Err(unexpected(&other)),
     }
@@ -40,9 +54,9 @@ pub fn app(verb: &str, argv: &[String]) -> Result<(), CliError> {
 
 /// Waits past the server's own wait for the app, so a slow app is the
 /// server's answer, never this connection's timeout.
-pub fn wait_for_the_app(sup: &zettyd::client::Conn) -> Result<(), CliError> {
+pub fn wait_for_the_app(sup: &zettyd::client::Conn, verb: &str) -> Result<(), CliError> {
     sup.set_timeout(Some(
-        zetty_proto::APP_CALL_TIMEOUT + std::time::Duration::from_secs(5),
+        zetty_proto::app_call_timeout(verb) + std::time::Duration::from_secs(5),
     ))?;
     Ok(())
 }
