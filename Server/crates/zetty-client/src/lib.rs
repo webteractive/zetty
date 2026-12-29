@@ -556,7 +556,37 @@ pub unsafe extern "C" fn zc_request(
     if conn.dead.load(Ordering::SeqCst) {
         return error.fail(LOST);
     }
-    match c.request(msg) {
+    answered(conn, c.request(msg), error)
+}
+
+/// The next message on `conn` after a `zc_request` whose answer comes in
+/// several (a move's `move_progress`, then `move_sent`), as JSON. NULL
+/// (with `*error`) for a lost connection, a timeout (`zc_set_timeout`
+/// bounds each wait) or an interrupt, after which the connection is dead.
+/// Blocks.
+///
+/// # Safety
+/// `conn` is NULL or from `zc_connect` and not closed; `error` is NULL or
+/// writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_next(conn: *mut ZcConn, error: *mut *mut c_char) -> *mut c_char {
+    // SAFETY: this function's contract.
+    let error = unsafe { ErrorSlot::new(error) };
+    if conn.is_null() {
+        return error.fail("no connection given");
+    }
+    // SAFETY: a live handle from zc_connect.
+    let conn = unsafe { &*conn };
+    let mut c = conn.conn.lock().unwrap_or_else(|e| e.into_inner());
+    if conn.dead.load(Ordering::SeqCst) {
+        return error.fail(LOST);
+    }
+    answered(conn, c.next_control(), error)
+}
+
+/// A reply as JSON, or why none came (the connection is then dead).
+fn answered(conn: &ZcConn, reply: std::io::Result<Msg>, error: ErrorSlot) -> *mut c_char {
+    match reply {
         Ok(reply) => match serde_json::to_string(&reply) {
             Ok(json) => c_string(&json),
             Err(e) => error.fail(&e.to_string()),

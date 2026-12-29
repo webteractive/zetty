@@ -114,6 +114,21 @@ public final class ServerConnection: @unchecked Sendable {
         return object
     }
 
+    /// The next message after a `request` whose answer comes in several (a
+    /// move's `move_progress`, then `move_sent`). Throws for a lost
+    /// connection, a timeout (`setTimeout` bounds each wait) or an
+    /// interrupt; the connection is then dead.
+    public func next() throws -> [String: Any] {
+        var error: UnsafeMutablePointer<CChar>?
+        guard let reply = takeString(zc_next(conn, &error)) else {
+            throw failure(error, "no reply")
+        }
+        guard let object = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any] else {
+            throw ServerError(message: "the reply is not an object: \(reply)")
+        }
+        return object
+    }
+
     /// How long a request waits for its reply; 0, infinity (or anything
     /// past what fits in milliseconds) waits for ever, as does a negative or
     /// NaN value. The library's default is 65 s. False once the connection

@@ -3026,6 +3026,9 @@ final class TerminalViewController: NSViewController {
     var relaunchingAgents: [UUID: Date] = [:]
     /// The login each handoff goes to, applied to the chip once it is back.
     var handoffTargets: [UUID: AgentCore.Target] = [:]
+    /// Brief-only handoffs a move waits on, per pane (`writeBriefOnly`):
+    /// where the brief lands, and who is told once the job ends.
+    var briefOnlyWaiters: [UUID: (path: String, done: (BriefOnlyResult) -> Void)] = [:]
     /// The handoff menu's targets, as the core last listed them
     /// (`refreshHandoffTargets`).
     var handoffTargetList: [AgentCore.TargetEntry] = []

@@ -82,6 +82,47 @@ extension TerminalViewController {
         }
     }
 
+    /// Asks the pane's agent for its brief and quits it, starting nothing: a
+    /// move carries the brief to another Mac. `done`, on main: where the
+    /// brief is once written, a turn in progress without `force`, or why
+    /// not. Never asks anything: the move decides.
+    func writeBriefOnly(surfaceID: UUID, force: Bool, done: @escaping (BriefOnlyResult) -> Void) {
+        guard agentJobs[surfaceID] == nil else {
+            return done(.failed("a restart or handoff is already under way in that pane"))
+        }
+        let route: AgentJobRoute
+        switch agentJobRoute(for: surfaceID) {
+        case .success(let found): route = found
+        case .failure(let refusal): return done(.failed(refusal.message))
+        }
+        let pane: String
+        switch route {
+        case .core(_, let facts, _): pane = facts.pane
+        case .server(_, let id): pane = id
+        }
+        // Waiting before the request: the job's end may come before its answer.
+        agentJobs[surfaceID] = .handoff
+        briefOnlyWaiters[surfaceID] = (ServerMoves.briefPath(pane: pane, home: NSHomeDirectory()), done)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let answer = Self.requestHandoff(route, to: nil, asking: false, force: force, briefOnly: true)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch answer {
+                case .started, .asked:
+                    self.noteHandoffStarted(surfaceID, to: nil)
+                case .declined, .refused, .cancelled:
+                    guard self.briefOnlyWaiters.removeValue(forKey: surfaceID) != nil else { return }
+                    self.endAgentJob(surfaceID, success: nil)
+                    switch answer {
+                    case .declined: done(.declined)
+                    case .refused(let message): done(.failed(message))
+                    default: done(.failed("the handoff was cancelled"))
+                    }
+                }
+            }
+        }
+    }
+
     /// Asks before a handoff interrupts a turn in progress.
     private func confirmInterruptingForHandoff(_ surfaceID: UUID) -> Bool {
         guard !isServingControlRequest else { return false }
@@ -93,4 +134,13 @@ extension TerminalViewController {
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
     }
+}
+
+/// How a brief-only handoff ended (`writeBriefOnly`).
+enum BriefOnlyResult: Equatable {
+    /// Written at this path, and the agent quit.
+    case written(String)
+    /// The agent is mid-turn and `force` was not given.
+    case declined
+    case failed(String)
 }

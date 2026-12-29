@@ -126,3 +126,101 @@ fn a_timeout_can_be_set_or_lifted() {
     assert!(!unsafe { zc_set_timeout(null_mut(), 1) });
     unsafe { zc_close(c) };
 }
+
+/// A server that welcomes one client, reads its request and answers with
+/// `replies`, then stays silent until the test ends (or hangs up when
+/// `hang_up`).
+fn scripted(
+    replies: Vec<zetty_proto::Msg>,
+    hang_up: bool,
+) -> (std::path::PathBuf, tempfile::TempDir) {
+    use zetty_proto::{Frame, Msg, read_frame, write_frame};
+    let dir = private_dir("zcn");
+    let path = dir.path().join("fake.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        assert!(matches!(
+            read_frame(&mut s),
+            Ok(Some(Frame::Control(Msg::Hello { .. })))
+        ));
+        write_frame(
+            &mut s,
+            &Frame::Control(Msg::Welcome {
+                version: zetty_proto::PROTOCOL,
+                server: "fake".into(),
+            }),
+        )
+        .unwrap();
+        let _ = read_frame(&mut s);
+        for r in replies {
+            write_frame(&mut s, &Frame::Control(r)).unwrap();
+        }
+        if !hang_up {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    });
+    (path, dir)
+}
+
+fn next(c: *mut ZcConn) -> Result<serde_json::Value, String> {
+    let mut err = null_mut();
+    let r = unsafe { zc_next(c, &mut err) };
+    if r.is_null() {
+        Err(take(err))
+    } else {
+        Ok(serde_json::from_str(&take(r)).unwrap())
+    }
+}
+
+/// A request answered in several messages (a move's progress, then its
+/// end) is read on with `zc_next`.
+#[test]
+fn next_reads_the_messages_after_a_reply() {
+    use zetty_proto::Msg;
+    let (path, _dir) = scripted(
+        vec![
+            Msg::MoveProgress {
+                sent: 1,
+                total: 2,
+                files: 1,
+            },
+            Msg::MoveSent {
+                path: "/there".into(),
+                summary: serde_json::json!({"mode": "full"}),
+            },
+        ],
+        true,
+    );
+    let c = connect(&path).unwrap();
+    let first = request(c, r#"{"type":"get_move","id":"m1"}"#).unwrap();
+    assert_eq!(first["type"], "move_progress", "{first}");
+    let second = next(c).unwrap();
+    assert_eq!(second["type"], "move_sent", "{second}");
+    assert_eq!(second["path"], "/there");
+    let e = next(c).unwrap_err();
+    assert!(e.contains("connection"), "{e}");
+    unsafe { zc_close(c) };
+}
+
+/// Silence past the timeout is an error, never a wait for ever.
+#[test]
+fn next_times_out_on_silence() {
+    use zetty_proto::Msg;
+    let (path, _dir) = scripted(
+        vec![Msg::MoveProgress {
+            sent: 1,
+            total: 2,
+            files: 1,
+        }],
+        false,
+    );
+    let c = connect(&path).unwrap();
+    request(c, r#"{"type":"get_move","id":"m1"}"#).unwrap();
+    assert!(unsafe { zc_set_timeout(c, 300) });
+    let started = std::time::Instant::now();
+    let e = next(c).unwrap_err();
+    assert!(e.contains("timed out"), "{e}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    unsafe { zc_close(c) };
+}

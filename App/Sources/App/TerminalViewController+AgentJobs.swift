@@ -107,16 +107,23 @@ extension TerminalViewController {
     /// Asks for a handoff, or (`cancel`) calls off one still waiting on its
     /// brief. Blocking — the core types the request into the pane before it
     /// answers: call off main.
+    /// `briefOnly`: the agent writes its brief and quits, and nothing starts
+    /// on it (a move carries the brief to another Mac).
     nonisolated static func requestHandoff(_ route: AgentJobRoute, to name: String?, asking: Bool,
-                                           force: Bool, cancel: Bool = false) -> AgentJobAnswer {
+                                           force: Bool, cancel: Bool = false,
+                                           briefOnly: Bool = false) -> AgentJobAnswer {
         switch route {
         case .core(let core, let facts, let session):
             if cancel {
                 return answer(core: { try core.call(.cancelHandoff(pane: facts.pane)) })
             }
-            let ask = AgentCore.HandoffAsk(to: name, asking: asking, force: force, mode: .relaunch)
+            let ask = AgentCore.HandoffAsk(to: name, asking: asking, force: force,
+                                           mode: briefOnly ? .briefOnly : .relaunch)
             return answer(core: { try core.call(.handoff(facts: facts, session: session, request: ask)) })
         case .server(let socket, let pane):
+            if briefOnly, !cancel {
+                return answer(server: socket, pane: pane, ServerMoves.briefOnlyRequest(pane: pane, force: force))
+            }
             var msg: [String: Any] = ["type": "handoff", "pane": pane, "asking": asking, "force": force,
                                       "cancel": cancel]
             if let name { msg["to"] = name }
@@ -214,6 +221,14 @@ extension TerminalViewController {
     func agentJobFinished(_ surfaceID: UUID, kind: String, finish: String, message: String?) {
         let job = AgentJob(rawValue: kind) ?? .restart
         let back = finish == "back"
+        // A move waiting on this pane's brief says what went wrong itself.
+        if job == .handoff, let waiter = briefOnlyWaiters.removeValue(forKey: surfaceID) {
+            endAgentJob(surfaceID, success: nil)
+            handoffTargets.removeValue(forKey: surfaceID)
+            if back { forgetResumeSession(for: surfaceID) }
+            waiter.done(back ? .written(waiter.path) : .failed(message ?? "the brief was not written (\(finish))"))
+            return
+        }
         endAgentJob(surfaceID, success: relaunchingAgents[surfaceID] != nil ? back : nil)
         if job == .handoff, back, workspace.surface(with: surfaceID) != nil {
             // The chip follows the new login now; its hooks confirm it.

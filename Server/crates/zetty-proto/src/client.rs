@@ -315,6 +315,12 @@ impl Conn {
     /// Sends `msg` and returns the next control message, skipping output.
     pub fn request(&mut self, msg: Msg) -> io::Result<Msg> {
         self.send(&Frame::Control(msg))?;
+        self.next_control()
+    }
+
+    /// The next control message, skipping output: the rest of an answer
+    /// that comes in several (a move's progress, then its end).
+    pub fn next_control(&mut self) -> io::Result<Msg> {
         loop {
             match self.recv()? {
                 Some(Frame::Control(m)) => return Ok(m),

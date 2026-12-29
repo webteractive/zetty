@@ -60,6 +60,12 @@ ZcConn *zc_connect_within(const char *socket, const char *client,
  * interrupt the connection is dead: every later call says to reconnect. */
 char *zc_request(ZcConn *conn, const char *msg_json, char **error);
 
+/* The next message after a zc_request whose answer comes in several (a
+ * move's move_progress, then move_sent), as JSON. NULL for a lost
+ * connection, a timeout (zc_set_timeout bounds each wait) or an interrupt;
+ * the connection is then dead. */
+char *zc_next(ZcConn *conn, char **error);
+
 /* How long zc_request waits: `millis`, or 0 for no limit (default 65 s).
  * False for a dead connection. */
 bool zc_set_timeout(ZcConn *conn, uint64_t millis);
