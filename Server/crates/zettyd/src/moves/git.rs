@@ -35,6 +35,61 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     git_env(root, args, &[])
 }
 
+/// A `-z` listing as raw names: never trimmed, never decoded.
+fn git_names(root: &Path, args: &[&str]) -> Result<Vec<std::ffi::OsString>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {}: {}",
+            args.first().unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|n| !n.is_empty())
+        .map(|n| std::ffi::OsStr::from_bytes(n).to_owned())
+        .collect())
+}
+
+/// What is at `rel` in `root`, by inode; `None` when nothing is there.
+/// Any other failure to look is an error: a guard never skips a path.
+fn inode(root: &Path, rel: &std::ffi::OsStr) -> Result<Option<(u64, u64)>, String> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::symlink_metadata(root.join(rel)) {
+        Ok(m) => Ok(Some((m.dev(), m.ino()))),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                || e.raw_os_error() == Some(libc::ENOTDIR) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(format!(
+            "could not look at {}: {e}",
+            Path::new(rel).display()
+        )),
+    }
+}
+
+/// `rel`'s folders, nearest last: `a/b/c` → `a`, `a/b`.
+fn folders_of(rel: &std::ffi::OsStr) -> Vec<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStrExt;
+    let b = rel.as_bytes();
+    b.iter()
+        .enumerate()
+        .filter(|(_, c)| **c == b'/')
+        .map(|(i, _)| std::ffi::OsStr::from_bytes(&b[..i]).to_owned())
+        .collect()
+}
+
 /// The commits Zetty makes for itself (never on a branch) carry this name,
 /// so a Mac with no git identity can still pack.
 const ZETTY_IDENTITY: [(&str, &str); 4] = [
@@ -288,16 +343,10 @@ fn rfc3339_now() -> String {
 /// untracked: its ignored files and folders (`.env`, a build folder, a
 /// nested repository). Matched by inode, so the disk itself says whether
 /// `.ENV` is `.env` (case, Unicode); a folder holding kept files is kept
-/// too where the tree has a file instead.
+/// too where the tree has a file instead. Names are read as bytes.
 fn would_overwrite_kept(root: &Path, worktree: &str) -> Result<Vec<String>, String> {
     use std::collections::{HashMap, HashSet};
-    use std::os::unix::fs::MetadataExt;
-    let id = |rel: &str| {
-        std::fs::symlink_metadata(root.join(rel))
-            .ok()
-            .map(|m| (m.dev(), m.ino()))
-    };
-    let listed = git(
+    let listed = git_names(
         root,
         &[
             "ls-files",
@@ -310,18 +359,21 @@ fn would_overwrite_kept(root: &Path, worktree: &str) -> Result<Vec<String>, Stri
     )?;
     // true: kept itself; false: a folder that holds something kept.
     let mut kept: HashMap<(u64, u64), bool> = HashMap::new();
-    for p in listed
-        .split('\0')
-        .map(|p| p.trim_end_matches('/'))
-        .filter(|p| !p.is_empty())
-    {
-        if let Some(i) = id(p) {
-            kept.insert(i, true);
+    for p in &listed {
+        let p = trim_slash(p);
+        match inode(root, &p)? {
+            Some(i) => {
+                kept.insert(i, true);
+            }
+            None => {
+                return Err(format!(
+                    "{} is listed but not there",
+                    Path::new(&p).display()
+                ));
+            }
         }
-        let mut at = p;
-        while let Some(cut) = at.rfind('/') {
-            at = &at[..cut];
-            if let Some(i) = id(at) {
+        for folder in folders_of(&p) {
+            if let Some(i) = inode(root, &folder)? {
                 kept.entry(i).or_insert(false);
             }
         }
@@ -329,30 +381,67 @@ fn would_overwrite_kept(root: &Path, worktree: &str) -> Result<Vec<String>, Stri
     if kept.is_empty() {
         return Ok(Vec::new());
     }
-    let tracked = git(root, &["ls-tree", "-r", "-z", "--name-only", worktree])?;
     let mut over = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for t in tracked.split('\0').filter(|t| !t.is_empty()) {
+    let mut seen: HashSet<std::ffi::OsString> = HashSet::new();
+    for t in git_names(root, &["ls-tree", "-r", "-z", "--name-only", worktree])? {
         let mut hit = false;
-        for (cut, _) in t.match_indices('/') {
-            let folder = &t[..cut];
-            if seen.insert(folder.to_owned())
-                && id(folder).and_then(|i| kept.get(&i)) == Some(&true)
+        for folder in folders_of(&t) {
+            if seen.insert(folder.clone())
+                && inode(root, &folder)?.and_then(|i| kept.get(&i).copied()) == Some(true)
             {
-                over.push(folder.to_owned());
+                over.push(Path::new(&folder).display().to_string());
                 hit = true;
                 break;
             }
         }
-        if !hit && id(t).is_some_and(|i| kept.contains_key(&i)) {
-            over.push(t.to_owned());
+        if !hit && inode(root, &t)?.is_some_and(|i| kept.contains_key(&i)) {
+            over.push(Path::new(&t).display().to_string());
         }
     }
     Ok(over)
 }
 
-/// git's empty tree, for a copy with no commit yet.
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// The last check before the tree is written in, the copy's changes saved:
+/// a path the tree adds that the index lacks must have nothing on disk
+/// (whatever is there is untracked, so it would be lost), unless the disk
+/// folds it onto a tracked path (`README` for `readme`).
+fn nothing_in_the_way(root: &Path, worktree: &str) -> Result<(), String> {
+    use std::collections::HashSet;
+    let tracked: HashSet<std::ffi::OsString> =
+        git_names(root, &["ls-files", "-z"])?.into_iter().collect();
+    let mut tracked_inodes: Option<HashSet<(u64, u64)>> = None;
+    for t in git_names(root, &["ls-tree", "-r", "-z", "--name-only", worktree])? {
+        if tracked.contains(&t) {
+            continue;
+        }
+        let Some(i) = inode(root, &t)? else { continue };
+        if tracked_inodes.is_none() {
+            let mut set = HashSet::new();
+            for p in &tracked {
+                if let Some(i) = inode(root, p)? {
+                    set.insert(i);
+                }
+            }
+            tracked_inodes = Some(set);
+        }
+        if !tracked_inodes.as_ref().is_some_and(|s| s.contains(&i)) {
+            return Err(format!(
+                "{} is in the way here and untracked: move it, then move again (this copy's changes are saved)",
+                Path::new(&t).display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn trim_slash(p: &std::ffi::OsStr) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStrExt;
+    let mut b = p.as_bytes();
+    while let [rest @ .., b'/'] = b {
+        b = rest;
+    }
+    std::ffi::OsStr::from_bytes(b).to_owned()
+}
 
 fn is_object_id(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
@@ -447,6 +536,12 @@ fn land_inner(
         }
         GitLanding::CheckOut | GitLanding::Apply => None,
     };
+    // The copy is clean now (its changes saved) but for what it keeps
+    // untracked, which the checks above guard: git's own merge would not.
+    // The base is the index as it is, before any branch moves.
+    nothing_in_the_way(root, &pack.worktree)?;
+    let base = git(root, &["write-tree"])?;
+    git(root, &["read-tree", "-m", "-u", &base, &pack.worktree])?;
     let mut not_updated = Vec::new();
     let incoming = git(
         root,
@@ -477,11 +572,6 @@ fn land_inner(
             Some(_) => not_updated.push(rest.to_owned()),
         }
     }
-    // The copy is clean now (its changes saved) but for what it ignores,
-    // which the two-way merge never writes over.
-    let from = git(root, &["rev-parse", "-q", "--verify", "HEAD"])
-        .unwrap_or_else(|_| EMPTY_TREE.to_owned());
-    git(root, &["read-tree", "-m", "-u", &from, &pack.worktree])?;
     git(root, &["symbolic-ref", "HEAD", &branch_ref])?;
     git(root, &["read-tree", &pack.index])?;
     Ok(Landed {
@@ -651,6 +741,12 @@ mod tests {
             sh(&src, &["rev-parse", "spike"])
         );
         assert_eq!(sh(&dst, &["log", "-1", "--format=%s"]), "three");
+        // Security review 2026-12-29: the files follow the moved branch.
+        assert_eq!(
+            std::fs::read_to_string(dst.join("a.txt")).unwrap(),
+            "three\n"
+        );
+        assert_eq!(sh(&dst, &["status", "--porcelain"]), "");
     }
 
     #[test]
@@ -805,5 +901,25 @@ mod tests {
         let mut i = info(&p, source_state(&src).unwrap().roots);
         i.branch = "../x".into();
         assert!(land(&dst, "m10", "mini", &p.bundle, &i).is_err());
+    }
+
+    // Security review 2026-12-29: names are read as bytes, never trimmed or
+    // decoded lossily, so an ignored ` lead.env` is still seen as kept.
+    #[test]
+    fn an_ignored_name_with_a_leading_space_is_never_written_over() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        clone_of(&src, &dst);
+        std::fs::write(dst.join(".git/info/exclude"), "*lead.env\n").unwrap();
+        std::fs::write(dst.join(" lead.env"), "MINE=1\n").unwrap();
+        std::fs::write(src.join(" lead.env"), "THEIRS=1\n").unwrap();
+        sh(&src, &["add", "-A"]);
+        sh(&src, &["commit", "-q", "-m", "lead"]);
+        assert!(move_over(&src, &dst, "m11").is_err());
+        assert_eq!(
+            std::fs::read_to_string(dst.join(" lead.env")).unwrap(),
+            "MINE=1\n"
+        );
     }
 }
