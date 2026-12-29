@@ -232,3 +232,24 @@ import Testing
 @Test func simulatePowerLossIsGatedOnBusyPanes() {
     #expect(ControlRequest.quit(killSessions: false, simulateRestart: false, simulatePowerLoss: true).refusesBusyPanes)
 }
+
+// MARK: - One request's reading, put together from its two halves
+
+@Test func aHalfThatCannotBeReadFailsTheWholeReading() {
+    // Server panes with no server to ask, or a ps that timed out: busy
+    // cannot be known, so nothing unforced goes ahead.
+    #expect(BusyPaneGate.reading(zmx: .read(["zetty-aaaaaaaa": ""]), server: .unreadable) == .failed)
+    #expect(BusyPaneGate.reading(zmx: .unreadable, server: .read([:])) == .failed)
+}
+
+@Test func twoReadHalvesMergeIntoOneReading() {
+    let reading = BusyPaneGate.reading(zmx: .read(["zetty-aaaaaaaa": "sleep"]),
+                                       server: .read(["zetty-bbbbbbbb": ""]),
+                                       detached: ["zetty-aaaaaaaa"])
+    #expect(reading == .taken(["zetty-aaaaaaaa": "sleep", "zetty-bbbbbbbb": ""], detached: ["zetty-aaaaaaaa"]))
+}
+
+@Test func nothingToReadIsNoReading() {
+    #expect(BusyPaneGate.reading(zmx: .nothing, server: .nothing) == nil)
+    #expect(BusyPaneGate.reading(zmx: .nothing, server: .read([:])) == .taken([:]))
+}

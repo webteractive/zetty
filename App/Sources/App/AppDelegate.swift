@@ -3117,39 +3117,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// What runs in front of every pane right now, for one request that may
     /// end busy panes: a zmx pane's from the agent core (one `zmx list` and
-    /// one `ps`, each bounded), a server pane's from zettyd's `Busy`. Keyed
-    /// by session name, "" for a shell. A server that does not answer makes
-    /// the reading `.failed`: busy cannot be known.
+    /// one `ps`, each bounded; the table itself if the core is not open), a
+    /// server pane's from zettyd's `Busy`. Keyed by session name, "" for a
+    /// shell. Either half unreadable — no `ps`, no core answer, server panes
+    /// and no server to ask — makes the reading `.failed`: busy cannot be
+    /// known (`BusyPaneGate.reading`).
     private static func readForegroundForRequest(panes: (zmx: [UUID], server: [UUID]), core: AgentCore?,
                                                  serverSocket: String?) -> BusyPaneGate.Reading? {
-        var commands: [String: String] = [:]
+        var zmxPart = BusyPaneGate.ReadingPart.nothing
         var detached: Set<String> = []
-        if let zmx = ZmxRunner.locate(), let core {
+        if let zmx = ZmxRunner.locate() {
             let pids = ZmxRunner.sessionPIDs(zmxPath: zmx, timeout: foregroundReadTimeout)
-            guard let ps = ZmxRunner.psSnapshot(timeout: foregroundReadTimeout) else { return .failed }
-            ZmxPaneHost.share(ps: ps)
-            var asks: [AgentCore.BusyAsk] = []
-            for id in panes.zmx {
-                let name = SessionPersistence.sessionName(for: id)
-                guard let pid = pids[name] else { continue }
-                asks.append(.init(pane: id.uuidString, sessionPid: pid))
-                commands[name] = ""
+            if let ps = ZmxRunner.psSnapshot(timeout: foregroundReadTimeout) {
+                ZmxPaneHost.share(ps: ps)
+                zmxPart = zmxCommands(panes.zmx, pids: pids, ps: ps, core: core)
+                // Until hibernation moves to the core (Task 24), its quiet-pane
+                // rule still reads the detached work from this table.
+                detached = ForegroundProcess.detachedWork(forSessionPIDs: pids, psOutput: ps)
+            } else {
+                zmxPart = .unreadable
             }
-            guard case .busyPanes(let busy)? = try? core.call(.busy(panes: asks, hibernating: false)) else {
-                return .failed
+        }
+        var serverPart = BusyPaneGate.ReadingPart.nothing
+        if !panes.server.isEmpty {
+            if let socket = serverSocket, let busy = serverBusy(panes.server, socket: socket) {
+                var commands: [String: String] = [:]
+                for id in panes.server { commands[SessionPersistence.sessionName(for: id)] = "" }
+                for (short, command) in busy { commands[SessionPersistence.namePrefix + short] = command }
+                serverPart = .read(commands)
+            } else {
+                serverPart = .unreadable
             }
-            for pane in busy { commands[SessionPersistence.namePrefix + pane.pane] = pane.command }
-            // Until hibernation moves to the core (Task 24), its quiet-pane
-            // rule still reads the detached work from this table.
-            detached = ForegroundProcess.detachedWork(forSessionPIDs: pids, psOutput: ps)
         }
-        if !panes.server.isEmpty, let socket = serverSocket {
-            guard let busy = serverBusy(panes.server, socket: socket) else { return .failed }
-            for id in panes.server { commands[SessionPersistence.sessionName(for: id)] = "" }
-            for (short, command) in busy { commands[SessionPersistence.namePrefix + short] = command }
+        return BusyPaneGate.reading(zmx: zmxPart, server: serverPart, detached: detached)
+    }
+
+    /// The zmx panes' fronts from the core's `busy`, or straight from the
+    /// table when the core is not open.
+    private static func zmxCommands(_ panes: [UUID], pids: [String: Int32], ps: String,
+                                    core: AgentCore?) -> BusyPaneGate.ReadingPart {
+        guard let core else { return .read(ForegroundProcess.commands(forSessionPIDs: pids, psOutput: ps)) }
+        var commands: [String: String] = [:]
+        var asks: [AgentCore.BusyAsk] = []
+        for id in panes {
+            let name = SessionPersistence.sessionName(for: id)
+            guard let pid = pids[name] else { continue }
+            asks.append(.init(pane: id.uuidString, sessionPid: pid))
+            commands[name] = ""
         }
-        return commands.isEmpty && panes.server.isEmpty && ZmxRunner.locate() == nil
-            ? nil : .taken(commands, detached: detached)
+        guard case .busyPanes(let busy)? = try? core.call(.busy(panes: asks, hibernating: false)) else {
+            return .unreadable
+        }
+        for pane in busy { commands[SessionPersistence.namePrefix + pane.pane] = pane.command }
+        return .read(commands)
     }
 
     /// zettyd's busy server panes among `panes`: short id → command; nil

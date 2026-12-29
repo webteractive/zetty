@@ -36,8 +36,11 @@ to zettyd as `agent_report` (`reportToServer`, never a replay); its finish
 banner comes from zettyd's `agent_attention` push. The probe's readings go
 to the core for zmx panes only, sharing its `ps` with the core
 (`ZmxPaneHost.share`). Busy for the CLI: a zmx pane from the core's `busy`,
-a server pane from zettyd's `Busy` (ids as `UUID.serverID`); either one
-unreadable makes the reading `.failed`. `AgentReport`, `AgentEvent`,
+a server pane from zettyd's `Busy` (ids as `UUID.serverID`), put together
+by `BusyPaneGate.reading`: either half unreadable (no `ps`, no core answer,
+server panes with no server to ask) makes the reading `.failed`, so nothing
+unforced ends a pane blind; with the core not open, the `ps` table itself
+answers for zmx panes (commit security review, 2026-12-29). `AgentReport`, `AgentEvent`,
 `AgentUsage` and `AgentRegistry` stay in Swift: they build the reports.
 Reports drive the **status dots only** — tab names/logos come from the
 foreground-process probe (see "Tab identity" above). At startup the existing

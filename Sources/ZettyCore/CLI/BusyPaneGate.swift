@@ -40,6 +40,31 @@ public enum BusyPaneGate {
         case failed
     }
 
+    /// One half of a request's reading: the zmx panes' or the server panes'.
+    public enum ReadingPart: Equatable, Sendable {
+        /// No pane of this kind to read.
+        case nothing
+        /// Session name → foreground tool, "" for a bare shell.
+        case read([String: String])
+        /// It had panes and could not read them.
+        case unreadable
+    }
+
+    /// The two halves as one reading: either one unreadable fails it all,
+    /// so no busy pane is ended for want of an answer; nil when neither had
+    /// a pane to read.
+    public static func reading(zmx: ReadingPart, server: ReadingPart,
+                               detached: Set<String> = []) -> Reading? {
+        if zmx == .unreadable || server == .unreadable { return .failed }
+        var commands: [String: String] = [:]
+        var any = false
+        for case .read(let part) in [zmx, server] {
+            any = true
+            commands.merge(part) { _, new in new }
+        }
+        return any ? .taken(commands, detached: detached) : nil
+    }
+
     /// What runs in front of the pane whose session is `session`: this
     /// request's reading when it has one, else the cached map's `cached`.
     public static func command(session: String, reading: Reading?, cached: String?) -> String? {
