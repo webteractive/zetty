@@ -111,3 +111,38 @@ impl Read for BytesIn<'_> {
         Ok(n)
     }
 }
+
+/// Holds a handle to a move's connection; dropped, it cuts the
+/// connection both ways, so the move's blocking reads and writes end.
+pub struct CutOnDrop(UnixStream);
+
+impl CutOnDrop {
+    pub fn new(s: &UnixStream) -> io::Result<CutOnDrop> {
+        Ok(CutOnDrop(s.try_clone()?))
+    }
+}
+
+impl Drop for CutOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Security review 2026-12-29: a move's blocking reads end when its
+    // connection is cut (the server turned off), though another handle to
+    // the socket is still open.
+    #[test]
+    fn cutting_ends_the_other_sides_reads() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let cut = CutOnDrop::new(&a).unwrap();
+        b.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        drop(cut);
+        let mut buf = [0u8; 1];
+        assert_eq!((&b).read(&mut buf).unwrap(), 0);
+        drop(a);
+    }
+}

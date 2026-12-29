@@ -244,12 +244,12 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
                         st.finish_full(root_mode).map_err(|e| e.to_string())?;
                         serde_json::from_value::<GitMark>(mark).ok()
                     }
-                    Mode::Sync { .. } => {
+                    Mode::Sync { now } => {
                         let st = match staging.take() {
                             Some(st) => st,
                             None => Staging::new(&path, &i.id).map_err(|e| e.to_string())?,
                         };
-                        st.finish_sync(&delete).map_err(|e| e.to_string())?;
+                        land_sync(&path, now, st, &delete)?;
                         summary["deleted"] = json!(delete.len());
                         None
                     }
@@ -297,6 +297,29 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
             other => return Err(format!("unexpected in a move: {other:?}")),
         }
     }
+}
+
+/// Lands a sync on the copy the probe checked (`now`).
+/// Anything changed since (someone worked here mid-move) refuses it, the
+/// copy untouched and the staging removed.
+fn land_sync(path: &Path, now: &Manifest, st: Staging, delete: &[String]) -> Result<(), String> {
+    let fresh = files::scan(path).map_err(|e| e.to_string())?;
+    let changed = changed_since(now, &fresh);
+    if !changed.is_empty() {
+        st.abandon();
+        return Err(format!(
+            "{} changed here while it was moving ({}{}): move again",
+            path.display(),
+            changed
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+            if changed.len() > 5 { ", …" } else { "" }
+        ));
+    }
+    st.finish_sync(delete).map_err(|e| e.to_string())
 }
 
 /// Removes a received bundle however the move ends.
@@ -367,5 +390,29 @@ mod tests {
         for bad in ["~/../x", "~/", "relative", "/opt/../etc", "/", "~/a/./b"] {
             assert!(landing_path(home, bad).is_err(), "{bad}");
         }
+    }
+
+    // Security review 2026-12-29: a sync lands only on the copy it checked;
+    // a file changed after the probe refuses it, untouched.
+    #[test]
+    fn a_sync_refuses_a_copy_changed_after_its_probe() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("p");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("f.txt"), "as checked").unwrap();
+        let now = files::scan(&root).unwrap();
+        std::fs::write(root.join("f.txt"), "changed since the check").unwrap();
+        let st = Staging::new(&root, "m1").unwrap();
+        let err = land_sync(&root, &now, st, &["f.txt".to_owned()]).unwrap_err();
+        assert!(err.contains("f.txt"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("f.txt")).unwrap(),
+            "changed since the check"
+        );
+        assert_eq!(
+            std::fs::read_dir(t.path()).unwrap().count(),
+            1,
+            "staging removed"
+        );
     }
 }

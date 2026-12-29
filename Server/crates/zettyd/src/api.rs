@@ -1096,6 +1096,11 @@ async fn run_move(state: &Arc<State>, take: MoveTake, stream: UnixStream) {
             let Some(home) = home_dir() else { return };
             let state_root = state.state_root.clone();
             let Ok(peer) = stream.into_std() else { return };
+            // Turning the server off drops this future: the cut ends the
+            // blocking move's reads, so nothing more lands from that peer.
+            let Ok(_cut) = crate::moves::link::CutOnDrop::new(&peer) else {
+                return;
+            };
             let _ = blocking(move || {
                 if let Ok(link) = crate::moves::link::Link::new(peer) {
                     crate::moves::receive::serve(link, &state_root, &home, incoming);

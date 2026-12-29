@@ -95,6 +95,14 @@ pub fn run(
     let mode = plan["mode"].as_str().unwrap_or_default().to_owned();
     let path = plan["path"].as_str().unwrap_or_default().to_owned();
     let free = plan["free"].as_u64().unwrap_or(0);
+    // A git move only for a repository, a sync only for a plain folder: a
+    // peer's answer never decides what this Mac reads.
+    if matches!((mode.as_str(), is_git), ("git", false) | ("sync", true)) {
+        return Err(format!(
+            "{} offered a {mode} move, which does not fit this project",
+            ask.peer
+        ));
+    }
     let room = |bytes: u64| {
         if free < with_headroom(bytes) {
             Err(format!(
@@ -320,5 +328,61 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+    use std::process::Command;
+
+    // Security review 2026-12-29: a target that answers `git` for a folder
+    // with no repository of its own would have the source pack the parent
+    // repository; the source refuses a probe that does not fit its offer.
+    #[test]
+    fn a_probe_that_does_not_fit_the_source_is_refused() {
+        let t = tempfile::tempdir().unwrap();
+        let parent = t.path().join("parent");
+        std::fs::create_dir_all(parent.join("sub")).unwrap();
+        std::fs::write(parent.join("sub/f.txt"), "f").unwrap();
+        let ok = Command::new("git")
+            .args(["init", "-q"])
+            .arg(&parent)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let (mine, theirs) = UnixStream::pair().unwrap();
+        let target = std::thread::spawn(move || {
+            let mut l = Link::new(theirs).unwrap();
+            assert!(matches!(l.recv().unwrap(), Msg::MoveIn { .. }));
+            let git = json!({"branch": null, "head": null, "dirty": false, "busy": null,
+                             "refs": {}, "roots": []});
+            l.send(Msg::MoveProbe {
+                plan: json!({"mode": "git", "path": "/x", "free": u64::MAX, "git": git}),
+            })
+            .unwrap();
+            // Whatever comes next: nothing, if the source refused.
+            l.recv().ok()
+        });
+        let mut link = Link::new(mine).unwrap();
+        let state = t.path().join("state");
+        let ask = Ask {
+            id: "m1",
+            root: &parent.join("sub"),
+            home: t.path(),
+            state_root: &state,
+            me: "one",
+            peer: "two",
+            manifest: Value::Null,
+            plan_only: false,
+        };
+        let err = match run(&mut link, ask, &mut |_, _, _| {}) {
+            Err(e) => e,
+            Ok(_) => panic!("a git probe for a plain folder was followed"),
+        };
+        assert!(err.contains("does not fit"), "{err}");
+        drop(link);
+        assert_eq!(target.join().unwrap(), None);
     }
 }

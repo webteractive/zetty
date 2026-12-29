@@ -231,6 +231,14 @@ pub fn pack(
     target_refs: &BTreeMap<String, String>,
     scratch: &Path,
 ) -> Result<Pack, String> {
+    let top = git(root, &["rev-parse", "--show-toplevel"])?;
+    let same = std::fs::canonicalize(&top).ok() == std::fs::canonicalize(root).ok();
+    if !same {
+        return Err(format!(
+            "{} is not the top of its repository",
+            root.display()
+        ));
+    }
     let src = source_state(root)?;
     let index_file = scratch.join(format!("index-{id}"));
     let index_path = index_file.to_str().ok_or("the scratch path is not UTF-8")?;
