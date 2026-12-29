@@ -3599,12 +3599,21 @@ final class TerminalViewController: NSViewController {
         stampAccounts(in: project)
         pendingStartupCommands.merge(built.commands) { _, new in new }
         onSurfacesClosed?(closing)
+        // Its panes come up now, wherever the user is looking: the agents'
+        // launch lines run as their shells start, and a background project's
+        // shells otherwise wait for its row to be clicked (two-Mac run,
+        // 2026-12-29: the move answered "resumed" and nothing had started).
+        let spawn = { [weak self] in
+            guard let self, let index = self.workspace.projects.firstIndex(where: { $0.id == project.id }) else { return }
+            self.spawnPanesInBackground(ofProjectAt: index)
+        }
         if project.isHibernated {
-            wakeProject(project, movesView: false)
+            wakeProject(project, movesView: false, then: spawn)
         } else {
             refreshTabBar()
             rebuildSurfaceNodeView()
             refreshSidebar()
+            spawn()
         }
         onWorkspaceDidChange?()
         return project.tabList.trees.map { $0.layout.surfaces.map(\.id) }

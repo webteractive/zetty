@@ -201,7 +201,8 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
                 let size = if e.kind == EntryKind::File { e.size } else { 0 };
                 st.write(&e, &mut link.bytes(size))
                     .map_err(|err| format!("{}: {err}", e.path))?;
-                files_in += 1;
+                // Files, as the plan counted them: not folders or links.
+                files_in += u64::from(e.kind == EntryKind::File);
                 bytes_in += size;
             }
             Msg::MoveBundle { size, info } if matches!(mode, Mode::Git) => {

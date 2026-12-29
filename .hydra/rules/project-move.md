@@ -45,6 +45,11 @@ carries each step out and reports how it went:
    landing (`GetMove`), opens or reuses the project at that folder
    (`openMoved`: tabs replaced, each agent typed its launch line as its shell
    starts, never through the startup-command prompt), and answers per pane.
+   **Its panes are spawned in the background at once** (each tab's first
+   pane, `spawnPanesInBackground`; a hibernated project's after its wake,
+   via `then:`): a project that isn't in front otherwise spawns nothing until
+   its row is clicked, and the "resumed" agent had not started (two-Mac run,
+   2026-12-29). The landing's `files` counts files only, as the plan does.
 6. **answer** the CLI, then **park**: hibernate without handoffs, marked
    `moved`. The answer comes first because the asking agent's pane is one of
    those parking ends.

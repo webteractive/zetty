@@ -430,3 +430,15 @@ fn a_slow_landing_keeps_the_client_posted() {
         }
     }
 }
+
+// Two-Mac run 2026-12-29: the plan said 31 files and the landing 49, its
+// count taking in the 18 folders. Both count files.
+#[test]
+fn the_landing_counts_files_as_the_plan_did() {
+    let p = Pair::new();
+    let a = p.home_one.join("notes");
+    plain(&a);
+    assert_eq!(plan(&p.one.1, "zetty-two", &a)["files"], 2);
+    let (_, summary) = send(&p.one.1, "zetty-two", &a, "m-count").unwrap();
+    assert_eq!(summary["files"], 2, "{summary}");
+}
