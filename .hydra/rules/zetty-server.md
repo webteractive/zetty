@@ -73,9 +73,12 @@ bundled as the fallback whenever it is off.
   with the same arguments for every call that is local (no `--server`
   before a `--`, `ZETTY_SERVER` unset or `local`) and not one of its own
   verbs (`session`, `servers`, `permissions`, `hooks`, the hidden `hook`
-  that installed hooks run, `import-project`, `export-project`). So every verb behaves exactly as the app's command,
-  `zmx` included, and app-owned projects stay visible: zetty-rs alone only
-  sees the server's workspace. A missing app is exit 3, naming its path.
+  that installed hooks run, `import-project`, `export-project`). So every
+  other verb behaves exactly as the app's command, `zmx` included, and
+  app-owned projects stay visible: zetty-rs alone only sees the server's
+  workspace. The agent verbs are the exception (7l as changed by the
+  agent-core spec, 2026-12-29): they go by where their target lives (next
+  bullet), so a server pane's is zettyd's whether or not the app runs. A missing app is exit 3, naming its path.
   The top-level help (`-h`/`--help`, no verb) runs the app's help as a
   child, then lists zetty-rs's own verbs (not the hidden `hook`), with the
   app's exit code.

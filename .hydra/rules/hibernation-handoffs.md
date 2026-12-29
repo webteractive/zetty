@@ -489,7 +489,9 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   agent's transcript date.** A relaunch no longer resets the clock.
 - **`keptAwake`** is set by a wake somebody asked for and cleared only by a key
   reaching one of the project's panes. A background CLI verb waking a project
-  (`ensurePaneIsLive`) does not set it: nobody would ever type there to clear it.
+  (`ensurePaneIsLive`) sets it too (through `revealProject`), except in tile
+  mode, whose wake passes `keeps: false`; so a project a script woke stays
+  awake until somebody types into it.
 - **An agent quiet for over a week gets no handoff on an AUTOMATIC hibernate**
   (`HandoffPolicy.handoffWithin`), or the first pass after an update would
   have every stale conversation compacted in turn. By hand always asks.
