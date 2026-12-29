@@ -48,6 +48,17 @@ public enum ServerService {
         ["serving", "--server", server ? "on" : "off", "--app", app ? "on" : "off"]
     }
 
+    /// `zettyd setup`'s arguments, or none: the agents in the panes zettyd
+    /// starts itself (a wake, a reboot, a move) report back through its
+    /// hooks, Codex's notify and the mod, so it is on while server panes
+    /// are (`zetty-server`), and taken out once they are off, where the
+    /// service was ever touched (`serviceTouched`); a Mac that never ran
+    /// the server gets nothing written.
+    public static func setupArguments(serverPanes: Bool, serviceTouched: Bool) -> [String]? {
+        if serverPanes { return ["setup"] }
+        return serviceTouched ? ["setup", "--off"] : nil
+    }
+
     /// Installs when the setting is on and the LaunchAgent is missing or
     /// runs another copy's helpers (the app moved, or an older install);
     /// removes it when the setting is off; otherwise leaves it alone, so a

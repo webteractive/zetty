@@ -111,7 +111,10 @@ v2/v3 additions (same design doc):
   injected as repeated ghostty `env` directives per surface
   (`SurfaceRegistry.surfaceEnvironment` → `config.custom("env", "K=V")`).
   New panes only — a preserved zmx session captures env at first creation.
-  Sheet editor: KEY=VALUE lines.
+  Sheet editor: KEY=VALUE lines. A Server Project's resolved env also goes
+  to zettyd with its copy (`ServerProjectScope.payload`'s `env`), so the
+  panes zettyd starts itself get it too (`zetty-server.md`, the payload's
+  `env`); its values are then also in zettyd's private `workspace.json`.
 
 ## From the CLI (`zetty config --project`, 2026-12-23)
 

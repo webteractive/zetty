@@ -3,6 +3,7 @@
 //! go out to every subscriber in order.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -248,11 +249,18 @@ impl Workspaces {
             .filter(|p| p.elsewhere.is_none())
             .filter_map(|p| registry.get(&p.session))
             .collect();
-        let created: Vec<Pane> = applied
+        let created: Vec<(Pane, BTreeMap<String, String>)> = applied
             .created
             .iter()
             .filter(|p| !(adopt && registry.get(&p.session).is_some()))
-            .cloned()
+            .map(|p| {
+                let env = next
+                    .panes()
+                    .find(|(_, _, q)| q.id == p.id)
+                    .map(|(project, _, _)| project.env.clone())
+                    .unwrap_or_default();
+                (p.clone(), env)
+            })
             .collect();
         let (reg, exe, accounts) = (registry.clone(), holder_exe.clone(), self.accounts.all());
         let started =
@@ -297,8 +305,14 @@ impl Workspaces {
 }
 
 /// The session a pane runs: the server's login shell in the pane's folder,
-/// under the pane's account if it has one.
-pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>, accounts: &[Account]) -> SessionSpec {
+/// with its project's environment, under the pane's account if it has one
+/// (the account wins a clash, as in the app).
+pub fn pane_spec(
+    pane: &Pane,
+    project_env: &BTreeMap<String, String>,
+    replay: Option<PathBuf>,
+    accounts: &[Account],
+) -> SessionSpec {
     let cwd = if std::path::Path::new(&pane.cwd).is_dir() {
         pane.cwd.clone()
     } else {
@@ -309,13 +323,18 @@ pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>, accounts: &[Account]) -> 
         cwd,
         command: Vec::new(),
         env: std::iter::once(("ZETTY_PANE".to_owned(), pane.id.to_string()))
+            .chain(project_env.iter().map(|(k, v)| (k.clone(), v.clone())))
             .chain(
                 pane.account
                     .as_ref()
                     .and_then(|id| accounts.iter().find(|a| &a.id == id))
                     .and_then(Account::env),
             )
-            .chain(crate::setup::pane_env())
+            .chain(crate::setup::pane_env(
+                project_env
+                    .get(zetty_model::setup::PLUGIN_DIRS_VAR)
+                    .map(String::as_str),
+            ))
             .collect(),
         cols: 0,
         rows: 0,
@@ -328,14 +347,14 @@ pub fn pane_spec(pane: &Pane, replay: Option<PathBuf>, accounts: &[Account]) -> 
 fn start_all(
     registry: &Registry,
     exe: &std::path::Path,
-    panes: &[Pane],
+    panes: &[(Pane, BTreeMap<String, String>)],
     accounts: &[Account],
 ) -> Result<Vec<SessionInfo>, (Vec<SessionInfo>, io::Error)> {
     let mut started = Vec::new();
-    for pane in panes {
+    for (pane, env) in panes {
         // A session left over under this pane's name (a wake right after a
         // hibernate, before the old one finished ending) goes first.
-        match sessions::replace(registry, exe, pane_spec(pane, None, accounts)) {
+        match sessions::replace(registry, exe, pane_spec(pane, env, None, accounts)) {
             Ok(info) => started.push(info),
             Err(e) => return Err((started, e)),
         }
@@ -349,4 +368,45 @@ fn end_in_background(registry: &Arc<Registry>, sessions: Vec<SessionInfo>) {
     }
     let reg = registry.clone();
     tokio::task::spawn_blocking(move || sessions::end_many(&reg, &sessions));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zetty_model::Owner;
+    use zetty_model::agents::Harness;
+
+    /// The holder sets a spec's variables in order, so the last of a name
+    /// is the one the pane gets.
+    fn last<'a>(spec: &'a SessionSpec, name: &str) -> Option<&'a str> {
+        spec.env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn the_panes_account_wins_over_its_projects_environment() {
+        let account = Account::new(Harness::Claude, "work", "/Users/me/.claude-work").unwrap();
+        let mut pane = Pane::new("/tmp".into(), Owner::Server);
+        pane.account = Some(account.id.clone());
+        let env = BTreeMap::from([
+            (
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                "/Users/me/.claude-stale".to_owned(),
+            ),
+            ("API_BASE".to_owned(), "http://localhost:8000".to_owned()),
+        ]);
+        let spec = pane_spec(&pane, &env, None, &[account]);
+        assert_eq!(
+            last(&spec, "CLAUDE_CONFIG_DIR"),
+            Some("/Users/me/.claude-work")
+        );
+        assert_eq!(last(&spec, "API_BASE"), Some("http://localhost:8000"));
+        assert_eq!(
+            last(&spec, "ZETTY_PANE"),
+            Some(pane.id.to_string().as_str())
+        );
+    }
 }

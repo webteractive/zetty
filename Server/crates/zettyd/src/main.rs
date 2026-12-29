@@ -121,7 +121,12 @@ fn setup_command(args: &[String]) -> ExitCode {
     };
     let made = StateDirs::resolve().and_then(|dirs| {
         let accounts = AccountStore::load(dirs.accounts.clone())?;
-        zettyd::setup::Setup::new(dirs.root, accounts.all())
+        // Off undoes the home it was set up for.
+        if off {
+            zettyd::setup::Setup::as_marked(dirs.root, accounts.all())
+        } else {
+            zettyd::setup::Setup::new(dirs.root, accounts.all())
+        }
     });
     let setup = match made {
         Ok(s) => s,
@@ -355,7 +360,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     // Before any pane starts, recovered ones included.
     let setup_on = zettyd::setup::marker(&state_dirs.root).exists();
     match zettyd::setup::bin_dir().and_then(|bin| {
-        let setup = zettyd::setup::Setup::new(state_dirs.root.clone(), accounts.all())?;
+        let setup = zettyd::setup::Setup::as_marked(state_dirs.root.clone(), accounts.all())?;
         Ok((bin, setup))
     }) {
         Ok((bin, setup)) => {

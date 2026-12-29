@@ -237,3 +237,20 @@ fn the_auto_hibernate_override_comes_with_the_project() {
     let p = import(&app, &BTreeMap::new(), None).unwrap();
     assert_eq!(p.auto_hibernate, Some(false));
 }
+
+// A project's environment (Project Settings → Environment) lives in the
+// app's settings too; the app adds it to the copy it sends, so the panes
+// zettyd starts itself (a wake, a reboot) get what the app's would.
+#[test]
+fn the_project_environment_comes_with_the_project() {
+    let mut json: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+    assert!(imported().env.is_empty(), "none set: none sent");
+    json["env"] = serde_json::json!({"API_BASE": "http://localhost:8000"});
+    let app: AppProject = serde_json::from_value(json).unwrap();
+    let p = import(&app, &BTreeMap::new(), None).unwrap();
+    assert_eq!(
+        p.env.get("API_BASE").map(String::as_str),
+        Some("http://localhost:8000")
+    );
+    assert_eq!(export(&p).env, p.env, "and goes back with it");
+}

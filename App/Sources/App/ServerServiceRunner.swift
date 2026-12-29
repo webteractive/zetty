@@ -52,6 +52,7 @@ final class ServerServiceRunner: @unchecked Sendable {
     /// server this installs or restarts never starts on a default nobody
     /// chose; with the service going away, both are written off first.
     func apply(enabled: Bool, socket: String, serving: (server: Bool, app: Bool)) {
+        let serverPanes = enabled && serving.server
         queue.async { [self] in
             let installed = (try? String(contentsOfFile: Self.plistPath, encoding: .utf8))
                 .flatMap(ServerService.installedBin(plist:))
@@ -63,6 +64,14 @@ final class ServerServiceRunner: @unchecked Sendable {
                 let wrote = run(ServerService.servingArguments(server: written.server, app: written.app))
                 if wrote.hasPrefix("error") {
                     ZettyLog.remote.error("server: what this Mac serves wasn't written: \(wrote)")
+                }
+            }
+            // Before a start, so the panes a starting zettyd rebuilds get it.
+            if let args = ServerService.setupArguments(serverPanes: serverPanes,
+                                                       serviceTouched: enabled || action == .uninstall) {
+                let line = run(args)
+                if line.hasPrefix("error") {
+                    ZettyLog.remote.error("server: \(args.joined(separator: " ")) failed: \(line)")
                 }
             }
             let line: String?

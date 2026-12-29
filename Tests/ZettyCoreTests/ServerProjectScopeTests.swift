@@ -54,6 +54,19 @@ import Testing
     #expect(off.data != unset.data, "a changed override is sent again")
 }
 
+/// The copy also carries the project's environment (Project Settings →
+/// Environment), so the panes zettyd starts itself get it; none sends
+/// nothing, and a changed one is sent again.
+@Test func aServerProjectsCopyCarriesItsEnvironment() throws {
+    let project = Project(name: "p", rootPath: "/tmp")
+    let with = try #require(ServerProjectScope.payload(project, autoHibernate: nil,
+                                                      env: ["API_BASE": "http://localhost:8000"]))
+    #expect(with.json["env"] as? [String: String] == ["API_BASE": "http://localhost:8000"])
+    let none = try #require(ServerProjectScope.payload(project, autoHibernate: nil, env: [:]))
+    #expect(none.json["env"] == nil)
+    #expect(with.data != none.data, "a changed environment is sent again")
+}
+
 /// Home switched over is Home on the server too (`AppProject.is_home`), so
 /// zettyd refuses to hibernate it.
 @Test func homesCopySaysItIsHome() throws {

@@ -953,13 +953,24 @@ here too). How each is carried out:
   the mod, copied from `$ZETTY_MOD_DIR` or `<bin>/../share/zetty/mods/` to
   `~/.zetty/mods/zetty-bridge` (the app's folder too) when the versions
   differ, the app's copy rules. Folders that do not exist are skipped.
-  `<state>/setup-on` marks it on: `serve` repeats it at start, and
+  `<state>/setup-on` marks it on and names the home it was applied to:
+  `serve` repeats it at start for that home (`Setup::as_marked`), not its
+  own `HOME`, and `--off` undoes that home's; an older empty marker falls
+  back to `HOME`. (A test copy's LaunchAgent runs with the account's
+  `HOME`: before the marker named its home, it wrote its `/tmp` hooks into
+  the real `~/.claude` and `~/.codex`, 2026-12-29.) While it is on,
   `pane_env` (read at each pane start) gives panes `ZETTY_BIN` and the mod
   in `CLAUDE_CODE_PLUGIN_DIRS`. `--off` takes it all out, the mod's copy and
   its plugin-folder entries too, unless the app is set up here (its
   `~/.zetty/hooks/zetty-hook.py` exists): the app uses the same folder and
-  entry, and a Claude it started would lose its module. Nothing installs it
-  unasked.
+  entry, and a Claude it started would lose its module. The app runs it
+  (`ServerServiceRunner.apply`, `ServerService.setupArguments`) while
+  `zetty-server` is on, before it installs or restarts the service, and
+  `--off` once it is off, only where the service was ever touched; a Mac
+  that never ran the server gets nothing written. (Glen, 2026-12-29: the
+  panes zettyd starts set up the hooks and carry the project's env; before,
+  nothing installed it unasked, and a Server Project woken by zettyd had no
+  status dots and was never kept awake by a running agent.)
 - **`zetty-rs hook codex <chain…> <json>`**: Codex passes its JSON last;
   the hook reports idle with `thread-id` as the session, then execs the
   chain with the JSON, as the app's hook script does. Writes to a user's
@@ -1151,7 +1162,17 @@ here too). How each is carried out:
   the shown panes and those typed into, at most every 5 s while typing,
   at once on a project switch, and at each minute's pass). The project's
   `auto-hibernate` override goes with its copy (`autoHibernate`,
-  `ServerProjectScope.payload`; `AppProject.auto_hibernate`). The app
+  `ServerProjectScope.payload`; `AppProject.auto_hibernate`), and so does
+  its environment (`env`, the resolved Project Settings → Environment;
+  `Project.env`): `pane_spec` gives it to every pane zettyd starts itself
+  (a wake, a reboot's rebuild, a moved-in project), after `ZETTY_PANE` and
+  before the pane's account, which wins a clash as in the app; a project's
+  own `CLAUDE_CODE_PLUGIN_DIRS` gets the mod put back beside it
+  (`setup::pane_env`). The values sit in zettyd's `workspace.json` (0600,
+  in a 0700 folder), as private as the app's store; a peer that could read
+  them through `GetWorkspace` is the same user's Zetty, which can already
+  type into the panes. A change to it is sent again (the payload's `data`
+  differs). The app
   mirrors the feed: a run it asked for is followed by its panes' handoff
   words (`ServerHibernationRun`: nothing writing is read again 3 s later,
   since the words turn `ready` just before the hibernated flag lands), a
@@ -1159,10 +1180,12 @@ here too). How each is carried out:
   and one zettyd woke (the app quit, or `zetty-rs wake`) is opened here.
   While such a project is hibernated its server panes are not marked the
   app's (`ServerPanes.elsewhere`'s `wokenByServer`): zettyd's wake starts
-  them and types each agent's line. Those panes get zettyd's environment,
-  not the app's, so the app's hook is quiet in them, as in every pane
-  zettyd starts; their agents reach zettyd's board only through
-  `zettyd setup`'s hooks (`ZETTY_BIN`) or what the app forwards.
+  them and types each agent's line. Those panes get zettyd's environment
+  and the project's own (`Project.env`), not the app's per-pane variables
+  (`ZETTY_SURFACE`), so the app's hook is quiet in them, as in every pane
+  zettyd starts; their agents reach zettyd's board through `zettyd
+  setup`'s hooks (`ZETTY_BIN`), on while `zetty-server` is, or what the
+  app forwards.
 - **Home is a Server Project like any other** once switched (Project
   Settings, or `zetty migrate`): its copy carries `isHome` (`AppProject.is_home`),
   so zettyd never hibernates it, and zettyd's "the only project never goes"

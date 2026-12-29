@@ -95,6 +95,17 @@ security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/t
   off before quitting (Settings shows the label's status), or `launchctl
   bootout gui/$UID/<label>` after, before `rm -rf /tmp/zti` (2026-12-19).
 
+- **`zetty-server` on runs `zettyd setup`**: Claude hooks and Codex's
+  `notify` naming the test copy's `zetty-rs`, written into the test home
+  (`/tmp/zti/.claude`, `.codex`). Before the marker named its home, the test
+  LaunchAgent's zettyd (the account's `HOME`) repeated it into the REAL
+  `~/.claude/settings.json` and `~/.codex/config.toml`, leaving hooks that
+  point at `/tmp/zti` (2026-12-29). After a server test, check
+  `grep -c zti ~/.claude/settings.json` is 0 and the `notify` line of
+  `~/.codex/config.toml` names no `/tmp/zti`; if either does, run the test
+  copy's `zettyd setup --off` with `ZETTY_STATE_DIR=/tmp/zti/zs-state`
+  before removing it.
+
 - **`zetty` on `PATH` is the INSTALLED CLI** (`~/.local/bin/zetty` links into
   `/Applications`). Driving the test app with it tests the old CLI against
   the new app. `iz` above calls the copy's own binary, and a pane in the

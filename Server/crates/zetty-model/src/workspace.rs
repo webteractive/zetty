@@ -1,5 +1,6 @@
 //! Projects, tabs, and the edits that change them.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,11 @@ pub struct Project {
     /// pane, never rebuilt after a reboot.
     #[serde(default, skip_serializing_if = "is_false")]
     pub scratch: bool,
+    /// The project's own environment (the app's Project Settings →
+    /// Environment), given to every pane the server starts in it, before
+    /// the pane's account's (which wins a clash, as in the app).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -450,6 +456,7 @@ impl Workspace {
                     last_used_at: None,
                     auto_hibernate: None,
                     scratch: false,
+                    env: BTreeMap::new(),
                 });
                 out.project = Some(id);
             }
@@ -616,6 +623,7 @@ impl Workspace {
                     last_used_at: None,
                     auto_hibernate: None,
                     scratch: true,
+                    env: BTreeMap::new(),
                 });
                 out.created.push(pane);
                 out.project = Some(id);

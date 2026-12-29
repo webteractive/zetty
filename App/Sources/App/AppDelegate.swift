@@ -3957,6 +3957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             serverSwitchesRunning.insert(project.id)
             serverProjects.switchOn(socket: socket, project: copy,
                                     autoHibernate: projectSettings.settings(for: project.settingsKey)?.autoHibernate,
+                                    env: resolvedSettings(for: project).env,
                                     elsewhere: serverMarks(for: copy, serverLive: live), done: finish)
         } else {
             serverSwitchesRunning.insert(project.id)
@@ -3970,16 +3971,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var switched: [Project] = []
         var marks: [UUID: [String: [String: String]]] = [:]
         var autoHibernate: [UUID: Bool] = [:]
+        var env: [UUID: [String: String]] = [:]
         var serverLive: Set<String>?     // read once, only with a switched project
         for project in tvc.workspace.projects where project.serverOwned {
             guard let copy = serverCopy(of: project, in: tvc, saved: saved) else { continue }
             switched.append(copy)
             autoHibernate[copy.id] = projectSettings.settings(for: project.settingsKey)?.autoHibernate
+            // The panes zettyd starts itself (a wake, a reboot) get what
+            // `surfaceEnvironmentProvider` gives the app's.
+            env[copy.id] = resolvedSettings(for: project).env
             if serverLive == nil { serverLive = Set(ServerPane.holderPIDs(socket: serverPanes.socket).keys) }
             marks[copy.id] = serverMarks(for: copy, serverLive: serverLive ?? [])
         }
         serverProjects.sync(socket: serverPanes.socket, switched: switched, autoHibernate: autoHibernate,
-                            marks: marks)
+                            env: env, marks: marks)
     }
 
     /// After a reboot the server rebuilt each switched project's panes, zmx

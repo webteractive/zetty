@@ -3,8 +3,10 @@
 //! Codex's `notify` in `~/.codex` and each Codex account's (chained in front
 //! of what was there), and the Claude Code mod copied to
 //! `~/.zetty/mods/zetty-bridge` (the folder the app copies it to as well).
-//! A marker in the state folder says setup is on: `serve` repeats it at
-//! start, and the panes it starts get `ZETTY_BIN` and the mod.
+//! A marker in the state folder says setup is on, and for which home:
+//! `serve` repeats it at start for that home (not its own `HOME`, which a
+//! LaunchAgent for another home does not carry), and the panes it starts
+//! get `ZETTY_BIN` and the mod.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -66,8 +68,30 @@ pub fn bin_dir() -> io::Result<PathBuf> {
     ))
 }
 
+/// The home setup was turned on for, as its marker names it; none for a
+/// marker written before it named one.
+pub fn marked_home(state_root: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(marker(state_root)).ok()?;
+    let home = text.trim();
+    (!home.is_empty()).then(|| PathBuf::from(home))
+}
+
 impl Setup {
+    /// For `HOME`: what `zettyd setup` applies, and records in its marker.
     pub fn new(state_root: PathBuf, accounts: Vec<Account>) -> io::Result<Setup> {
+        Setup::for_home(state_root, accounts, home()?)
+    }
+
+    /// For the home setup was turned on for (`marked_home`), else `HOME`:
+    /// what `serve` repeats.
+    pub fn as_marked(state_root: PathBuf, accounts: Vec<Account>) -> io::Result<Setup> {
+        match marked_home(&state_root) {
+            Some(h) => Setup::for_home(state_root, accounts, h),
+            None => Setup::new(state_root, accounts),
+        }
+    }
+
+    fn for_home(state_root: PathBuf, accounts: Vec<Account>, home: PathBuf) -> io::Result<Setup> {
         let bin = bin_dir()?;
         let mod_source = match std::env::var_os("ZETTY_MOD_DIR").filter(|v| !v.is_empty()) {
             Some(d) => Some(PathBuf::from(d)),
@@ -75,7 +99,7 @@ impl Setup {
         }
         .filter(|d| d.join(MOD_MANIFEST).is_file());
         Ok(Setup {
-            home: home()?,
+            home,
             bin,
             state_root,
             accounts,
@@ -113,7 +137,7 @@ impl Setup {
     /// Turns setup on. Each part is tried even when another fails.
     pub fn on(&self) -> Report {
         let mut r = Report::default();
-        r.note(write_marker(&self.state_root));
+        r.note(write_marker(&self.state_root, &self.home));
         let program = self.zetty_rs();
         let have_mod = match &self.mod_source {
             Some(src) => {
@@ -183,12 +207,12 @@ pub fn installed_mod(home: &Path) -> PathBuf {
     home.join(".zetty/mods").join(MOD_NAME)
 }
 
-fn write_marker(state_root: &Path) -> Result<Option<String>, String> {
+fn write_marker(state_root: &Path, home: &Path) -> Result<Option<String>, String> {
     let m = marker(state_root);
-    if m.exists() {
+    if marked_home(state_root).as_deref() == Some(home) {
         return Ok(None);
     }
-    std::fs::write(&m, "")
+    std::fs::write(&m, format!("{}\n", home.display()))
         .map(|()| None)
         .map_err(|e| format!("cannot write {}: {e}", m.display()))
 }
@@ -332,7 +356,7 @@ pub fn init_panes(state_root: PathBuf, bin: PathBuf, home: PathBuf) {
 /// The variables a new pane gets while setup is on (read at each start, so
 /// `zettyd setup` takes effect without a restart): `ZETTY_BIN`, and the
 /// mod added to Claude Code's plugin folders when its copy is in place.
-pub fn pane_env() -> Vec<(String, String)> {
+pub fn pane_env(project_plugin_dirs: Option<&str>) -> Vec<(String, String)> {
     let Some((state, bin, home)) = PANES.get() else {
         return Vec::new();
     };
@@ -345,7 +369,11 @@ pub fn pane_env() -> Vec<(String, String)> {
     )];
     let installed = installed_mod(home);
     if installed.join(MOD_MANIFEST).is_file() {
-        let existing = std::env::var(PLUGIN_DIRS_VAR).ok();
+        // A project's own plugin folders replace the server's in its
+        // panes: the mod goes back beside them, as the app puts it.
+        let existing = project_plugin_dirs
+            .map(str::to_owned)
+            .or_else(|| std::env::var(PLUGIN_DIRS_VAR).ok());
         if let Some(dirs) = plugin_dirs(existing.as_deref(), &installed.display().to_string(), true)
         {
             env.push((PLUGIN_DIRS_VAR.to_owned(), dirs));

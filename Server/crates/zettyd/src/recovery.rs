@@ -78,7 +78,11 @@ pub fn recover(
             }
             let snap = snapshot_path(&dirs.snapshots, &pane.session);
             let replay = snap.exists().then_some(snap);
-            match sessions::start(registry, holder_exe, pane_spec(pane, replay, accounts)) {
+            match sessions::start(
+                registry,
+                holder_exe,
+                pane_spec(pane, &project.env, replay, accounts),
+            ) {
                 Ok(_) => {
                     done.started += 1;
                     if let Some(line) = resume_for(pane, accounts) {

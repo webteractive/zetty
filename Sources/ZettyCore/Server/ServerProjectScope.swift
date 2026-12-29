@@ -11,15 +11,18 @@ public enum ServerProjectScope {
     }
 
     /// A switched project as zettyd reads it: the app's `workspace.json`
-    /// shape, plus its `auto-hibernate` override (kept in the project's
-    /// settings file), which zettyd's hibernate-after honors. `data` is
-    /// what a resend is compared by.
-    public static func payload(_ project: Project, autoHibernate: Bool?) -> (data: Data, json: [String: Any])? {
+    /// shape, plus what its settings file keeps: the `auto-hibernate`
+    /// override, which zettyd's hibernate-after honors, and its environment,
+    /// which the panes zettyd starts itself get. `data` is what a resend is
+    /// compared by.
+    public static func payload(_ project: Project, autoHibernate: Bool?,
+                               env: [String: String] = [:]) -> (data: Data, json: [String: Any])? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard let encoded = try? encoder.encode(project),
               var json = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any] else { return nil }
         if let autoHibernate { json["autoHibernate"] = autoHibernate }
+        if !env.isEmpty { json["env"] = env }
         guard let data = try? JSONSerialization.data(withJSONObject: json, options: .sortedKeys) else { return nil }
         return (data, json)
     }

@@ -537,3 +537,30 @@ fn a_client_back_while_its_panes_are_closing_keeps_the_rest() {
         "every pane closed before the claim (the test missed)"
     );
 }
+
+// The panes zettyd starts itself carry the project's own environment, and a
+// pane's account still wins a clash, as in the app.
+#[test]
+fn a_pane_zettyd_starts_carries_the_project_environment() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let project = "0123456789abcdef0123456789abcdef";
+    let pane = "1123456789abcdef0123456789abcdef";
+    let session = "p-1123456789ab";
+    edit(
+        &mut c,
+        json!({"type": "import_project", "project": {
+            "id": project, "name": "Env", "root": "/tmp",
+            "env": {"ZT_FROM_PROJECT": "yes-it-came"},
+            "tabs": [{"id": "2123456789abcdef0123456789abcdef", "title": "t",
+                      "root": {"pane": {"id": pane, "cwd": "/tmp", "session": session,
+                                        "owner": "server"}}}]}}),
+    );
+    type_and_see(
+        &s,
+        session,
+        "echo got=$ZT_FROM_PROJECT\r",
+        "got=yes-it-came",
+    );
+}

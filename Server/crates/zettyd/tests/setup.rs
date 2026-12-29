@@ -385,10 +385,56 @@ fn setup_off_leaves_the_mod_to_the_app() {
     );
 }
 
+// A server run under another home than the one set up (the isolated test
+// app's LaunchAgent gets the account's HOME) repeats setup for the home it
+// was set up for, never its own: it once wrote a test copy's hooks into the
+// real ~/.claude and ~/.codex (2026-12-29).
+#[test]
+fn serve_repeats_setup_for_the_home_it_was_set_up_for() {
+    let h = Home::new();
+    let other = h.root.join("other-home");
+    std::fs::create_dir_all(other.join(".claude")).unwrap();
+    std::fs::write(other.join(".claude/settings.json"), "{}\n").unwrap();
+    h.setup(&[]);
+    std::fs::write(h.home().join(".claude/settings.json"), "{}\n").unwrap();
+    let srv = common::server_dir();
+    let _s = common::Server::start_env(
+        srv.path(),
+        &[
+            ("HOME", other.to_str().unwrap()),
+            ("ZETTY_STATE_DIR", h.state().to_str().unwrap()),
+            ("ZETTY_MOD_DIR", h.root.join("mod").to_str().unwrap()),
+        ],
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !h.read("home/.claude/settings.json").contains("hook claude") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "serve did not set up the home it was set up for"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(h.read("other-home/.claude/settings.json"), "{}\n");
+    // And off, run under that other home, takes it out of the one set up.
+    let o = Command::new(ZETTYD)
+        .args(["setup", "--off"])
+        .env("HOME", &other)
+        .env("ZETTY_STATE_DIR", h.state())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!h.read("home/.claude/settings.json").contains("hook claude"));
+    assert_eq!(h.read("other-home/.claude/settings.json"), "{}\n");
+}
+
 #[test]
 fn serve_says_when_it_cannot_keep_setup_on() {
     let h = Home::new();
     h.setup(&[]);
+    // A marker from before it named its home: serve falls back to HOME.
+    std::fs::write(h.state().join("setup-on"), "").unwrap();
     let srv = common::server_dir();
     // No home: the panes' setup cannot be found.
     let mut child = Command::new(ZETTYD)

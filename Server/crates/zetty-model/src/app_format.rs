@@ -38,6 +38,10 @@ pub struct AppProject {
     /// project's settings file and adds it to the copy it sends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_hibernate: Option<bool>,
+    /// The project's environment, also from its settings file, added to
+    /// the copy the app sends as `autoHibernate` is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 /// Foundation's reference date, in seconds since 1970.
@@ -197,6 +201,7 @@ pub fn import(
         last_used_at: app.last_used_at.map(|t| t + APPLE_EPOCH),
         auto_hibernate: app.auto_hibernate,
         scratch: false,
+        env: app.env.clone(),
     })
 }
 
@@ -253,6 +258,7 @@ pub fn export(project: &Project) -> AppProject {
         kept_awake: project.kept_awake,
         last_used_at: project.last_used_at.map(|t| t - APPLE_EPOCH),
         auto_hibernate: project.auto_hibernate,
+        env: project.env.clone(),
         sessions: vec![AppSession {
             id: uuid(project.id),
             title: project.name.clone(),

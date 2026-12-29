@@ -138,3 +138,13 @@ private let build = "0.1.0 (aaaaaaa, 2026-12-19)"
     #expect(ServerService.servingArguments(server: false, app: true)
         == ["serving", "--server", "off", "--app", "on"])
 }
+
+/// The agents in the panes zettyd starts itself report back through
+/// `zettyd setup` (hooks, Codex's notify, the mod): on while server panes
+/// are, taken out once they are off; nothing at all for a Mac that never
+/// ran the server.
+@Test func setupFollowsServerPanes() {
+    #expect(ServerService.setupArguments(serverPanes: true, serviceTouched: true) == ["setup"])
+    #expect(ServerService.setupArguments(serverPanes: false, serviceTouched: true) == ["setup", "--off"])
+    #expect(ServerService.setupArguments(serverPanes: false, serviceTouched: false) == nil)
+}
