@@ -232,6 +232,12 @@ fn non_git_sync_refuses_target_edited_since() {
     std::fs::write(b.join("notes/n.txt"), "edited on b\n").unwrap();
     let err = send(&p.two.1, "zetty-one", &b, "m2").unwrap_err();
     assert!(err.contains("f.txt"), "{err}");
+    // Read on the Mac the move started from: "here" would name the wrong one
+    // (two-Mac run, 2026-12-29).
+    assert!(
+        err.contains("the copy there") && !err.contains(" here "),
+        "{err}"
+    );
     assert_eq!(read(&a.join("f.txt")), "worked on the parked copy\n");
     assert_eq!(read(&a.join("notes/n.txt")), "n\n");
 }

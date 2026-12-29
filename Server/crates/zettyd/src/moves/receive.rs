@@ -118,7 +118,9 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
             let changed = changed_since(&record, &now);
             if !changed.is_empty() {
                 return Err(format!(
-                    "{} changed here since it was moved ({}{}): move this copy first, or put it back",
+                    // Read on the Mac the move started from.
+                    "the copy there ({}) changed since it moved away ({}{}): move that copy back first, \
+                     or undo the change there",
                     path.display(),
                     changed
                         .iter()
@@ -332,7 +334,7 @@ fn land_sync(
     if !changed.is_empty() {
         st.abandon();
         return Err(format!(
-            "{} changed here while it was moving ({}{}): move again",
+            "the copy there ({}) changed while it was moving ({}{}): move again",
             path.display(),
             changed
                 .iter()
