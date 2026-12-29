@@ -72,6 +72,10 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
         set { storedServerOwned = newValue ? true : nil }
     }
     private var storedServerOwned: Bool?
+    /// Handed to another Mac (`zetty move`), or a move that failed or may
+    /// have landed: shown in the sidebar and `zetty status`. Absent in older
+    /// files and for a project never moved.
+    public var moved: ProjectMoveMark?
 
     public init(
         id: UUID = UUID(),
@@ -105,6 +109,7 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
         case id, name, rootPath, sortOrder, preserveSessions, isHibernated, isHome, cloneSource, spaceID, lastUsedAt, keptAwake, sessions
         case storedNewPanesOnServer = "newPanesOnServer"
         case storedServerOwned = "serverOwned"
+        case moved
     }
 
     /// Tolerant decode so workspace.json files written before a field existed
@@ -126,5 +131,6 @@ public struct Project: Codable, Sendable, Equatable, Identifiable {
         sessions = try c.decodeIfPresent([Session].self, forKey: .sessions) ?? []
         storedNewPanesOnServer = try c.decodeIfPresent(Bool.self, forKey: .storedNewPanesOnServer)
         storedServerOwned = try c.decodeIfPresent(Bool.self, forKey: .storedServerOwned)
+        moved = try c.decodeIfPresent(ProjectMoveMark.self, forKey: .moved)
     }
 }

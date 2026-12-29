@@ -91,6 +91,7 @@ public enum SessionSnapshot {
             )
             project.newPanesOnServer = runtime.newPanesOnServer
             project.serverOwned = runtime.serverOwned
+            project.moved = runtime.moved
             return project
         }
         // Map the model's active index into the filtered list; fall back to 0
@@ -135,6 +136,7 @@ public enum SessionSnapshot {
             runtime.keptAwake = project.keptAwake
             runtime.newPanesOnServer = project.newPanesOnServer
             runtime.serverOwned = project.serverOwned
+            runtime.moved = project.moved
             return runtime
         }
     }

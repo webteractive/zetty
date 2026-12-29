@@ -1,0 +1,274 @@
+import Foundation
+
+/// A project's move to another Mac (`zetty move`): what travels beside its
+/// files (layout, briefs, shell screens), how it opens on the target, how
+/// the source marks it, and what the command answers.
+
+/// What the source app sends with a move, carried unread by both zettyds.
+public struct MoveManifest: Codable, Equatable, Sendable {
+    public var version: Int
+    public var id: String
+    public var name: String
+    public var color: String?
+    public var icon: String?
+    /// The Space's name, recreated (or matched) on the target.
+    public var space: String?
+    public var layout: LayoutTemplate
+    public var agents: [MoveAgent]
+    public var screens: [MoveScreen]
+
+    public init(version: Int = 1, id: String, name: String, color: String? = nil, icon: String? = nil,
+                space: String? = nil, layout: LayoutTemplate, agents: [MoveAgent], screens: [MoveScreen] = []) {
+        self.version = version
+        self.id = id
+        self.name = name
+        self.color = color
+        self.icon = icon
+        self.space = space
+        self.layout = layout
+        self.agents = agents
+        self.screens = screens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        color = try c.decodeIfPresent(String.self, forKey: .color)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        space = try c.decodeIfPresent(String.self, forKey: .space)
+        layout = try c.decode(LayoutTemplate.self, forKey: .layout)
+        agents = try c.decodeIfPresent([MoveAgent].self, forKey: .agents) ?? []
+        screens = try c.decodeIfPresent([MoveScreen].self, forKey: .screens) ?? []
+    }
+}
+
+/// An agent pane: where it sits (tab, depth-first leaf in that tab's
+/// `TemplateNode`), what ran, under which account, and its brief.
+public struct MoveAgent: Codable, Equatable, Sendable {
+    public var tab: Int
+    public var leaf: Int
+    public var harness: AgentKind
+    /// The account's handle (its name); nil for the default login.
+    public var account: String?
+    public var brief: String
+
+    public init(tab: Int, leaf: Int, harness: AgentKind, account: String?, brief: String) {
+        self.tab = tab
+        self.leaf = leaf
+        self.harness = harness
+        self.account = account
+        self.brief = brief
+    }
+}
+
+/// A shell pane's last screen, shown above its prompt on the target.
+public struct MoveScreen: Codable, Equatable, Sendable {
+    public var tab: Int
+    public var leaf: Int
+    public var text: String
+
+    public init(tab: Int, leaf: Int, text: String) {
+        self.tab = tab
+        self.leaf = leaf
+        self.text = text
+    }
+}
+
+/// How the source keeps a project it handed away (or tried to).
+public struct ProjectMoveMark: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        /// Landed and resumed on `machine`; parked here.
+        case moved
+        /// Did not move; the agents restarted here from their briefs.
+        case failed
+        /// May have moved: the target went quiet after the files landed.
+        case uncertain
+    }
+
+    public var state: State
+    public var machine: String
+    public var machineID: String
+    public var at: Date
+    public var id: String
+
+    public init(state: State, machine: String, machineID: String, at: Date, id: String) {
+        self.state = state
+        self.machine = machine
+        self.machineID = machineID
+        self.at = at
+        self.id = id
+    }
+}
+
+/// What `zetty move --json` answers: one object, for agents.
+public struct MoveOutcome: Codable, Equatable, Sendable {
+    public struct PaneResult: Codable, Equatable, Sendable {
+        public var tab: Int
+        public var leaf: Int
+        /// `agent` or `shell`.
+        public var kind: String
+        /// What became of it: `resumed`, `opened`, `relocated`, or why not.
+        public var result: String
+
+        public init(tab: Int, leaf: Int, kind: String, result: String) {
+            self.tab = tab
+            self.leaf = leaf
+            self.kind = kind
+            self.result = result
+        }
+    }
+
+    public struct Sent: Codable, Equatable, Sendable {
+        public var mode: String
+        public var bytes: UInt64
+        public var files: UInt64
+
+        public init(mode: String, bytes: UInt64, files: UInt64) {
+            self.mode = mode
+            self.bytes = bytes
+            self.files = files
+        }
+    }
+
+    /// `moved`, `refused`, `failed`, `uncertain` or `planned`.
+    public var outcome: String
+    public var project: String
+    public var from: String
+    public var to: String
+    public var path: String?
+    public var panes: [PaneResult]
+    public var sent: Sent?
+    public var notMoved: [String]
+    public var reason: String?
+    /// The exact command that fixes or retries a refusal.
+    public var next: String?
+
+    public init(outcome: String, project: String, from: String, to: String, path: String? = nil,
+                panes: [PaneResult] = [], sent: Sent? = nil, notMoved: [String] = [],
+                reason: String? = nil, next: String? = nil) {
+        self.outcome = outcome
+        self.project = project
+        self.from = from
+        self.to = to
+        self.path = path
+        self.panes = panes
+        self.sent = sent
+        self.notMoved = notMoved
+        self.reason = reason
+        self.next = next
+    }
+
+    /// 0 moved or planned; 1 refused or failed, the source still holding
+    /// the work; 3 uncertain ("may have moved"). Usage errors are 2.
+    public static func exitCode(_ outcome: String) -> Int32 {
+        switch outcome {
+        case "moved", "planned": return 0
+        case "uncertain": return 3
+        default: return 1
+        }
+    }
+}
+
+public enum ProjectMove {
+    /// Why a project can't be moved at all, before any Mac is asked.
+    public static func refusal(rootPath: String, isHome: Bool, isScratch: Bool, isClone: Bool) -> String? {
+        if isHome { return "Home can't be moved" }
+        if isScratch { return "a scratch pane has no project to move" }
+        if isClone { return "a Zetty clone can't be moved: merge it back into its project first" }
+        return nil
+    }
+
+    public static func manifest(id: String, name: String, color: String?, icon: String?, space: String?,
+                                layout: LayoutTemplate, agents: [MoveAgent],
+                                screens: [MoveScreen] = []) -> MoveManifest {
+        MoveManifest(id: id, name: name, color: color, icon: icon, space: space,
+                     layout: layout, agents: agents, screens: screens)
+    }
+
+    /// The prompt a moved agent starts on, worded as the agent core's
+    /// `lines::read_prompt`, so a move reads like any handoff.
+    public static func readPrompt(briefPath: String) -> String {
+        "Read the handoff brief at \(briefPath): a previous session working here wrote it for you. "
+            + "Say in a few lines where things stand, then continue with its next step."
+    }
+
+    /// The line that starts a moved agent on its brief, as the agent core's
+    /// `lines::launch_line` builds it (the pane already starts in its folder):
+    /// the account's variable when the target has the same-named account,
+    /// nothing (the target's default login) otherwise. nil for a harness
+    /// that can't take a handoff or a path that can't be typed.
+    public static func launchLine(harness: AgentKind, account: String?, briefPath: String,
+                                  accounts: [AgentAccount], home: String) -> String? {
+        let command: String
+        switch harness {
+        case .claude: command = "claude"
+        case .codex: command = "codex"
+        default: return nil
+        }
+        guard ShellQuote.isTypeable(briefPath), !briefPath.contains("\\") else { return nil }
+        var prefix = ""
+        if let handle = account?.lowercased(),
+           let match = accounts.first(where: {
+               $0.agentID == harness.rawValue && ($0.name.lowercased() == handle || $0.id == handle)
+           }) {
+            for (key, value) in AgentAccountResolver.resolution(for: match, home: home).env.sorted(by: { $0.key < $1.key })
+            where ShellQuote.isTypeable(value) {
+                prefix += "\(key)=\(ShellQuote.singleQuoted(value)) "
+            }
+        }
+        return prefix + command + " " + ShellQuote.singleQuoted(readPrompt(briefPath: briefPath))
+    }
+
+    /// The layout the project opens with on the target: agent panes start
+    /// their harness on their brief; panes outside the project open at its
+    /// root (`relocatedPanes` lists them); shell panes start nothing (a
+    /// command they ran, a dev server, is not restarted on another Mac).
+    public static func targetLayout(_ m: MoveManifest, briefPaths: [Int: [Int: String]],
+                                    accounts: [AgentAccount], home: String) -> LayoutTemplate {
+        var out = m.layout
+        for t in out.tabs.indices {
+            var leaf = 0
+            out.tabs[t].root = rewrite(out.tabs[t].root, leaf: &leaf) { index, workingDir in
+                let dir = workingDir.hasPrefix("/") ? "." : workingDir
+                guard let agent = m.agents.first(where: { $0.tab == t && $0.leaf == index }),
+                      let path = briefPaths[t]?[index] else {
+                    return .pane(workingDir: dir, command: nil)
+                }
+                let line = launchLine(harness: agent.harness, account: agent.account, briefPath: path,
+                                      accounts: accounts, home: home)
+                return .pane(workingDir: dir, command: line)
+            }
+        }
+        return out
+    }
+
+    /// Panes whose folder is outside the project: they open at its root on
+    /// the target.
+    public static func relocatedPanes(_ layout: LayoutTemplate) -> [(tab: Int, leaf: Int, workingDir: String)] {
+        var found: [(tab: Int, leaf: Int, workingDir: String)] = []
+        for (t, tab) in layout.tabs.enumerated() {
+            var leaf = 0
+            _ = rewrite(tab.root, leaf: &leaf) { index, workingDir in
+                if workingDir.hasPrefix("/") { found.append((t, index, workingDir)) }
+                return .pane(workingDir: workingDir, command: nil)
+            }
+        }
+        return found
+    }
+
+    /// Each pane, depth first, replaced by `pane(leafIndex, workingDir)`.
+    private static func rewrite(_ node: TemplateNode, leaf: inout Int,
+                                _ pane: (Int, String) -> TemplateNode) -> TemplateNode {
+        switch node {
+        case .pane(let workingDir, _):
+            defer { leaf += 1 }
+            return pane(leaf, workingDir)
+        case .split(let direction, let ratio, let first, let second):
+            let a = rewrite(first, leaf: &leaf, pane)
+            let b = rewrite(second, leaf: &leaf, pane)
+            return .split(direction: direction, ratio: ratio, first: a, second: b)
+        }
+    }
+}

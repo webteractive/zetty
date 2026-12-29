@@ -35,6 +35,8 @@ public final class ProjectRuntime {
     public var newPanesOnServer: Bool = false
     /// Switched onto Zetty's server (`Project.serverOwned`).
     public var serverOwned: Bool = false
+    /// See `Project.moved`.
+    public var moved: ProjectMoveMark?
     public let tabList: TabList
 
     public init(id: UUID = UUID(), name: String, rootPath: String,
