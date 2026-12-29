@@ -567,13 +567,13 @@ fn land_inner(
     let saved = match landing {
         GitLanding::CommitThenCheckOut => {
             git(root, &["add", "-A"])?;
-            let message = format!("saved by zetty move to {mac} at {}", rfc3339_now());
+            let message = format!("saved by zetty move from {mac} at {}", rfc3339_now());
             git(root, &["commit", "-q", "-m", &message])
                 .map_err(|e| format!("this copy's changes could not be committed: {e}"))?;
             Some(git(root, &["rev-parse", "HEAD"])?)
         }
         GitLanding::Stash => {
-            let label = format!("zetty move {id} to {mac}");
+            let label = format!("zetty move {id} from {mac}");
             git(root, &["stash", "push", "-q", "-u", "-m", &label])
                 .map_err(|e| format!("this copy's changes could not be stashed: {e}"))?;
             Some(label)
@@ -771,7 +771,7 @@ mod tests {
         assert_eq!(landed.landing, GitLanding::CommitThenCheckOut);
         assert!(
             sh(&dst, &["log", "-1", "--format=%s", "feature"])
-                .starts_with("saved by zetty move to mini"),
+                .starts_with("saved by zetty move from mini"),
         );
         assert_eq!(sh(&dst, &["symbolic-ref", "--short", "HEAD"]), "main");
         assert_eq!(sh(&dst, &["status", "--porcelain"]), "");
@@ -787,7 +787,7 @@ mod tests {
         std::fs::write(dst.join("there.txt"), "untracked there\n").unwrap();
         let landed = move_over(&src, &dst, "m3").unwrap();
         assert_eq!(landed.landing, GitLanding::Stash);
-        assert!(sh(&dst, &["stash", "list"]).contains("zetty move m3"));
+        assert!(sh(&dst, &["stash", "list"]).contains("zetty move m3 from mini"));
         assert!(!dst.join("there.txt").exists());
         assert_eq!(std::fs::read_to_string(dst.join("b.txt")).unwrap(), "b\n");
     }
