@@ -42,6 +42,9 @@ mkdir -p /tmp/zti/.config/zetty /tmp/zti/zmx /tmp/zti/.claude
 printf 'preserve-sessions = true\n' > /tmp/zti/.config/zetty/config
 ln -s "$HOME/.claude/projects" /tmp/zti/.claude/projects   # handoffs need it
 ditto <DerivedData>/Build/Products/Debug/zetty.app /tmp/zti/zetty.app
+# Refreshing a copy whose zettyd still runs: `rsync -a --delete` (or quit,
+# rm -rf, then ditto). ditto over a live copy rewrites zetty-holder in
+# place, and every running holder dies "Code Signature Invalid" (2026-12-29).
 
 # 2. Both must come back empty-handed before launching:
 ZMX_DIR=/tmp/zti/zmx /tmp/zti/zetty.app/Contents/MacOS/zetty zmx list   # "no sessions found in /tmp/zti/zmx"

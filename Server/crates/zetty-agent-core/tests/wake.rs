@@ -10,9 +10,9 @@ use zetty_agent_core::records::{HandoffRecord, RecordStore};
 use zetty_agent_core::seams::Clock;
 use zetty_agent_core::testing::{FakeClock, ScriptedPane};
 use zetty_agent_core::wake::{
-    CONSUME_BACKSTOP, OnePaneWake, PaneStart, RESUME_GRACE, SHELL_WITHIN, WakeLine, apply_wake,
-    consumes_at_backstop, consumes_on_event, plan_one_pane, plan_pane, type_wake_line,
-    waiting_handoffs,
+    CONSUME_BACKSTOP, OnePaneWake, PaneStart, RESUME_GRACE, RecordAfter, SHELL_WITHIN, WakeLine,
+    WakeTyping, apply_wake, consumes_at_backstop, consumes_on_event, plan_one_pane, plan_pane,
+    record_after, type_wake_line, waiting_handoffs,
 };
 use zetty_model::agents::Harness;
 
@@ -300,7 +300,7 @@ fn the_backstop_consumes_once_the_agent_is_seen_in_front() {
 fn the_line_is_ctrl_e_ctrl_u_then_the_line() {
     let pane = ScriptedPane::new(vec!["$ "]);
     let clock = FakeClock::at(NOW);
-    assert!(type_wake_line(&pane, &clock, "claude"));
+    assert_eq!(type_wake_line(&pane, &clock, "claude"), WakeTyping::Typed);
     assert_eq!(pane.sent(), vec![b"\x05\x15claude\r".to_vec()]);
     assert!(
         clock.now() - NOW <= RESUME_GRACE,
@@ -315,11 +315,10 @@ fn the_line_is_not_typed_over_a_running_agent() {
         name: "claude".into(),
         pid: 9,
     });
-    assert!(!type_wake_line(
-        &pane,
-        &FakeClock::at(NOW),
-        "claude --resume x"
-    ));
+    assert_eq!(
+        type_wake_line(&pane, &FakeClock::at(NOW), "claude --resume x"),
+        WakeTyping::AgentBack
+    );
     assert!(pane.sent().is_empty());
 }
 
@@ -337,8 +336,9 @@ fn the_line_is_typed_only_into_a_shell() {
         let pane = ScriptedPane::new(vec!["~"]);
         pane.set_foreground(front.clone());
         let clock = FakeClock::at(NOW);
-        assert!(
-            !type_wake_line(&pane, &clock, "claude --resume x"),
+        assert_eq!(
+            type_wake_line(&pane, &clock, "claude --resume x"),
+            WakeTyping::NoShell,
             "{front:?}"
         );
         assert!(pane.sent().is_empty(), "{front:?}");
@@ -353,6 +353,17 @@ fn the_line_is_typed_only_into_a_shell() {
 fn a_shell_that_settles_early_is_typed_into_before_the_grace_ends() {
     let pane = ScriptedPane::new(vec!["", "Last login", "$ ", "$ "]);
     let clock = FakeClock::at(NOW);
-    assert!(type_wake_line(&pane, &clock, "claude"));
+    assert_eq!(type_wake_line(&pane, &clock, "claude"), WakeTyping::Typed);
     assert!(clock.now() - NOW < RESUME_GRACE);
+}
+
+// A record on its way back is never left marked to be typed at some later
+// start (final review, Important 3): an agent already back has come back,
+// so its record is spent; a shell that never came un-marks it, so it waits
+// to be picked again instead of landing in a shell somebody is using.
+#[test]
+fn a_line_not_typed_never_leaves_its_record_marked() {
+    assert_eq!(record_after(WakeTyping::Typed), RecordAfter::Watch);
+    assert_eq!(record_after(WakeTyping::AgentBack), RecordAfter::Spend);
+    assert_eq!(record_after(WakeTyping::NoShell), RecordAfter::Unmark);
 }

@@ -212,11 +212,50 @@ pub fn consumes_at_backstop(front: &PaneForeground, harness: &Harness) -> bool {
         if harness_from_name(name).as_ref() == Some(harness) && compaction_line(harness).is_some())
 }
 
+/// How typing a wake line went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WakeTyping {
+    /// Typed into the pane's shell.
+    Typed,
+    /// An agent was already in front: it is back without the line.
+    AgentBack,
+    /// No shell came to the front in time (or the line could not be sent).
+    NoShell,
+}
+
+/// What becomes of a record on its way back once its line was tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordAfter {
+    /// Kept until the agent is seen back (its first report, or the backstop).
+    Watch,
+    /// The agent is back: the record is spent.
+    Spend,
+    /// Back to waiting to be picked, never typed by a later start into a
+    /// shell somebody is using.
+    Unmark,
+}
+
+pub fn record_after(typing: WakeTyping) -> RecordAfter {
+    match typing {
+        WakeTyping::Typed => RecordAfter::Watch,
+        WakeTyping::AgentBack => RecordAfter::Spend,
+        WakeTyping::NoShell => RecordAfter::Unmark,
+    }
+}
+
+/// A record on its way back, waiting to be picked again.
+pub fn unmark(store: &RecordStore, surface: &str) {
+    if let Some(mut r) = store.load(surface).filter(|r| r.wake.is_some()) {
+        r.wake = None;
+        let _ = store.save(&r);
+    }
+}
+
 /// Types a wake line into a new shell once its screen holds still (at most
 /// `RESUME_GRACE`), the line cleared first. Only a shell takes it: a live
-/// agent (W4), any other program or a front that cannot be read is waited
-/// on for `SHELL_WITHIN`, then left alone, and false.
-pub fn type_wake_line(pane: &dyn Pane, clock: &dyn Clock, line: &str) -> bool {
+/// agent (W4) is left alone; any other program or a front that cannot be
+/// read is waited on for `SHELL_WITHIN`, then left alone.
+pub fn type_wake_line(pane: &dyn Pane, clock: &dyn Clock, line: &str) -> WakeTyping {
     let start = clock.now();
     let mut last: Option<String> = None;
     while clock.now() - start < RESUME_GRACE {
@@ -229,12 +268,17 @@ pub fn type_wake_line(pane: &dyn Pane, clock: &dyn Clock, line: &str) -> bool {
     }
     loop {
         match pane.foreground() {
-            PaneForeground::Shell => return pane.send(&typed(line)).is_ok(),
+            PaneForeground::Shell => {
+                return match pane.send(&typed(line)) {
+                    Ok(()) => WakeTyping::Typed,
+                    Err(_) => WakeTyping::NoShell,
+                };
+            }
             // Already back: typing would land in it.
             PaneForeground::Tool { name, .. } if harness_from_name(&name).is_some() => {
-                return false;
+                return WakeTyping::AgentBack;
             }
-            _ if clock.now() - start >= SHELL_WITHIN => return false,
+            _ if clock.now() - start >= SHELL_WITHIN => return WakeTyping::NoShell,
             _ => clock.sleep(SETTLE_POLL),
         }
     }

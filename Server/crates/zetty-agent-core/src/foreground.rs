@@ -65,7 +65,10 @@ fn basename(command: &str) -> &str {
 
 /// A server pane's front from its holder: the shell's own group in front is
 /// the shell, as is a shell name (a nested `bash`); no group, or a program
-/// whose name could not be read, is unknown.
+/// whose name could not be read, is unknown. The session's own group whose
+/// name is not a shell's is that program (`exec claude`, a pane command that
+/// is not a shell); unnamed, it is taken as the shell, as an older holder
+/// sends no name.
 pub fn front_from_holder(
     foreground_pgid: Option<i32>,
     child_pid: i32,
@@ -74,7 +77,7 @@ pub fn front_from_holder(
     let Some(pgid) = foreground_pgid else {
         return PaneForeground::Unknown;
     };
-    if pgid == child_pid {
+    if pgid == child_pid && name.is_none_or(is_shell_name) {
         return PaneForeground::Shell;
     }
     match name {

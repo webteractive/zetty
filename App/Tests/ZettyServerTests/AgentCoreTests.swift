@@ -85,6 +85,45 @@ import Testing
     }
 }
 
+/// The quit path stops Codex through the core from the main thread
+/// (final review, Critical 1): a call there must never trap.
+@Suite(.serialized) struct AgentCoreMainThreadTests {
+    private func core() throws -> (AgentCore, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agent-core-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let config = AgentCore.Config(
+            home: dir.path,
+            handoffsDir: dir.appendingPathComponent("handoffs").path,
+            transfersDir: dir.appendingPathComponent("transfers").path,
+            appAccounts: dir.appendingPathComponent("agent-accounts.json").path,
+            serverAccounts: dir.appendingPathComponent("accounts.json").path)
+        return (try AgentCore(config: config, host: { _ in .ps(output: "") }, onEvent: { _ in }), dir)
+    }
+
+    private let report = JSONValue.object([
+        "pane": .string("1A2B3C4D-0000-4000-8000-000000000002"), "harness": .string("claude"),
+        "state": .string("running"), "at": .number(1),
+    ])
+
+    @MainActor @Test func aCallOnMainThrowsRatherThanTrapping() throws {
+        let (core, dir) = try core()
+        defer { core.close(); try? FileManager.default.removeItem(at: dir) }
+        #expect(throws: ServerError.self) { try core.call(.applyReport(report: report, replay: false)) }
+    }
+
+    @MainActor @Test func callWaitingOnMainAnswers() throws {
+        let (core, dir) = try core()
+        defer { core.close(); try? FileManager.default.removeItem(at: dir) }
+        let reply = try core.callWaiting(.applyReport(report: report, replay: false))
+        guard case .applied(let accepted, _, _, _, _, _) = reply else {
+            Issue.record("not applied: \(reply)")
+            return
+        }
+        #expect(accepted)
+    }
+}
+
 private final class CoreEventLog: @unchecked Sendable {
     private let lock = NSLock()
     private var seen: [CoreEvent] = []

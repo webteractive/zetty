@@ -52,7 +52,8 @@ pub struct State {
     /// The last start found the login Keychain locked: tried again at the
     /// next `GetTailnet`, `Peers` or `Dial`, until it is unlocked.
     pub start_locked: std::sync::atomic::AtomicBool,
-    /// The app has handed hibernation over (`OwnHibernation`):
+    /// The app has handed hibernation over (`OwnHibernation`), now or
+    /// before a restart (`HANDED_OVER` in the state folder):
     /// `ReplaceProject` keeps this server's `hibernated` flag.
     pub owns_hibernation: std::sync::atomic::AtomicBool,
     /// The state directory, where the node keeps its working files.
@@ -1273,6 +1274,30 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             state
                 .owns_hibernation
                 .store(true, std::sync::atomic::Ordering::SeqCst);
+            // Kept past a restart: a layout the app sends before it says
+            // this again must not wake what zettyd put away.
+            let marker = state.state_root.join(HANDED_OVER);
+            if !marker.exists()
+                && let Err(e) = crate::durable::write(&marker, b"")
+            {
+                eprintln!("zettyd: the hibernation handover was not kept: {e}");
+            }
+            // Handoffs the app wrote for these projects before handing over.
+            let (store, ws) = (
+                crate::hibernate::store(&state.state_root),
+                state.workspace.workspace(),
+            );
+            let app = zetty_agent_core::records::RecordStore {
+                dir: std::path::Path::new(&crate::sessions::home()).join(".zetty/handoffs"),
+            };
+            let moved = tokio::task::spawn_blocking(move || {
+                crate::hibernate::import_app_records(&store, &app, &ws)
+            })
+            .await
+            .unwrap_or(0);
+            if moved > 0 {
+                eprintln!("zettyd: brought in {moved} handoff(s) the app wrote");
+            }
             Msg::Edited {
                 seq: state.workspace.workspace().seq,
                 applied: serde_json::json!({}),
@@ -1497,6 +1522,14 @@ fn create(state: &State, c: CreateSession) -> Msg {
             format!("could not start the session: {e}"),
         ),
     }
+}
+
+/// The file in the state folder that says the app handed hibernation over.
+pub const HANDED_OVER: &str = "hibernation-handed-over";
+
+/// Whether the app handed hibernation over before this start.
+pub fn handed_over(state_root: &std::path::Path) -> bool {
+    state_root.join(HANDED_OVER).exists()
 }
 
 #[cfg(test)]

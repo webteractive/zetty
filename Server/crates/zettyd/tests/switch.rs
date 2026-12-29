@@ -578,3 +578,50 @@ fn replace_project_keeps_the_servers_hibernated_flag_once_owned() {
     replace(&mut c);
     assert!(hibernated(&mut c), "zettyd's own flag is kept");
 }
+
+// The handover outlives a zettyd restart: a ReplaceProject the app sends
+// before it says OwnHibernation again cannot wake a project zettyd put
+// away (final review, Important 7).
+#[test]
+fn the_handover_survives_a_restart() {
+    let dir = server_dir();
+    let mut s = Server::start(dir.path());
+    let mut c = s.conn();
+    let app = import_app(&mut c, dir.path());
+    let project = app["id"].as_str().unwrap().to_lowercase().replace('-', "");
+    assert!(matches!(
+        c.request(Msg::OwnHibernation).unwrap(),
+        Msg::Edited { .. }
+    ));
+    edit(
+        &mut c,
+        json!({"type": "set_hibernated", "project": project, "hibernated": true}),
+    );
+    drop(c);
+    s.kill();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    assert!(matches!(
+        c.request(Msg::ReplaceProject {
+            project: app.clone(),
+            elsewhere: json!({}),
+            client: None,
+        })
+        .unwrap(),
+        Msg::Edited { .. }
+    ));
+    let hibernated = match c.request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => workspace["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == project.as_str())
+            .map(|p| p["hibernated"].as_bool().unwrap_or(false))
+            .unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        hibernated,
+        "the app's layout woke a project zettyd put away"
+    );
+}

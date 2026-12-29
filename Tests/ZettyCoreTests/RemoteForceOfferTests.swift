@@ -58,3 +58,16 @@ import Testing
     #expect(BusyPaneGate.forceOffer(in: message, machineName: "Studio: M2") == .busy(busy))
     #expect(BusyPaneGate.forceOffer(in: "Studio: M2: " + BusyPaneGate.unreadable, machineName: "Studio: M2") == .unreadable)
 }
+
+/// zettyd declines a server pane's restart and its handoff mid-turn in two
+/// wordings (the core's `restart` and `pane_handoff`); the gutter reads
+/// either as "ask to interrupt", not an error (final review, Important 6).
+@Test func bothMidTurnWordingsReadAsDeclined() {
+    let pane = "1a2b3c4d"
+    #expect(BusyPaneGate.isMidTurn(BusyPaneGate.agentMidTurn(pane: pane), pane: pane))
+    #expect(BusyPaneGate.isMidTurn(
+        "the agent in pane 1a2b3c4d is running a turn — pass --force to interrupt it and hand off", pane: pane))
+    #expect(!BusyPaneGate.isMidTurn(
+        "the agent in pane 99999999 is running a turn — pass --force to restart it anyway", pane: pane))
+    #expect(!BusyPaneGate.isMidTurn("This pane's agent is restarting.", pane: pane))
+}

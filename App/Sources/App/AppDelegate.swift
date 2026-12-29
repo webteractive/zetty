@@ -2398,8 +2398,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // are off) are a day old before they go.
             DispatchQueue.global(qos: .utility).async { _ = try? core.call(.sweepBriefs) }
             // A Codex is stopped by the core before any session of it ends.
+            // Quitting asks from main (`killScratchSessions`): it waits.
             ZmxRunner.codexStopper = { sessions, together in
-                _ = try? core.call(.teardown(panes: sessions.map { AgentCore.TeardownAsk(session: $0) },
+                _ = try? core.callWaiting(.teardown(panes: sessions.map { AgentCore.TeardownAsk(session: $0) },
                                              exits: false, together: together))
             }
             DispatchQueue.main.async { [weak tvc] in tvc?.refreshHandoffTargets() }

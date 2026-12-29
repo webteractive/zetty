@@ -883,7 +883,10 @@ here too). How each is carried out:
   keeps zettyd's own `hibernated` flag instead of the app's.
 - **Presence comes from the pty**: zettyd's probe reads what is in front
   through `HolderPane::foreground` (the core's `front_from_holder`; a
-  nested shell is the shell, an unreadable front is no reading at all).
+  nested shell is the shell, an unreadable front is no reading at all;
+  the session's own group is the shell only when its name is a shell's or
+  unknown, so `exec claude` or a pane command that is not a shell reads
+  as that program).
   Restart still reads `agents::front` (until the core's restart takes
   over): the shell, a
   program, or **unknown** (no group: never read as either, so a failed read
@@ -901,7 +904,9 @@ here too). How each is carried out:
   the terminal sends those to Claude on a redraw or a focus move, and
   stamped they called off a hibernate the app had just asked for.
   `HolderPane::detached_work` reads `ps` on the holder's machine once
-  (`ProcessTable::read`): a child of the program in front with no terminal.
+  (`ProcessTable::read`): a child of the program in front with no terminal
+  (`??` on macOS, `?` on Linux). A holder or `ps` it cannot read counts as
+  work (fail closed): kept awake and asked about, never counted idle.
 - **What resume needs is saved, once**: when a pane's agent first names its
   conversation (or it changes) the workspace keeps `Pane.agent` (harness,
   id, folder, login) through `Edit::SetAgent`, which is the server's
@@ -1072,13 +1077,19 @@ here too). How each is carried out:
   is back: its first hook report (`wake::observe`) or 60 s after the line
   went, whatever is in front then (kept longer, a later start would type
   it again into a shell in use). A zettyd stopped before the line went
-  types it at its next start (`retype_at_start`; W3). `Wake` first drops the board's record of each pane
+  types it at its next start (`retype_at_start`; W3). A line not typed
+  never stays marked (`record_after`, final review 2026-12-29): an agent
+  already in front is back, so its record is spent; no shell in front
+  within `SHELL_WITHIN` puts the record back to waiting (`unmark`), so no
+  later start types it into a shell in use. `Wake` first drops the board's record of each pane
   (`Agents::forget`), so a shell slow to start is not read as the agent's
   end. One wake of a project at a time (`wake::Wakes`): a second waits,
   finds it awake and answers `Woke { agents: 0 }`.
   **`WakePane { project, pane, start }`** (W2) wakes the project as that
   one pane, the others closed: `handoff:<pane>` (its whole id or a unique
-  prefix of 8 or more) resumes that waiting handoff and spends it,
+  prefix of 8 or more) resumes that waiting handoff (re-filed under the
+  kept pane and marked once the project is back, spent as above, so a
+  failed edit or a stop loses nothing),
   `fresh:<claude|codex>` starts a harness, `shell` nothing; the handoffs
   not picked keep waiting (one filed under the kept pane's id is re-filed
   under a new id). `DeleteHandoff { pane }` throws a waiting one away
@@ -1108,7 +1119,9 @@ here too). How each is carried out:
   each pane is then read (`PaneRest`: front, hook state, detached work,
   the box only when `needs_prompt_box`, transcript date) and
   `should_hibernate` decides; Home, a project on screen, kept awake, with
-  its own `auto_hibernate = false`, or the only project never goes. It
+  its own `auto_hibernate = false`, or the only project never goes (once
+  the app has handed over, its Home counts beside zettyd's projects even
+  when Home is not one of them, so a lone Server Project is timed). It
   hibernates with `HibernateKind::Automatic` (a conversation quiet for
   over a week leaves no handoff).
 - **The app hands a Server Project's hibernation over**
@@ -1118,6 +1131,13 @@ here too). How each is carried out:
   `preserve-sessions`) then `OwnHibernation`, again at each config change
   and each minute's pass (a restarted zettyd has forgotten both), and only
   then sets `serverOwnsHibernation`; until then the app's core runs it.
+  zettyd keeps the handover across restarts (`<state>/hibernation-handed-over`),
+  so a `ReplaceProject` sent before the app repeats it cannot wake what
+  zettyd put away. At each `OwnHibernation` zettyd moves in the app's
+  handoff records for panes it holds (`~/.zetty/handoffs/<UUID>.json` →
+  its store under its ids, `hibernate::import_app_records`; never over one
+  it has), so a project the app hibernated before the handover wakes
+  from them.
   From then a Server Project's hibernate, cancel, wake, one-pane wake,
   handoff list and delete are zettyd's (`Hibernate`, `CancelHibernate`,
   `Wake`, `WakePane`, `GetHandoffs`, `DeleteHandoff`); the app's own

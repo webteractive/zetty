@@ -201,3 +201,26 @@ fn home_is_never_auto_hibernated() {
     let (b, _) = w.project("b");
     w.stays_awake_while(&home, &b);
 }
+
+/// Once the app has handed hibernation over, its Home stands beside
+/// zettyd's projects even when Home is not one of them: a lone Server
+/// Project is timed like any other (final review, Important 5).
+#[test]
+fn a_lone_project_is_hibernated_once_the_app_has_handed_over() {
+    let mut w = world();
+    assert!(!matches!(
+        w.c.request(Msg::OwnHibernation).unwrap(),
+        Msg::Error { .. }
+    ));
+    let (a, _) = w.project("a");
+    w.wait_hibernated(&a);
+}
+
+/// With no app, a project alone is never put away.
+#[test]
+fn a_lone_project_stays_awake_with_no_app() {
+    let mut w = world();
+    let (a, _) = w.project("a");
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(!w.hibernated(&a));
+}

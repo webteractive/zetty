@@ -1071,3 +1071,81 @@ fn get_handoffs_lists_a_projects_records() {
     assert_eq!(records[0]["project"], json!(project));
     assert!(ask(&mut w, "0123456789abcdef0123456789abcdef").is_empty());
 }
+
+// W2: the picked handoff is kept, on its way back under the kept pane,
+// until its agent is back: nothing that fails before then (an edit, a slow
+// shell, zettyd stopping) loses it (final review, Important 4).
+#[test]
+fn one_pane_wake_keeps_its_handoff_until_the_agent_is_back() {
+    let mut w = world(&["compacts", "compacts"]);
+    w.hibernate_with_handoffs();
+    let picked = w.panes[1].0.clone();
+    let project = w.project.clone();
+    assert!(matches!(
+        w.c.request(Msg::WakePane {
+            project,
+            pane: picked.clone(),
+            start: format!("handoff:{picked}"),
+        })
+        .unwrap(),
+        Msg::Woke { agents: 1 }
+    ));
+    let mine = format!("{picked}.json");
+    assert!(
+        w.records().contains(&mine),
+        "spent before its line went: {:?}",
+        w.records()
+    );
+    wait_for("the agent to be started again", 20, || {
+        w.starts().len() == 3
+    });
+    wait_for("the handoff to be spent", 20, || {
+        !w.records().contains(&mine)
+    });
+}
+
+// A Server Project the app hibernated before handing hibernation over has
+// its handoffs in the app's folder, filed under the app's pane ids: zettyd
+// brings them in at the handover, so the wake resumes from them (final
+// review, Important 2).
+#[test]
+fn the_apps_handoffs_are_brought_in_at_the_handover() {
+    let mut w = world(&["compacts"]);
+    let pane = w.panes[0].0.clone();
+    let conv = format!("conv-0-{}", &pane[..8]);
+    let upper = pane.to_uppercase();
+    let app_id = format!(
+        "{}-{}-{}-{}-{}",
+        &upper[..8],
+        &upper[8..12],
+        &upper[12..16],
+        &upper[16..20],
+        &upper[20..]
+    );
+    let app_dir = w.home.join(".zetty/handoffs");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    std::fs::write(
+        app_dir.join(format!("{app_id}.json")),
+        format!(
+            r#"{{"surface":"{app_id}","agent":"claude","sessionID":"{conv}","cwd":"/tmp","requestedAt":1000,"project":"/tmp","title":"T"}}"#
+        ),
+    )
+    .unwrap();
+    let project = w.project.clone();
+    edit(
+        &mut w.c,
+        json!({"type": "set_hibernated", "project": project, "hibernated": true}),
+    );
+    assert!(matches!(
+        w.c.request(Msg::OwnHibernation).unwrap(),
+        Msg::Edited { .. }
+    ));
+    assert_eq!(w.records(), vec![format!("{pane}.json")]);
+    assert!(!app_dir.join(format!("{app_id}.json")).exists());
+    assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
+    wait_for("the agent to be resumed", 20, || w.starts().len() == 2);
+    assert_eq!(
+        w.starts()[1],
+        format!("--resume {conv} {}", zetty_model::handoff::WAKE_LINE)
+    );
+}

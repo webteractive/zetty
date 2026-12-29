@@ -719,8 +719,10 @@ fn a_wider_view_keeps_the_sessions_rows() {
 fn a_view_is_sent_the_screen_again_when_the_size_changes() {
     let (h, _t) = start("printf 'hello-there'; sleep 30");
     let mut a = Client::connect(&h);
-    a.attach();
-    a.output_until("hello-there");
+    // A fast shell has printed before the attach: then it is in the snapshot.
+    if !a.attach().contains("hello-there") {
+        a.output_until("hello-there");
+    }
     let mut b = Client::connect(&h);
     attach_at(&mut b, 60, 20, true);
     a.output_until("\x1b[2J\x1b[3J");

@@ -101,7 +101,10 @@ wake.
 
 ## Gotchas
 
-- **A core call never runs on main** (`AgentCore.call` asserts it). The
+- **A core call never runs on main** (`AgentCore.call` throws there; it
+  trapped until the final review found quit reaching it through the Codex
+  stop, 2026-12-29). A path that must finish before main goes on uses
+  `callWaiting`, which asks off main and waits (`codexStopper`). The
   handoff menu read the core's `Targets` on main and the app trapped on the
   first CLI handoff (isolated test app, 2026-12-29); the menu now reads
   `handoffTargetList`, filled off main when the core opens and refreshed
@@ -110,9 +113,12 @@ wake.
   `AppDelegate`'s socket-queue switch). Answering first said "handing off"
   with exit 0 for a pane whose box held a draft; the refusal then only
   reached a sheet in the app.
-- **zettyd's mid-turn refusal is its `refused` error with the
-  `BusyPaneGate.agentMidTurn` text**: the app reads that one message as the
-  core's `declined` (the dialog, or the CLI's `--force` hint).
+- **zettyd's mid-turn refusal is its `refused` error with a mid-turn
+  text**: the restart's (`BusyPaneGate.agentMidTurn`) or the handoff's
+  ("… pass --force to interrupt it and hand off", the core's
+  `mid_turn_message`). The app reads either as the core's `declined`
+  (`BusyPaneGate.isMidTurn`: the dialog, or the CLI's `--force` hint);
+  matching only the restart's showed a gutter handoff an error.
 - **Codex's quit line must reach it as a line, then an Enter.** The
   first Codex-to-Claude handoff left `/quit` unsent in Codex's box; see
   `agent-pane-refresh.md`. With the Enter sent on its own, Codex quit in

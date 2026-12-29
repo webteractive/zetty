@@ -249,3 +249,25 @@ fn a_session_with_no_terminal_reads_as_unknown_on_linux() {
         PaneForeground::Unknown
     );
 }
+
+// A pane whose command was exec'd in place of the shell (`exec claude`, or a
+// pane command that is not a shell) has the session's own group in front:
+// its name says what it is (final review, Important 8).
+#[test]
+fn a_program_execd_in_place_of_the_shell_is_not_the_shell() {
+    assert_eq!(
+        front_from_holder(Some(100), 100, Some("claude")),
+        PaneForeground::Tool {
+            name: "claude".into(),
+            pid: 100
+        }
+    );
+    assert_eq!(
+        front_from_holder(Some(100), 100, Some("zsh")),
+        PaneForeground::Shell
+    );
+    assert_eq!(
+        front_from_holder(Some(100), 100, None),
+        PaneForeground::Shell
+    );
+}

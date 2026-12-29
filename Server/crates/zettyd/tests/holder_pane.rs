@@ -97,3 +97,16 @@ fn a_holder_pane_sees_work_left_running() {
     assert!(pane.detached_work());
     pane.send(b"\x03").unwrap();
 }
+
+// A pane whose holder or process table cannot be read is not known to be
+// free of work: it keeps its project awake and is asked about, never
+// counted idle (final review, Important 8).
+#[test]
+fn an_unreadable_holder_pane_counts_as_having_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pane = HolderPane {
+        holders: tmp.path().join("h"),
+        session: "gone".into(),
+    };
+    assert!(pane.detached_work());
+}

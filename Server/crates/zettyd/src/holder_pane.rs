@@ -55,14 +55,15 @@ impl Pane for HolderPane {
         }
     }
 
-    /// One read of the process table on the holder's machine; false when
-    /// the session or `ps` could not be read.
+    /// One read of the process table on the holder's machine. True when
+    /// the session or `ps` could not be read: work not known to be absent
+    /// keeps the project awake and is asked about, never counted idle.
     fn detached_work(&self) -> bool {
         let Ok(Msg::InfoReply(info)) =
             holder_call(&self.holders, &self.session, Msg::Info, HOLDER_TIMEOUT)
         else {
-            return false;
+            return true;
         };
-        ProcessTable::read().is_some_and(|t| t.detached_work(info.child_pid))
+        ProcessTable::read().is_none_or(|t| t.detached_work(info.child_pid))
     }
 }

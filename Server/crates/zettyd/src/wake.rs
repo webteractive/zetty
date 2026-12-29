@@ -17,8 +17,8 @@ use zetty_agent_core::records::{HandoffRecord, RecordStore};
 use zetty_agent_core::seams::SystemClock;
 use zetty_agent_core::transcripts;
 use zetty_agent_core::wake::{
-    CONSUME_BACKSTOP, PaneStart, WakeLine, apply_wake, consumes_on_event, plan_one_pane, plan_pane,
-    type_wake_line, waiting_handoffs,
+    CONSUME_BACKSTOP, PaneStart, RecordAfter, WakeLine, WakeTyping, apply_wake, consumes_on_event,
+    plan_one_pane, plan_pane, record_after, type_wake_line, unmark, waiting_handoffs,
 };
 use zetty_model::agents::{Harness, harness_from_name};
 use zetty_model::{Edit, Id, Pane};
@@ -74,8 +74,9 @@ fn holder(state: &State, pane: &Pane) -> HolderPane {
 /// A pane's line, typed once its new shell is in front and holds still
 /// (never into anything else), then watched until its agent is back: its
 /// first hook report, or `CONSUME_BACKSTOP` after the line went, whatever
-/// is in front then. A line that could not be typed leaves its record
-/// marked, for the next start to try.
+/// is in front then. An agent already in front spends its record; a line
+/// no shell came for puts its record back to waiting, so no later start
+/// types it into a shell somebody is using.
 fn type_line(state: &Arc<State>, pane: &Pane, line: String, harness: Option<Harness>) {
     if let Some(h) = &harness {
         state.wakes.waking().insert(pane.id, h.clone());
@@ -83,17 +84,27 @@ fn type_line(state: &Arc<State>, pane: &Pane, line: String, harness: Option<Harn
     let (st, pane) = (state.clone(), pane.clone());
     tokio::spawn(async move {
         let handle = holder(&st, &pane);
-        let typed =
+        let typing =
             tokio::task::spawn_blocking(move || type_wake_line(&handle, &SystemClock, &line))
                 .await
-                .unwrap_or(false);
-        if !typed {
-            eprintln!(
-                "zettyd: wake: {} left as it was: its shell was not in front",
-                pane.session
-            );
-            st.wakes.waking().remove(&pane.id);
-            return;
+                .unwrap_or(WakeTyping::NoShell);
+        match record_after(typing) {
+            RecordAfter::Watch => {}
+            RecordAfter::Spend => {
+                spend(&st, pane.id).await;
+                return;
+            }
+            RecordAfter::Unmark => {
+                eprintln!(
+                    "zettyd: wake: {} left as it was: its shell was not in front",
+                    pane.session
+                );
+                st.wakes.waking().remove(&pane.id);
+                let records = hibernate::store(&st.state_root);
+                let surface = pane.id.to_string();
+                let _ = tokio::task::spawn_blocking(move || unmark(&records, &surface)).await;
+                return;
+            }
         }
         if harness.is_some() {
             // Typed: kept past this, a later start would type it again
@@ -354,9 +365,6 @@ pub async fn wake_pane(state: &Arc<State>, project: &str, pane: &str, start: &st
                     }
                 }
             }
-            if let Some(spent) = &plan.remove_record {
-                records.remove(spent);
-            }
             plan
         })
         .await
@@ -379,10 +387,39 @@ pub async fn wake_pane(state: &Arc<State>, project: &str, pane: &str, start: &st
     {
         return e;
     }
+    // The picked handoff, now the project is back: on its way back under
+    // the kept pane, spent once its agent is (a shell spends it now).
+    let harness = match plan.remove_record.clone() {
+        Some(picked) => {
+            let (records, keep, agent) = (
+                records.clone(),
+                keep.to_string(),
+                matches!(plan.line, WakeLine::Agent { .. }),
+            );
+            tokio::task::spawn_blocking(move || {
+                let r = records.load(&picked)?;
+                if !agent {
+                    records.remove(&picked);
+                    return None;
+                }
+                let mut back = r.clone();
+                back.surface = keep.clone();
+                back.wake = Some(WakeChoice::Resume);
+                records.save(&back).ok()?;
+                if picked != keep {
+                    records.remove(&picked);
+                }
+                Some(r.agent)
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+        None => None,
+    };
     match plan.line {
         WakeLine::Agent { line, .. } => {
-            // Its record is spent already: nothing to watch for.
-            type_line(state, &kept, line, None);
+            type_line(state, &kept, line, harness);
             Msg::Woke { agents: 1 }
         }
         WakeLine::Shell => Msg::Woke { agents: 0 },

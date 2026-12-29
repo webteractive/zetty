@@ -111,6 +111,14 @@ public enum BusyPaneGate {
         "the agent in pane \(pane) is running a turn — pass --force to restart it anyway"
     }
 
+    /// Whether zettyd's refusal for `pane` is a declined restart or handoff
+    /// (the core's two mid-turn wordings): the gutter asks to interrupt
+    /// rather than showing an error.
+    public static func isMidTurn(_ message: String, pane: String) -> Bool {
+        message == agentMidTurn(pane: pane)
+            || message == "the agent in pane \(pane) is running a turn — pass --force to interrupt it and hand off"
+    }
+
     /// What a refusal from another Mac offers if forced, read back from the
     /// wording above (`refusal`, `agentMidTurn`, `unreadable`), with or
     /// without the `"<machine>: "` that `RemoteCommandOutcome` puts in front.

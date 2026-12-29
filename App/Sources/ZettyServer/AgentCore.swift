@@ -863,9 +863,28 @@ public final class AgentCore: @unchecked Sendable {
 
     deinit { close() }
 
-    /// The core's answer. Blocks: never on the main thread.
+    /// `call`, from any thread: on main it asks from a background queue and
+    /// waits for the answer. Only for a path that must finish before main
+    /// goes on (quitting stops Codex before its sessions end); the core never
+    /// needs main to answer, so the wait cannot deadlock.
+    public func callWaiting(_ request: CoreRequest) throws -> CoreReply {
+        guard Thread.isMainThread else { return try call(request) }
+        let done = DispatchSemaphore(value: 0)
+        let answer = LockedAnswer()
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            answer.set(Result { try call(request) })
+            done.signal()
+        }
+        done.wait()
+        return try answer.get()
+    }
+
+    /// The core's answer. Blocks: never on the main thread, where it throws
+    /// rather than ask (a path that must ask from main uses `callWaiting`).
     public func call(_ request: CoreRequest) throws -> CoreReply {
-        dispatchPrecondition(condition: .notOnQueue(.main))
+        guard !Thread.isMainThread else {
+            throw ServerError(message: "the agent core is never asked on the main thread")
+        }
         let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
         guard let core = enter() else { throw ServerError(message: "the agent core is closed") }
         defer { leave() }
@@ -923,4 +942,12 @@ public final class AgentCore: @unchecked Sendable {
         inFlight -= 1
         if inFlight == 0 { state.broadcast() }
     }
+}
+
+/// One answer handed from the queue that asked to the thread waiting on it.
+private final class LockedAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<CoreReply, Error> = .failure(ServerError(message: "the agent core did not answer"))
+    func set(_ r: Result<CoreReply, Error>) { lock.lock(); result = r; lock.unlock() }
+    func get() throws -> CoreReply { lock.lock(); defer { lock.unlock() }; return try result.get() }
 }

@@ -159,6 +159,38 @@ pub fn records_dir(state_root: &Path) -> PathBuf {
     state_root.join("handoffs")
 }
 
+/// The app's handoffs for panes zettyd now holds, moved into zettyd's
+/// store under zettyd's ids (the app files them under its upper-case UUIDs,
+/// with the project's folder): a Server Project the app hibernated before
+/// handing hibernation over wakes from them. One zettyd already has is
+/// left where it is. How many came in.
+pub fn import_app_records(store: &RecordStore, app: &RecordStore, ws: &Workspace) -> usize {
+    let mut moved = 0;
+    for r in app.all() {
+        let Some(id) = Id::parse(&r.surface.to_lowercase().replace('-', "")) else {
+            continue;
+        };
+        let Some(project) = ws.projects.iter().find(|p| {
+            p.tabs
+                .iter()
+                .any(|t| t.root.panes().iter().any(|q| q.id == id))
+        }) else {
+            continue;
+        };
+        if store.load(&id.to_string()).is_some() {
+            continue;
+        }
+        let mut ours = r.clone();
+        ours.surface = id.to_string();
+        ours.project = Some(project.id.to_string());
+        if store.save(&ours).is_ok() {
+            app.remove(&r.surface);
+            moved += 1;
+        }
+    }
+    moved
+}
+
 pub fn store(state_root: &Path) -> RecordStore {
     RecordStore {
         dir: records_dir(state_root),

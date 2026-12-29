@@ -225,9 +225,16 @@ async fn pass(state: &Arc<State>, after: f64) {
         });
         panes_of.insert(p.id, panes);
     }
+    // Once the app has handed hibernation over, its Home stands beside
+    // these projects whether or not Home is one of them: a lone Server
+    // Project is not the only project there is.
+    let app_home = state
+        .owns_hibernation
+        .load(std::sync::atomic::Ordering::SeqCst)
+        && !ws.projects.iter().any(|p| p.home);
     let pass = AutoPass {
         after,
-        project_count: ws.projects.len(),
+        project_count: ws.projects.len() + usize::from(app_home),
     };
     for id in pass.candidates(&uses, at) {
         let (Some(project), Some(use_)) =

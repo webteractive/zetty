@@ -137,8 +137,9 @@ extension TerminalViewController {
         }
     }
 
-    /// zettyd's answer. A refusal whose message is the mid-turn one is the
-    /// core's `Declined`, as zettyd words it (`BusyPaneGate.agentMidTurn`).
+    /// zettyd's answer. A refusal whose message is a mid-turn one (restart
+    /// or handoff) is the core's `Declined`, as zettyd words it
+    /// (`BusyPaneGate.isMidTurn`).
     private nonisolated static func answer(server socket: String, pane: String,
                                            _ msg: [String: Any]) -> AgentJobAnswer {
         let reply: [String: Any]
@@ -157,7 +158,7 @@ extension TerminalViewController {
             if reply["code"] as? String == "not_found", msg["cancel"] as? Bool == true {
                 return .cancelled(wasWaiting: false)
             }
-            if message == BusyPaneGate.agentMidTurn(pane: String(pane.prefix(8))) { return .declined }
+            if BusyPaneGate.isMidTurn(message, pane: String(pane.prefix(8))) { return .declined }
             return .refused(message)
         default:
             return .refused("Zetty's server answered with something unexpected.")
