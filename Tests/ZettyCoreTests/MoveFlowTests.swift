@@ -215,3 +215,17 @@ private func outcome(_ step: MoveFlow.Step) -> MoveOutcome? {
                         panes: [MoveOutcome.PaneResult(tab: 0, leaf: 0, kind: "claude", result: "restarted")])
     #expect(ControlCLI.moveLines(o).first == "resumed api here")
 }
+
+/// A kept brief is the agent's words about the work: only this user reads it.
+@Test func aKeptBriefIsPrivate() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("kept-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let path = try ProjectMove.keepBrief("the work", id: "m1", home: home.path)
+    #expect(path == home.appendingPathComponent(".zetty/transfers/move-m1-asker.md").path)
+    #expect(try String(contentsOfFile: path, encoding: .utf8) == "the work")
+    let file = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+    let dir = try FileManager.default.attributesOfItem(
+        atPath: (path as NSString).deletingLastPathComponent)[.posixPermissions] as? Int
+    #expect(file == 0o600)
+    #expect(dir == 0o700)
+}

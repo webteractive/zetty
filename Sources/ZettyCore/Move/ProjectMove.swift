@@ -258,6 +258,19 @@ public enum ProjectMove {
                      layout: layout, agents: agents, screens: screens)
     }
 
+    /// Keeps the asking agent's own brief for `zetty move --resume`, as
+    /// `~/.zetty/transfers/move-<id>-asker.md`: the folder 0700, the file
+    /// 0600 from the moment it exists. Returns its path.
+    public static func keepBrief(_ text: String, id: String, home: String) throws -> String {
+        let dir = URL(fileURLWithPath: home).appendingPathComponent(".zetty/transfers")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        let file = dir.appendingPathComponent("move-\(id)-asker.md")
+        try DurableFile.write(Data(text.utf8), to: file)
+        return file.path
+    }
+
     /// What an agent moving its own project is told to do first, as the
     /// agent core's `lines::write_prompt` words a handoff's request.
     public static func writePrompt(briefPath: String) -> String {

@@ -351,11 +351,9 @@ extension AppDelegate {
     /// ends its pane too, and `--resume` restarts it from this.
     private func askerBrief(_ ask: MoveFlow.Ask, agent: MoveFlow.AgentPane?, id: String) -> [PaneBrief] {
         guard let agent, let text = ask.brief else { return [] }
-        let path = (NSHomeDirectory() as NSString).appendingPathComponent(".zetty/transfers/move-\(id)-asker.md")
+        let path: String
         do {
-            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
-                                                    withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+            path = try ProjectMove.keepBrief(text, id: id, home: NSHomeDirectory())
         } catch {
             ZettyLog.lifecycle.log("move: keeping the asking agent's brief failed: \(error.localizedDescription)")
             return []
