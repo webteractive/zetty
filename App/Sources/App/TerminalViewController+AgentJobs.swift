@@ -66,19 +66,29 @@ extension TerminalViewController {
             return .success(.server(socket: socket, pane: surfaceID.serverID))
         }
         let session = SessionPersistence.sessionName(for: surfaceID)
-        guard let core = agentCore, lastSessionPIDs[session] != nil else {
+        guard let core = agentCore, lastSessionPIDs[session] != nil,
+              let facts = corePaneFacts(for: surfaceID) else {
             return .failure(AgentJobRefusal(message: Self.agentJobNeedsSessions))
         }
-        let kind = probedResumableKind(for: surfaceID)
-        let known = knownResumableSession(for: surfaceID).flatMap { $0.kind == kind ? $0.session : nil }
-        let facts = AgentCore.PaneFacts(
+        return .success(.core(core, facts: facts, session: session))
+    }
+
+    /// What the core is told of a pane: the harness the probe sees in it
+    /// (`foreground`, a fresher reading, when given), its hook state, the
+    /// session the hooks, the mod or the cache name, its logins and its
+    /// directory. Nil for a pane that is gone.
+    func corePaneFacts(for surfaceID: UUID, using foreground: [UUID: String]? = nil) -> AgentCore.PaneFacts? {
+        guard let surface = workspace.surface(with: surfaceID) else { return nil }
+        let kind = probedResumableKind(for: surfaceID, using: foreground)
+        let known = knownResumableSession(for: surfaceID, using: foreground)
+            .flatMap { $0.kind == kind ? $0.session : nil }
+        return AgentCore.PaneFacts(
             pane: surfaceID.uuidString, harness: kind?.rawValue,
             status: agentState(for: surfaceID).status.flatMap(AgentCore.State.init(status:)),
             session: known.map { AgentCore.SessionRef(id: $0.id, cwd: $0.cwd) },
             spawnedAccount: surface.accountID, runningAccount: surface.runningAccountID,
             // The shell reports its directory as it changes; the spawn one is the fallback.
             cwd: PaneCwdStore.read(surfaceID) ?? surface.workingDir)
-        return .success(.core(core, facts: facts, session: session))
     }
 
     /// Asks for a restart. Blocking: call off main.

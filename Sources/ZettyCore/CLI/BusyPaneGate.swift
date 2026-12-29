@@ -93,6 +93,20 @@ public enum BusyPaneGate {
     }
 
     /// The answer when a restart would interrupt an agent mid-turn.
+    /// Whether a hibernate somebody asked for may end this pane without
+    /// asking: a Claude its hooks PROVE at rest, with nothing of its own still
+    /// running, whose conversation is handed off rather than lost (Glen,
+    /// 2026-10-18: "Idle claude should not be busy"). Codex is not, because
+    /// its one hook cannot tell working from idle. The box is not read here:
+    /// the handoff reads it before typing anything. The core's
+    /// `busy::hands_off_quietly` is the same rule; this copy answers on main
+    /// (the hibernate dialog, the zmx move's policy).
+    public static func handsOffQuietly(foreground: String?, agentStatus: AgentStatus?,
+                                       hasBackgroundWork: Bool) -> Bool {
+        foreground == AgentKind.claude.rawValue
+            && (agentStatus == .idle || agentStatus == .needsAttention) && !hasBackgroundWork
+    }
+
     public static func agentMidTurn(pane: String) -> String {
         "the agent in pane \(pane) is running a turn — pass --force to restart it anyway"
     }

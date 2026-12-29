@@ -373,9 +373,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self, self.appConfig.hibernateHandoffs else { return false }
             return self.resolvedSettings(for: project).preserveSessions
         }
-        tvc.handoffCompactor.onFinished = { [weak tvc] surface, result, title in
-            tvc?.handoffCompactionFinished(surface, result, title: title)
-        }
         tvc.broadcastScopeProvider = { [weak self] project in
             BroadcastScope(code: self?.projectSettings.settings(for: project.settingsKey)?.broadcastScope)
         }
@@ -1603,13 +1600,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 ZmxRunner.kill(sessions: ids.map(SessionPersistence.sessionName(for:)), zmxPath: zmx)
                 MainActor.assumeIsolated { server.release(ids) }
             }
-            tvc.onSurfacesHibernating = { plan, completion in
+            tvc.onSurfacesHibernating = { [weak tvc] asks, exits, completion in
                 // Server panes end through the same teardown (the route), and
                 // count as gone only once their holders are.
-                MainActor.assumeIsolated { server.detach(zmxNames: plan.all) }
-                ZmxRunner.endSessions(plan, zmxPath: zmx) {
-                    server.forget(zmxNames: plan.all)
-                    completion()
+                let sessions = asks.map(\.session)
+                MainActor.assumeIsolated { server.detach(zmxNames: sessions) }
+                let core = MainActor.assumeIsolated { tvc?.agentCore }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    // The core types `exit` into the idle shells and has each
+                    // Codex stop its terminals; with no core, everything is
+                    // killed straight away.
+                    var plan = ZmxRunner.Teardown(exit: [], all: sessions)
+                    if let core,
+                       case .teardown(let exit, _)? = try? core.call(.teardown(panes: asks, exits: exits, together: false)) {
+                        plan.exit = exit
+                    }
+                    ZmxRunner.endSessions(plan, zmxPath: zmx) {
+                        server.forget(zmxNames: sessions)
+                        completion()
+                    }
                 }
             }
         } else {
@@ -2351,7 +2360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let serverState = ServerServiceRunner.serverDir.map { "\($0)/state" }
             ?? "\(home)/Library/Application Support/Zetty/server"
         let config = AgentCore.Config(
-            home: home, handoffsDir: HandoffPaths.directory(home: home),
+            home: home, handoffsDir: "\(home)/.zetty/handoffs",
             transfersDir: "\(home)/.zetty/transfers",
             appAccounts: appSupportDirectory.appendingPathComponent("agent-accounts.json").path,
             serverAccounts: "\(serverState)/accounts.json")
@@ -2372,13 +2381,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     DispatchQueue.main.async {
                         tvc?.agentJobFinished(id, kind: job, finish: finish, message: message)
                     }
-                default:
-                    break
+                case .hibernationFinished(let project, let outcome, let pane, let reason):
+                    DispatchQueue.main.async {
+                        tvc?.coreHibernationFinished(project, outcome: outcome, pane: pane, reason: reason)
+                    }
                 }
             })
             // Handoff briefs nobody read (their session took no turn, or hooks
             // are off) are a day old before they go.
             DispatchQueue.global(qos: .utility).async { _ = try? core.call(.sweepBriefs) }
+            // A Codex is stopped by the core before any session of it ends.
+            ZmxRunner.codexStopper = { sessions, together in
+                _ = try? core.call(.teardown(panes: sessions.map { AgentCore.TeardownAsk(session: $0) },
+                                             exits: false, together: together))
+            }
             DispatchQueue.main.async { [weak tvc] in tvc?.refreshHandoffTargets() }
             return core
         } catch {
@@ -2852,6 +2868,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     case .declined:
                         return (answer, .error(
                             "the agent in pane \(pane) is running a turn — pass --force to interrupt it and hand off"))
+                    }
+                }
+            case .hibernateProject(let name, let force, let handoff, let asker):
+                // Started on main; the core asked HERE, off it: a `--self`
+                // pane waits on its answer to know whether to compact itself.
+                let prepared = DispatchQueue.main.sync { () -> Result<HibernationTicket?, ControlError> in
+                    guard let tvc = self.terminalViewController else {
+                        return .failure(.protocolError("Zetty is still starting up"))
+                    }
+                    return tvc.hibernateProjectNamed(name, force: force, handoff: handoff, asker: asker)
+                }
+                switch prepared {
+                case .failure(let error): return .error(error.localizedDescription)
+                case .success(nil): return asker == nil ? .ok : .text(SelfCompaction.none.rawValue)
+                case .success(let ticket?):
+                    let reply = ticket.ask()
+                    DispatchQueue.main.async { self.terminalViewController?.hibernationAnswered(ticket.projectID, reply) }
+                    switch reply {
+                    case .hibernating(let compactSelf):
+                        return asker == nil ? .ok : .text((compactSelf ? SelfCompaction.compact : .none).rawValue)
+                    case .refused(let message), .error(let message): return .error(message)
+                    default: return .error("the agent core gave no answer")
                     }
                 }
             case .restartAgent(let target, let force):
@@ -3350,12 +3388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .wakeSpace(let name, let handoffs):
             if let message = tvc.wakeSpaceNamed(name, handoffs: handoffs) { return .error(message) }
             return .ok
-        case .hibernateProject(let name, let force, let handoff, let asker):
-            switch tvc.hibernateProjectNamed(name, force: force, handoff: handoff, asker: asker) {
-            case .success(let answer?): return .text(answer.rawValue)
-            case .success(nil): return .ok
-            case .failure(let error): return .error(error.localizedDescription)
-            }
+        case .hibernateProject:
+            return .error("hibernate is answered off the main thread")   // handled before the hop
         case .wakeProject(let name, let handoffs, let background):
             if let message = tvc.wakeProjectNamed(name, handoffs: handoffs, movesView: !background) {
                 return .error(message)

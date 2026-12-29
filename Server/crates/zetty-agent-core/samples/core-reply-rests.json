@@ -1,0 +1,12 @@
+{
+  "type": "rests",
+  "rests": [
+    {
+      "front": { "kind": "tool", "name": "claude", "pid": 4242 },
+      "status": "idle",
+      "background_work": false,
+      "prompt_box_empty": true,
+      "transcript_at": 1798500000.5
+    }
+  ]
+}

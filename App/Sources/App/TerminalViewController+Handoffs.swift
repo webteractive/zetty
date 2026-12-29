@@ -1,10 +1,39 @@
 import AppKit
 import ZettyCore
+import ZettyServer
 
-/// Hibernation handoffs: what is captured when a project is asked to
-/// hibernate, how its agents compact before it is put away, what is queued
-/// when it wakes, and what the chrome is told meanwhile. The rules
-/// are in `.hydra/rules/hibernation-handoffs.md`.
+/// Hibernation handoffs, as the app asks for them: the agent core captures
+/// each agent's record, has it compact, saves the records and plans each
+/// woken pane's line (`zetty-agent-core`); this file hands it the panes,
+/// shows what it says, and puts the project away or wakes it. A core call
+/// never runs on main. The rules are in `.hydra/rules/hibernation-handoffs.md`.
+typealias HandoffRecord = AgentCore.HandoffRecord
+
+extension AgentCore.HandoffRecord {
+    var surfaceID: UUID? { UUID(uuidString: surface) }
+    var kind: AgentKind? { AgentKind(rawValue: agent) }
+
+    /// "Claude · Fix the importer": whose it is and what it was called.
+    ///
+    /// A title taken off a pane starts with whatever the harness was
+    /// drawing in front of it (`✳ Release notes`, a spinner frame), and one
+    /// taken off the transcript does not. Listed together they looked like
+    /// two kinds of thing, so the lead-in goes.
+    var label: String {
+        let display = kind?.displayName ?? agent
+        let name = (title ?? "").drop { !$0.isLetter && !$0.isNumber }
+        return name.isEmpty ? display : "\(display) · \(name)"
+    }
+
+    /// Waiting to be picked in the project `key`, whose panes are `panes`:
+    /// its own, or one of its panes' from before records named their
+    /// project, and not already on its way back.
+    func isWaiting(in key: String, panes: Set<String>) -> Bool {
+        guard wake == nil else { return false }
+        return project.map { $0 == key } ?? panes.contains(surface)
+    }
+}
+
 extension TerminalViewController {
 
     /// Why a hibernation is happening, which decides who gets a handoff.
@@ -14,16 +43,14 @@ extension TerminalViewController {
         /// Somebody asked: every agent pane gets one.
         case manual
         /// `hibernate-after`: an agent quiet for over a week gets none. The
-        /// evaluation hands over what it just read — each pane's transcript
-        /// date and foreground command — so nothing is read twice.
-        case automatic(transcripts: [UUID: Date], foreground: [UUID: String])
+        /// pass hands over what it just read — each pane's last transcript
+        /// write and what is in its foreground — so nothing is read twice.
+        case automatic(lastActivity: [UUID: Date], foreground: [UUID: String])
     }
 
     /// The foreground command of each pane, read now: "" is an idle shell,
     /// and a pane with no session is left out. nil when zmx or `ps` gave no
-    /// answer. Blocking (one `zmx list`, one `ps`), each bounded: a scripted
-    /// hibernate takes this reading on the main thread, where a hung zmx
-    /// would freeze the app and every `zetty` command behind it.
+    /// answer. Blocking (one `zmx list`, one `ps`), each bounded.
     ///
     /// The poll behind `foregroundBySurface` stops while Zetty is in the
     /// background, which is when projects go idle and when a script calls
@@ -65,8 +92,8 @@ extension TerminalViewController {
 
     /// The panes a hibernate somebody asked for may end without asking: each
     /// Claude at rest whose conversation it will hand off
-    /// (`HibernationEligibility.handsOffQuietly`). None when no handoff will
-    /// be written, since then the conversation is what the question protects.
+    /// (`BusyPaneGate.handsOffQuietly`). None when no handoff will be
+    /// written, since then the conversation is what the question protects.
     ///
     /// `reading` is a CLI request's own. A click has none, so the panes the
     /// cache shows as a resting Claude are probed here: only `ps` shows a dev
@@ -76,9 +103,8 @@ extension TerminalViewController {
                                 reading: BusyPaneGate.Reading?) -> Set<UUID> {
         guard case .manual = handoffs, handoffsEnabled?(project) == true else { return [] }
         func quiet(_ id: UUID, foreground: String?, work: Bool) -> Bool {
-            HibernationEligibility.handsOffQuietly(.init(
-                foreground: foreground, agentStatus: agentState(for: id).status,
-                hasBackgroundWork: work))
+            BusyPaneGate.handsOffQuietly(foreground: foreground, agentStatus: agentState(for: id).status,
+                                         hasBackgroundWork: work)
         }
         if let reading {
             return Set(surfaceIDs.filter { id in
@@ -99,192 +125,204 @@ extension TerminalViewController {
     /// What is in each pane's foreground, for a hibernation about to happen:
     /// the reading `hibernate-after` just took, or a fresh one when Zetty's
     /// window is hidden and the probe's own is stale. nil is "use the
-    /// probe's". Both the handoff capture and the teardown plan read it, so
-    /// a scripted hibernate neither misses an agent nor types `exit` into one.
+    /// probe's". The core is told each pane's harness from it, so a scripted
+    /// hibernate does not miss an agent.
     func foregroundForHibernation(_ surfaceIDs: [UUID], request: HandoffRequest) -> [UUID: String]? {
         if case .automatic(_, let read) = request { return read }
         guard !NSApp.isActive, let zmx = ZmxRunner.locate() else { return nil }
         return Self.probeForeground(surfaceIDs, zmxPath: zmx)
     }
-
-    /// The records for a project asked to hibernate: one per pane holding an
-    /// agent that can leave a handoff. Taken before anything is asked of the
-    /// panes, and kept in memory until the project is put away.
-    func captureHandoffRecords(for project: ProjectRuntime, surfaceIDs: [UUID],
-                               request: HandoffRequest,
-                               foreground: [UUID: String]?) -> [HandoffRecord] {
-        if case .none = request { return [] }
-        guard handoffsEnabled?(project) == true else { return [] }
-
-        var manual = true
-        var transcripts: [UUID: Date] = [:]
-        if case .automatic(let dates, _) = request {
-            manual = false
-            transcripts = dates
-        }
-
-        // What the hooks, the mod and the cache already say, pane by pane,
-        // and ONE search of the harnesses' stores for the rest, together.
-        // Asked one at a time, panes sharing a directory were each handed its
-        // newest conversation: three panes left three handoffs of one chat.
-        var sessions: [UUID: (kind: AgentKind, session: AgentSession)] = [:]
-        var lookups: [AgentSessionLookup.Target] = []
-        for id in surfaceIDs {
-            if let known = knownResumableSession(for: id, using: foreground) {
-                sessions[id] = known
-            } else if let target = resumeLookupTarget(for: id, using: foreground) {
-                lookups.append(target)
-            }
-        }
-        let found = AgentSessionLookup.fallbackSessions(
-            for: lookups, claimed: Set(sessions.values.map(\.session.id)))
-        for target in lookups {
-            if let session = found[target.surface] { sessions[target.surface] = (target.agent, session) }
-        }
-
-        let now = Date()
-        var records: [HandoffRecord] = []
-        for id in surfaceIDs {
-            guard let (kind, session) = sessions[id], HandoffCompaction.supports(kind) else { continue }
-            let quietFor = transcripts[id].map { now.timeIntervalSince($0) }
-            guard HandoffPolicy.writesHandoff(manual: manual, agentQuietFor: quietFor) else {
-                ZettyLog.lifecycle.log(
-                    "handoff: \(SessionPersistence.shortID(for: id)) skipped, quiet for over a week")
-                continue
-            }
-            let record = HandoffRecord(
-                surface: id, agent: kind, sessionID: session.id, cwd: session.cwd,
-                accountID: harnessAccount(for: id, kind: kind).accountID, requestedAt: now,
-                project: project.settingsKey, title: displayTitle(for: workspace.surface(with: id)))
-            records.append(record)
-        }
-        return records
-    }
 }
 
 // MARK: - Putting a project away
 
-/// A project whose agents are compacting before it is put away.
+/// A project whose agents are compacting before it is put away. Still
+/// awake; the core's run is what decides (`HibernationRun`).
 struct HibernationInProgress {
-    var preparation: HibernationPreparation
-    /// Saved when the project is put away, for the panes that compacted.
-    var records: [UUID: HandoffRecord]
+    /// The core's name for the project: its settings key, which the records
+    /// it saves carry.
+    let key: String
+    let panes: Set<UUID>
+    let isAutomatic: Bool
+    let startedAt: Date
+    /// The panes still compacting, as the core last said.
+    var writing: Set<UUID> = []
+    /// How many agents the banner counts.
+    var agentPanes: Int
 }
 
-/// Why a project was left awake: the pane that could not hand off, and what
-/// stopped it, phrased to follow "Pane x: ".
+/// Why a project was left awake: the pane that could not hand off (when the
+/// core named one), and what stopped it, phrased to follow "Pane x: ".
 struct HandoffFailure: Equatable {
-    let pane: UUID
+    let pane: UUID?
     let reason: String
+}
+
+/// A hibernation the core has to be asked to run: built on main by
+/// `prepareHibernation`, asked off it, and answered to `hibernationAnswered`.
+struct HibernationTicket: Sendable {
+    let core: AgentCore
+    let projectID: UUID
+    let request: CoreRequest
+
+    /// Blocking: off main only.
+    func ask() -> CoreReply {
+        do { return try core.call(request) } catch { return .error(message: "\(error)") }
+    }
 }
 
 extension TerminalViewController {
 
-    /// A project with agents is put away in this order: stop any turn in
-    /// progress, have each agent compact its own conversation where the
-    /// person can see it, wait for every one, and only then end the
-    /// sessions. Until that last step the project is awake, so a failure is
-    /// seen while the conversation is still there.
+    /// Starts a hibernation: with agents to hand off, the core's run (each
+    /// compacts where the person can see it; the project is put away when
+    /// every one has, or left awake when one cannot), and otherwise the
+    /// project is put away now. Nil when there is nothing to ask the core;
+    /// otherwise the caller asks the ticket off main and hands the reply to
+    /// `hibernationAnswered`.
     ///
-    /// `compactingItself` is a pane that asked for this from its own agent
-    /// and compacts itself (`--self`); it is waited on, never typed into.
-    @discardableResult
-    func beginHibernation(of project: ProjectRuntime, panes: [UUID], records: [HandoffRecord],
-                          isAutomatic: Bool, compactingItself asker: UUID? = nil) -> HandoffCompaction.SelfCompaction {
-        guard let zmx = ZmxRunner.locate() else {
-            // Nothing can be typed into a pane without it.
-            putAway(project, surfaceIDs: panes, foreground: nil)
-            return .none
+    /// `asker` is a pane that asked for this from its own agent and compacts
+    /// itself (`--self`); it is waited on, never typed into.
+    func prepareHibernation(of project: ProjectRuntime, panes: [UUID], request: HandoffRequest,
+                            compactingItself asker: UUID?) -> HibernationTicket? {
+        let kind: AgentCore.HibernateKind
+        var lastActivity: [UUID: Date] = [:]
+        switch request {
+        case .none: kind = .manual
+        case .manual: kind = .manual
+        case .automatic(let dates, _): kind = .automatic; lastActivity = dates
         }
-        let projectID = project.id
-        hibernationsInProgress[projectID] = HibernationInProgress(
-            preparation: .init(panes: panes, awaiting: Set(records.map(\.surface)),
-                               isAutomatic: isAutomatic),
-            records: Dictionary(uniqueKeysWithValues: records.map { ($0.surface, $0) }))
-        ZettyLog.lifecycle.log("hibernate: \(project.name) waits on \(records.count) handoff(s)")
-        hibernationChromeChanged(for: projectID)
-
-        handoffCompactor.start(records.map { record in
-            .init(surface: record.surface, agent: record.agent,
-                  session: AgentSession(id: record.sessionID, cwd: record.cwd),
-                  configDirectory: harnessConfigDirectory(for: record.surface, kind: record.agent),
-                  midTurn: agentState(for: record.surface).status == .running,
-                  compactsItself: record.surface == asker)
-        }, zmxPath: zmx)
-        return records.contains { $0.surface == asker } ? .compact : .none
-    }
-
-    /// `handoffCompactor.onFinished`: a pane compacted, had nothing to, or
-    /// could not.
-    func handoffCompactionFinished(_ surface: UUID, _ result: HandoffCompaction.Result, title: String?) {
-        guard let projectID = hibernationsInProgress.first(where: {
-            $0.value.preparation.awaiting.contains(surface)
-        })?.key, var inProgress = hibernationsInProgress[projectID] else { return }
-        // The conversation's own title, when its harness records one, over
-        // the pane's: it names what the record will actually resume. A pane
-        // never on screen reported none, and where no hook names a pane's
-        // session the pane and the conversation matched to it can differ,
-        // which listed one chat under another's name.
-        if let title { inProgress.records[surface]?.title = title }
-        let outcome = inProgress.preparation.finish(surface, result)
-        hibernationsInProgress[projectID] = inProgress
-        setNeedsChromeRefresh(tabBar: false, sidebar: true)
-
-        switch outcome {
-        case nil:
-            break
-        case .leftAwake(let failed):
-            var reason = "it could not hand off"
-            if case .failed(let why) = result { reason = why }
-            leaveAwake(projectID, .init(pane: failed, reason: reason))
-        case .putAway(let compacted):
-            finishHibernation(of: projectID, inProgress, compacted: compacted)
+        let foreground = foregroundForHibernation(panes, request: request)
+        let asks: [AgentCore.HibernateAsk] = panes.compactMap { id in
+            guard let facts = corePaneFacts(for: id, using: foreground) else { return nil }
+            return .init(facts: facts, session: SessionPersistence.sessionName(for: id),
+                         title: displayTitle(for: workspace.surface(with: id)),
+                         lastActivity: lastActivity[id]?.timeIntervalSince1970)
         }
-    }
-
-    private func finishHibernation(of projectID: UUID, _ inProgress: HibernationInProgress,
-                                   compacted: Set<UUID>) {
-        guard let project = workspace.projects.first(where: { $0.id == projectID }),
-              !project.isHibernated else {
-            cancelHibernation(of: projectID, why: "the project is gone")
-            return
-        }
-        let panes = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
-        // Minutes may have passed. A pane added or closed since was never
-        // examined, and a project `hibernate-after` picked is not put away
-        // from under somebody who has come back to it.
-        guard inProgress.preparation.describes(panes) else {
-            cancelHibernation(of: projectID, why: "its panes changed")
-            return
-        }
-        guard !(inProgress.preparation.isAutomatic && projectsOnScreen.contains(projectID)) else {
-            cancelHibernation(of: projectID, why: "it is on screen again")
-            return
-        }
-        // The records reach the disk only now: a quit or a cancel before
-        // this leaves nothing behind.
-        for surface in compacted {
-            guard let record = inProgress.records[surface], HandoffStore.save(record) else {
-                compacted.forEach(HandoffStore.remove)
-                leaveAwake(projectID, .init(pane: surface, reason: "its record could not be saved"))
-                return
+        let agents = asks.filter { $0.facts.harness.flatMap(AgentKind.init(rawValue:)).map(Self.handsOff) == true }
+        guard case .none = request else {
+            if handoffsEnabled?(project) == true, !agents.isEmpty, let core = agentCore {
+                hibernationsInProgress[project.id] = HibernationInProgress(
+                    key: project.settingsKey, panes: Set(panes), isAutomatic: kind == .automatic,
+                    startedAt: Date(), agentPanes: agents.count)
+                ZettyLog.lifecycle.log("hibernate: \(project.name) asks the core to hand off \(agents.count) agent(s)")
+                hibernationChromeChanged(for: project.id)
+                return HibernationTicket(
+                    core: core, projectID: project.id,
+                    request: .hibernate(project: project.settingsKey, kind: kind, panes: asks,
+                                        asker: asker?.uuidString))
             }
+            putAwayNow(project, panes: panes, answering: asker != nil)
+            return nil
+        }
+        putAwayNow(project, panes: panes, answering: asker != nil)
+        return nil
+    }
+
+    /// The harnesses that compact into a handoff.
+    nonisolated static func handsOff(_ kind: AgentKind) -> Bool { kind == .claude || kind == .codex }
+
+    /// Puts a project with nothing to hand off away. Answering a pane of its
+    /// own, a turn later: that pane's session ends with the project, and its
+    /// command is still waiting on the reply.
+    private func putAwayNow(_ project: ProjectRuntime, panes: [UUID], answering: Bool) {
+        guard answering else { putAway(project, surfaceIDs: panes); return }
+        DispatchQueue.main.async { [weak self] in self?.putAway(project, surfaceIDs: panes) }
+    }
+
+    /// Asks the core for a hibernation, off main, for a caller with no one
+    /// waiting on the answer (a click, `hibernate-after`, a Space).
+    func runHibernation(_ ticket: HibernationTicket) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let reply = ticket.ask()
+            DispatchQueue.main.async { self?.hibernationAnswered(ticket.projectID, reply) }
+        }
+    }
+
+    /// The core's answer to a hibernate. Its run reports how it ended with
+    /// `coreHibernationFinished`, which may already have come.
+    func hibernationAnswered(_ projectID: UUID, _ reply: CoreReply) {
+        guard let run = hibernationsInProgress[projectID] else { return }
+        switch reply {
+        case .hibernating:
+            pollHibernationStates()
+        case .refused(let message), .error(let message):
+            hibernationsInProgress.removeValue(forKey: projectID)
+            ZettyLog.lifecycle.error("hibernate: the core refused \(run.key): \(message)")
+            hibernationChromeChanged(for: projectID)
+        default:
+            break
+        }
+    }
+
+    /// The core's run for `key` ended: put away, left awake, or cancelled.
+    func coreHibernationFinished(_ key: String, outcome: String, pane: String?, reason: String?) {
+        guard let (projectID, run) = hibernationsInProgress.first(where: { $0.value.key == key })
+            .map({ ($0.key, $0.value) }) else {
+            // Called off here first: what that run saved is not wanted.
+            if let since = abandonedHibernations.removeValue(forKey: key), outcome == "put_away" {
+                discardHandoffs(of: key, since: since)
+            }
+            return
         }
         hibernationsInProgress.removeValue(forKey: projectID)
-        ZettyLog.lifecycle.log("hibernate: \(project.name) put away with \(compacted.count) handoff(s)")
-        putAway(project, surfaceIDs: panes, foreground: foregroundForHibernation(panes, request: .manual))
+        switch outcome {
+        case "put_away":
+            finishHibernation(of: projectID, run)
+        case "left_awake":
+            leaveAwake(projectID, .init(pane: pane.flatMap(UUID.init(uuidString:)),
+                                        reason: reason ?? "it could not hand off"))
+        default:
+            ZettyLog.lifecycle.log("hibernate: \(key) cancelled")
+            hibernationChromeChanged(for: projectID)
+        }
+    }
+
+    /// The core saved the records; minutes may have passed. A pane added or
+    /// closed since was never examined, and a project `hibernate-after`
+    /// picked is not put away from under somebody who has come back to it.
+    private func finishHibernation(of projectID: UUID, _ run: HibernationInProgress) {
+        func abandon(_ why: String) {
+            ZettyLog.lifecycle.log("hibernate: cancelled, \(why)")
+            discardHandoffs(of: run.key, since: run.startedAt)
+            hibernationChromeChanged(for: projectID)
+        }
+        guard let project = workspace.projects.first(where: { $0.id == projectID }),
+              !project.isHibernated else { return abandon("the project is gone") }
+        let panes = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
+        guard Set(panes) == run.panes else { return abandon("its panes changed") }
+        guard !(run.isAutomatic && projectsOnScreen.contains(projectID)) else {
+            return abandon("it is on screen again")
+        }
+        ZettyLog.lifecycle.log("hibernate: \(project.name) put away with its handoffs")
+        putAway(project, surfaceIDs: panes)
+        refreshHandoffRecords()
+    }
+
+    /// Removes the records a run that was not put away saved: those of
+    /// `key` written since it started. Its other handoffs, waiting to be
+    /// picked, stay.
+    private func discardHandoffs(of key: String, since: Date) {
+        guard let core = agentCore else { return }
+        let from = since.timeIntervalSinceReferenceDate - 1
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            if case .records(let saved)? = try? core.call(.records(project: key)) {
+                for record in saved where record.requestedAt >= from && record.wake == nil {
+                    _ = try? core.call(.deleteRecord(pane: record.surface))
+                }
+            }
+            DispatchQueue.main.async { self?.refreshHandoffRecords() }
+        }
     }
 
     /// A pane could not hand off. The project stays awake, and says so (the
     /// sidebar row and `HandoffBanner`). Kept, so `hibernate-after` does not
     /// try again every minute.
     private func leaveAwake(_ projectID: UUID, _ failure: HandoffFailure) {
-        endHibernationAttempt(projectID)
         handoffFailures[projectID] = failure
         if let project = workspace.projects.first(where: { $0.id == projectID }) {
             project.keptAwake = true
             ZettyLog.lifecycle.log("hibernate: \(project.name) left awake, pane "
-                + "\(SessionPersistence.shortID(for: failure.pane)): \(failure.reason)")
+                + "\(failure.pane.map(SessionPersistence.shortID(for:)) ?? "?"): \(failure.reason)")
         }
         hibernationChromeChanged(for: projectID)
     }
@@ -293,24 +331,20 @@ extension TerminalViewController {
     /// project was never put away, so there is nothing to bring back; a
     /// conversation that has already compacted stays compacted.
     func cancelHibernation(of projectID: UUID, why: String) {
-        guard hibernationsInProgress[projectID] != nil else { return }
-        endHibernationAttempt(projectID)
+        guard let run = hibernationsInProgress.removeValue(forKey: projectID) else { return }
+        abandonedHibernations[run.key] = run.startedAt
+        agentCore?.callAsync(.cancelHibernate(project: run.key)) { _ in }
         ZettyLog.lifecycle.log("hibernate: cancelled, \(why)")
         hibernationChromeChanged(for: projectID)
-    }
-
-    private func endHibernationAttempt(_ projectID: UUID) {
-        guard let inProgress = hibernationsInProgress.removeValue(forKey: projectID) else { return }
-        inProgress.preparation.awaiting.forEach(handoffCompactor.cancel)
     }
 
     /// Ends every attempt whose project is gone or whose panes changed. From
     /// `reconcileSessions`, the sweep every close path already reaches.
     func cancelOutdatedHibernations() {
-        for (projectID, inProgress) in hibernationsInProgress {
+        for (projectID, run) in hibernationsInProgress {
             let panes = workspace.projects.first { $0.id == projectID }?
                 .tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
-            if panes.map(inProgress.preparation.describes) != true {
+            if panes.map(Set.init) != run.panes {
                 cancelHibernation(of: projectID, why: "its panes changed")
             }
         }
@@ -319,9 +353,39 @@ extension TerminalViewController {
         }
     }
 
+    /// Reads which panes are still compacting, once a second while any
+    /// hibernation is under way: the sidebar row and `zetty status`.
+    func pollHibernationStates() {
+        guard !hibernationStatePolling, !hibernationsInProgress.isEmpty, let core = agentCore else { return }
+        hibernationStatePolling = true
+        let keys = hibernationsInProgress.mapValues(\.key)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var writing: [UUID: Set<UUID>] = [:]
+            for (id, key) in keys {
+                if case .hibernationState(_, let panes, _)? = try? core.call(.hibernationState(project: key)) {
+                    writing[id] = Set(panes.compactMap(UUID.init(uuidString:)))
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.hibernationStatePolling = false
+                var changed = false
+                for (id, panes) in writing {
+                    guard var run = self.hibernationsInProgress[id], run.writing != panes else { continue }
+                    run.writing = panes
+                    self.hibernationsInProgress[id] = run
+                    changed = true
+                }
+                if changed { self.setNeedsChromeRefresh(tabBar: false, sidebar: true) }
+                guard !self.hibernationsInProgress.isEmpty else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.pollHibernationStates() }
+            }
+        }
+    }
+
     /// The sidebar row always, and the banner when the project is the one on
     /// screen. Coalesced: a compaction finishing is machine-driven.
-    private func hibernationChromeChanged(for projectID: UUID) {
+    func hibernationChromeChanged(for projectID: UUID) {
         setNeedsChromeRefresh(tabBar: false, sidebar: true)
         guard !tileMode, workspace.activeProject.id == projectID else { return }
         rebuildSurfaceNodeView()
@@ -338,15 +402,14 @@ extension TerminalViewController {
     func makeHandoffBanner() -> HandoffBanner? {
         let project = workspace.activeProject
         let projectID = project.id
-        if let inProgress = hibernationsInProgress[projectID] {
-            let count = inProgress.records.count
-            return HandoffBanner(.writing(agentPanes: count), onPrimary: { [weak self] in
+        if let run = hibernationsInProgress[projectID] {
+            return HandoffBanner(.writing(agentPanes: run.agentPanes), onPrimary: { [weak self] in
                 self?.cancelHibernation(of: projectID, why: "cancelled from the banner")
             })
         }
         if let failure = handoffFailures[projectID] {
             return HandoffBanner(
-                .failed(pane: SessionPersistence.shortID(for: failure.pane), reason: failure.reason),
+                .failed(pane: failure.pane.map(SessionPersistence.shortID(for:)) ?? "?", reason: failure.reason),
                 onPrimary: { [weak self] in
                     guard let self, let project = workspace.projects.first(where: { $0.id == projectID })
                     else { return }
@@ -355,6 +418,80 @@ extension TerminalViewController {
                 onDismiss: { [weak self] in self?.dismissHandoffFailure(for: projectID) })
         }
         return nil
+    }
+}
+
+// MARK: - The records
+
+extension TerminalViewController {
+
+    /// Reads every handoff record from the core into `handoffRecords`, off
+    /// main, and redraws what lists them.
+    func refreshHandoffRecords(then: (() -> Void)? = nil) {
+        guard let core = agentCore else { then?(); return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let read: [HandoffRecord]? = {
+                if case .records(let all)? = try? core.call(.records(project: nil)) { return all }
+                return nil
+            }()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let read, read != self.handoffRecords {
+                    self.handoffRecords = read
+                    self.setNeedsChromeRefresh(tabBar: false, sidebar: true)
+                    // The hibernated screen lists them.
+                    if !self.tileMode, self.workspace.activeProject.isHibernated { self.rebuildSurfaceNodeView() }
+                }
+                then?()
+            }
+        }
+    }
+
+    /// Removes the records no project owns any more: a record names its
+    /// project, or (from before records did) its pane. Blocking — off main.
+    nonisolated static func sweepHandoffs(core: AgentCore, keeping panes: Set<UUID>, projects: Set<String>) {
+        guard case .records(let all)? = try? core.call(.records(project: nil)) else { return }
+        for record in all {
+            let owned = record.project.map(projects.contains) ?? record.surfaceID.map(panes.contains) ?? false
+            if !owned { _ = try? core.call(.deleteRecord(pane: record.surface)) }
+        }
+    }
+
+    /// What `zetty status` says about a pane's handoff: `writing` while its
+    /// project waits on it to be put away, `failed` on the pane that left
+    /// its project awake, `ready` on a hibernated pane that will wake by
+    /// resuming its compacted conversation.
+    func handoffState(for surfaceID: UUID, in project: ProjectRuntime) -> String? {
+        if let run = hibernationsInProgress[project.id] {
+            return run.writing.contains(surfaceID) ? "writing" : nil
+        }
+        if let failure = handoffFailures[project.id], failure.pane == surfaceID { return "failed" }
+        guard project.isHibernated else { return nil }
+        return handoffRecords.contains { $0.surface == surfaceID.uuidString } ? "ready" : nil
+    }
+
+    /// The handoffs waiting to be picked in a project, newest first: every
+    /// one of a hibernated project's, and whatever an awake one has not
+    /// started yet.
+    func waitingHandoffs(for project: ProjectRuntime) -> [HandoffRecord] {
+        let panes = Set(project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id.uuidString) })
+        return handoffRecords
+            .filter { $0.isWaiting(in: project.settingsKey, panes: panes) }
+            .sorted { ($0.requestedAt, $0.surface) > ($1.requestedAt, $1.surface) }
+    }
+
+    /// Throws a waiting handoff away: from the hibernated project's screen,
+    /// or from the chooser a new tab or split shows. Only the record goes.
+    /// The compacted conversation is the harness's and stays in its history,
+    /// so this is not asked about first.
+    func deleteHandoff(_ record: HandoffRecord) {
+        handoffRecords.removeAll { $0.surface == record.surface }
+        agentCore?.callAsync(.deleteRecord(pane: record.surface)) { _ in }
+        ZettyLog.lifecycle.log("handoff: \(record.surfaceID.map(SessionPersistence.shortID(for:)) ?? "?") deleted")
+        setNeedsChromeRefresh(tabBar: false, sidebar: true)
+        // The hibernated screen lists them, and may now have none to list.
+        guard !tileMode, workspace.activeProject.isHibernated else { return }
+        rebuildSurfaceNodeView()
     }
 }
 
@@ -372,104 +509,83 @@ extension TerminalViewController {
     /// hibernated screen has already decided what its one pane starts with.
     func queueHandoffWakes(for project: ProjectRuntime) {
         let alreadyDecided = singlePaneWakes.remove(project.id) != nil
-        for surface in project.tabList.trees.flatMap({ $0.layout.surfaces }) {
-            if !alreadyDecided, let record = HandoffStore.record(for: surface.id) {
-                queueHandoffWake(record, surface: surface)
+        let surfaces = project.tabList.trees.flatMap { $0.layout.surfaces }
+        var choices: [UUID: HandoffWakeChoice] = [:]
+        // A pick is for this wake only, handoff or not: left behind, it
+        // would decide a wake months from now.
+        for surface in surfaces {
+            if let choice = handoffWakeChoices.removeValue(forKey: surface.id) { choices[surface.id] = choice }
+        }
+        guard !alreadyDecided else { return }
+        // Every pane is asked about: the core plans only those with a record,
+        // and `handoffRecords` may not have caught up with a put-away yet.
+        planHandoffWakes(surfaces, project: project.settingsKey, choices: choices)
+    }
+
+    /// Asks the core for each pane's wake line, off main, holding the panes'
+    /// startup until it answers (`wakePlanHolds`).
+    private func planHandoffWakes(_ surfaces: [Surface], project key: String,
+                                  choices: [UUID: HandoffWakeChoice]) {
+        guard let core = agentCore, !surfaces.isEmpty else { return }
+        let ids = surfaces.map(\.id)
+        wakePlanHolds.formUnion(ids)
+        var groups: [HandoffWakeChoice?: [AgentCore.WakeAsk]] = [:]
+        for surface in surfaces {
+            groups[choices[surface.id], default: []]
+                .append(.init(pane: surface.id.uuidString, spawnedAccount: surface.accountID))
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var lines: [AgentCore.PlannedLine] = []
+            for (choice, asks) in groups {
+                let picked = choice.flatMap { AgentCore.WakeChoice(rawValue: $0.rawValue) }
+                if case .wakeLines(let planned)? = try? core.call(.planWake(project: key, choice: picked, panes: asks)) {
+                    lines += planned
+                }
             }
-            // A pick is for this wake only, handoff or not: left behind, it
-            // would decide a wake months from now.
-            handoffWakeChoices.removeValue(forKey: surface.id)
+            DispatchQueue.main.async { self?.handoffWakesPlanned(lines, held: ids) }
         }
     }
 
-    /// Whether the harness still has `record`'s conversation, in the default
-    /// login's store or any account's. A conversation can outlive its
-    /// handoff's pane but not the harness's own cleanup, and resuming a gone
-    /// one only prints "No conversation found" (Glen, 2026-12-09).
-    func handoffConversationExists(_ record: HandoffRecord) -> Bool {
-        // A bad id has no resume line anyway; never let it name a path.
-        guard AgentEvent.isValidSessionID(record.sessionID) else { return true }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        var roots: [URL] = []
-        switch record.agent {
-        case .claude: roots.append(home.appendingPathComponent(".claude", isDirectory: true))
-        case .codex:  roots.append(home.appendingPathComponent(".codex", isDirectory: true))
-        default:      return true
-        }
-        if let variable = SpawnableAgent.byID(record.agent.rawValue)?.configDirEnvVar,
-           let inherited = ProcessInfo.processInfo.environment[variable], !inherited.isEmpty {
-            roots.append(URL(fileURLWithPath: inherited, isDirectory: true))
-        }
-        roots += (accountsProvider?() ?? [])
-            .filter { $0.agentID == record.agent.rawValue }
-            .map { URL(fileURLWithPath: $0.directory, isDirectory: true) }
-        let exists = AgentSessionLookup.conversationExists(
-            agent: record.agent, sessionID: record.sessionID, roots: roots)
-        if !exists {
-            ZettyLog.lifecycle.log(
-                "handoff: \(SessionPersistence.shortID(for: record.surface))'s conversation is gone; starting a new one")
-        }
-        return exists
-    }
-
-    private func queueHandoffWake(_ record: HandoffRecord, surface: Surface) {
-        let id = surface.id
-        let login = AgentAccountResolver.resumeLogin(
-            agentID: record.agent.rawValue, runningAccountID: record.accountID,
-            spawnedAccountID: surface.accountID, accounts: accountsProvider?() ?? [],
-            home: NSHomeDirectory())
-        // Picked for this wake, or remembered from one a quit interrupted.
-        let choice = handoffWakeChoices.removeValue(forKey: id) ?? record.wake ?? .resume
-        let plan = HandoffWake.plan(record: record, choice: choice, login: login,
-                                    conversationExists: choice != .resume || handoffConversationExists(record))
-        ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: id)) wakes \(plan.logName)")
-        switch plan {
-        case .resume(let command), .fresh(let command):
+    private func handoffWakesPlanned(_ lines: [AgentCore.PlannedLine], held: [UUID]) {
+        for planned in lines {
+            guard let id = UUID(uuidString: planned.pane), let surface = workspace.surface(with: id) else { continue }
+            guard case .agent(let line, let resuming) = planned.line else {
+                ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: id)) wakes as a plain shell")
+                continue
+            }
+            ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: id)) wakes "
+                + (resuming ? "resuming" : "fresh"))
             // Guarded like a recovery resume: never typed into a live agent.
-            queueStartupCommands([id: command], asAgentResume: true)
+            queueStartupCommands([id: line], asAgentResume: true)
             handoffWakeSurfaces.insert(id)
-            if case .fresh = plan {
-                handoffBootSurfaces[id] = Self.startingAgentMessage
-            } else {
-                handoffBootSurfaces[id] = Self.resumingHandoffMessage
-            }
-            // A wake line waits for its tab to be opened, and a quit loses
-            // it: the record is what types it again, the way it was picked.
-            // It also stops being a handoff waiting to be picked.
-            if record.wake != choice {
-                var chosen = record
-                chosen.wake = choice
-                HandoffStore.save(chosen)
-            }
-        case .plainShell:
-            HandoffStore.remove(id)
-            return
+            handoffBootSurfaces[id] = resuming ? Self.resumingHandoffMessage : Self.startingAgentMessage
+            holdAccountForWake(surface, harness: planned.harness,
+                               account: handoffRecords.first { $0.surface == planned.pane }?.accountID)
         }
-        // The chip must name the login the agent comes back under, and the
-        // probe must not clear it while the pane sits at a bare shell.
-        if login != .inherited, let account = record.accountID {
-            holdRunningAccountForResume(surfaceID: id, accountID: account)
-        }
+        releaseWakePlanHold(held)
+        refreshHandoffRecords()
     }
 
-    /// What `zetty status` says about a pane's handoff: `writing` while its
-    /// project waits on it to be put away, `failed` on the pane that left
-    /// its project awake, `ready` on a hibernated pane that will wake by
-    /// resuming its compacted conversation.
-    func handoffState(for surfaceID: UUID, in project: ProjectRuntime) -> String? {
-        if let inProgress = hibernationsInProgress[project.id] {
-            return inProgress.preparation.isWriting(surfaceID) ? "writing" : nil
-        }
-        if handoffFailures[project.id]?.pane == surfaceID { return "failed" }
-        guard project.isHibernated else { return nil }
-        return HandoffStore.record(for: surfaceID) != nil ? "ready" : nil
+    /// The chip must name the login the agent comes back under, and the
+    /// probe must not clear it while the pane sits at a bare shell.
+    private func holdAccountForWake(_ surface: Surface, harness: String, account: String?) {
+        guard let account else { return }
+        let login = AgentAccountResolver.resumeLogin(
+            agentID: harness, runningAccountID: account, spawnedAccountID: surface.accountID,
+            accounts: accountsProvider?() ?? [], home: NSHomeDirectory())
+        if login != .inherited { holdRunningAccountForResume(surfaceID: surface.id, accountID: account) }
     }
 
     /// The woken pane's agent is back: its record is spent.
     func consumeHandoff(_ surfaceID: UUID) {
-        guard handoffWakeSurfaces.remove(surfaceID) != nil else { return }
-        HandoffStore.remove(surfaceID)
-        ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: surfaceID)) consumed")
+        guard handoffWakeSurfaces.remove(surfaceID) != nil, let core = agentCore else { return }
+        core.callAsync(.consumeOnEvent(pane: surfaceID.uuidString, replay: false)) { [weak self] result in
+            guard case .success(.consumed(true)) = result else { return }
+            DispatchQueue.main.async {
+                ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: surfaceID)) consumed")
+                self?.refreshHandoffRecords()
+            }
+        }
     }
 
     /// How long after its wake line is queued a record is consumed on the
@@ -485,8 +601,7 @@ extension TerminalViewController {
         guard handoffWakeSurfaces.contains(surfaceID), let zmx = ZmxRunner.locate() else { return }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.handoffConsumeDelay) {
             let running = Self.probeForeground([surfaceID], zmxPath: zmx)?[surfaceID]
-            guard let running, AgentKind(rawValue: running).map(HandoffCompaction.supports) == true
-            else { return }
+            guard let running, AgentKind(rawValue: running).map(Self.handsOff) == true else { return }
             DispatchQueue.main.async { [weak self] in self?.consumeHandoff(surfaceID) }
         }
     }
@@ -498,19 +613,25 @@ extension TerminalViewController {
     /// without is a handoff waiting to be picked, in a hibernated project or
     /// in an awake one that has not started it yet.
     func restoreHandoffState() {
-        for record in HandoffStore.allRecords() where record.wake != nil {
-            // A pane that is gone is the sweep's.
-            guard let project = workspace.project(containing: record.surface),
-                  let surface = workspace.surface(with: record.surface),
-                  !project.isHibernated else { continue }
-            // A restart-recovery resume for the same pane describes something
-            // later and wins; guarded delivery skips a pane whose agent is in
-            // fact already running.
-            guard !hasPendingStartupCommand(for: record.surface) else {
-                HandoffStore.remove(record.surface)
-                continue
+        guard let core = agentCore else { return }
+        refreshHandoffRecords { [weak self] in
+            guard let self else { return }
+            var due: [Surface] = []
+            for record in handoffRecords where record.wake != nil {
+                // A pane that is gone is the sweep's.
+                guard let id = record.surfaceID, let project = workspace.project(containing: id),
+                      let surface = workspace.surface(with: id), !project.isHibernated else { continue }
+                // A restart-recovery resume for the same pane describes
+                // something later and wins; guarded delivery skips a pane
+                // whose agent is in fact already running.
+                guard !hasPendingStartupCommand(for: id) else {
+                    core.callAsync(.deleteRecord(pane: record.surface)) { _ in }
+                    continue
+                }
+                due.append(surface)
             }
-            queueHandoffWake(record, surface: surface)
+            let byProject = Dictionary(grouping: due) { self.workspace.project(containing: $0.id)?.settingsKey ?? "" }
+            for (key, surfaces) in byProject { planHandoffWakes(surfaces, project: key, choices: [:]) }
         }
     }
 }
@@ -530,123 +651,93 @@ enum HandoffStart {
     /// A new conversation in this harness.
     case fresh(AgentKind)
     case shell
+
+    /// As the core's `PlanPaneWake` takes it.
+    var coreStart: String {
+        switch self {
+        case .handoff(let record): return "handoff:\(record.surface)"
+        case .fresh(let kind): return "fresh:\(kind.rawValue)"
+        case .shell: return "shell"
+        }
+    }
 }
 
 extension TerminalViewController {
 
-    /// The handoffs waiting to be picked in a project, newest first: every
-    /// one of a hibernated project's, and whatever an awake one has not
-    /// started yet. One directory listing and a small file each.
-    func waitingHandoffs(for project: ProjectRuntime) -> [HandoffRecord] {
-        let panes = Set(project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) })
-        return HandoffStore.allRecords()
-            .filter { $0.isWaiting(in: project.settingsKey, panes: panes) }
-            .sorted { ($0.requestedAt, $0.surface.uuidString) > ($1.requestedAt, $1.surface.uuidString) }
-    }
-
-    /// Throws a waiting handoff away: from the hibernated project's screen,
-    /// or from the chooser a new tab or split shows. Only the record goes.
-    /// The compacted conversation is the harness's and stays in its history,
-    /// so this is not asked about first.
-    func deleteHandoff(_ record: HandoffRecord) {
-        HandoffStore.remove(record.surface)
-        ZettyLog.lifecycle.log("handoff: \(SessionPersistence.shortID(for: record.surface)) deleted")
-        setNeedsChromeRefresh(tabBar: false, sidebar: true)
-        // The hibernated screen lists them, and may now have none to list.
-        guard !tileMode, workspace.activeProject.isHibernated else { return }
-        rebuildSurfaceNodeView()
-    }
-
     /// Wakes a hibernated project as ONE pane, started as picked on its
     /// screen. Its handoffs are not put back as a layout (Glen, 2026-10-08):
     /// the one picked starts here and the rest wait, offered again by the
-    /// agent chooser whenever a tab or split is added.
+    /// agent chooser whenever a tab or split is added. The core plans the
+    /// line and files the handoffs not picked so they are not overwritten.
     func wakeProject(_ project: ProjectRuntime, startingWith start: HandoffStart) {
         guard project.isHibernated else { return }
         var picked: HandoffRecord?
         if case .handoff(let record) = start { picked = record }
         // The picked handoff's own pane when the layout still has it, so its
         // title and directory carry over.
-        let pane = project.tabList.collapse(toSurface: picked?.surface)
-
-        // A handoff filed under the surviving pane that was not the one
-        // picked would be overwritten the next time this pane hands off.
-        for record in waitingHandoffs(for: project)
-        where record.surface == pane && record.surface != picked?.surface {
-            HandoffStore.remove(record.surface)
-            HandoffStore.save(record.rekeyed())
-        }
-
-        switch start {
-        case .handoff(let record):
-            let login = AgentAccountResolver.resumeLogin(
-                agentID: record.agent.rawValue, runningAccountID: record.accountID,
-                spawnedAccountID: workspace.surface(with: pane)?.accountID,
-                accounts: accountsProvider?() ?? [], home: NSHomeDirectory())
-            let exists = handoffConversationExists(record)
-            if let command = HandoffWake.wakeCommand(record: record, login: login, conversationExists: exists) {
-                queueStartupCommands([pane: command], asAgentResume: true)
-                handoffBootSurfaces[pane] = exists ? Self.resumingHandoffMessage : Self.startingAgentMessage
-                if login != .inherited, let account = record.accountID {
-                    holdRunningAccountForResume(surfaceID: pane, accountID: account)
-                }
+        let pane = project.tabList.collapse(toSurface: picked?.surfaceID)
+        if let core = agentCore {
+            let asks = project.tabList.trees.flatMap { $0.layout.surfaces }
+                .map { AgentCore.WakeAsk(pane: $0.id.uuidString, spawnedAccount: $0.accountID) }
+            let request = CoreRequest.planPaneWake(project: project.settingsKey, panes: asks,
+                                                   start: start.coreStart, keepPane: pane.uuidString)
+            wakePlanHolds.insert(pane)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let reply = try? core.call(request)
+                DispatchQueue.main.async { self?.paneWakePlanned(reply, pane: pane, start: start) }
             }
-            HandoffStore.remove(record.surface)
-        case .fresh(let kind):
-            if let command = SpawnableAgent.byID(kind.rawValue)?.defaultCommand {
-                queueStartupCommands([pane: command])
-                handoffBootSurfaces[pane] = Self.startingAgentMessage
-            }
-        case .shell:
-            break
         }
         ZettyLog.lifecycle.log("handoff: \(project.name) wakes as one pane")
         singlePaneWakes.insert(project.id)
         wakeProject(project)
     }
-}
 
-// MARK: - hibernate-after
-
-/// One candidate project's panes on their way through a `hibernate-after`
-/// pass: what the main thread knew, and what was read off it since.
-struct AutoHibernationCandidate {
-    struct Pane {
-        let surface: UUID
-        var facts: HibernationEligibility.Pane
-        /// Set for a pane holding an agent that can leave a handoff.
-        var agent: (kind: AgentKind, session: AgentSession, configDirectory: String?)?
-        /// Set instead when no hook, mod or cache names the pane's session,
-        /// and its harness's store has to be searched for it.
-        var lookup: AgentSessionLookup.Target?
-        var transcript: Date?
+    private func paneWakePlanned(_ reply: CoreReply?, pane: UUID, start: HandoffStart) {
+        defer {
+            releaseWakePlanHold([pane])
+            refreshHandoffRecords()
+        }
+        guard case .paneWake(let wake)? = reply else {
+            ZettyLog.lifecycle.error("handoff: no wake line for \(SessionPersistence.shortID(for: pane))")
+            return
+        }
+        guard case .agent(let line, let resuming) = wake.line else { return }
+        var fromHandoff = false
+        if case .handoff(let record) = start {
+            fromHandoff = true
+            if let surface = workspace.surface(with: pane) {
+                holdAccountForWake(surface, harness: record.agent, account: record.accountID)
+            }
+        }
+        queueStartupCommands([pane: line], asAgentResume: fromHandoff)
+        handoffBootSurfaces[pane] = resuming ? Self.resumingHandoffMessage : Self.startingAgentMessage
     }
 
-    let project: UUID
-    var panes: [Pane]
-
-    /// Reads what only the disk and the screen can say: each agent's
-    /// transcript date, and the prompt box of each pane that needs one.
-    /// Blocking — off-main only.
-    mutating func readAgents(zmxPath: String) {
-        let found = AgentSessionLookup.fallbackSessions(for: panes.compactMap(\.lookup), claimed: [])
-        for index in panes.indices {
-            if let target = panes[index].lookup, let session = found[panes[index].surface] {
-                panes[index].agent = (target.agent, session, target.configDirectory)
+    /// The line that starts a waiting handoff in a new tab or split, which
+    /// spawns on the handoff's own login: off main, then `done` on main with
+    /// the line (nil when none) and whether it resumes. The record is spent.
+    func startWaitingHandoff(_ record: HandoffRecord, done: @escaping (String?, Bool) -> Void) {
+        guard let core = agentCore else { done(nil, false); return }
+        let ask = AgentCore.WakeAsk(pane: record.surface, spawnedAccount: record.accountID)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var line: String?
+            var resuming = false
+            if case .wakeLines(let planned)? = try? core.call(.planWake(project: record.project ?? "",
+                                                                         choice: .resume, panes: [ask])),
+               case .agent(let planned, let resumes)? = planned.first?.line {
+                line = planned
+                resuming = resumes
             }
-            guard let agent = panes[index].agent else { continue }
-            panes[index].transcript = AgentTranscript.modificationDate(
-                agent: agent.kind, session: agent.session, configDirectory: agent.configDirectory)
-            guard HibernationEligibility.needsPromptBox(panes[index].facts),
-                  let history = ZmxRunner.historyVT(
-                      session: SessionPersistence.sessionName(for: panes[index].surface),
-                      zmxPath: zmxPath, timeout: ZmxRunner.teardownCallTimeout)
-            else { continue }   // unread stays nil, which keeps the project awake
-            panes[index].facts.promptBoxEmpty = PromptBox.isEmpty(
-                vtScreen: PromptBox.tail(of: history), agent: agent.kind)
+            _ = try? core.call(.deleteRecord(pane: record.surface))
+            DispatchQueue.main.async {
+                self?.refreshHandoffRecords()
+                done(line, resuming)
+            }
         }
     }
 }
+
+// MARK: - hibernate-after
 
 extension TerminalViewController {
 
@@ -673,149 +764,96 @@ extension TerminalViewController {
     /// bounded individually; this covers a `zmx list` or `ps` that hangs.
     private static let autoHibernationPassTimeout: TimeInterval = 300
 
-    /// One `hibernate-after` pass, every minute.
-    ///
-    /// Three hops, because the truth is in three places. The idle clock and
-    /// the hook states are here on main. What is really in each pane's
-    /// foreground has to be read fresh off-main — the poll behind
-    /// `foregroundBySurface` stops while no Zetty window is on screen, which
-    /// is exactly when projects go idle. And whether an idle agent has a draft in
-    /// front of it, and when it last wrote its transcript, is on disk and on
-    /// its screen.
+    /// A project as a `hibernate-after` pass tells the core of it.
+    private func projectUse(_ project: ProjectRuntime, onScreen: Bool) -> AgentCore.ProjectUse {
+        AgentCore.ProjectUse(
+            id: project.id.uuidString, isHome: project.isHome, active: false,
+            hibernated: project.isHibernated, autoDisabled: autoHibernateDisabled?(project) ?? false,
+            keptAwake: project.keptAwake, onScreen: onScreen,
+            lastUsedAt: project.lastUsedAt?.timeIntervalSince1970,
+            preparing: hibernationsInProgress[project.id] != nil)
+    }
+
+    /// One `hibernate-after` pass, every minute. The idle clock and the hook
+    /// states are here on main; the core decides which projects are idle on
+    /// that clock alone, then reads each candidate's panes off main (what is
+    /// really in front, a draft in an agent's box, when it last wrote its
+    /// transcript) and says whether it goes.
     func evaluateAutoHibernation() {
         let after = autoHibernateAfter?() ?? 0
-        guard after > 0, workspace.projects.count > 1 else { return }
+        guard after > 0, workspace.projects.count > 1, let core = agentCore else { return }
         let now = Date()
         if let started = autoHibernationPassStartedAt,
            now.timeIntervalSince(started) < Self.autoHibernationPassTimeout { return }
 
         let onScreen = projectsOnScreen
-        var candidates: [ProjectRuntime] = []
+        var uses: [AgentCore.ProjectUse] = []
+        var rests: [String: [(UUID, AgentCore.RestAsk)]] = [:]
+        // Every project, so the core counts them (one alone is never put
+        // away); those on screen or never seen used are stamped now.
         for project in workspace.projects {
-            if onScreen.contains(project.id) { project.lastUsedAt = now; continue }
-            if hibernationsInProgress[project.id] != nil { continue }   // already on its way
-            if project.lastUsedAt == nil { project.lastUsedAt = now }   // first sight: a full window
-            // Transcripts can only make a project LESS idle, so one that is
-            // not idle on this clock alone needs nothing read.
-            if shouldAutoHibernate(project, after: after, transcripts: [], isBusy: false, now: now) {
-                candidates.append(project)
+            let isOnScreen = onScreen.contains(project.id)
+            if isOnScreen || project.lastUsedAt == nil { project.lastUsedAt = now }
+            let use = projectUse(project, onScreen: isOnScreen)
+            uses.append(use)
+            guard !isOnScreen, !use.preparing, !use.hibernated else { continue }
+            rests[use.id] = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }.compactMap { id in
+                corePaneFacts(for: id).map {
+                    (id, AgentCore.RestAsk(facts: $0, session: SessionPersistence.sessionName(for: id)))
+                }
             }
         }
-        guard !candidates.isEmpty else { return }
-
-        let surfaces = Dictionary(uniqueKeysWithValues: candidates.map { project in
-            (project.id, project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) })
-        })
-        guard let zmx = ZmxRunner.locate() else {
-            // No zmx: no probe, no screen to read, no handoffs. The last
-            // reading there is decides, and any agent pane keeps its project
-            // awake, exactly as before handoffs existed.
-            for project in candidates {
-                let panes = eligibilityPanes(surfaces[project.id] ?? [],
-                                             foreground: foregroundBySurface, backgroundWork: [])
-                finishAutoHibernation(.init(project: project.id, panes: panes), foreground: nil, after: after)
-            }
-            return
-        }
-
+        guard !rests.isEmpty else { return }
         autoHibernationPassStartedAt = now
-        let allSurfaces = surfaces.values.flatMap { $0 }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let probed = Self.probePanes(allSurfaces, zmxPath: zmx)
+            var decided: [(UUID, [UUID: AgentCore.PaneRest])] = []
+            if case .candidates(let ids)? = try? core.call(.autoCandidates(after: after, projects: uses)) {
+                for id in ids {
+                    guard let use = uses.first(where: { $0.id == id }), let asks = rests[id],
+                          case .rests(let read)? = try? core.call(.readRests(panes: asks.map(\.1))),
+                          read.count == asks.count,
+                          case .decision(true)? = try? core.call(.shouldHibernate(project: use, panes: read, after: after)),
+                          let projectID = UUID(uuidString: id)
+                    else { continue }
+                    decided.append((projectID, Dictionary(uniqueKeysWithValues: zip(asks.map(\.0), read))))
+                }
+            }
+            let asked = rests.mapValues { Dictionary(uniqueKeysWithValues: $0.map { ($0.0, $0.1.facts.status) }) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                // No answer is "unknown", never "idle": try again next minute.
-                guard let probed else { self.autoHibernationPassStartedAt = nil; return }
-                let foreground = probed.foreground
-                var pending: [AutoHibernationCandidate] = []
-                for project in candidates {
-                    var panes = self.eligibilityPanes(surfaces[project.id] ?? [], foreground: foreground,
-                                                      backgroundWork: probed.backgroundWork)
-                    // Anything a screen read cannot excuse ends it here.
-                    if panes.contains(where: {
-                        HibernationEligibility.keepsAwake($0.facts)
-                            && !HibernationEligibility.needsPromptBox($0.facts)
-                    }) { continue }
-                    for index in panes.indices where HibernationEligibility.needsPromptBox(panes[index].facts) {
-                        let id = panes[index].surface
-                        // Never the store scan here, once a minute on main.
-                        if let found = self.knownResumableSession(for: id, using: foreground) {
-                            panes[index].agent = (found.kind, found.session,
-                                                  self.harnessConfigDirectory(for: id, kind: found.kind))
-                        } else {
-                            panes[index].lookup = self.resumeLookupTarget(for: id, using: foreground)
-                        }
-                    }
-                    pending.append(.init(project: project.id, panes: panes))
-                }
-                DispatchQueue.global(qos: .utility).async { [weak self] in
-                    var read = pending
-                    for index in read.indices { read[index].readAgents(zmxPath: zmx) }
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.autoHibernationPassStartedAt = nil
-                        for candidate in read {
-                            self.finishAutoHibernation(candidate, foreground: foreground, after: after)
-                        }
-                    }
+                self.autoHibernationPassStartedAt = nil
+                for (projectID, read) in decided {
+                    self.finishAutoHibernation(projectID, rests: read, statuses: asked[projectID.uuidString] ?? [:])
                 }
             }
         }
     }
 
-    /// Each pane with its hook state, and the foreground command from
-    /// `foreground`. A pane with no session there has no entry, which reads
-    /// as not probed.
-    private func eligibilityPanes(_ surfaces: [UUID], foreground: [UUID: String],
-                                  backgroundWork: Set<UUID>) -> [AutoHibernationCandidate.Pane] {
-        surfaces.map { id in
-            .init(surface: id,
-                  facts: .init(foreground: foreground[id],
-                               agentStatus: agentState(for: id).status,
-                               hasBackgroundWork: backgroundWork.contains(id)))
-        }
-    }
-
-    private func shouldAutoHibernate(_ project: ProjectRuntime, after: TimeInterval,
-                                     transcripts: [Date], isBusy: Bool, now: Date) -> Bool {
-        HibernationPolicy.shouldHibernate(
-            idleFor: HibernationPolicy.idleFor(now: now, lastUsedAt: project.lastUsedAt,
-                                               transcripts: transcripts),
-            hibernateAfter: after, isBusy: isBusy, isActive: false,
-            isHibernated: project.isHibernated,
-            autoDisabled: autoHibernateDisabled?(project) ?? false,
-            isHome: project.isHome, isKept: project.keptAwake)
-    }
-
-    /// Back on main with everything read. All of it is re-checked: a
-    /// minute's worth of world happened meanwhile.
-    private func finishAutoHibernation(_ candidate: AutoHibernationCandidate,
-                                       foreground: [UUID: String]?, after: TimeInterval) {
-        guard let project = workspace.projects.first(where: { $0.id == candidate.project }),
-              !projectsOnScreen.contains(project.id) else { return }
-        // A pane added since is unexamined, and a hook may have reported
-        // since the screens were read.
+    /// Back on main with the core's yes. Re-checked: a minute's worth of
+    /// world happened meanwhile, and a hook that has spoken since makes this
+    /// pass's reading stale (the next one decides).
+    private func finishAutoHibernation(_ projectID: UUID, rests: [UUID: AgentCore.PaneRest],
+                                       statuses: [UUID: AgentCore.State?]) {
+        guard let project = workspace.projects.first(where: { $0.id == projectID }),
+              !project.isHibernated, hibernationsInProgress[projectID] == nil,
+              !projectsOnScreen.contains(projectID) else { return }
         let current = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
-        guard Set(current) == Set(candidate.panes.map(\.surface)) else { return }
-        let busy = candidate.panes.contains { pane in
-            var facts = pane.facts
-            facts.agentStatus = agentState(for: pane.surface).status
-            return HibernationEligibility.keepsAwake(facts)
-        }
-        let transcripts = Dictionary(uniqueKeysWithValues: candidate.panes.compactMap { pane in
-            pane.transcript.map { (pane.surface, $0) }
-        })
-        guard shouldAutoHibernate(project, after: after, transcripts: Array(transcripts.values),
-                                  isBusy: busy, now: Date()) else { return }
-        // What the store scan found, so the capture does not scan again.
-        for pane in candidate.panes where pane.lookup != nil {
-            if let agent = pane.agent {
-                rememberLookedUpSession(agent.session, kind: agent.kind, for: pane.surface)
+        guard Set(current) == Set(rests.keys) else { return }
+        guard current.allSatisfy({
+            agentState(for: $0).status.flatMap(AgentCore.State.init(status:)) == statuses[$0] ?? nil
+        }) else { return }
+        var lastActivity: [UUID: Date] = [:]
+        var foreground: [UUID: String] = [:]
+        for (id, rest) in rests {
+            if let at = rest.transcriptAt { lastActivity[id] = Date(timeIntervalSince1970: at) }
+            switch rest.front {
+            case .shell: foreground[id] = ""
+            case .tool(let name, _): foreground[id] = name
+            case .unknown: break
             }
         }
         ZettyLog.lifecycle.log("hibernate-after: putting \(project.name) away")
         hibernateProject(project, confirmIfBusy: false,
-                         handoffs: .automatic(transcripts: transcripts,
-                                              foreground: foreground ?? foregroundBySurface))
+                         handoffs: .automatic(lastActivity: lastActivity, foreground: foreground))
     }
 }

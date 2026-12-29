@@ -1013,7 +1013,11 @@ here too). How each is carried out:
   new session's first turn with no zettyd hooks installed.
 - **Hibernate and wake run on the agent core** (`hibernate.rs` and
   `wake.rs` drive `zetty_agent_core::{hibernate, wake}`; the app's
-  behavior is `hibernation-handoffs.md`). The CLI's busy check comes first
+  behavior is `hibernation-handoffs.md`). Since agent-core Task 24 the app
+  drives the same core through the bridge for its own projects, server
+  panes included (the core's `ZmxPaneHost` routes a server-registered
+  session's `send`, `historyVT` and pids through `ZmxRunner.servers`), so
+  both sides share one implementation; what follows is zettyd's own path. The CLI's busy check comes first
   (an agent in front counts as busy; `--self`'s pane does not).
   `Hibernate { project, handoff, own }` refuses Home ("Home can't be
   hibernated", the app's words; zettyd holds no window, so "the only

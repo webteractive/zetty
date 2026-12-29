@@ -35,7 +35,7 @@ public enum ZmxMigrationPolicy {
         /// A shell at its prompt has jobs on its terminal, running in the
         /// background or stopped (`ForegroundProcess.shellHasJobs`).
         public var shellHasJobs: Bool
-        /// An agent's prompt box reads empty (`PromptBox.boxIsEmpty`): no
+        /// An agent's prompt box reads empty (the core's `prompt_box::box_is_empty`): no
         /// draft, and no question's menu in its place. nil when not read.
         public var promptBoxEmpty: Bool?
         /// An agent pane has a conversation it can be resumed on.
@@ -167,9 +167,9 @@ public enum ZmxMigrationPolicy {
             if mode != .forced {
                 // The hibernation rule, not a second one: a Claude its hooks
                 // prove at rest, with nothing of its own still running.
-                let quiet = HibernationEligibility.handsOffQuietly(.init(
+                let quiet = BusyPaneGate.handsOffQuietly(
                     foreground: foreground, agentStatus: pane.agentStatus,
-                    hasBackgroundWork: pane.hasBackgroundWork))
+                    hasBackgroundWork: pane.hasBackgroundWork)
                 guard quiet else { return .wait(.busy(foreground)) }
                 guard pane.resumable else { return .wait(.noConversation) }
                 // The status alone cannot tell a Claude idle at its prompt

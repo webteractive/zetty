@@ -371,6 +371,7 @@ extension TerminalViewController {
             })
         }
         let ids = candidates.map(\.surfaceID)
+        let core = agentCore
         DispatchQueue.global(qos: .utility).async { [weak self] in
             // Its own reading: the probe's map stops while no Zetty window is
             // on screen, which is when panes come to rest.
@@ -379,12 +380,13 @@ extension TerminalViewController {
             // question's menu keeps it where it is.
             var boxEmpty: [UUID: Bool] = [:]
             for id in ids {
-                guard let command = probed?.foreground[id], let agent = AgentKind(rawValue: command),
+                guard let core, let command = probed?.foreground[id], AgentKind(rawValue: command) != nil,
                       let candidate = candidates.first(where: { $0.surfaceID == id }),
-                      let history = ZmxRunner.historyVT(session: candidate.session, zmxPath: zmx,
-                                                        timeout: ZmxRunner.teardownCallTimeout)
+                      case .box(let empty, let unread)? = try? core.call(.boxEmpty(session: candidate.session,
+                                                                                    harness: command)),
+                      !unread   // unread stays nil, which waits as unprobed
                 else { continue }
-                boxEmpty[id] = PromptBox.boxIsEmpty(vtScreen: PromptBox.tail(of: history), agent: agent)
+                boxEmpty[id] = empty
             }
             DispatchQueue.main.async {
                 guard let self else { return }

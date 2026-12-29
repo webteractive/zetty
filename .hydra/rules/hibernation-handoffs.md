@@ -1,8 +1,13 @@
 ---
 paths:
-    - "Sources/ZettyCore/Hibernation/**"
+    - "Server/crates/zetty-agent-core/src/hibernate.rs"
+    - "Server/crates/zetty-agent-core/src/auto_hibernate.rs"
+    - "Server/crates/zetty-agent-core/src/wake.rs"
+    - "Server/crates/zetty-agent-core/src/records.rs"
+    - "Server/crates/zetty-agent-core/src/compact.rs"
+    - "Server/crates/zetty-model/src/handoff.rs"
+    - "Server/crates/zetty-model/src/prompt_box.rs"
     - "App/Sources/App/Handoff*.swift"
-    - "App/Sources/App/AgentTranscript.swift"
     - "App/Sources/App/TerminalViewController+Handoffs.swift"
 commands:
     - "zetty hibernate"
@@ -24,15 +29,21 @@ they all have, and waking resumes each compacted conversation.
 `hibernate-after` reaches projects whose agents are idle. Spec:
 `docs/superpowers/specs/2026-10-07-hibernation-handoffs-design.md` (it
 describes the first design, a headless fork after an instant hibernate; both
-halves were overturned, see below). Pure logic is in `ZettyCore/Hibernation/`;
-the app layer is `HandoffCompactor`, `ZmxRunner.compact`, `HandoffStore`,
-`HandoffBanner`, `AgentTranscript` and `TerminalViewController+Handoffs.swift`.
-Zetty's own server (`zetty-server.md`, "Hibernate and wake run on the agent core") ports the
-compaction and wake rules to Rust (`zetty-model`'s `prompt_box` and
-`handoff`, the agent core's `compact.rs` (`crates/zetty-agent-core`) and
-`hibernate.rs`, `wake.rs` and `records.rs`, which `zettyd` drives; the prompt-box
-fixtures are shared): a change to the keys, timings, markers, failure words
-or wake line here changes those too. `hibernate-after`'s rules are the agent
+halves were overturned, see below). **Every rule here runs in Rust** since
+2026-12-29 (agent-core plan, Task 24): `zetty-model`'s `prompt_box` and
+`handoff`, and the agent core's (`crates/zetty-agent-core`) `compact.rs`,
+`hibernate.rs`, `wake.rs`, `records.rs` and `auto_hibernate.rs`. The app
+links the core and asks it over the bridge (`hibernate`, `cancelHibernate`,
+`hibernationState`, `planWake`, `planPaneWake`, `consumeOnEvent`,
+`unmarkWake`, `autoCandidates`, `readRests`, `shouldHibernate`, `teardown`,
+`records`, `deleteRecord`); zettyd drives the same code for server panes. The
+Swift copies (`HibernationEligibility`, `HandoffCompaction`, `HandoffWake`,
+`PromptBox`, `HibernationTeardown`, `HandoffCompactor`, `HandoffStore`,
+`AgentTranscript`) are gone. What is left in the app is
+`TerminalViewController+Handoffs.swift` (the run's state, rechecks before
+putting away, the records cache, the wake-line holds) and `HandoffBanner`.
+The prompt-box fixtures live in
+`Server/crates/zetty-model/tests/fixtures/promptbox`. `hibernate-after`'s rules are the agent
 core's `auto_hibernate.rs`, which zettyd's own timer runs for server projects
 (`zetty-server.md`, "Settings and hibernate-after").
 Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
@@ -45,8 +56,8 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   spec's "a handoff never blocks the hibernate", which was an assumption
   carried over from Tinker and never his decision). `hibernateProject` only
   STARTS the attempt when there is an agent to ask (`beginHibernation`); the
-  old body is `putAway`, reached when `HibernationPreparation` answers
-  `.putAway`. With nobody to ask (no agent, `--no-handoff`, handoffs off) it
+  old body is `putAway`, reached when the core's run finishes
+  `put_away` (`hibernationFinished`, then `finishHibernation`'s rechecks). With nobody to ask (no agent, `--no-handoff`, handoffs off) it
   is put away at once, as before.
 - **Why the other order went.** Put away first and handed off afterwards, a
   wake inside that window silently resumed the old conversation, and a
@@ -63,9 +74,12 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   pane, and nothing of ours is running to stop. That is the price of doing it
   in the chat, and it applies to `hibernate-after` too: come back mid-way and
   the project stays awake with a summarised conversation.
-- **Nothing is on disk until `putAway`.** Records live in
-  `HibernationInProgress` and `HandoffStore.save` writes them at the last
-  moment, so a quit or a cancel mid-way leaves nothing to sweep.
+- **Records are the core's, written as each pane hands off**
+  (`~/.zetty/handoffs/<pane>.json`, `records.rs`). A run that ends any other
+  way than put away (cancelled, a failure, a recheck that finds the project
+  changed) has the app delete the records it wrote that were never woken
+  (`discardHandoffs(of:since:)`), so nothing is left waiting for a project
+  that stayed awake.
 - **One failure leaves the project awake, at once** (`.leftAwake`), and the
   others stop being waited on. The project is marked `keptAwake`, or
   `hibernate-after` would try again every minute. `handoffFailures` carries
@@ -79,7 +93,8 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 - **An idle Claude is not busy to a hibernate somebody asks for** (Glen,
   2026-10-18: "Idle claude should not be busy"). Its conversation is handed
   off rather than discarded, so the GUI's dialog and the CLI's `--force`
-  leave it out (`panesHandingOffQuietly`, `HibernationEligibility.handsOffQuietly`):
+  leave it out (`panesHandingOffQuietly`, `BusyPaneGate.handsOffQuietly`, twin of the
+  core's `busy::hands_off_quietly`, kept in Swift because the GUI asks on main):
   foreground `claude`, hook status `idle` or `needsAttention`, and no work of
   its own still running. Everything else is still busy, the pane that asked
   is left out as before (`--self`, below), and nothing is spared under
@@ -100,9 +115,10 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   of the busy check, and nothing is typed into it: its Claude is running the
   command that asked, and a `/compact` typed under that turn stays in the box
   unsent (seen 2026-10-17). The answer is `.text` with a
-  `HandoffCompaction.SelfCompaction`: `compact` when it has a record, `none`
-  when it leaves no handoff. Its job (`compactsItself`) only watches the
-  transcript (`HandoffCompactor.awaitOwnCompaction`), with no screen reads,
+  `SelfCompaction`: `compact` when it has a record, `none`
+  when it leaves no handoff, from the core's `hibernating(compactSelf)` asked
+  off main. Its job only watches the
+  transcript (`compact::await_own`), with no screen reads,
   since until the command returns the pane looks like an agent at rest. The
   mod compacts and the wait ends; if it cannot, it calls the hibernation off
   with `zetty wake`. A project with no record to wait on is put away a turn
@@ -117,7 +133,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 ## The agent compacts its own chat
 
 - **`/compact <instructions>` for Claude, `/compact` for Codex, typed into
-  the live pane** (`HandoffCompaction.line`, `ZmxRunner.compact`). Glen asked
+  the live pane** (`handoff::compaction_line`, `compact::compact`). Glen asked
   for it on 2026-10-08 in place of the fork: it is visible in the chat, it
   needs no second process and no `-p`, and the compacted conversation IS the
   handoff, so there is no file and nothing for a fresh agent to be pointed
@@ -127,7 +143,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   and an idle agent". Both are now handled explicitly, below, rather than
   avoided.
 - **A box that holds a draft or a question is never typed over.** The line
-  would join the draft, or answer the question. `PromptBox.boxIsEmpty` is
+  would join the draft, or answer the question. `prompt_box::box_is_empty` is
   read first, before anything is sent, and a box that is not empty is a
   failure with that reason: the project stays awake and the person decides.
   Nothing is cleared that somebody typed.
@@ -183,10 +199,10 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   once with "the request sat in its prompt box unsent".
 - **The instructions are one short line.** A newline would submit half of
   it, and Claude folds a long paste into a `[Pasted text]` chip that a slash
-  command would take as its whole argument. `HandoffCompactionTests` holds
+  command would take as its whole argument. The core's `handoff` tests hold
   the length under 500.
 - **Done is read off the transcript, not the screen**
-  (`HandoffCompaction.hasCompacted`): Claude appends
+  (`handoff::has_compacted`): Claude appends
   `{"type":"system","subtype":"compact_boundary"}` and Codex
   `{"type":"compacted"}`, as each prints that it is done. Only what the file
   gained since the request is read. Claude's took 8 to 12 seconds on a small
@@ -195,13 +211,13 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   stopped without one.** Every 5 seconds: no `Compacting…` line in the 12
   lines above the input and an empty box, three readings in a row, is "it
   did not compact". **Counted from the input, not the screen's bottom**
-  (`PromptBox.aboveInput`): beneath Claude's box sit its status line, the
+  (`prompt_box`'s `above_input`): beneath Claude's box sit its status line, the
   permission mode and hook output, and above it a tip under the working
   line and any plugin's band (warden's runs to four rows). Twelve lines up
   from the bottom lost the working line behind them: warden's compaction
   was given up on at 66 seconds and had compacted anyway (2026-10-16), so
   the retry found it done.
-- **`⎿  Compacted` on screen is not a rest** (`PromptBox.showsCompacted`).
+- **`⎿  Compacted` on screen is not a rest** (`prompt_box::shows_compacted`).
   Claude writes `compact_boundary` to the transcript late and out of
   order: warden's was stamped 08:16:43, ahead of the `/compact` record
   stamped a minute earlier, and the poll had still not read it at
@@ -213,17 +229,17 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   a wrong transcript ends here, as a failure after 15 seconds, not as a
   5-minute wait.
 - **A conversation already compact is a handoff already**
-  (`HandoffCompaction.needsCompaction`, read off the transcript's tail): its
+  (`handoff::needs_compaction`, read off the transcript's tail): its
   last compaction has no agent reply after it. That is a project woken and
   put away again with nothing said in between, and nothing is typed into
   it. Asked anyway, Claude answers "Not enough messages to compact" and
   writes no marker, which read as "it did not compact" and left the project
   awake, the first time a project was hibernated twice. That answer on the
-  screen is also taken as done (`PromptBox.saysNothingToCompact`), for
+  screen is also taken as done (`prompt_box::says_nothing_to_compact`), for
   whatever the transcript check does not foresee. One exchange after a
   compaction IS enough for Claude to compact again.
 - **A cleared or brand-new chat is skipped, and skipping is not failing**
-  (`HandoffConversation.hasReply`, read off-main). It has a session and
+  (`handoff::has_reply`). It has a session and
   nothing to compact. The sign is the AGENT having replied: after a `/clear`
   a Claude transcript opens with `user` lines that are the command's own
   output. A fresh Codex writes no rollout until its first message, so it has
@@ -232,7 +248,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 - **Every agent pane of a project compacts at once** (Glen, 2026-10-08).
   There was a cap of two, to spare one login's rate limit; a project with
   many agents now spends that many turns together.
-- **Nothing to kill at quit.** `HandoffCompactor` only asks and waits. A quit
+- **Nothing to kill at quit.** The core only asks and waits. A quit
   mid-way leaves the project awake and nothing on disk; whatever was
   compacting finishes or dies with its session.
 - **Without hooks a working Claude is not known to be working.** Its box
@@ -256,7 +272,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 ## Waking
 
 - **A pane with a record resumes its conversation; any other is a plain
-  shell** (`HandoffWake.plan`). The line is the ordinary resume line with a
+  shell** (the core's `planWake`, `handoff::wake_plan`). The line is the ordinary resume line with a
   first message (`claude --resume <id> '<wake line>'`, `codex resume <id>
   '<wake line>'`), so the agent says where things stand instead of sitting
   silent. It carries the pane's login like every resume.
@@ -267,7 +283,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   `CLAUDE_CONFIG_DIR`/`CODEX_HOME`, and every account's directory
   (`AgentSessionLookup.conversationExists`: Claude's
   `projects/*/<id>.jsonl`, Codex's `sessions/**/rollout-*-<id>.jsonl`). Found
-  nowhere, the pane gets `HandoffWake.freshCommand` instead, under the same
+  nowhere, the pane gets `lines::fresh_command` instead, under the same
   login, and shows "Starting agent…". A store that can't be read counts as
   "may have it", so a failed look never throws a handoff away. All three
   wake paths use it (`queueHandoffWake`, the single-pane wake, and a handoff
@@ -297,7 +313,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   kinds of thing.
 - **The handoffs not picked wait, and belong to the PROJECT.** A record names
   its project and carries the conversation's title, because the pane it
-  came from is gone once the layout is collapsed. `HandoffStore.sweep` keeps
+  came from is gone once the layout is collapsed. `records.rs`'s `sweep` (asked through `sweepHandoffs`) keeps
   a record while its project exists; ownership by pane, which every other
   per-pane file uses, would delete the waiting ones at the next sweep.
 - **A record names its project by `settingsKey`, never by id.** A
@@ -331,7 +347,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   on the hibernated screen, and its stale line was still queued for
   whatever that pane was woken as next.
 - **A handoff is titled by its conversation, then by its pane.** The
-  harness's own title (`HandoffConversation.title`, Claude's `ai-title`)
+  harness's own title (`handoff::title`, Claude's `ai-title`)
   names what the record will resume. Where no hook names a pane's session,
   the pane and the conversation matched to it can differ, and a pane's
   title then listed one chat under another's name.
@@ -343,7 +359,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   the whole layout back** (`queueHandoffWakes`), each agent pane resuming
   its own handoff: a script that names a pane expects it to exist.
   `--fresh` and `--shell` apply to every pane alike there
-  (`HandoffWake.Choice`, carried beside the wake in `handoffWakeChoices`
+  (`HandoffWakeChoice`, carried beside the wake in `handoffWakeChoices`
   because a wake can be deferred behind a teardown or happen in place).
   `singlePaneWakes` is what tells `queueHandoffWakes` a picked wake has
   already decided.
@@ -360,10 +376,11 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   loading state instead of that command paste"). The start line is long
   (`cd … && claude --resume '…' '<wake line>'`) and was watched being typed
   into a shell. The cover is `ReloadingOverlay`, the refresh button's, with
-  its two rules: a CHILD of the terminal view, and lifted only after the
-  agent has stayed in the foreground for `agentReadySightings` polls AND
-  drawn its input below the typed line (`agentHasDrawnInput`; the
-  sightings alone lifted it mid-load on claude 2.1.302). It
+  its rule of being a CHILD of the terminal view. It lifts once the pane's
+  agent reports a state other than the one it had when covered (its hooks,
+  or zettyd's feed for a server pane): a process seen in front lifted it
+  mid-load on claude 2.1.302, and the screen read that replaced that went
+  with the Swift prompt box (2026-12-29). Without hooks, the timeout. It
   goes up in `injectStartupCommandIfPending`, before the grace period the
   line waits out, which is what lets a frame draw first. After 30 seconds
   with no agent it lifts anyway, so a line that failed is seen.
@@ -407,7 +424,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 
 ## hibernate-after
 
-- **`HibernationEligibility.keepsAwake` replaced "any foreground process is
+- **`auto_hibernate::keeps_awake` replaced "any foreground process is
   busy"**, which exempted every project with an agent open. A working agent,
   one waiting on the person, a draft in the prompt box and a non-agent command
   still keep a project awake. An agent PROVEN to be at rest, at an empty
@@ -430,25 +447,25 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   keeps its helpers in groups of their own, on the terminal. A detached
   process further DOWN is not either: a browser an MCP server launched hangs
   off that helper and is not work. Subagents run inside Claude's process, so
-  they are caught by the clock instead: `AgentTranscript` takes the newest of
+  they are caught by the clock instead: the core's `transcripts.rs` takes the newest of
   the session's transcript and `<session>/subagents/*`.
 - **Codex runs its commands under a shared daemon, not under the pane**
   (`codex` → a `codex` daemon with ppid 1 → the command). The process table
   shows nothing beneath the pane, so its screen is read instead: while a
   command runs the working line carries `1 background terminal running`, and
   at rest the line above the composer reads `1 background terminal running ·
-  /ps to view · /stop to close`. `PromptBox` refuses either as empty, which is
+  /ps to view · /stop to close`. `prompt_box` refuses either as empty, which is
   what keeps such a project awake.
 - **A hibernate somebody asks for uses its own, looser busy rule**: an idle
   Claude is spared, but nothing else this section excuses is (see "An idle
   Claude is not busy" above).
 - **Codex's hook cannot tell working from idle** (its one hook is turn ended),
-  so `PromptBox.isCodexComposerEmpty` is what keeps a working Codex awake: it
+  so `prompt_box::is_codex_composer_blank` is what keeps a working Codex awake: it
   refuses any screen with an `esc to interrupt` line. That line is drawn FAINT,
   so it is searched for with faint text kept. Claude's box, by contrast, is the
   same empty `❯` while Claude works; there the hook status is the guard, and the
   fixture test asserts the box reads empty on purpose.
-- **The fixtures are real screens** (`Tests/ZettyCoreTests/Fixtures/promptbox`,
+- **The fixtures are real screens** (`Server/crates/zetty-model/tests/fixtures/promptbox`,
   `zmx history --vt`, about one screen each because both harnesses draw on the
   alternate screen). Re-capture them when a harness changes its prompt.
 - **The pass never trusts `foregroundBySurface`.** `pollForegroundAgents`
@@ -481,9 +498,9 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   teardown.
 - **Codex's commands outlive its pane**, being the daemon's: a `sleep` Codex
   had started was still running after its project was hibernated. So a Codex
-  pane is told to stop first (`HibernationTeardown.Plan.stopFirst`,
-  `ZmxRunner.stopCodexTerminals`): the screen is read and only what it calls
-  for is typed (`PromptBox.codexStopStep`), Escape if a turn is running, then
+  pane is told to stop first (the core's `teardown`, which
+  `ZmxRunner.stopCodexTerminals` and the hibernate teardown ask): the screen is read and only what it calls
+  for is typed (`prompt_box::codex_stop_step`, `hibernate::stop_codex_terminals`), Escape if a turn is running, then
   `/stop` ("Stopping all background terminals") if a terminal is.
 - **Escape interrupts the turn, not the command.** After it the command was
   still running and the screen showed the `/stop` hint; that is why there are
@@ -500,7 +517,7 @@ Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
   it only because Ghostty encodes the key for the protocol; `zmx send` writes
   raw bytes. The bare byte is kept as a second try.
 - **Which panes hold Codex is read at the moment a session ends**
-  (`ZmxRunner.stopCodexTerminals(in:)`, `HibernationTeardown.codexSessions`),
+  (`ZmxRunner.stopCodexTerminals(in:)` → the core's `teardown`, `hibernate::codex_panes`),
   from a bounded `zmx list` and `ps`, never from the probe's map. The plan
   used to name them, and that failed two ways: a closed pane's plan carries
   no reading, so closing a Codex pane left its commands running; and the map

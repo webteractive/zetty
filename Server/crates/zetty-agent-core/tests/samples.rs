@@ -30,9 +30,12 @@ const CORE_REQUEST: &[&str] = &[
     "note_input",
     "records",
     "delete_record",
+    "unmark_wake",
     "prune",
     "note_finished",
     "box_empty",
+    "read_rests",
+    "teardown",
 ];
 
 const CORE_REPLY: &[&str] = &[
@@ -57,6 +60,8 @@ const CORE_REPLY: &[&str] = &[
     "records",
     "finish_noted",
     "box",
+    "rests",
+    "teardown",
     "error",
 ];
 

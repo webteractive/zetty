@@ -17,7 +17,7 @@ use zetty_model::agents::Harness;
 
 fn fixture(name: &str) -> String {
     let path = format!(
-        "{}/../../../Tests/ZettyCoreTests/Fixtures/promptbox/{name}.vt",
+        "{}/../zetty-model/tests/fixtures/promptbox/{name}.vt",
         env!("CARGO_MANIFEST_DIR")
     );
     String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned()

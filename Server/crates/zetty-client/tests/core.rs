@@ -26,6 +26,8 @@ struct Host {
     replies: AtomicUsize,
     /// What the prompt box holds; empty for none.
     draft: Mutex<String>,
+    /// The screen cannot be read.
+    blind: Mutex<bool>,
 }
 
 fn malloced(s: &str) -> *mut c_char {
@@ -60,6 +62,7 @@ unsafe extern "C" fn host_call(ctx: *mut c_void, request: *const c_char) -> *mut
             serde_json::json!({"type": "ps", "output": output})
         }
         "session_pid" => serde_json::json!({"type": "pid", "pid": 100}),
+        "screen" if *host.blind.lock().unwrap() => serde_json::json!({"type": "screen"}),
         "screen" => {
             let rule = "─".repeat(40);
             let line = "cd '/w' && claude --resume 'abc'";
@@ -357,6 +360,120 @@ fn the_box_is_read_through_the_core() {
     assert_eq!(
         call(o.core, ask),
         serde_json::json!({"type": "box", "empty": false})
+    );
+    // SAFETY: opened above, closed once.
+    unsafe { zcore_close(o.core) };
+}
+
+#[test]
+fn a_teardown_exits_idle_shells_and_lists_every_session() {
+    let host = Host::default();
+    let o = open(&host);
+    let reply = call(
+        o.core,
+        serde_json::json!({
+            "type": "teardown",
+            "panes": [
+                {"session": "zetty-aaaaaaaa"},
+                {"session": "zetty-bbbbbbbb", "status": "running"},
+            ],
+            "exits": true,
+        }),
+    );
+    assert_eq!(
+        reply,
+        serde_json::json!({
+            "type": "teardown",
+            "exit": ["zetty-aaaaaaaa"],
+            "all": ["zetty-aaaaaaaa", "zetty-bbbbbbbb"],
+        })
+    );
+    // Only the resting shell is asked to leave; a running agent's is not.
+    assert_eq!(
+        *host.sent.lock().unwrap(),
+        vec!["\u{5}\u{15}exit\r".to_owned()]
+    );
+    // SAFETY: opened above, closed once.
+    unsafe { zcore_close(o.core) };
+}
+
+#[test]
+fn a_teardown_types_nothing_into_an_agent_or_a_closed_pane() {
+    let host = Host::default();
+    *host.claude_up.lock().unwrap() = true;
+    let o = open(&host);
+    let ask = |exits: bool| serde_json::json!({"type": "teardown", "panes": [{"session": "zetty-aaaaaaaa"}], "exits": exits});
+    assert_eq!(call(o.core, ask(true))["exit"], serde_json::json!([]));
+    *host.claude_up.lock().unwrap() = false;
+    assert_eq!(call(o.core, ask(false))["exit"], serde_json::json!([]));
+    assert!(host.sent.lock().unwrap().is_empty());
+    // SAFETY: opened above, closed once.
+    unsafe { zcore_close(o.core) };
+}
+
+#[test]
+fn rests_are_read_through_the_core() {
+    let host = Host::default();
+    let o = open(&host);
+    let ask = serde_json::json!({
+        "type": "read_rests",
+        "panes": [{
+            "facts": {"pane": PANE, "harness": "claude", "status": "idle", "cwd": "/w"},
+            "session": "zetty-aaaaaaaa",
+        }],
+    });
+    let shell = call(o.core, ask.clone());
+    assert_eq!(shell["type"], "rests", "{shell}");
+    assert_eq!(shell["rests"][0]["front"]["kind"], "shell", "{shell}");
+    assert_eq!(shell["rests"][0]["background_work"], false);
+
+    *host.claude_up.lock().unwrap() = true;
+    let agent = call(o.core, ask);
+    assert_eq!(agent["rests"][0]["front"]["kind"], "tool", "{agent}");
+    assert_eq!(agent["rests"][0]["status"], "idle");
+    // An idle agent's box is read: an empty one does not keep it awake.
+    assert_eq!(agent["rests"][0]["prompt_box_empty"], true, "{agent}");
+    // SAFETY: opened above, closed once.
+    unsafe { zcore_close(o.core) };
+}
+
+#[test]
+fn a_wake_never_typed_leaves_its_handoff_waiting_again() {
+    let host = Host::default();
+    let o = open(&host);
+    let pane = "11111111-2222-3333-4444-555555555555".to_uppercase();
+    let dir = o._dir.path().join("handoffs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = serde_json::json!({
+        "surface": pane, "agent": "claude", "sessionID": "3ae3d7f2-9cbe-4bff-bfc8-0b9a01597c2e",
+        "cwd": "/w", "requestedAt": 100.0, "project": "p", "wake": "resume",
+    });
+    std::fs::write(dir.join(format!("{pane}.json")), record.to_string()).unwrap();
+
+    let answer = call(
+        o.core,
+        serde_json::json!({"type": "unmark_wake", "panes": [pane]}),
+    );
+    assert_eq!(answer["type"], "done", "{answer}");
+    let records = call(o.core, serde_json::json!({"type": "records"}));
+    assert_eq!(records["records"].as_array().unwrap().len(), 1, "{records}");
+    assert!(records["records"][0].get("wake").is_none(), "{records}");
+    // SAFETY: opened above, closed once.
+    unsafe { zcore_close(o.core) };
+}
+
+#[test]
+fn an_unreadable_box_says_it_was_not_read() {
+    let host = Host::default();
+    let o = open(&host);
+    *host.blind.lock().unwrap() = true;
+    let ask =
+        serde_json::json!({"type": "box_empty", "session": "zetty-1a2b3c4d", "harness": "claude"});
+    // Empty for a caller that only fears losing a draft (the restart); the
+    // zmx move reads `unread` and waits instead.
+    assert_eq!(
+        call(o.core, ask),
+        serde_json::json!({"type": "box", "empty": true, "unread": true})
     );
     // SAFETY: opened above, closed once.
     unsafe { zcore_close(o.core) };

@@ -69,7 +69,7 @@ public enum ForegroundProcess {
     /// off that helper, and is not work that should hold the project awake
     /// (hibernating closes it with everything else beneath the agent). False for an idle shell, whose own jobs
     /// are not this. Codex is never seen here at all: it runs its commands
-    /// under a shared daemon, not under the pane (`PromptBox` reads its
+    /// under a shared daemon, not under the pane (the core's prompt-box reader reads its
     /// screen for that).
     public static func hasDetachedWork(forSessionPID sessionPID: Int32, psOutput: String) -> Bool {
         hasDetachedWork(forSessionPID: sessionPID, in: parse(psOutput))

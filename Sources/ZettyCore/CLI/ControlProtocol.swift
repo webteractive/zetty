@@ -119,7 +119,7 @@ public enum ControlRequest: Equatable, Sendable {
     /// with an error naming them unless this is set. A socket request never
     /// raises a confirmation dialog — a modal on the main thread froze every
     /// zetty command until someone clicked it. A Claude at rest that will
-    /// hand off is not busy (`HibernationEligibility.handsOffQuietly`).
+    /// hand off is not busy (`BusyPaneGate.handsOffQuietly`).
     ///
     /// `handoff`: each Claude or Codex pane compacts its conversation into
     /// a handoff first unless this is false (`--no-handoff`), for a caller
@@ -131,7 +131,7 @@ public enum ControlRequest: Equatable, Sendable {
     /// mod's `/z-hibernate`). It is not refused as busy, and nothing is
     /// typed into it: it compacts its own conversation once its command has
     /// returned, and is waited on like the others. The answer is then
-    /// `.text` with a `HandoffCompaction.SelfCompaction`, which tells it
+    /// `.text` with a `SelfCompaction`, which tells it
     /// whether to.
     case hibernateProject(name: String, force: Bool = false, handoff: Bool = true, asker: String? = nil)
     /// Wake the named hibernated project: each pane with a handoff resumes
@@ -145,7 +145,7 @@ public enum ControlRequest: Equatable, Sendable {
     /// `background`: wake it without selecting it, so the screen doesn't
     /// move. Another Mac's window sends it (phase 4); encoded only when set,
     /// so a plain wake reads the same on every build.
-    case wakeProject(name: String, handoffs: HandoffWake.Choice = .resume, background: Bool = false)
+    case wakeProject(name: String, handoffs: HandoffWakeChoice = .resume, background: Bool = false)
     /// Create a Space (a user-defined sidebar section). `colorID` is a curated
     /// palette id and `glyph` an SF Symbol; both optional. Errors when the name
     /// is blank or already taken (case-insensitively). Response `.ok`.
@@ -165,7 +165,7 @@ public enum ControlRequest: Equatable, Sendable {
     case hibernateSpace(name: String, force: Bool = false, handoff: Bool = true)
     /// Wake every hibernated project in the named Space (`wake --space`). `.ok`.
     /// `handoffs` as for `wakeProject`, across every project in the Space.
-    case wakeSpace(name: String, handoffs: HandoffWake.Choice = .resume)
+    case wakeSpace(name: String, handoffs: HandoffWakeChoice = .resume)
     /// Close the targeted pane (its tab when it's the last pane), or the
     /// whole tab containing it when `wholeTab` is set.
     ///
@@ -318,9 +318,9 @@ extension ControlRequest: Codable {
             try container.decodeIfPresent(Bool.self, forKey: .handoff) ?? true
         }
         // Absent, or a word a newer CLI knows and this build does not: resume.
-        func decodeWake() throws -> HandoffWake.Choice {
+        func decodeWake() throws -> HandoffWakeChoice {
             try container.decodeIfPresent(String.self, forKey: .wake)
-                .flatMap(HandoffWake.Choice.init(rawValue:)) ?? .resume
+                .flatMap(HandoffWakeChoice.init(rawValue:)) ?? .resume
         }
         switch try container.decode(String.self, forKey: .command) {
         case "status": self = .status
@@ -1397,4 +1397,28 @@ public enum ControlWire {
     public static func decodeResponse(_ line: String) throws -> ControlResponse {
         try JSONDecoder().decode(ControlResponse.self, from: Data(line.utf8))
     }
+}
+
+/// How a woken pane's handoff comes back (`zetty wake --fresh|--shell`):
+/// the wire values zettyd's `Wake` and the core's `WakeChoice` share.
+public enum HandoffWakeChoice: String, Codable, Sendable, CaseIterable {
+    /// The agent's own conversation, compacted before it was put away.
+    case resume
+    /// The same harness under the same login, with a new conversation.
+    /// The compacted one stays in the harness's history.
+    case fresh
+    /// No agent: a shell at the pane's directory.
+    case shell
+}
+
+/// What a pane hibernating its own project (`hibernate --self`) is told.
+public enum SelfCompaction: String, Sendable {
+    /// Compact now; the project is put away once the transcript says so.
+    /// A conversation compacted already, with nothing said since, is a
+    /// handoff as it is: the project is put away without waiting, and the
+    /// asking session ends before it gets to try.
+    case compact
+    /// It leaves no handoff: `--no-handoff`, handoffs off, or no
+    /// conversation found for it. It is ended with the project.
+    case none
 }

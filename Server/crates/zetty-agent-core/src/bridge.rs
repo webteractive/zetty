@@ -11,24 +11,28 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use zetty_model::Id;
-use zetty_model::agents::{AgentBoard, AgentReport, AgentState, ApplyResult, Harness, PaneAgent};
+use zetty_model::agents::{
+    AgentBoard, AgentInfo, AgentReport, AgentState, ApplyResult, Harness, PaneAgent,
+};
 
 use crate::accounts::{AccountList, TargetEntry, targets};
-use crate::auto_hibernate::{AutoPass, PaneRest, ProjectUse, note_input, should_hibernate};
+use crate::auto_hibernate::{
+    AutoPass, PaneRest, ProjectUse, needs_prompt_box, note_input, should_hibernate,
+};
 use crate::busy::{BusyPane, hands_off_quietly};
 use crate::foreground::{PaneForeground, ProcessTable};
 use crate::hibernate::{
-    Compactor, HibernateKind, HibernatePane, HibernationRun, RunOutcome, SelfAnswer,
-    capture_records, save_put_away,
+    Compactor, EXIT_INPUT, HibernateKind, HibernatePane, HibernationRun, RunOutcome, SelfAnswer,
+    capture_records, codex_panes, save_put_away, stop_codex_terminals, teardown_plan,
 };
-use crate::lines::{WakeChoice, resume_login};
+use crate::lines::{WakeChoice, login_config_dir, resume_login};
 use crate::pane_handoff::{
     HandoffMode, HandoffRequest, HandoffStart, Handoffs, sweep_stale_briefs,
 };
 use crate::records::{HandoffRecord, RecordStore};
 use crate::restart::{PaneFacts, RestartStart, Restarts, short_id};
 use crate::seams::{CoreCtx, Event, Events, Pane, SystemClock};
-use crate::transcripts::conversation_exists;
+use crate::transcripts::{conversation_exists, modification_date};
 use crate::wake::{
     OnePaneWake, PaneStart, WakeLine, apply_wake, consumes_on_event, plan_one_pane, plan_pane,
     waiting_handoffs,
@@ -85,6 +89,23 @@ pub struct HibernateAsk {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_activity: Option<f64>,
+}
+
+/// A pane a `hibernate-after` pass reads (`ReadRests`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RestAsk {
+    pub facts: PaneFacts,
+    /// Its zmx session.
+    pub session: String,
+}
+
+/// A session being ended (`Teardown`), with its pane's hook state: an
+/// agent running or waiting on the person is never typed `exit` into.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TeardownAsk {
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<AgentState>,
 }
 
 /// A pane of a project being woken, and the account its shell runs as.
@@ -194,6 +215,12 @@ pub enum CoreRequest {
     DeleteRecord {
         pane: String,
     },
+    /// These panes' wake lines were never typed (their tab was not opened
+    /// before the project was put away again): each handoff is waiting to
+    /// be picked again, not on its way back. Answered with `Done`.
+    UnmarkWake {
+        panes: Vec<String>,
+    },
     /// The board forgets every pane but these (closed panes, hibernated
     /// projects). Answered with `Done`.
     Prune {
@@ -204,6 +231,26 @@ pub enum CoreRequest {
     NoteFinished {
         pane: String,
         at: f64,
+    },
+    /// Each pane as a `hibernate-after` pass needs it (zettyd's `rest`):
+    /// what is in front, whether it has work of its own running, when its
+    /// conversation was last written, and its box when that could change
+    /// the answer. Answered `Rests`, in order. Blocking.
+    ReadRests {
+        panes: Vec<RestAsk>,
+    },
+    /// Readies sessions to be ended: every Codex among them is told to stop
+    /// what it has running (its commands run under a shared daemon that
+    /// ending the session does not reach), and with `exits` each shell at
+    /// rest is typed `exit`. `together` stops the Codexes at once (the
+    /// quit, which waits on it). Answered `Teardown`; the host waits for
+    /// the `exit` sessions to go and kills what is left. Blocking.
+    Teardown {
+        panes: Vec<TeardownAsk>,
+        #[serde(default)]
+        exits: bool,
+        #[serde(default)]
+        together: bool,
     },
     /// Whether `harness`'s prompt box in the session is empty: the ⟳
     /// restart asks before it discards a draft or a question.
@@ -312,9 +359,20 @@ pub enum CoreReply {
         post: bool,
     },
     /// The box is empty; an unreadable screen reads as empty, as nothing
-    /// there can be shown to be lost.
+    /// there can be shown to be lost, and says so (`unread`) for a caller
+    /// that must wait rather than assume.
     Box {
         empty: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unread: bool,
+    },
+    Rests {
+        rests: Vec<PaneRest>,
+    },
+    /// The sessions typed `exit`, and every session asked about.
+    Teardown {
+        exit: Vec<String>,
+        all: Vec<String>,
     },
     /// The project as typing left it; `cancelled` when a hibernate of it
     /// was called off.
@@ -489,6 +547,8 @@ pub struct Core {
     records: RecordStore,
     runs: Arc<Mutex<HashMap<String, HibernationRun>>>,
     transfers: PathBuf,
+    /// Held while Codexes are told to stop one at a time.
+    codex_stop: Mutex<()>,
 }
 
 impl Core {
@@ -523,6 +583,7 @@ impl Core {
             },
             runs: Arc::new(Mutex::new(HashMap::new())),
             transfers: config.transfers_dir,
+            codex_stop: Mutex::new(()),
         }
     }
 
@@ -714,17 +775,39 @@ impl Core {
                 self.board.lock().unwrap().prune(&keeping);
                 CoreReply::Done
             }
-            CoreRequest::BoxEmpty { session, harness } => CoreReply::Box {
-                empty: self.pane(session).screen().map_or(true, |vt| {
-                    zetty_model::prompt_box::box_is_empty(&vt, &harness)
-                }),
+            CoreRequest::BoxEmpty { session, harness } => match self.pane(session).screen() {
+                Ok(vt) => CoreReply::Box {
+                    empty: zetty_model::prompt_box::box_is_empty(&vt, &harness),
+                    unread: false,
+                },
+                Err(_) => CoreReply::Box {
+                    empty: true,
+                    unread: true,
+                },
             },
+            CoreRequest::ReadRests { panes } => CoreReply::Rests {
+                rests: panes.iter().map(|a| self.rest(a)).collect(),
+            },
+            CoreRequest::Teardown {
+                panes,
+                exits,
+                together,
+            } => self.teardown(&panes, exits, together),
             CoreRequest::NoteFinished { pane, at } => match pane_id(&pane) {
                 Some(id) => CoreReply::FinishNoted {
                     post: self.board.lock().unwrap().note_finished(id, at),
                 },
                 None => error(format!("not a pane id: {pane:?}")),
             },
+            CoreRequest::UnmarkWake { panes } => {
+                for pane in panes {
+                    if let Some(mut r) = self.records.load(&pane).filter(|r| r.wake.is_some()) {
+                        r.wake = None;
+                        let _ = self.records.save(&r);
+                    }
+                }
+                CoreReply::Done
+            }
             CoreRequest::DeleteRecord { pane } => {
                 self.records.remove(&pane);
                 CoreReply::Done
@@ -831,6 +914,103 @@ impl Core {
             });
         }
         CoreReply::BusyPanes { busy }
+    }
+
+    fn session_pid(&self, session: &str) -> Option<i32> {
+        match self.host.call(&HostRequest::SessionPid {
+            session: session.to_owned(),
+        })? {
+            HostReply::Pid { pid } => pid,
+            _ => None,
+        }
+    }
+
+    fn rest(&self, ask: &RestAsk) -> PaneRest {
+        let pane = self.pane(ask.session.clone());
+        let front = pane.foreground();
+        let background_work = matches!(front, PaneForeground::Tool { .. }) && pane.detached_work();
+        let f = &ask.facts;
+        let agent = match (&f.harness, &f.session) {
+            (Some(harness), Some(s)) => Some(AgentInfo {
+                harness: harness.clone(),
+                session: s.id.clone(),
+                cwd: s.cwd.clone().or_else(|| f.cwd.clone()),
+                config: login_config_dir(
+                    harness,
+                    f.running_account.as_deref(),
+                    f.spawned_account.as_deref(),
+                    &self.ctx.accounts,
+                ),
+            }),
+            _ => None,
+        };
+        let mut rest = PaneRest {
+            front,
+            status: f.status,
+            background_work,
+            prompt_box_empty: None,
+            transcript_at: agent
+                .as_ref()
+                .and_then(|a| modification_date(&self.ctx.home, a)),
+        };
+        if needs_prompt_box(&rest)
+            && let PaneForeground::Tool { name, .. } = &rest.front
+            && let Some(harness) = zetty_model::agents::harness_from_name(name)
+        {
+            rest.prompt_box_empty = pane
+                .screen()
+                .ok()
+                .map(|vt| zetty_model::prompt_box::box_is_empty(&vt, &harness));
+        }
+        rest
+    }
+
+    fn teardown(&self, asks: &[TeardownAsk], exits: bool, together: bool) -> CoreReply {
+        let table = table(self.host.as_ref());
+        let pids: Vec<Option<i32>> = asks.iter().map(|a| self.session_pid(&a.session)).collect();
+        if let Some(t) = &table {
+            let with_pid: Vec<(String, i32)> = asks
+                .iter()
+                .zip(&pids)
+                .filter_map(|(a, p)| p.map(|p| (a.session.clone(), p)))
+                .collect();
+            let codex = codex_panes(&with_pid, t);
+            let clock = self.ctx.clock.as_ref();
+            if together {
+                std::thread::scope(|scope| {
+                    for session in &codex {
+                        let pane = self.pane(session.clone());
+                        scope.spawn(move || stop_codex_terminals(pane.as_ref(), clock));
+                    }
+                });
+            } else {
+                // One at a time: a closed pane is ended by two routes at
+                // once, and both typing `/stop` would leave `/stop/stop`.
+                let _one = self.codex_stop.lock().unwrap();
+                for session in &codex {
+                    stop_codex_terminals(self.pane(session.clone()).as_ref(), clock);
+                }
+            }
+        }
+        let fronts: Vec<(String, PaneForeground, Option<AgentState>)> = asks
+            .iter()
+            .zip(&pids)
+            .map(|(a, pid)| {
+                let front = match (exits, pid, &table) {
+                    (true, Some(pid), Some(t)) => t.foreground(*pid),
+                    _ => PaneForeground::Unknown,
+                };
+                (a.session.clone(), front, a.status)
+            })
+            .collect();
+        let plan = teardown_plan(&fronts);
+        for session in &plan.exit {
+            let _ = self.pane(session.clone()).send(EXIT_INPUT);
+        }
+        CoreReply::Teardown {
+            exit: plan.exit,
+            all: plan.all,
+        }
     }
 
     fn hibernate(

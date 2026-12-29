@@ -104,7 +104,7 @@ enum ZmxRunner {
             // A closed pane comes through here, and a Codex among them, on
             // zmx or the server (typed through the route, still registered),
             // would otherwise leave its commands running under its daemon.
-            stopCodexTerminals(in: all, zmxPath: zmxPath)
+            stopCodexTerminals(in: all)
             // Server panes end through the server, never `zmx kill`.
             servers.end(onServer)
             guard !sessions.isEmpty else { return }
@@ -119,27 +119,19 @@ enum ZmxRunner {
     /// normally take milliseconds — so it only ever trips on a hung zmx.
     static let teardownCallTimeout: TimeInterval = 5
 
-    /// Ends a hibernating project's sessions gracefully: types `exit` into the
-    /// idle shells, waits up to the grace period for them to go, then kills
-    /// whatever is still listed. `completion` runs on main once nothing of the
-    /// plan is left alive — only then may the caller free the panes' surfaces,
-    /// since freeing a live preserved surface can block the main thread.
-    static func endSessions(_ plan: HibernationTeardown.Plan, zmxPath: String,
+    /// Ends a hibernating project's sessions gracefully: the core has already
+    /// typed `exit` into the idle shells and had each Codex stop its
+    /// terminals (`teardown`); this waits up to the grace period for them to
+    /// go, then kills whatever is still listed. `completion` runs on main
+    /// once nothing of the plan is left alive — only then may the caller free
+    /// the panes' surfaces, since freeing a live preserved surface can block
+    /// the main thread.
+    static func endSessions(_ plan: Teardown, zmxPath: String,
                             completion: @escaping @MainActor () -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             // Every call is bounded: a hung zmx must delay a hibernate, never
-            // pin its panes (and any queued wake) for good. A send that times
-            // out means zmx is not answering, so the rest are not tried.
+            // pin its panes (and any queued wake) for good.
             let timeout = teardownCallTimeout
-            stopCodexTerminals(in: plan.all, zmxPath: zmxPath)
-            for session in plan.exit {
-                let started = Date()
-                let sent = send(session: session, text: HibernationTeardown.exitInput,
-                                zmxPath: zmxPath, timeout: timeout)
-                // Only a TIMEOUT means zmx is hung. An ordinary failure (that
-                // shell already gone) must not cost the others their `exit`.
-                if !sent, Date().timeIntervalSince(started) >= timeout { break }
-            }
             // nil when `zmx list` itself failed — which proves nothing, unlike
             // `listZettySessions`'s empty answer, which would read as "every
             // session is gone" and let the caller free live surfaces.
@@ -157,7 +149,7 @@ enum ZmxRunner {
                 }
             }
             var listed = list()
-            let deadline = Date() + HibernationTeardown.gracePeriod
+            let deadline = Date() + teardownGracePeriod
             while !(listed.map { plan.exitsFinished(listed: $0) } ?? false), Date() < deadline {
                 Thread.sleep(forTimeInterval: 0.2)
                 listed = list()
@@ -182,243 +174,36 @@ enum ZmxRunner {
         }
     }
 
-    /// Has every Codex among `sessions` stop what it has running, before the
-    /// caller ends them. Blocking — off-main only.
-    ///
-    /// Which sessions hold Codex is read here, at this moment, and both calls
-    /// are bounded like the rest of the teardown. The hibernation plan used
-    /// to name them from the probe's map, which a closed pane's plan does not
-    /// carry and which runs up to three seconds behind.
-    ///
-    /// `together` stops them all at once rather than one after another, for
-    /// the quit path, where nothing else is ending sessions and the wait is
-    /// the user's. Each Codex with something running costs a few seconds.
-    static func stopCodexTerminals(in sessions: [String], zmxPath: String, together: Bool = false) {
-        let timeout = teardownCallTimeout
+    /// Has every Codex among `sessions` stop what it has running before the
+    /// caller ends them: the core reads which sessions hold Codex and types
+    /// what each screen calls for (`codex_stop`), one at a time unless
+    /// `together` (the quit path, where the wait is the user's). Codex's
+    /// commands run under its shared daemon, and killing the session does
+    /// not reach them. Set by `AppDelegate` once the core is open; blocking,
+    /// off-main only.
+    nonisolated(unsafe) static var codexStopper: (@Sendable (_ sessions: [String], _ together: Bool) -> Void)?
+
+    static func stopCodexTerminals(in sessions: [String], together: Bool = false) {
         guard !sessions.isEmpty else { return }
-        let pids = sessionPIDs(zmxPath: zmxPath, timeout: timeout)
-        guard !pids.isEmpty, let ps = psSnapshot(timeout: timeout) else { return }
-        let codex = HibernationTeardown.codexSessions(among: sessions, pids: pids, psOutput: ps)
-        if together {
-            DispatchQueue.concurrentPerform(iterations: codex.count) { index in
-                stopCodexTerminals(session: codex[index], zmxPath: zmxPath, timeout: timeout)
-            }
-            return
-        }
-        for session in codex {
-            // One at a time. Closing a pane ends its session by two routes
-            // at once (`kill` and `endSessions`), and both typing `/stop`
-            // would put `/stop/stop` in the composer. The second in line
-            // reads the screen afresh and finds nothing left to do.
-            codexStopLock.lock()
-            stopCodexTerminals(session: session, zmxPath: zmxPath, timeout: timeout)
-            codexStopLock.unlock()
-        }
+        codexStopper?(sessions, together)
     }
 
-    private static let codexStopLock = NSLock()
+    /// A teardown, as the core planned it: the sessions typed `exit`
+    /// (`exit`, idle shells) and every session to end (`all`).
+    struct Teardown: Sendable {
+        var exit: [String]
+        var all: [String]
 
-    /// Has a Codex pane stop what it has running before its session is ended.
-    ///
-    /// Codex's commands run under its shared daemon, not under the pane, so
-    /// killing the session does not reach them: a `sleep` Codex had started
-    /// outlived its project's hibernation. The screen is read first and only
-    /// what it calls for is typed (`PromptBox.codexStopStep`): Escape if a
-    /// turn is running, then `/stop` if a terminal is. The Enter goes in a
-    /// write of its own, because Codex reads text and Enter arriving together
-    /// as a paste and keeps the Enter as a newline.
-    private static func stopCodexTerminals(session: String, zmxPath: String, timeout: TimeInterval) {
-        // Codex turns on the kitty keyboard protocol, under which Escape
-        // arrives as `CSI 27 u` and a bare ESC byte is ignored: the first
-        // version sent the bare byte, and a working Codex's command outlived
-        // the hibernate. The bare byte is the second try, for a Codex that
-        // has the protocol off.
-        var escapes = [kittyEscape, "\u{1B}"]
-        for _ in 0..<3 {   // at most: interrupt, interrupt the other way, stop
-            guard let history = historyVT(session: session, zmxPath: zmxPath, timeout: timeout)
-            else { return }
-            switch PromptBox.codexStopStep(vtScreen: PromptBox.tail(of: history)) {
-            case .nothing:
-                return
-            case .interrupt:
-                guard !escapes.isEmpty,
-                      send(session: session, text: escapes.removeFirst(), zmxPath: zmxPath, timeout: timeout)
-                else { return }
-                Thread.sleep(forTimeInterval: interruptSettle)
-            case .stop:
-                guard send(session: session, text: "/stop", zmxPath: zmxPath, timeout: timeout)
-                else { return }
-                Thread.sleep(forTimeInterval: enterDelay)
-                send(session: session, text: "\r", zmxPath: zmxPath, timeout: timeout)
-                Thread.sleep(forTimeInterval: interruptSettle)
-                ZettyLog.lifecycle.log("teardown: asked codex in \(session) to stop its terminals")
-                return
-            }
-        }
+        /// Every session typed `exit` has gone.
+        func exitsFinished(listed: Set<String>) -> Bool { !exit.contains(where: listed.contains) }
+
+        /// What is still alive and must be killed.
+        func remaining(listed: Set<String>) -> [String] { all.filter(listed.contains) }
     }
 
-    /// Escape as the kitty keyboard protocol encodes it. Claude and Codex
-    /// both turn the protocol on, and neither acts on a bare ESC byte then.
-    private static let kittyEscape = "\u{1B}[27u"
-    /// The gap between a line and its Enter. Arriving together they are read
-    /// as a paste, and the Enter is kept as a newline.
-    private static let enterDelay: TimeInterval = 0.3
-    /// How long a harness is given to act on a key before it is looked at
-    /// again.
-    private static let interruptSettle: TimeInterval = 1.5
-
-    /// Ctrl+C in the same encoding. It clears a prompt box that holds text,
-    /// and a raw 0x03 did nothing to either harness.
-    private static let kittyControlC = "\u{1B}[99;5u"
-    /// Enter in the same encoding, the second try when a bare CR was kept
-    /// as a newline.
-    private static let kittyEnter = "\u{1B}[13u"
-
-    /// Has the agent in `session` compact its conversation, in its own chat,
-    /// and waits for the harness to say it has. Nil when cancelled. Blocking
-    /// for up to `HandoffCompaction.timeout` — off-main only.
-    ///
-    /// The request is typed by `submit`, which never types over a draft or a
-    /// question.
-    static func compact(session: String, agent: AgentKind, midTurn: Bool, transcript: URL,
-                        zmxPath: String, isCancelled: () -> Bool) -> HandoffCompaction.Result? {
-        guard let line = HandoffCompaction.line(for: agent) else { return .failed("its harness cannot compact") }
-        let timeout = teardownCallTimeout
-        func screen() -> String? {
-            historyVT(session: session, zmxPath: zmxPath, timeout: timeout).map { PromptBox.tail(of: $0) }
-        }
-        let sizeBefore = fileSize(transcript)
-        switch submit(line, session: session, agent: agent, midTurn: midTurn, zmxPath: zmxPath,
-                      isCancelled: isCancelled) {
-        case .cancelled: return nil
-        case .failed(let reason): return .failed(reason)
-        case .submitted: break
-        }
-        ZettyLog.lifecycle.log("handoff: asked \(session) to compact")
-
-        // The transcript is the answer; the screen only tells a compaction
-        // still running from a harness that has stopped without doing one.
-        let deadline = Date().addingTimeInterval(HandoffCompaction.timeout)
-        var seconds = 0
-        var restingReads = 0
-        while Date() < deadline {
-            Thread.sleep(forTimeInterval: 1)
-            if isCancelled() { return nil }
-            if HandoffCompaction.hasCompacted(agent: agent, appended: read(transcript, from: sizeBefore)) {
-                return .compacted
-            }
-            seconds += 1
-            guard seconds.isMultiple(of: compactionScreenInterval), let now = screen() else { continue }
-            // Shown as compacted is the transcript catching up, not a rest.
-            let resting = !PromptBox.isCompacting(vtScreen: now)
-                && !PromptBox.showsCompacted(vtScreen: now)
-                && PromptBox.readiness(vtScreen: now, agent: agent) == .ready
-            restingReads = resting ? restingReads + 1 : 0
-            // It answered that there is nothing to compact: already a handoff.
-            if resting, PromptBox.saysNothingToCompact(vtScreen: now) { return .compacted }
-            if restingReads >= compactionRestingReads { return .failed("it did not compact") }
-        }
-        return .failed("compacting took over \(Int(HandoffCompaction.timeout / 60)) minutes")
-    }
-
-    /// How typing a request into an agent's prompt box went.
-    enum Submission: Equatable {
-        case submitted
-        case failed(String)
-        case cancelled
-    }
-
-    /// Types `line` into the agent's prompt box in `session` and submits it.
-    /// Blocking — off-main only.
-    ///
-    /// A box that holds a draft or a question is left exactly as it is, and
-    /// is a failure: the line would join the draft or answer the question,
-    /// and neither is ours to throw away. Only then is a turn in progress
-    /// stopped (`midTurn` is Claude's hooks saying so; a working Codex shows
-    /// on its screen). Claude puts an interrupted prompt back in its box, so
-    /// a box that was empty before the interrupt and is not after it holds
-    /// only that, and is cleared.
-    ///
-    /// The Enter goes in a write of its own: both harnesses read text and
-    /// Enter arriving together as a paste and keep the Enter as a newline.
-    static func submit(_ line: String, session: String, agent: AgentKind, midTurn: Bool,
-                       zmxPath: String, isCancelled: () -> Bool) -> Submission {
-        let timeout = teardownCallTimeout
-        func screen() -> String? {
-            historyVT(session: session, zmxPath: zmxPath, timeout: timeout).map { PromptBox.tail(of: $0) }
-        }
-        func press(_ key: String) -> PromptBox.Readiness? {
-            guard send(session: session, text: key, zmxPath: zmxPath, timeout: timeout) else { return nil }
-            Thread.sleep(forTimeInterval: interruptSettle)
-            return screen().map { PromptBox.readiness(vtScreen: $0, agent: agent) }
-        }
-        let unreadable = Submission.failed("its screen could not be read")
-
-        guard let first = screen() else { return unreadable }
-        guard PromptBox.boxIsEmpty(vtScreen: first, agent: agent) else {
-            return .failed("its prompt box holds a draft or a question")
-        }
-        var state = PromptBox.readiness(vtScreen: first, agent: agent)
-        if midTurn || state == .working {
-            // The bare byte is the second try, for a harness with the
-            // keyboard protocol off.
-            for escape in [kittyEscape, "\u{1B}"] {
-                guard let after = press(escape) else { return unreadable }
-                state = after
-                if state != .working { break }
-            }
-            if state == .blocked {
-                guard let cleared = press(kittyControlC) else { return unreadable }
-                state = cleared
-            }
-            guard state == .ready else { return .failed("its turn could not be stopped") }
-        }
-        guard state == .ready else { return .failed("its prompt box holds a draft or a question") }
-        if isCancelled() { return .cancelled }
-
-        guard send(session: session, text: line, zmxPath: zmxPath, timeout: timeout) else {
-            return .failed("the request could not be typed")
-        }
-        Thread.sleep(forTimeInterval: enterDelay)
-        guard press("\r") != nil else { return .failed("the request could not be submitted") }
-        // An unreadable screen is taken as submitted: no key is pressed blind.
-        func boxIsEmpty() -> Bool {
-            screen().map { PromptBox.boxIsEmpty(vtScreen: $0, agent: agent) } ?? true
-        }
-        if !boxIsEmpty() {
-            // The Enter was kept as a newline and the line sits in the box
-            // unsent: a hibernate from the pane gutter on claude 2.1.302
-            // waited out its 5 minutes on it, the app busy with the click.
-            // Enter in the kitty encoding is a key press, never pasted text.
-            ZettyLog.lifecycle.log("submit: \(session) kept the Enter as a newline; pressing it again")
-            guard press(kittyEnter) != nil else { return unreadable }
-            if !boxIsEmpty() {
-                // Ours, typed into a box that was empty: take it back out.
-                _ = press(kittyControlC)
-                return .failed("the request sat in its prompt box unsent")
-            }
-        }
-        return .submitted
-    }
-
-    /// How often the screen is read while a compaction is awaited, in
-    /// seconds, and how many readings in a row of a harness at rest, with no
-    /// compaction in its transcript, are taken to mean there will be none.
-    private static let compactionScreenInterval = 5
-    private static let compactionRestingReads = 3
-
-    private static func fileSize(_ url: URL) -> UInt64 {
-        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.uint64Value ?? 0
-    }
-
-    /// What a file gained past `offset`, as text.
-    private static func read(_ url: URL, from offset: UInt64) -> String {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
-        defer { try? handle.close() }
-        guard (try? handle.seek(toOffset: offset)) != nil,
-              let data = try? handle.readToEnd() else { return "" }
-        return String(decoding: data, as: UTF8.self)
-    }
+    /// How long idle shells typed `exit` get to go (their logout hooks run)
+    /// before whatever is left is killed.
+    static let teardownGracePeriod: TimeInterval = 3
 
     /// Kills the given sessions and waits for zmx to finish — for the quit
     /// path, where an async kill could race app termination.
@@ -430,7 +215,7 @@ enum ZmxRunner {
         // A full shutdown ends every session, and a Codex among them would
         // leave its commands running under its daemon with no pane left to
         // stop them from. All at once: the quit is waiting on this.
-        stopCodexTerminals(in: sessions, zmxPath: zmxPath, together: true)
+        stopCodexTerminals(in: sessions, together: true)
         _ = run(zmxPath, ["kill"] + sessions)
     }
 

@@ -253,3 +253,25 @@ import Testing
     #expect(BusyPaneGate.reading(zmx: .nothing, server: .nothing) == nil)
     #expect(BusyPaneGate.reading(zmx: .nothing, server: .read([:])) == .taken([:]))
 }
+
+// A hibernate somebody asked for ends an idle Claude without asking: its
+// conversation is handed off, so it is not "busy" (Glen, 2026-10-18).
+@Test func aRequestedHibernateEndsAnIdleClaudeWithoutAsking() {
+    #expect(BusyPaneGate.handsOffQuietly(foreground: "claude", agentStatus: .idle, hasBackgroundWork: false))
+    // Claude's notification after a minute at its prompt.
+    #expect(BusyPaneGate.handsOffQuietly(foreground: "claude", agentStatus: .needsAttention, hasBackgroundWork: false))
+}
+
+@Test func aRequestedHibernateStillAsksAboutAnythingElse() {
+    func quiet(_ foreground: String?, _ status: AgentStatus?, work: Bool = false) -> Bool {
+        BusyPaneGate.handsOffQuietly(foreground: foreground, agentStatus: status, hasBackgroundWork: work)
+    }
+    #expect(!quiet("claude", .running))
+    // No hook has spoken: at rest is not proven.
+    #expect(!quiet("claude", nil))
+    #expect(!quiet("claude", .idle, work: true))
+    // Codex's one hook is turn ended, so idle is all it ever says.
+    #expect(!quiet("codex", .idle))
+    #expect(!quiet("sleep", .idle))
+    #expect(!quiet(nil, .idle))
+}

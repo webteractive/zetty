@@ -1,0 +1,9 @@
+{
+  "type": "teardown",
+  "panes": [
+    { "session": "zetty-1a2b3c4d" },
+    { "session": "zetty-5e6f7a8b", "status": "running" }
+  ],
+  "exits": true,
+  "together": false
+}

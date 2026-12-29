@@ -142,6 +142,20 @@ extension AgentCore {
         enum CodingKeys: String, CodingKey { case facts, session, title, lastActivity = "last_activity" }
     }
 
+    /// A pane a `hibernate-after` pass reads (`readRests`).
+    public struct RestAsk: Codable, Sendable, Equatable {
+        public var facts: PaneFacts
+        public var session: String
+        public init(facts: PaneFacts, session: String) { self.facts = facts; self.session = session }
+    }
+
+    /// A session being ended (`teardown`), with its pane's hook state.
+    public struct TeardownAsk: Codable, Sendable, Equatable {
+        public var session: String
+        public var status: State?
+        public init(session: String, status: State? = nil) { self.session = session; self.status = status }
+    }
+
     public struct WakeAsk: Codable, Sendable, Equatable {
         public var pane: String
         public var spawnedAccount: String?
@@ -356,17 +370,24 @@ public enum CoreRequest: Codable, Sendable, Equatable {
     case noteInput(project: AgentCore.ProjectUse)
     case records(project: String?)
     case deleteRecord(pane: String)
+    /// These panes' wake lines were never typed: their handoffs wait again.
+    case unmarkWake(panes: [String])
     /// The board forgets every pane but these.
     case prune(keeping: [String])
     /// A finish seen outside the reports; answered with `finishNoted`.
     case noteFinished(pane: String, at: Double)
     /// Whether `harness`'s prompt box in the session is empty.
     case boxEmpty(session: String, harness: String)
+    /// Each pane as a `hibernate-after` pass needs it, read now. Blocking.
+    case readRests(panes: [AgentCore.RestAsk])
+    /// Stops each Codex's terminals and, with `exits`, types `exit` into each
+    /// shell at rest; answered with what to wait for and kill. Blocking.
+    case teardown(panes: [AgentCore.TeardownAsk], exits: Bool, together: Bool)
 
     enum K: String, CodingKey {
         case type, report, replay, readings, at, panes, hibernating, facts, session, force
         case keepingInput = "keeping_input", request, pane, harness, state, project, kind, asker
-        case choice, start, keepPane = "keep_pane", after, projects, keeping
+        case choice, start, keepPane = "keep_pane", after, projects, keeping, exits, together
     }
 
     public init(from decoder: Decoder) throws {
@@ -422,9 +443,14 @@ public enum CoreRequest: Codable, Sendable, Equatable {
         case "note_input": self = .noteInput(project: try c.decode(AgentCore.ProjectUse.self, forKey: .project))
         case "records": self = .records(project: try c.decodeIfPresent(String.self, forKey: .project))
         case "delete_record": self = .deleteRecord(pane: try c.decode(String.self, forKey: .pane))
+        case "unmark_wake": self = .unmarkWake(panes: try c.decode([String].self, forKey: .panes))
         case "prune": self = .prune(keeping: try c.decode([String].self, forKey: .keeping))
         case "note_finished":
             self = .noteFinished(pane: try c.decode(String.self, forKey: .pane), at: try c.decode(Double.self, forKey: .at))
+        case "read_rests": self = .readRests(panes: try c.decode([AgentCore.RestAsk].self, forKey: .panes))
+        case "teardown":
+            self = .teardown(panes: try c.decode([AgentCore.TeardownAsk].self, forKey: .panes),
+                             exits: try flag(.exits), together: try flag(.together))
         case "box_empty":
             self = .boxEmpty(session: try c.decode(String.self, forKey: .session),
                              harness: try c.decode(String.self, forKey: .harness))
@@ -481,10 +507,17 @@ public enum CoreRequest: Codable, Sendable, Equatable {
             try c.encode("records", forKey: .type); try c.encodeIfPresent(project, forKey: .project)
         case .deleteRecord(let pane):
             try c.encode("delete_record", forKey: .type); try c.encode(pane, forKey: .pane)
+        case .unmarkWake(let panes):
+            try c.encode("unmark_wake", forKey: .type); try c.encode(panes, forKey: .panes)
         case .prune(let keeping):
             try c.encode("prune", forKey: .type); try c.encode(keeping, forKey: .keeping)
         case .noteFinished(let pane, let at):
             try c.encode("note_finished", forKey: .type); try c.encode(pane, forKey: .pane); try c.encode(at, forKey: .at)
+        case .readRests(let panes):
+            try c.encode("read_rests", forKey: .type); try c.encode(panes, forKey: .panes)
+        case .teardown(let panes, let exits, let together):
+            try c.encode("teardown", forKey: .type); try c.encode(panes, forKey: .panes)
+            try c.encode(exits, forKey: .exits); try c.encode(together, forKey: .together)
         case .boxEmpty(let session, let harness):
             try c.encode("box_empty", forKey: .type); try c.encode(session, forKey: .session)
             try c.encode(harness, forKey: .harness)
@@ -516,14 +549,18 @@ public enum CoreReply: Codable, Sendable, Equatable {
     /// Post the finished banner, or one was posted for this finish already.
     case finishNoted(post: Bool)
     /// The prompt box is empty (or could not be read).
-    case box(empty: Bool)
+    /// `unread`: the screen could not be read (`empty` is then true).
+    case box(empty: Bool, unread: Bool = false)
+    case rests([AgentCore.PaneRest])
+    /// The sessions typed `exit`, and every session asked about.
+    case teardown(exit: [String], all: [String])
     case error(message: String)
 
     enum K: String, CodingKey {
         case type, accepted, previous, state, raisedAttention = "raised_attention", finished, changes, busy
         case prompt, message, wasRunning = "was_running", targets, compactSelf = "compact_self"
         case running, writing, failure, lines, wake, spent, projects, hibernate, project, cancelled, records
-        case agent, post, empty
+        case agent, post, empty, unread, rests, exit, all
     }
 
     public init(from decoder: Decoder) throws {
@@ -561,7 +598,12 @@ public enum CoreReply: Codable, Sendable, Equatable {
                           cancelled: try c.decode(Bool.self, forKey: .cancelled))
         case "records": self = .records(try c.decode([AgentCore.HandoffRecord].self, forKey: .records))
         case "finish_noted": self = .finishNoted(post: try c.decode(Bool.self, forKey: .post))
-        case "box": self = .box(empty: try c.decode(Bool.self, forKey: .empty))
+        case "box": self = .box(empty: try c.decode(Bool.self, forKey: .empty),
+                                unread: try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false)
+        case "rests": self = .rests(try c.decode([AgentCore.PaneRest].self, forKey: .rests))
+        case "teardown":
+            self = .teardown(exit: try c.decode([String].self, forKey: .exit),
+                             all: try c.decode([String].self, forKey: .all))
         case "error": self = .error(message: try c.decode(String.self, forKey: .message))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "no core reply \(type)")
@@ -598,7 +640,12 @@ public enum CoreReply: Codable, Sendable, Equatable {
             try c.encode("noted", forKey: .type); try c.encode(project, forKey: .project); try c.encode(cancelled, forKey: .cancelled)
         case .records(let r): try c.encode("records", forKey: .type); try c.encode(r, forKey: .records)
         case .finishNoted(let post): try c.encode("finish_noted", forKey: .type); try c.encode(post, forKey: .post)
-        case .box(let empty): try c.encode("box", forKey: .type); try c.encode(empty, forKey: .empty)
+        case .box(let empty, let unread):
+            try c.encode("box", forKey: .type); try c.encode(empty, forKey: .empty)
+            if unread { try c.encode(unread, forKey: .unread) }
+        case .rests(let rests): try c.encode("rests", forKey: .type); try c.encode(rests, forKey: .rests)
+        case .teardown(let exit, let all):
+            try c.encode("teardown", forKey: .type); try c.encode(exit, forKey: .exit); try c.encode(all, forKey: .all)
         case .error(let message): try c.encode("error", forKey: .type); try c.encode(message, forKey: .message)
         }
     }

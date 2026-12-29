@@ -64,7 +64,7 @@ request; only the button asks before interrupting a turn.
   Sent as one, Codex read `/quit` and the Enter as a paste and kept the
   Enter as a newline: the line sat in its box, Codex kept running, and a
   handoff from it timed out (2026-10-18). Three seconds in, a box still
-  holding the quit line (`PromptBox.boxHolds`) gets one kitty-encoded Enter;
+  holding the quit line (`prompt_box::box_holds`) gets one kitty-encoded Enter;
   it is never pressed blind, since after a quit the screen is a shell.
 - **One serial loop per restart** (now a thread in the core; once
   `AgentRestartJob` with decisions in the pure `AgentRelaunch`). The first
@@ -75,8 +75,8 @@ request; only the button asks before interrupting a turn.
   one finished, and only the job still current for the pane may finish it.
 - **A draft or a question in the box is asked about, not thrown away.**
   Neither harness brings one back (a Claude draft was gone after SIGTERM and
-  resume, claude 2.1.341), and `ZmxRunner.submit` already holds that a draft
-  is not Zetty's to discard. The button asks the core off-main first
+  resume, claude 2.1.341), and the core's `compact::submit` already holds that a
+  draft is not Zetty's to discard. The button asks the core off-main first
   (`CoreRequest.boxEmpty`, which reads a server pane's screen through the
   route too) and asks ("Restart Claude?"); the CLI without `--force` sends
   `keeping_input`, and the job reads the box and stops before anything is
@@ -147,16 +147,17 @@ request; only the button asks before interrupting a turn.
   `claude` the instant it is exec'd — measured at 0.93s after the resume was
   sent — so uncovering on first sight put the shell still echoing
   `cd … && claude --resume …`, and then the harness's own boot screen, back on
-  screen: precisely the churn the cover exists to hide. `agentReadySightings`
-  (5 polls, 2.5s of CONTINUOUS presence) is what it waits for instead, which
+  screen: precisely the churn the cover exists to hide. `ready_sightings`
+  (`relaunch.rs`, 5 polls, 2.5s of CONTINUOUS presence) is what it waits for instead, which
   also makes it flap-proof.
 - **And the harness's input drawn below the resume line**
-  (`agentHasDrawnInput`, `PromptBox.showsInput`). 2.5 seconds was not
+  (`prompt_box::shows_input`). 2.5 seconds was not
   enough on claude 2.1.302: a handoff wake's cover lifted with Claude still
   loading and the typed line showed (Glen, 2026-10-17). Only the screen
   below the last line saying `resume` counts, since after `/exit` the old
-  Claude's box is still in the scrollback. The handoff wake's cover uses the
-  same test. An agent seen but never drawn is uncovered at the deadline.
+  Claude's box is still in the scrollback. An agent seen but never drawn is
+  uncovered at the deadline. The handoff wake's cover no longer reads the
+  screen: it lifts on the pane's agent status changing (`hibernation-handoffs.md`).
 - **The exit poll is 0.5s and BOUNDED (see the budgets above), deliberately faster than the 3s
   foreground probe.** This is a user-initiated wait, not a standing loop: one
   `ps` per tick until the agent goes, then it stops. Riding the probe instead

@@ -2065,7 +2065,7 @@ public enum ControlCLI {
     private struct ProjectVerbOptions {
         var force = false
         var handoff = true
-        var wake = HandoffWake.Choice.resume
+        var wake = HandoffWakeChoice.resume
         /// `--self <pane>`: the pane asking (hibernate only).
         var asker: String?
     }

@@ -160,10 +160,10 @@ every live surface belonging to an awake project attached by pruning against
 Manual hibernation still frees a project's surfaces after ending its sessions
 — and now strictly AFTER. `hibernateProject` marks the project dormant at once
 (so the sidebar, CLI and `zetty status` agree immediately) but, with zmx, hands
-a `HibernationTeardown.Plan` to `ZmxRunner.endSessions`: idle shells (probe
-says `""`, no busy agent — a MISSING probe entry is not idle) get
-`HibernationTeardown.exitInput` via `zmx send`, the rest wait up to
-`gracePeriod`, then whatever is still listed is `killAndWait`ed. **A FAILED
+a `ZmxRunner.Teardown` to `ZmxRunner.endSessions`: the agent core's `teardown`
+picks the idle shells (probe says `""`, no busy agent — a MISSING probe entry
+is not idle), types their `exit` and stops Codex's background terminals; the
+rest wait up to `teardownGracePeriod`, then whatever is still listed is `killAndWait`ed. **A FAILED
 `zmx list` is "unknown", never "empty"**: `listZettySessions` answers `[]` on
 failure, which would read as every session gone, skip the kill and release
 live surfaces — so `endSessions` lists through its own nil-on-failure helper,

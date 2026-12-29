@@ -105,13 +105,13 @@ final class HibernationPlaceholderView: NSView {
         var items: [ChooserListView.Item] = []
         for handoff in handoffs {
             items.append(.init(title: AgentChooserSheet.handoffRowTitle(handoff.label),
-                               icon: AgentIcons.icon(forTool: handoff.agent.rawValue)
+                               icon: AgentIcons.icon(forTool: handoff.agent)
                                    ?? NSImage(systemSymbolName: "moon.zzz", accessibilityDescription: nil),
                                isDeletable: true))
             starts.append(.handoff(handoff))
         }
         let harnesses = handoffs.reduce(into: [AgentKind]()) { kinds, handoff in
-            if !kinds.contains(handoff.agent) { kinds.append(handoff.agent) }
+            if let kind = handoff.kind, !kinds.contains(kind) { kinds.append(kind) }
         }
         for kind in harnesses {
             // The chooser names an agent by its catalog name; so does this.

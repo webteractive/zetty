@@ -534,9 +534,10 @@ downloads and `~/.zetty/bin/zmx` are no longer used for new sessions.
     stopped with ^Z: `ForegroundProcess.shellHasJobs`), which ending the
     session would hang up; a pane whose foreground cannot be read is
     unprobed, never an idle shell. Claude only when
-    `HibernationEligibility.handsOffQuietly`, with a conversation to resume
-    (else it waits), AND its prompt box reads empty (`PromptBox.boxIsEmpty`
-    on its screen): `needsAttention` is both "a minute at its prompt" and a
+    `BusyPaneGate.handsOffQuietly`, with a conversation to resume
+    (else it waits), AND its prompt box reads empty (the core's `boxEmpty`,
+    `prompt_box::box_is_empty`; a box it could not read answers `unread` and
+    the pane waits): `needsAttention` is both "a minute at its prompt" and a
     permission question, and only the box tells them apart (a question puts
     a menu there), so a draft or a question waits (2026-12-20 bug sweep).
     Codex and anything else are busy. The foreground is the migrator's own
