@@ -182,3 +182,18 @@ private func mac(_ name: String, _ state: RemoteMachine.State, commands: Bool = 
     let m = try JSONDecoder().decode(RemoteMachine.self, from: Data(saved.utf8))
     #expect(!m.takesMoves)
 }
+
+/// Two-Mac run 2026-12-29: zettyd dials the other Mac's Zetty device, which
+/// its display name does not name (the Mac's own Tailscale device has that
+/// name, and is refused as "not a Zetty"): the move gives it the address.
+@Test func aMoveDialsTheOtherZettysAddressNotItsName() {
+    var laptop = mac("Laptop", .online)
+    laptop.address = "192.0.2.9"
+    #expect(ProjectMove.serverPeer(for: "laptop", in: [laptop], now: Date()) == .success("192.0.2.9"))
+    #expect(ProjectMove.serverPeer(for: "id-Laptop", in: [laptop], now: Date()) == .success("192.0.2.9"))
+    if case .failure(let why) = ProjectMove.serverPeer(for: "air", in: [laptop], now: Date()) {
+        #expect(why.message.contains("no other Mac named 'air'"))
+    } else {
+        Issue.record("an unknown Mac must be refused")
+    }
+}

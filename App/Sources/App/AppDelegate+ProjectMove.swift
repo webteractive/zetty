@@ -86,6 +86,8 @@ extension AppDelegate {
         var flow = MoveFlow(ask: ask)
         var project: ProjectRuntime?
         var plannedPath: String?
+        // What zettyd dials: the other Zetty's address, not its name.
+        var serverPeer = ask.to
         var answered = false
         func refuse(_ reason: String) {
             reply(MoveOutcome(outcome: "refused", project: ask.project, from: moveHello.value?.machine ?? "",
@@ -119,7 +121,18 @@ extension AppDelegate {
             switch step {
             case .check:
                 let facts = moveFacts(project, asker: ask.asker)
-                let plan = movePlan(project.rootPath, to: ask.to)
+                let peer = onMain {
+                    ProjectMove.serverPeer(for: ask.to, in: self.terminalViewController?.remoteMachines ?? [],
+                                           now: Date())
+                }
+                let plan: (answer: MoveFlow.PlanAnswer, path: String?)
+                switch peer {
+                case .success(let address):
+                    serverPeer = address
+                    plan = movePlan(project.rootPath, to: address)
+                case .failure(let refusal):
+                    plan = (.refused(refusal.message), nil)
+                }
                 if case .plan = plan.answer { plannedPath = plan.path }
                 var target = MoveFlow.TargetAnswer.ready
                 if case .plan = plan.answer, MoveFlow.refusal(ask: ask, facts: facts, plan: plan.answer,
@@ -132,7 +145,8 @@ extension AppDelegate {
             case .briefs(let panes):
                 event = writeBriefs(panes, force: ask.force)
             case .send:
-                event = sendMove(project, id: id, ask: ask, briefs: flow.briefs, asker: flow.askerAgent)
+                event = sendMove(project, id: id, ask: ask, peer: serverPeer, briefs: flow.briefs,
+                                 asker: flow.askerAgent)
             case .moveIn:
                 event = moveInOnTarget(ask.to, id: id)
             case .resumeHere(let briefs):
@@ -316,7 +330,7 @@ extension AppDelegate {
 
     /// Packs and sends the files with the manifest (layout, briefs, the
     /// project's look), through this Mac's zettyd to the other's.
-    private func sendMove(_ project: ProjectRuntime, id: String, ask: MoveFlow.Ask, briefs: [PaneBrief],
+    private func sendMove(_ project: ProjectRuntime, id: String, ask: MoveFlow.Ask, peer: String, briefs: [PaneBrief],
                           asker: MoveFlow.AgentPane?) -> MoveFlow.Event {
         var agents: [MoveAgent] = []
         for brief in briefs {
@@ -348,7 +362,7 @@ extension AppDelegate {
         }
         do {
             let (path, summary) = try ServerMoves.send(
-                socket: serverSocket, id: id, root: project.rootPath, peer: ask.to, manifest: json
+                socket: serverSocket, id: id, root: project.rootPath, peer: peer, manifest: json
             ) { sent, total, files in
                 ZettyLog.lifecycle.log("move: \(project.name) \(sent)/\(total) bytes, \(files) files")
             }

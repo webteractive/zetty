@@ -345,6 +345,15 @@ public enum ProjectMove {
         return notes
     }
 
+    /// What zettyd dials for the Mac `--to` names: its Zetty's tailnet
+    /// address. Its display name is the Mac's own Tailscale device too,
+    /// which zettyd rightly refuses as "not a Zetty" (two-Mac run,
+    /// 2026-12-29). Same matching as `remote run`.
+    public static func serverPeer(for to: String, in machines: [RemoteMachine],
+                                  now: Date) -> Result<String, RemoteRunRefusal> {
+        RemoteRunPolicy.target(matching: to, in: machines, now: now).map(\.address)
+    }
+
     public static func wakeWarning(machine: String, time: String) -> String {
         "Moved to \(machine) at \(time). Working here is fine: moving it back from \(machine) commits or "
             + "stashes this copy's changes (git) or refuses (no git)."

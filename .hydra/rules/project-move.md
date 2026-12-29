@@ -87,7 +87,12 @@ have moved; check <Mac>").
 
 Files never ride the Other Macs link (it ends in the app): the source zettyd
 dials the target's server (port 47392, as `Dial`), so **the target needs
-`zetty-server` on as well as `zetty-serve`**. `MovePlan` answers
+`zetty-server` on as well as `zetty-serve`**. **zettyd is given the other
+Zetty's tailnet address, never `--to`'s name** (`ProjectMove.serverPeer`,
+`remote run`'s matching): the Mac's display name is also its own Tailscale
+device, which `peers::find` matches first and `admit` refuses as "isn't a
+Zetty". The isolated e2e named peers `zetty-two` directly, so only the
+two-Mac run caught it (2026-12-29). `MovePlan` answers
 `MovePlanned { plan }` for every failure, dial failures included, so a dry
 run's refusal is its answer. **Every refusal that can be known up front is
 the plan's**: a branch there this Mac lacks (`git_landing` against the
