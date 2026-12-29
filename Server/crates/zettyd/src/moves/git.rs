@@ -468,7 +468,20 @@ pub fn land(
     bundle: &Path,
     pack: &PackInfo,
 ) -> Result<Landed, String> {
-    let result = land_inner(root, id, mac, bundle, pack);
+    land_when(root, id, mac, bundle, pack, &|| Ok(()))
+}
+
+/// `land`, with `begin` claiming the landing (`Link::begin_landing`) after
+/// every check and before the first change.
+pub fn land_when(
+    root: &Path,
+    id: &str,
+    mac: &str,
+    bundle: &Path,
+    pack: &PackInfo,
+    begin: &dyn Fn() -> Result<(), String>,
+) -> Result<Landed, String> {
+    let result = land_inner(root, id, mac, bundle, pack, begin);
     drop_temp_refs(root, id);
     result
 }
@@ -479,6 +492,7 @@ fn land_inner(
     mac: &str,
     bundle: &Path,
     pack: &PackInfo,
+    begin: &dyn Fn() -> Result<(), String>,
 ) -> Result<Landed, String> {
     for (what, id) in [
         ("head", &pack.head),
@@ -528,6 +542,7 @@ fn land_inner(
             if over.len() > 5 { ", …" } else { "" }
         ));
     }
+    begin()?;
     let saved = match landing {
         GitLanding::CommitThenCheckOut => {
             git(root, &["add", "-A"])?;
@@ -928,6 +943,34 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dst.join(" lead.env")).unwrap(),
             "MINE=1\n"
+        );
+    }
+
+    // Security review 2026-12-29: a move stopped before it lands changes
+    // nothing here: no save, no branch, no files.
+    #[test]
+    fn a_stopped_landing_changes_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        clone_of(&src, &dst);
+        std::fs::write(dst.join("b.txt"), "edited there\n").unwrap();
+        std::fs::write(src.join("a.txt"), "from the source\n").unwrap();
+        let before = sh(&dst, &["status", "--porcelain"]);
+        let scratch = tempfile::tempdir().unwrap();
+        let refs = target_state(&dst).unwrap().refs;
+        let p = pack(&src, "m9", &refs, scratch.path()).unwrap();
+        let roots = source_state(&src).unwrap().roots;
+        let err = land_when(&dst, "m9", "mini", &p.bundle, &info(&p, roots), &|| {
+            Err("stopped".to_owned())
+        })
+        .unwrap_err();
+        assert_eq!(err, "stopped");
+        assert_eq!(sh(&dst, &["status", "--porcelain"]), before);
+        assert_eq!(sh(&dst, &["stash", "list"]), "");
+        assert_eq!(
+            std::fs::read_to_string(dst.join("b.txt")).unwrap(),
+            "edited there\n"
         );
     }
 }

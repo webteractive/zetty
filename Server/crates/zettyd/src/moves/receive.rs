@@ -245,6 +245,10 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
                             Some(st) => st,
                             None => Staging::new(&path, &i.id).map_err(|e| e.to_string())?,
                         };
+                        if let Err(e) = link.begin_landing() {
+                            st.abandon();
+                            return Err(e);
+                        }
                         st.finish_full(root_mode).map_err(|e| e.to_string())?;
                         serde_json::from_value::<GitMark>(mark).ok()
                     }
@@ -253,7 +257,7 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
                             Some(st) => st,
                             None => Staging::new(&path, &i.id).map_err(|e| e.to_string())?,
                         };
-                        land_sync(&path, now, st, &delete)?;
+                        land_sync(&path, now, st, &delete, &|| link.begin_landing())?;
                         summary["deleted"] = json!(delete.len());
                         None
                     }
@@ -261,7 +265,8 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
                         let Some((at, info)) = &bundle else {
                             return Err("the bundle never arrived".to_owned());
                         };
-                        let landed = git::land(&path, &i.id, &mac, at, info)?;
+                        let landed =
+                            git::land_when(&path, &i.id, &mac, at, info, &|| link.begin_landing())?;
                         summary["landing"] = json!(format!("{:?}", landed.landing));
                         summary["saved"] = json!(landed.saved);
                         summary["not_updated"] = json!(landed.not_updated);
@@ -306,7 +311,14 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
 /// Lands a sync on the copy the probe checked (`now`).
 /// Anything changed since (someone worked here mid-move) refuses it, the
 /// copy untouched and the staging removed.
-fn land_sync(path: &Path, now: &Manifest, st: Staging, delete: &[String]) -> Result<(), String> {
+/// `begin` claims the landing (`Link::begin_landing`) just before it.
+fn land_sync(
+    path: &Path,
+    now: &Manifest,
+    st: Staging,
+    delete: &[String],
+    begin: &dyn Fn() -> Result<(), String>,
+) -> Result<(), String> {
     let fresh = files::scan(path).map_err(|e| e.to_string())?;
     let changed = changed_since(now, &fresh);
     if !changed.is_empty() {
@@ -322,6 +334,10 @@ fn land_sync(path: &Path, now: &Manifest, st: Staging, delete: &[String]) -> Res
                 .join(", "),
             if changed.len() > 5 { ", …" } else { "" }
         ));
+    }
+    if let Err(e) = begin() {
+        st.abandon();
+        return Err(e);
     }
     st.finish_sync(delete).map_err(|e| e.to_string())
 }
@@ -407,12 +423,35 @@ mod tests {
         let now = files::scan(&root).unwrap();
         std::fs::write(root.join("f.txt"), "changed since the check").unwrap();
         let st = Staging::new(&root, "m1").unwrap();
-        let err = land_sync(&root, &now, st, &["f.txt".to_owned()]).unwrap_err();
+        let err = land_sync(&root, &now, st, &["f.txt".to_owned()], &|| Ok(())).unwrap_err();
         assert!(err.contains("f.txt"), "{err}");
         assert_eq!(
             std::fs::read_to_string(root.join("f.txt")).unwrap(),
             "changed since the check"
         );
+        assert_eq!(
+            std::fs::read_dir(t.path()).unwrap().count(),
+            1,
+            "staging removed"
+        );
+    }
+
+    // Security review 2026-12-29: a sync stopped before it lands leaves
+    // the copy as it was and removes the staging.
+    #[test]
+    fn a_stopped_sync_changes_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("p");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("f.txt"), "here").unwrap();
+        let now = files::scan(&root).unwrap();
+        let st = Staging::new(&root, "m1").unwrap();
+        let err = land_sync(&root, &now, st, &["f.txt".to_owned()], &|| {
+            Err("stopped".to_owned())
+        })
+        .unwrap_err();
+        assert_eq!(err, "stopped");
+        assert_eq!(std::fs::read_to_string(root.join("f.txt")).unwrap(), "here");
         assert_eq!(
             std::fs::read_dir(t.path()).unwrap().count(),
             1,

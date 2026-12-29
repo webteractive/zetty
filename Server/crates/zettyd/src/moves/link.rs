@@ -4,7 +4,7 @@
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use zetty_proto::{ErrorCode, Frame, Msg, read_frame, write_frame};
@@ -18,8 +18,8 @@ const WAIT: Duration = Duration::from_secs(600);
 
 pub struct Link {
     s: UnixStream,
-    /// Set when the connection was cut (`CutOnDrop`).
-    cut: Arc<AtomicBool>,
+    /// The move's state, shared with its `CutOnDrop`.
+    cut: Gate,
 }
 
 impl Link {
@@ -29,19 +29,34 @@ impl Link {
         s.set_write_timeout(Some(WAIT))?;
         Ok(Link {
             s,
-            cut: Arc::new(AtomicBool::new(false)),
+            cut: Gate::default(),
         })
     }
 
-    /// Reads nothing more once the `CutOnDrop` that gave `flag` is dropped.
-    pub fn cancelled_by(mut self, flag: Arc<AtomicBool>) -> Link {
-        self.cut = flag;
+    /// Reads nothing more once the `CutOnDrop` that gave `gate` is dropped.
+    pub fn cancelled_by(mut self, gate: Gate) -> Link {
+        self.cut = gate;
         self
     }
 
     /// Whether the connection was cut: nothing may land after that.
     pub fn is_cut(&self) -> bool {
-        self.cut.load(Ordering::SeqCst)
+        self.cut.0.load(Ordering::SeqCst) == CUT
+    }
+
+    /// Claims the move for landing, at the last point before anything
+    /// changes: refused if the connection was cut first. A cut after this
+    /// lets the landing finish (the source, hearing nothing, calls the move
+    /// uncertain), so a cut either stops the landing or came after it began.
+    pub fn begin_landing(&self) -> Result<(), String> {
+        match self
+            .cut
+            .0
+            .compare_exchange(OPEN, LANDING, Ordering::SeqCst, Ordering::SeqCst)
+        {
+            Ok(_) | Err(LANDING) => Ok(()),
+            Err(_) => Err("the move was stopped: this Mac stopped serving".to_owned()),
+        }
     }
 
     pub fn send(&mut self, m: Msg) -> io::Result<()> {
@@ -146,26 +161,39 @@ impl Read for BytesIn<'_> {
 /// connection both ways, so the move's blocking reads and writes end.
 pub struct CutOnDrop {
     s: UnixStream,
-    flag: Arc<AtomicBool>,
+    gate: Gate,
 }
+
+const OPEN: u8 = 0;
+const LANDING: u8 = 1;
+const CUT: u8 = 2;
+
+/// A move's state: open, landing, or cut. Landing and the cut exclude
+/// each other.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<AtomicU8>);
 
 impl CutOnDrop {
     pub fn new(s: &UnixStream) -> io::Result<CutOnDrop> {
         Ok(CutOnDrop {
             s: s.try_clone()?,
-            flag: Arc::new(AtomicBool::new(false)),
+            gate: Gate::default(),
         })
     }
 
-    /// Set once this is dropped, for `Link::cancelled_by`.
-    pub fn flag(&self) -> Arc<AtomicBool> {
-        self.flag.clone()
+    /// Cut once this is dropped, for `Link::cancelled_by`.
+    pub fn flag(&self) -> Gate {
+        self.gate.clone()
     }
 }
 
 impl Drop for CutOnDrop {
     fn drop(&mut self) {
-        self.flag.store(true, Ordering::SeqCst);
+        // A landing already under way is left to finish.
+        let _ = self
+            .gate
+            .0
+            .compare_exchange(OPEN, CUT, Ordering::SeqCst, Ordering::SeqCst);
         let _ = self.s.shutdown(std::net::Shutdown::Both);
     }
 }
@@ -206,5 +234,27 @@ mod tests {
         drop(cut);
         assert!(link.recv().is_err());
         assert!(link.is_cut());
+    }
+
+    // Security review 2026-12-29: landing and the cut exclude each other.
+    #[test]
+    fn a_cut_before_landing_stops_it_and_one_after_does_not() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let cut = CutOnDrop::new(&a).unwrap();
+        let link = Link::new(a.try_clone().unwrap())
+            .unwrap()
+            .cancelled_by(cut.flag());
+        drop(cut);
+        assert!(link.begin_landing().is_err());
+
+        let (a, _b) = UnixStream::pair().unwrap();
+        let cut = CutOnDrop::new(&a).unwrap();
+        let link = Link::new(a).unwrap().cancelled_by(cut.flag());
+        assert!(link.begin_landing().is_ok());
+        drop(cut);
+        assert!(
+            !link.is_cut(),
+            "the landing goes on; the source hears nothing back"
+        );
     }
 }
