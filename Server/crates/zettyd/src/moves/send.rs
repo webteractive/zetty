@@ -8,10 +8,11 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use zetty_model::moves::{Direction, EntryKind, GitMark, Manifest, Record, TargetGit, home_key};
+use zetty_model::peers::LinkPath;
 use zetty_proto::Msg;
 
 use super::files;
-use super::link::{CHUNK, Link};
+use super::link::{CHUNK, DEFLATE, Link};
 use super::receive::LIST_CHUNK;
 use super::{MoveLock, git, records};
 
@@ -28,6 +29,9 @@ pub struct Ask<'a> {
     pub manifest: Value,
     /// Only say what would happen (`--dry-run`).
     pub plan_only: bool,
+    /// How the target is reached, if the ping told: anything but a direct
+    /// link asks for the bytes compressed.
+    pub link: Option<LinkPath>,
 }
 
 pub enum Done {
@@ -96,6 +100,8 @@ pub fn run(
         return Err(format!("{} can't be moved: {why}", root.display()));
     }
     let _lock = MoveLock::take(&key)?;
+    let started = std::time::Instant::now();
+    let ask_deflate = !ask.link.as_ref().is_some_and(|l| l.direct);
     let source_git = if is_git {
         Some(git::source_state(root)?)
     } else {
@@ -106,6 +112,7 @@ pub fn run(
         rel_or_abs: key.clone(),
         mode: if is_git { "git" } else { "files" }.to_owned(),
         source: json!({ "mac": ask.me, "git": source_git }),
+        deflate: ask_deflate,
     })
     .map_err(|e| format!("{} did not take the move: {e}", ask.peer))?;
     let plan = match link.recv().map_err(|e| e.to_string())? {
@@ -134,7 +141,15 @@ pub fn run(
             Ok(())
         }
     };
-    let mut summary = json!({ "mode": mode });
+    let deflate = ask_deflate && plan["deflate"] == json!(true);
+    if deflate {
+        link.deflating();
+    }
+    let mut summary = json!({ "mode": mode, "link": ask.link });
+    if deflate {
+        summary["compress"] = json!(DEFLATE);
+    }
+    let mut wire = 0u64;
     let mark: Option<GitMark>;
     let mut handed: Option<Manifest> = None;
     match mode.as_str() {
@@ -184,7 +199,7 @@ pub fn run(
             if ask.plan_only {
                 return Ok(Done::Planned(json!({
                     "mode": mode, "path": path, "files": file_count, "bytes": total,
-                    "skipped": skipped, "free": free,
+                    "skipped": skipped, "free": free, "link": ask.link,
                 })));
             }
             let limit = drop_after();
@@ -210,7 +225,7 @@ pub fn run(
                     if n == 0 {
                         return Err(format!("{} changed while it was sent", e.path));
                     }
-                    link.send_bytes(&buf[..n]).map_err(|e| e.to_string())?;
+                    wire += link.send_bytes(&buf[..n]).map_err(|e| e.to_string())? as u64;
                     left -= n as u64;
                     sent += n as u64;
                     if limit.is_some_and(|l| sent >= l) {
@@ -260,7 +275,7 @@ pub fn run(
             if ask.plan_only {
                 return Ok(Done::Planned(json!({
                     "mode": mode, "path": path, "bytes": size, "free": free,
-                    "landing": plan["landing"],
+                    "landing": plan["landing"], "link": ask.link,
                 })));
             }
             let info = git::PackInfo {
@@ -287,7 +302,7 @@ pub fn run(
                 if n == 0 {
                     break;
                 }
-                link.send_bytes(&buf[..n]).map_err(|e| e.to_string())?;
+                wire += link.send_bytes(&buf[..n]).map_err(|e| e.to_string())? as u64;
                 sent += n as u64;
                 if !progress(sent, size, 0) {
                     return Err(APP_GONE.to_owned());
@@ -328,6 +343,8 @@ pub fn run(
             summary[k] = v.clone();
         }
     }
+    summary["wire_bytes"] = json!(wire);
+    summary["seconds"] = json!(started.elapsed().as_secs_f64());
     records::save(
         ask.state_root,
         &Record {
@@ -413,6 +430,7 @@ mod tests {
             peer: "two",
             manifest: Value::Null,
             plan_only: false,
+            link: None,
         };
         let err = match run(&mut link, ask, &mut |_, _, _| true) {
             Err(e) => e,

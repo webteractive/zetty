@@ -307,3 +307,47 @@ pub fn parse_whois(json: &[u8]) -> Option<Node> {
         last_seen: None,
     })
 }
+
+/// How this node reaches a peer, from a disco ping: straight to it, or
+/// through a relay, which is far slower for bulk data (a move between two
+/// Macs on a client-isolating router ran at 0.7 MB/s through DERP).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct LinkPath {
+    pub direct: bool,
+    /// The DERP region's code (`hkg`), or "a peer relay".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    pub latency_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[allow(non_snake_case)]
+struct RawPing {
+    Err: Option<String>,
+    LatencySeconds: Option<f64>,
+    Endpoint: Option<String>,
+    PeerRelay: Option<String>,
+    DERPRegionCode: Option<String>,
+}
+
+/// Tailscale's `PingResult`, as the path it took; its error if it failed.
+pub fn parse_ping(json: &[u8]) -> Result<LinkPath, String> {
+    let raw: RawPing = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    let set = |v: Option<String>| v.filter(|s| !s.is_empty());
+    if let Some(err) = set(raw.Err) {
+        return Err(err);
+    }
+    let latency_ms = (raw.LatencySeconds.unwrap_or(0.0).max(0.0) * 1000.0).round() as u64;
+    let relay = if set(raw.Endpoint).is_some() {
+        None
+    } else if set(raw.PeerRelay).is_some() {
+        Some("a peer relay".to_owned())
+    } else {
+        Some(set(raw.DERPRegionCode).ok_or("the ping took no path")?)
+    };
+    Ok(LinkPath {
+        direct: relay.is_none(),
+        relay,
+        latency_ms,
+    })
+}

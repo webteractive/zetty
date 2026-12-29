@@ -115,6 +115,7 @@ And these Rust crates, whose license texts, with copyright lines, are in
 
 | Crate | Version | License |
 |---|---|---|
+| `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | `anstream` | 1.0.1 | MIT OR Apache-2.0 |
 | `anstyle` | 1.0.15 | MIT OR Apache-2.0 |
 | `anstyle-parse` | 1.0.1 | MIT OR Apache-2.0 |
@@ -138,6 +139,7 @@ And these Rust crates, whose license texts, with copyright lines, are in
 | `libc` | 0.2.191 | MIT OR Apache-2.0 |
 | `memchr` | 2.8.4 | Unlicense OR MIT |
 | `memoffset` | 0.9.1 | MIT |
+| `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | `mio` | 1.2.6 | MIT |
 | `nix` | 0.30.1 | MIT |
 | `once_cell_polyfill` | 1.70.2 | MIT OR Apache-2.0 |

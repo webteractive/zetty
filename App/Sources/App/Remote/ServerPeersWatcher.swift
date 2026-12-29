@@ -127,7 +127,8 @@ final class ServerPeersWatcher {
                 let (status, theirs) = parts(peer.name)
                 return ServerPeerMachines.machine(peer: peer.name, node: peer.node, online: peer.online,
                                                   admitted: peer.admitted,
-                                                  refusal: peer.refusal, status: status, theirs: theirs, now: now)
+                                                  refusal: peer.refusal, status: status, theirs: theirs,
+                                                  relay: peer.relay, now: now)
             }
             let sshMachines = hosts.map { host in
                 let (status, theirs) = parts("ssh:" + host)

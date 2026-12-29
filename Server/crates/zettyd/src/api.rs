@@ -889,12 +889,14 @@ async fn read_requests(mut rd: OwnedReadHalf, tx: mpsc::Sender<Incoming>) {
                 rel_or_abs,
                 mode,
                 source,
+                deflate,
             }) => {
                 let take = MoveTake::In(crate::moves::receive::Incoming {
                     id,
                     rel_or_abs,
                     mode,
                     source,
+                    deflate,
                 });
                 let _ = tx.send(Incoming::Move(take, rd)).await;
                 return;
@@ -977,6 +979,22 @@ async fn own_name(state: &Arc<State>) -> String {
 
 /// How long the source waits on the target's hello.
 const MOVE_HELLO: Duration = Duration::from_secs(10);
+/// How long a move waits on the ping that tells its link.
+const PATH_WAIT: Duration = Duration::from_secs(5);
+
+/// How this node reaches `peer` (a name `dial` takes), if the ping tells.
+async fn link_to(state: &Arc<State>, peer: &str) -> Option<peers::LinkPath> {
+    let t = settled_node(state).await?;
+    let wanted = peer.to_owned();
+    blocking(move || {
+        let status = t.status().ok()?;
+        let address = peers::find(&status, &wanted)?.addresses.first()?.clone();
+        t.path(&address, PATH_WAIT).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
 
 /// Dials `peer` and runs `ask` against it on a blocking thread; the
 /// connection to `peer` is said hello to first.
@@ -999,6 +1017,7 @@ async fn move_against(
             other => format!("{other:?}"),
         })?;
     let me = own_name(state).await;
+    let path = link_to(state, peer).await;
     let state_root = state.state_root.clone();
     let peer = peer.to_owned();
     blocking(move || {
@@ -1017,6 +1036,7 @@ async fn move_against(
             peer: &peer,
             manifest,
             plan_only,
+            link: path,
         };
         crate::moves::send::run(&mut link, ask, &mut progress)
     })
@@ -1258,6 +1278,8 @@ fn peer_list(status: &Status) -> Vec<serde_json::Value> {
                 "online": p.online,
                 "admitted": refusal.is_none(),
                 "refusal": refusal.map(|r| r.message(&p.host_name)),
+                // How it is reached, once a background ping has told.
+                "link": p.addresses.first().and_then(|a| crate::links::known(a)),
             })
         })
         .collect()
@@ -1439,10 +1461,30 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
         Msg::TailnetLogin => tailnet_login(state).await,
         Msg::Peers => match settled_node(state).await {
             None => Msg::PeerList { peers: Vec::new() },
-            Some(t) => match blocking(move || t.status()).await {
-                Ok(Ok(status)) => Msg::PeerList {
-                    peers: peer_list(&status),
-                },
+            Some(t) => match blocking({
+                let t = t.clone();
+                move || t.status()
+            })
+            .await
+            {
+                Ok(Ok(status)) => {
+                    let reachable = status
+                        .peers
+                        .iter()
+                        .filter(|p| peers::is_zetty(&p.host_name) && p.online)
+                        .filter(|p| {
+                            status
+                                .me
+                                .as_ref()
+                                .is_some_and(|me| peers::admit(me, Some(p)).is_ok())
+                        })
+                        .filter_map(|p| p.addresses.first().cloned())
+                        .collect();
+                    crate::links::refresh(t, reachable);
+                    Msg::PeerList {
+                        peers: peer_list(&status),
+                    }
+                }
                 Ok(Err(e)) => io_error(e),
                 Err(e) => e,
             },

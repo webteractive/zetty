@@ -149,3 +149,14 @@ private func offline(_ name: String) -> RemoteMachine {
         #expect(RemoteAttachTarget.serverRelayCommand(executable: "/x/zetty-rs", peer: peer, pane: "ab12cd34") == nil)
     }
 }
+
+@Test func aRelayedPeerSaysSoInItsSummaryAndReport() {
+    let m = ServerPeerMachines.machine(peer: "zetty-mini", online: true, admitted: true, refusal: nil,
+                                       status: snapshot, relay: "hkg", now: Date())
+    #expect(m.relay == "hkg")
+    #expect(RemoteMachineSummary.text(for: m, now: Date()) == "0 · via relay")
+    #expect(RemoteMachinesReport.Machine(m, now: Date()).relay == "hkg")
+    let direct = ServerPeerMachines.machine(peer: "zetty-mini", online: true, admitted: true, refusal: nil,
+                                            status: snapshot, now: Date())
+    #expect(RemoteMachineSummary.text(for: direct, now: Date()) == "0")
+}

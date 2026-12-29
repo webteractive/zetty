@@ -19,6 +19,7 @@ pub mod durable;
 pub mod hibernate;
 pub mod holder_pane;
 pub mod incoming;
+pub mod links;
 #[cfg(debug_assertions)]
 pub mod loopback;
 pub mod moves;

@@ -172,12 +172,22 @@ public struct MoveOutcome: Codable, Equatable, Sendable {
         public var files: UInt64
         /// What the landing did to the copy there (`ProjectMove.landingNotes`).
         public var there: [String]?
+        /// How long the send took, and what went on the wire (less when it
+        /// went compressed).
+        public var seconds: Double?
+        public var wireBytes: UInt64?
+        /// The link, in words, when it is not direct (`ProjectMove.linkNote`).
+        public var link: String?
 
-        public init(mode: String, bytes: UInt64, files: UInt64, there: [String]? = nil) {
+        public init(mode: String, bytes: UInt64, files: UInt64, there: [String]? = nil,
+                    seconds: Double? = nil, wireBytes: UInt64? = nil, link: String? = nil) {
             self.mode = mode
             self.bytes = bytes
             self.files = files
             self.there = there
+            self.seconds = seconds
+            self.wireBytes = wireBytes
+            self.link = link
         }
     }
 
@@ -319,6 +329,26 @@ public enum ProjectMove {
             left.append("\(names.count) special files (sockets, pipes, devices): \(shown)")
         }
         return left
+    }
+
+    /// zettyd's `link` in words when it goes through a relay; nil when it is
+    /// direct or the ping did not tell. Relayed, a move ran at 0.7 MB/s
+    /// between two Macs whose router kept them apart (2026-12-29).
+    public static func linkNote(_ link: Any?, to: String) -> String? {
+        guard let link = link as? [String: Any], (link["direct"] as? Bool) == false else { return nil }
+        let relay = link["relay"] as? String ?? "a relay"
+        let via = relay == "a peer relay" ? "a peer relay" : "Tailscale's relay in \(relay)"
+        let ms = (link["latency_ms"] as? NSNumber)?.intValue ?? 0
+        return "through \(via) (\(ms) ms): this Mac can't reach \(to) directly, often because the network "
+            + "keeps its devices apart (a router's client isolation), so the copy is slow; it goes compressed"
+    }
+
+    /// `9s`, `2m 40s`, `1h 2m`.
+    public static func durationText(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded(.down))
+        if s >= 3600 { return "\(s / 3600)h \(s % 3600 / 60)m" }
+        if s >= 60 { return "\(s / 60)m \(s % 60)s" }
+        return "\(s)s"
     }
 
     /// What the landing did to the copy there, from zettyd's summary:

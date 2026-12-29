@@ -24,6 +24,7 @@ fn node(id: &str, host: &str, user: i64) -> Value {
 /// Two servers of the same user, each with its own home folder.
 struct Pair {
     _dir: tempfile::TempDir,
+    net: PathBuf,
     one: (Server, PathBuf),
     two: (Server, PathBuf),
     home_one: PathBuf,
@@ -69,11 +70,24 @@ impl Pair {
         let two = start(TWO, &home_two, two_env);
         Pair {
             _dir: dir,
+            net,
             one,
             two,
             home_one,
             home_two,
         }
+    }
+}
+
+impl Pair {
+    /// Every peer is reached through Tailscale's relay in `hkg`.
+    fn relayed(self) -> Pair {
+        std::fs::write(
+            self.net.join("path.json"),
+            r#"{"direct":false,"relay":"hkg","latency_ms":130}"#,
+        )
+        .unwrap();
+        self
     }
 }
 
@@ -500,4 +514,103 @@ fn a_send_whose_app_goes_away_is_given_up() {
     assert!(a.join("big.bin").exists());
     send(&p.one.1, "zetty-two", &a, "m-again").unwrap();
     assert_eq!(read(&b.join("f.txt")), "f\n");
+}
+
+/// Bytes that don't compress: a xorshift stream.
+fn noise(len: usize) -> Vec<u8> {
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+#[test]
+fn the_plan_names_a_relayed_link() {
+    let p = Pair::new().relayed();
+    let a = p.home_one.join("notes");
+    plain(&a);
+    let plan = plan(&p.one.1, "zetty-two", &a);
+    assert_eq!(
+        plan["link"],
+        json!({"direct": false, "relay": "hkg", "latency_ms": 130})
+    );
+}
+
+#[test]
+fn a_move_over_a_relay_is_compressed_and_lands_the_same_bytes() {
+    let p = Pair::new().relayed();
+    let a = p.home_one.join("deps");
+    std::fs::create_dir_all(&a).unwrap();
+    let text: String = (0..200_000)
+        .map(|i| format!("line {i} of a generated file\n"))
+        .collect();
+    std::fs::write(a.join("text.js"), &text).unwrap();
+    let raw = noise(3 << 20);
+    std::fs::write(a.join("noise.bin"), &raw).unwrap();
+    let (_, summary) = send(&p.one.1, "zetty-two", &a, "m1").unwrap();
+    let b = p.home_two.join("deps");
+    assert_eq!(std::fs::read(b.join("text.js")).unwrap(), text.as_bytes());
+    assert_eq!(std::fs::read(b.join("noise.bin")).unwrap(), raw);
+    assert_eq!(summary["compress"], "deflate");
+    assert_eq!(summary["link"]["relay"], "hkg");
+    let total = (text.len() + raw.len()) as u64;
+    let wire = summary["wire_bytes"].as_u64().unwrap();
+    assert!(wire < total / 2, "{wire} of {total} on the wire");
+    assert!(wire > raw.len() as u64, "the noise went as it was");
+}
+
+#[test]
+fn a_git_move_over_a_relay_lands() {
+    let p = Pair::new().relayed();
+    let a = p.home_one.join("AI/proj");
+    repo(&a);
+    send(&p.one.1, "zetty-two", &a, "m1").unwrap();
+    let b = p.home_two.join("AI/proj");
+    std::fs::write(b.join("a.txt"), "edited on b\n").unwrap();
+    let (_, summary) = send(&p.two.1, "zetty-one", &b, "m2").unwrap();
+    assert_eq!(summary["mode"], "git");
+    assert_eq!(summary["compress"], "deflate");
+    assert_eq!(read(&a.join("a.txt")), "edited on b\n");
+}
+
+#[test]
+fn a_direct_move_is_sent_as_it_is_and_says_how_long_it_took() {
+    let p = Pair::new();
+    let a = p.home_one.join("notes");
+    plain(&a);
+    let (_, summary) = send(&p.one.1, "zetty-two", &a, "m1").unwrap();
+    assert!(summary.get("compress").is_none(), "{summary}");
+    assert_eq!(summary["link"]["direct"], true);
+    assert_eq!(summary["wire_bytes"], 4);
+    assert!(
+        summary["seconds"].as_f64().is_some_and(|s| s >= 0.0),
+        "{summary}"
+    );
+}
+
+// Other Macs: the peer list says how each peer is reached, found in the
+// background so the answer never waits on a ping.
+#[test]
+fn the_peer_list_says_a_peer_is_reached_through_a_relay() {
+    let p = Pair::new().relayed();
+    let deadline = Instant::now() + T;
+    loop {
+        let peers = match conn(&p.one.1).request(Msg::Peers).unwrap() {
+            Msg::PeerList { peers } => peers,
+            other => panic!("{other:?}"),
+        };
+        let two = peers.iter().find(|p| p["address"] == TWO).unwrap().clone();
+        if !two["link"].is_null() {
+            assert_eq!(two["link"]["relay"], "hkg");
+            assert_eq!(two["link"]["direct"], false);
+            break;
+        }
+        assert!(Instant::now() < deadline, "no link in {two}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
 	"time"
@@ -39,6 +40,8 @@ import (
 
 	"tailscale.com/envknob"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 )
 
@@ -373,6 +376,34 @@ func zt_whois_json(addr *C.char) *C.char {
 	ctx, done := context.WithTimeout(context.Background(), 5*time.Second)
 	defer done()
 	return jsonOut(lc.WhoIs(ctx, C.GoString(addr)))
+}
+
+//export zt_ping_json
+func zt_ping_json(ip *C.char, timeoutMS C.int) *C.char {
+	failed := func(err error) *C.char {
+		return jsonOut(&ipnstate.PingResult{Err: err.Error()}, nil)
+	}
+	addr, err := netip.ParseAddr(C.GoString(ip))
+	if err != nil {
+		return failed(err)
+	}
+	s, err := current()
+	if err != nil {
+		return failed(err)
+	}
+	lc, err := s.LocalClient()
+	if err != nil {
+		return failed(err)
+	}
+	ctx, done := context.WithTimeout(context.Background(), time.Duration(timeoutMS)*time.Millisecond)
+	defer done()
+	// A disco ping, as `tailscale ping` sends: it finds the path the
+	// node's data takes, direct or through a relay.
+	res, err := lc.Ping(ctx, addr, tailcfg.PingDisco)
+	if err != nil {
+		return failed(err)
+	}
+	return jsonOut(res, nil)
 }
 
 //export zt_listen

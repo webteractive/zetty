@@ -28,6 +28,10 @@ public struct RemoteMachine: Codable, Equatable, Sendable {
     /// The address this Mac last dialled it on (its first IPv4), which a
     /// remote pane's relay connects to. Nil until it has been reached.
     public var address: String?
+    /// The relay this Mac's server reaches it through ("hkg", "a peer
+    /// relay"), nil when direct or not yet known: a relayed link is slow for
+    /// moves (0.7 MB/s between two Macs a router kept apart, 2026-12-29).
+    public var relay: String?
     /// Whether its Zetty takes commands from this Mac (its hello offers
     /// `remote-control`), so the window may edit its projects. Saved
     /// machines from before the field read as false until the next hello.
@@ -94,7 +98,8 @@ public enum RemoteMachineSummary {
         case .online:
             let awake = (machine.workspace?.projects ?? []).filter { !$0.hibernated }.count
             let waiting = machine.needsYouCount
-            return waiting > 0 ? "\(awake) · \(waiting) needs you" : "\(awake)"
+            let text = waiting > 0 ? "\(awake) · \(waiting) needs you" : "\(awake)"
+            return machine.relay == nil ? text : text + " · via relay"
         }
     }
 

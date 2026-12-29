@@ -36,6 +36,9 @@ int zt_set_hostname(char *name, char **err);
 char *zt_status_json(void);
 /// apitype.WhoIsResponse JSON for "ip:port", or NULL when unknown.
 char *zt_whois_json(char *addr);
+/// ipnstate.PingResult JSON for a disco ping to `ip` (its Err set when it
+/// failed), or NULL.
+char *zt_ping_json(char *ip, int timeoutMS);
 /// A listener id (> 0), or -1.
 int zt_listen(uint16_t port, char **err);
 /// Blocks for the next connection: a descriptor, and the peer's "ip:port"

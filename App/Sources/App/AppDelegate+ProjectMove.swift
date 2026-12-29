@@ -129,7 +129,7 @@ extension AppDelegate {
                 switch peer {
                 case .success(let address):
                     serverPeer = address
-                    plan = movePlan(project.rootPath, to: address)
+                    plan = movePlan(project.rootPath, to: address, named: ask.to)
                 case .failure(let refusal):
                     plan = (.refused(refusal.message), nil)
                 }
@@ -232,7 +232,7 @@ extension AppDelegate {
     }
 
     /// zettyd's plan, with where the files would land.
-    private func movePlan(_ root: String, to peer: String) -> (answer: MoveFlow.PlanAnswer, path: String?) {
+    private func movePlan(_ root: String, to peer: String, named name: String) -> (answer: MoveFlow.PlanAnswer, path: String?) {
         guard appConfig.serverEnabled else {
             return (.refused("this Mac's server is off: zetty config set zetty-server true"), nil)
         }
@@ -246,7 +246,8 @@ extension AppDelegate {
         let mode = plan["mode"] as? String ?? "full"
         let notMoved = ProjectMove.notMoved(mode: mode, skipped: plan["skipped"])
         return (.plan(mode: mode, bytes: Self.number(plan["bytes"]), files: Self.number(plan["files"]),
-                      notMoved: notMoved), plan["path"] as? String)
+                      notMoved: notMoved, link: ProjectMove.linkNote(plan["link"], to: name)),
+                plan["path"] as? String)
     }
 
     /// The target app's `move-in --check`: changes nothing either way.
@@ -369,7 +370,11 @@ extension AppDelegate {
             return .sent(path: path, MoveOutcome.Sent(mode: summary["mode"] as? String ?? "",
                                                       bytes: Self.number(summary["bytes"]),
                                                       files: Self.number(summary["files"]),
-                                                      there: ProjectMove.landingNotes(summary)))
+                                                      there: ProjectMove.landingNotes(summary),
+                                                      seconds: (summary["seconds"] as? NSNumber)?.doubleValue,
+                                                      wireBytes: summary["wire_bytes"] == nil
+                                                          ? nil : Self.number(summary["wire_bytes"]),
+                                                      link: ProjectMove.linkNote(summary["link"], to: ask.to)))
         } catch let dropped as MoveDropped {
             return .sendDropped(dropped.message)
         } catch {

@@ -14,6 +14,7 @@ nix.workspace = true
 libc.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+miniz_oxide.workspace = true
 
 # The node's sign-in lives in the login Keychain (node_state.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

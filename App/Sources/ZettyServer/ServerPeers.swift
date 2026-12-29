@@ -12,22 +12,29 @@ public struct ServerPeer: Sendable, Equatable {
     /// matches a Mac's own app row by: one device per machine.
     public let address: String?
     public let node: String?
+    /// The relay zettyd's background ping found it reached through ("hkg");
+    /// nil when direct or not yet known.
+    public let relay: String?
 
     public init(name: String, online: Bool, admitted: Bool, refusal: String?,
-                address: String? = nil, node: String? = nil) {
+                address: String? = nil, node: String? = nil, relay: String? = nil) {
         self.name = name
         self.online = online
         self.admitted = admitted
         self.refusal = refusal
         self.address = address
         self.node = node
+        self.relay = relay
     }
 
     public init?(json: [String: Any]) {
         guard let name = json["name"] as? String else { return nil }
         self.init(name: name, online: json["online"] as? Bool ?? false,
                   admitted: json["admitted"] as? Bool ?? false, refusal: json["refusal"] as? String,
-                  address: json["address"] as? String, node: json["node"] as? String)
+                  address: json["address"] as? String, node: json["node"] as? String,
+                  relay: (json["link"] as? [String: Any]).flatMap { link in
+                      (link["direct"] as? Bool) == false ? link["relay"] as? String ?? "a relay" : nil
+                  })
     }
 }
 

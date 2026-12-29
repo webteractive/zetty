@@ -304,3 +304,36 @@ private func outcome(_ step: MoveFlow.Step) -> MoveOutcome? {
     o.sent = nil
     #expect(!ControlCLI.moveLines(o).contains { $0.hasPrefix("there:") })
 }
+
+@Test func aRelayedLinkIsNamedAndADirectOneIsNot() {
+    let relayed: [String: Any] = ["direct": false, "relay": "hkg", "latency_ms": 130]
+    let note = ProjectMove.linkNote(relayed, to: "mini")
+    #expect(note?.contains("Tailscale's relay in hkg (130 ms)") == true)
+    #expect(note?.contains("can't reach mini directly") == true)
+    #expect(note?.contains("compressed") == true)
+    #expect(ProjectMove.linkNote(["direct": false, "relay": "a peer relay", "latency_ms": 9], to: "mini")?
+        .contains("through a peer relay (9 ms)") == true)
+    #expect(ProjectMove.linkNote(["direct": true, "latency_ms": 2], to: "mini") == nil)
+    #expect(ProjectMove.linkNote(nil, to: "mini") == nil)
+}
+
+@Test func aDryRunOverARelaySaysSo() {
+    var f = flow(MoveFlow.Ask(project: "api", to: "mini", dryRun: true))
+    let relayed = MoveFlow.PlanAnswer.plan(mode: "git", bytes: 100, files: 3, notMoved: [], link: "through a relay")
+    let step = f.next(after: .checked(facts(), relayed, .ready))
+    #expect(outcome(step)?.sent?.link == "through a relay")
+    #expect(outcome(step).map(ControlCLI.moveLines)?.contains("link: through a relay") == true)
+}
+
+@Test func aSentMoveSaysHowLongItTookAndWhatWentOnTheWire() {
+    let sent = MoveOutcome.Sent(mode: "files", bytes: 120_000_000, files: 10,
+                                seconds: 160, wireBytes: 40_000_000)
+    let o = MoveOutcome(outcome: "moved", project: "api", from: "laptop", to: "mini", sent: sent)
+    #expect(ControlCLI.moveLines(o).contains(
+        "sent 10 files, 120000000 bytes (files) in 2m 40s, 0.75 MB/s; 40000000 bytes on the wire"))
+    #expect(ProjectMove.durationText(9.4) == "9s")
+    #expect(ProjectMove.durationText(3725) == "1h 2m")
+    let quick = MoveOutcome.Sent(mode: "git", bytes: 4, files: 1, seconds: 0.2, wireBytes: 4)
+    #expect(ControlCLI.moveLines(MoveOutcome(outcome: "moved", project: "api", from: "a", to: "b", sent: quick))
+        .contains("sent 1 files, 4 bytes (git) in 0s"))
+}

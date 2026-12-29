@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use zetty_model::peers::{self, Node as PeerNode, Status};
+use zetty_model::peers::{self, LinkPath, Node as PeerNode, Status};
 use zetty_proto::TailnetInfo;
 use zetty_proto::local::ensure_private_dir;
 
@@ -44,6 +44,7 @@ unsafe extern "C" {
     fn zt_set_hostname(name: *mut c_char, err: *mut *mut c_char) -> c_int;
     fn zt_status_json() -> *mut c_char;
     fn zt_whois_json(addr: *mut c_char) -> *mut c_char;
+    fn zt_ping_json(ip: *mut c_char, timeout_ms: c_int) -> *mut c_char;
     fn zt_listen(port: u16, err: *mut *mut c_char) -> c_int;
     fn zt_accept(id: c_int, remote: *mut c_char, remote_len: usize) -> c_int;
     fn zt_dial(ip: *mut c_char, port: u16, timeout_ms: c_int, err: *mut *mut c_char) -> c_int;
@@ -332,6 +333,15 @@ impl Transport for Node {
         let fd = call(|err| unsafe { zt_dial(ip.as_ptr().cast_mut(), port, ms, err) })?;
         // SAFETY: a connected descriptor the bridge hands over to us.
         Ok(unsafe { UnixStream::from_raw_fd(fd) })
+    }
+
+    fn path(&self, addr: &str, timeout: Duration) -> io::Result<LinkPath> {
+        let ip = cstring(addr)?;
+        let ms = c_int::try_from(timeout.as_millis()).unwrap_or(c_int::MAX);
+        // SAFETY: ip outlives the call.
+        let json = take(unsafe { zt_ping_json(ip.as_ptr().cast_mut(), ms) })
+            .ok_or_else(|| io::Error::other("Tailscale did not answer the ping"))?;
+        peers::parse_ping(json.as_bytes()).map_err(io::Error::other)
     }
 
     fn status(&self) -> io::Result<Status> {

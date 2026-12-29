@@ -960,3 +960,15 @@ signals the session's own attach clients; no view jiggle is needed.
 
 To repeat the check, point `ZMX_DIR` at a short path such as `/tmp/zsz`. A
 long scratchpad path fails with "socket directory path is too long".
+
+## Relayed peers (2026-12-29)
+
+zettyd's `Peers` answer gives each peer a `link` once a background ping has
+told (`links.rs`: one thread per ping, at most once a minute per peer, 5 s
+each, never awaited by the answer; admitted online Zetty peers only). A
+peer reached through a relay gets `RemoteMachine.relay` (`ServerPeer.relay`,
+`ServerPeerMachines.machine(relay:)`), shown as `· via relay` after the
+online header and as `relay` in `zetty remote list`. Only the server pings,
+so `MachineListing` keeps the server row's `relay` on the app row that wins.
+Why it matters: a relayed link is slow for moves (`project-move.md`).
+

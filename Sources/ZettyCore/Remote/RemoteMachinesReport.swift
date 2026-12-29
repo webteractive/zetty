@@ -20,9 +20,11 @@ public struct RemoteMachinesReport: Codable, Equatable, Sendable {
         /// ISO 8601: the last snapshot while online, else when it dropped.
         public let lastSeen: String?
         public let workspace: StatusSnapshot?
+        /// The relay it is reached through ("hkg"); absent when direct or unknown.
+        public let relay: String?
 
         public init(id: String, name: String, state: String, summary: String,
-                    address: String?, lastSeen: String?, workspace: StatusSnapshot?) {
+                    address: String?, lastSeen: String?, workspace: StatusSnapshot?, relay: String? = nil) {
             self.id = id
             self.name = name
             self.state = state
@@ -30,6 +32,7 @@ public struct RemoteMachinesReport: Codable, Equatable, Sendable {
             self.address = address
             self.lastSeen = lastSeen
             self.workspace = workspace
+            self.relay = relay
         }
 
         public init(_ machine: RemoteMachine, now: Date) {
@@ -45,7 +48,7 @@ public struct RemoteMachinesReport: Codable, Equatable, Sendable {
                       summary: RemoteMachineSummary.text(for: machine, now: now),
                       address: machine.address,
                       lastSeen: machine.lastSeen.map { ISO8601DateFormatter().string(from: $0) },
-                      workspace: machine.workspace)
+                      workspace: machine.workspace, relay: machine.relay)
         }
     }
 

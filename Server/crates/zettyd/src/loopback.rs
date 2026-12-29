@@ -8,7 +8,8 @@
 //! to sign in, `ZETTY_TEST_TAILNET_START_SECS` makes a start take that
 //! long, `ZETTY_TEST_TAILNET_START_ERROR` makes it fail with that text,
 //! and each start adds a line `start <device name>` to `<dir>/starts`; a
-//! rename writes the name to `<dir>/<addr>.name`.
+//! rename writes the name to `<dir>/<addr>.name`. `<dir>/path.json` (a
+//! `LinkPath`) is how every peer is reached; without it, directly.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
-use zetty_model::peers::{Node, Status};
+use zetty_model::peers::{LinkPath, Node, Status};
 
 use crate::transport::{Listener, Transport};
 
@@ -137,6 +138,18 @@ impl Transport for Loopback {
 
     fn rename(&self, name: &str) -> io::Result<()> {
         std::fs::write(self.dir.join(format!("{}.name", self.me)), name)
+    }
+
+    fn path(&self, _addr: &str, _timeout: Duration) -> io::Result<LinkPath> {
+        match std::fs::read(self.dir.join("path.json")) {
+            Ok(raw) => serde_json::from_slice(&raw).map_err(io::Error::other),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(LinkPath {
+                direct: true,
+                relay: None,
+                latency_ms: 0,
+            }),
+            Err(e) => Err(e),
+        }
     }
 
     fn status(&self) -> io::Result<Status> {

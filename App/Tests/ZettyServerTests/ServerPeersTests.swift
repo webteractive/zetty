@@ -19,6 +19,17 @@ import Testing
         #expect(ServerPeer(json: ["name": "zetty-x"])?.node == nil)
     }
 
+    /// zettyd's `link`, once its background ping has told: the relay's
+    /// name when it is not direct.
+    @Test func aPeerCarriesTheRelayItIsReachedThrough() {
+        let relayed = ServerPeer(json: ["name": "zetty-two", "online": true, "admitted": true,
+                                        "link": ["direct": false, "relay": "hkg", "latency_ms": 130]])
+        #expect(relayed?.relay == "hkg")
+        let direct = ServerPeer(json: ["name": "zetty-two", "link": ["direct": true, "latency_ms": 2]])
+        #expect(direct?.relay == nil)
+        #expect(ServerPeer(json: ["name": "zetty-two"])?.relay == nil)
+    }
+
     @Test func aPeerItCannotReachIsAnErrorNamingIt() throws {
         let s = try ServerFixture(); defer { s.stop() }
         do {

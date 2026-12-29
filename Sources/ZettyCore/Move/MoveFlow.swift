@@ -85,7 +85,7 @@ public struct MoveFlow: Sendable {
 
     /// zettyd's `MovePlan`: what would go, or why nothing can.
     public enum PlanAnswer: Equatable, Sendable {
-        case plan(mode: String, bytes: UInt64, files: UInt64, notMoved: [String])
+        case plan(mode: String, bytes: UInt64, files: UInt64, notMoved: [String], link: String? = nil)
         case refused(String)
     }
 
@@ -185,13 +185,13 @@ public struct MoveFlow: Sendable {
         case .checked(let facts, let plan, let target):
             self.facts = facts
             askerAgent = facts.agents.first { $0.pane == facts.asker }
-            if case .plan(_, _, _, let left) = plan { notMoved = left }
+            if case .plan(_, _, _, let left, _) = plan { notMoved = left }
             if let refusal = Self.refusal(ask: ask, facts: facts, plan: plan, target: target) {
                 return answer(outcome("refused", reason: refusal.reason, next: refusal.next))
             }
             if ask.dryRun {
-                if case .plan(let mode, let bytes, let files, _) = plan {
-                    sent = MoveOutcome.Sent(mode: mode, bytes: bytes, files: files)
+                if case .plan(let mode, let bytes, let files, _, let link) = plan {
+                    sent = MoveOutcome.Sent(mode: mode, bytes: bytes, files: files, link: link)
                 }
                 let note = facts.hibernated ? "it is hibernated: the move wakes it first" : nil
                 return answer(outcome("planned", reason: note))

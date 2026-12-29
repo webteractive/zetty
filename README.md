@@ -367,7 +367,8 @@ changes back instead.)
 Run Zetty on more than one Mac and each can show the others in its sidebar,
 under **This Mac**: every project with its agent dots (hibernated ones
 dimmed), and a header like
-`Mac mini · 2 · 1 needs you`. A Mac that is off or away stays listed, dimmed,
+`Mac mini · 2 · 1 needs you` (`· via relay` when Tailscale can only reach it
+through a relay, which is slow for moves). A Mac that is off or away stays listed, dimmed,
 with its last known projects. Turn on **Let other Macs connect** on the Mac to
 watch and **Show other Macs in the sidebar** on the one you sit at, in Settings
 → Remote (`zetty-serve`, `zetty-remote-machines`). Then click
@@ -438,6 +439,12 @@ Move it back the same way from the other Mac.
   which), and a branch with commits this Mac lacks is refused up front. Ignored files there (`.env`,
   dependencies) are left as they are. A project without git is copied, and
   is refused if that Mac's copy changed since it was last moved away.
+- The answer says how long the copy took and how fast it went. When the
+  Macs can't reach each other directly (a router that keeps its devices
+  apart is common), Tailscale relays the traffic and copies are slow: the
+  plan and answer say so (`link: through Tailscale's relay in …`), the copy
+  goes compressed, and letting the two Macs see each other on the network
+  makes it fast.
 - An agent busy on a turn is refused unless you pass `--force` (the menu asks).
   An agent moving its own project writes its brief first and passes
   `--brief <file>`; the refusal says exactly how.

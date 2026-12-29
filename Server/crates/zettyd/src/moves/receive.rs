@@ -27,6 +27,8 @@ pub struct Incoming {
     pub rel_or_abs: String,
     pub mode: String,
     pub source: Value,
+    /// The source asked to send its bytes deflated.
+    pub deflate: bool,
 }
 
 /// Where a project named `rel_or_abs` lands here: `~/…` under this home
@@ -138,8 +140,15 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
         Mode::Sync { .. } => "sync",
         Mode::Git => "git",
     });
+    let deflate = i.deflate;
+    if deflate {
+        plan["deflate"] = json!(true);
+    }
     link.send(Msg::MoveProbe { plan: plan.clone() })
         .map_err(|e| e.to_string())?;
+    if deflate {
+        link.deflating();
+    }
 
     let mut source = Manifest::default();
     let mut need: BTreeSet<String> = BTreeSet::new();

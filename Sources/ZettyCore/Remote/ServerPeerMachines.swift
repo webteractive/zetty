@@ -12,9 +12,11 @@ public enum ServerPeerMachines {
     /// does not admit; `theirs`, the newest protocol a peer on another
     /// version speaks.
     /// `node` is the peer's tailnet node (its stable ID), which the
-    /// machine's app row also carries (`MachineListing`).
+    /// machine's app row also carries (`MachineListing`); `relay`, what the
+    /// server's ping found it reached through.
     public static func machine(peer: String, node: String? = nil, online: Bool, admitted: Bool, refusal: String?,
-                               status: [String: Any]?, theirs: Int? = nil, now: Date) -> RemoteMachine {
+                               status: [String: Any]?, theirs: Int? = nil, relay: String? = nil,
+                               now: Date) -> RemoteMachine {
         let workspace = status.flatMap(snapshot)
         let state: RemoteMachine.State = if !admitted {
             .refused(refusal ?? "\(peer) is not admitted")
@@ -27,9 +29,11 @@ public enum ServerPeerMachines {
         }
         // `address` is what a relay dials while the feed is live: for a
         // server, the peer's name (this Mac's server dials it).
-        return RemoteMachine(stableID: prefix + peer, name: peer, state: state,
-                             lastSeen: state == .online ? now : nil, workspace: workspace,
-                             address: state == .online ? peer : nil, node: node)
+        var machine = RemoteMachine(stableID: prefix + peer, name: peer, state: state,
+                                    lastSeen: state == .online ? now : nil, workspace: workspace,
+                                    address: state == .online ? peer : nil, node: node)
+        machine.relay = relay
+        return machine
     }
 
     /// A Zetty server reached over SSH (7p), keyed `server:ssh:<host>` so

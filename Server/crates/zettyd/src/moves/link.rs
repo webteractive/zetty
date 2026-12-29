@@ -12,6 +12,16 @@ use zetty_proto::{ErrorCode, Frame, Msg, read_frame, write_frame};
 /// The most bytes in one `Input` frame.
 pub const CHUNK: usize = 1 << 20;
 
+/// What a move's summary calls its compression, offered over a relayed
+/// link only: there the link, not the CPU, is what's slow.
+pub const DEFLATE: &str = "deflate";
+/// Level 3 packed source text 3.8 times at about 100 MB/s (2026-12-29),
+/// well past any relay; level 6 gained 4% for half the speed.
+const LEVEL: u8 = 3;
+/// A compressed link's `Input` frames start with one of these.
+const RAW: u8 = 0;
+const DEFLATED: u8 = 1;
+
 /// How long either side waits on the other: landing a large project (the
 /// renames, a git checkout) happens between two frames.
 const WAIT: Duration = Duration::from_secs(600);
@@ -20,6 +30,8 @@ pub struct Link {
     s: UnixStream,
     /// The move's state, shared with its `CutOnDrop`.
     cut: Gate,
+    /// Bytes go as flagged frames, deflated where that is smaller.
+    deflate: bool,
 }
 
 impl Link {
@@ -30,6 +42,7 @@ impl Link {
         Ok(Link {
             s,
             cut: Gate::default(),
+            deflate: false,
         })
     }
 
@@ -63,8 +76,60 @@ impl Link {
         write_frame(&mut &self.s, &Frame::Control(m))
     }
 
-    pub fn send_bytes(&mut self, b: &[u8]) -> io::Result<()> {
-        write_frame(&mut &self.s, &Frame::Input(b.to_vec()))
+    /// From here on, bytes go compressed: both sides call this once they
+    /// have agreed (the source's `MoveIn` asked, the target's probe said so).
+    pub fn deflating(&mut self) {
+        self.deflate = true;
+    }
+
+    /// Sends at most `CHUNK` bytes; how many went on the wire.
+    pub fn send_bytes(&mut self, b: &[u8]) -> io::Result<usize> {
+        let payload = if self.deflate {
+            let packed = miniz_oxide::deflate::compress_to_vec(b, LEVEL);
+            // Already compressed (images, archives, git's packs): as it is.
+            let (flag, body) = if packed.len() < b.len() {
+                (DEFLATED, packed.as_slice())
+            } else {
+                (RAW, b)
+            };
+            let mut v = Vec::with_capacity(1 + body.len());
+            v.push(flag);
+            v.extend_from_slice(body);
+            v
+        } else {
+            b.to_vec()
+        };
+        let n = payload.len();
+        write_frame(&mut &self.s, &Frame::Input(payload))?;
+        Ok(n)
+    }
+
+    /// One frame's bytes, unpacked: never empty, never more than `left`,
+    /// and a compressed frame never inflates past `CHUNK`.
+    fn unpack(&self, v: Vec<u8>, left: u64) -> io::Result<Vec<u8>> {
+        let mismatch = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a file's bytes did not match its size",
+            )
+        };
+        let bytes = if self.deflate {
+            match v.split_first() {
+                Some((&RAW, body)) => body.to_vec(),
+                Some((&DEFLATED, body)) => {
+                    let limit = usize::try_from(left).unwrap_or(usize::MAX).min(CHUNK);
+                    miniz_oxide::inflate::decompress_to_vec_with_limit(body, limit)
+                        .map_err(|_| mismatch())?
+                }
+                _ => return Err(mismatch()),
+            }
+        } else {
+            v
+        };
+        if bytes.is_empty() || bytes.len() as u64 > left {
+            return Err(mismatch());
+        }
+        Ok(bytes)
     }
 
     /// Says why, as a refusal, and ends the exchange.
@@ -129,16 +194,11 @@ impl Read for BytesIn<'_> {
             }
             self.link.refuse_if_cut()?;
             match read_frame(&mut &self.link.s) {
-                Ok(Some(Frame::Input(v))) if !v.is_empty() && v.len() as u64 <= self.left => {
-                    self.left -= v.len() as u64;
-                    self.buf = v;
+                Ok(Some(Frame::Input(v))) => {
+                    let bytes = self.link.unpack(v, self.left)?;
+                    self.left -= bytes.len() as u64;
+                    self.buf = bytes;
                     self.at = 0;
-                }
-                Ok(Some(Frame::Input(_))) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "a file's bytes did not match its size",
-                    ));
                 }
                 Ok(_) => {
                     return Err(io::Error::new(
@@ -256,5 +316,67 @@ mod tests {
             !link.is_cut(),
             "the landing goes on; the source hears nothing back"
         );
+    }
+
+    fn compressed_pair() -> (Link, Link) {
+        let (a, b) = UnixStream::pair().unwrap();
+        let (mut tx, mut rx) = (Link::new(a).unwrap(), Link::new(b).unwrap());
+        tx.deflating();
+        rx.deflating();
+        (tx, rx)
+    }
+
+    fn read_all(rx: &mut Link, size: u64) -> io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        rx.bytes(size).read_to_end(&mut out)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn compressed_bytes_arrive_as_they_were_sent() {
+        let (mut tx, mut rx) = compressed_pair();
+        let text = b"the same line again\n".repeat(40_000);
+        let noise: Vec<u8> = (0u32..200_000)
+            .map(|i| (i.wrapping_mul(2_654_435_761).rotate_left(13) >> 7) as u8)
+            .collect();
+        let (t, n) = (text.clone(), noise.clone());
+        let sender = std::thread::spawn(move || {
+            let packed = tx.send_bytes(&t).unwrap();
+            let raw = tx.send_bytes(&n).unwrap();
+            (packed, raw)
+        });
+        assert_eq!(read_all(&mut rx, text.len() as u64).unwrap(), text);
+        assert_eq!(read_all(&mut rx, noise.len() as u64).unwrap(), noise);
+        let (packed, raw) = sender.join().unwrap();
+        assert!(packed < text.len() / 10, "{packed} on the wire");
+        assert!(raw <= noise.len() + 1);
+    }
+
+    // A peer's frame that inflates past its file, or past a chunk, is
+    // refused before it is all inflated: no decompression bomb.
+    #[test]
+    fn a_frame_that_inflates_past_its_file_is_refused() {
+        for (zeros, size) in [(2 << 20, 3 << 20), (1000, 10)] {
+            let (tx, mut rx) = compressed_pair();
+            let mut frame = vec![DEFLATED];
+            frame.extend(miniz_oxide::deflate::compress_to_vec(&vec![0u8; zeros], 6));
+            write_frame(&mut &tx.s, &Frame::Input(frame)).unwrap();
+            // Nothing follows: a reader that took the frame ends short
+            // instead of waiting.
+            drop(tx);
+            let err = read_all(&mut rx, size).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                io::ErrorKind::InvalidData,
+                "{zeros} into {size}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_frame_with_an_unknown_flag_is_refused() {
+        let (tx, mut rx) = compressed_pair();
+        write_frame(&mut &tx.s, &Frame::Input(vec![7, 1, 2, 3])).unwrap();
+        assert!(read_all(&mut rx, 3).is_err());
     }
 }

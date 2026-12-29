@@ -365,6 +365,12 @@ pub enum Msg {
         mode: String,
         #[serde(default)]
         source: serde_json::Value,
+        /// The source would send its bytes deflated, asked only over a
+        /// relayed link. A target that agrees says so in its probe
+        /// (`"deflate": true`); one that doesn't know the field ignores it
+        /// and gets them as they are.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        deflate: bool,
     },
     /// The target's answer to `MoveIn`: `mode`, `path`, `free` bytes, and
     /// for git its `git` state.

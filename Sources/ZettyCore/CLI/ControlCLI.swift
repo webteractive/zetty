@@ -1784,7 +1784,14 @@ public enum ControlCLI {
             lines.append("\(outcome.project) did not move to \(outcome.to): \(outcome.reason ?? outcome.outcome)")
         }
         if let sent = outcome.sent {
-            lines.append("sent \(sent.files) files, \(sent.bytes) bytes (\(sent.mode))")
+            var line = "sent \(sent.files) files, \(sent.bytes) bytes (\(sent.mode))"
+            if let seconds = sent.seconds {
+                line += " in \(ProjectMove.durationText(seconds))"
+                if seconds >= 1 { line += String(format: ", %.2f MB/s", Double(sent.bytes) / 1e6 / seconds) }
+            }
+            if let wire = sent.wireBytes, wire < sent.bytes { line += "; \(wire) bytes on the wire" }
+            lines.append(line)
+            if let link = sent.link { lines.append("link: \(link)") }
             lines += (sent.there ?? []).map { "there: \($0)" }
         }
         lines += outcome.panes.map { "tab \($0.tab + 1) pane \($0.leaf + 1) (\($0.kind)): \($0.result)" }

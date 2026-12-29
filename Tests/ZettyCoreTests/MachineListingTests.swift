@@ -46,3 +46,11 @@ private func server(_ name: String, node: String?, online: Bool) -> RemoteMachin
         app: [app("mini", node: nil, .online)], servers: [server("zetty-mini", node: nil, online: true)])
     #expect(rows.count == 2)
 }
+
+@Test func anOnlineAppRowKeepsItsServerRowsRelay() {
+    var s = server("zetty-mini", node: "n1", online: true)
+    s.relay = "hkg"
+    let rows = MachineListing.oneRowPerMachine(app: [app("mini", node: "n1", .online)], servers: [s])
+    #expect(rows.map(\.name) == ["mini"])
+    #expect(rows.first?.relay == "hkg")
+}

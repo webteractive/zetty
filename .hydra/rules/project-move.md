@@ -152,6 +152,31 @@ link or disk faults fail after that.
   (two-Mac run, 2026-12-29).
 - **Briefs on the target**: `~/.zetty/transfers/move-<id>-<tab>-<leaf>.md`;
   the stored manifest gives each agent its `brief_path` (`GetMove`).
+- **The link, and compression over a relay** (2026-12-29). Two Macs whose
+  router kept its devices apart (client isolation) reached each other only
+  through Tailscale's DERP relay in hkg: moves ran at ~0.7 MB/s, and plain
+  `scp` over the system Tailscale was no faster, so the relay, not zettyd,
+  was the limit. Before every move and plan the source pings the target
+  (`Transport::path`, the bridge's `zt_ping_json`, a disco ping, 5 s at
+  most) and puts the result in the plan and summary as `link` (`LinkPath`:
+  `direct`, `relay`, `latency_ms`); the app words it
+  (`ProjectMove.linkNote`, `link: …` in the answer). The summary also
+  carries `seconds` and `wire_bytes`, printed as time, MB/s and bytes on the
+  wire. **Anything but a known-direct link asks for deflate**: `MoveIn`'s
+  `deflate: true` (a flag, not a string: `Msg` stays under clippy's
+  large-variant limit), which the target agrees to in its probe
+  (`"deflate": true`); only then do both `Link`s call `deflating()`, and the
+  summary says `"compress": "deflate"`.
+  A target too old to know the field ignores it and gets plain frames, so
+  mixed versions keep working. Compressed frames start with a flag byte
+  (0 as is, 1 deflated); a chunk that would not shrink (images, archives,
+  git's own packs) goes as is. Level 3 (`miniz_oxide`, pure Rust): 3.8× on
+  source text at ~100 MB/s; level 6 gained 4% at half the speed. On a
+  direct link nothing is compressed: there the CPU would be the limit.
+  **The receiver inflates at most `min(left, CHUNK)` per frame**
+  (`decompress_to_vec_with_limit`), so a peer can't send a decompression
+  bomb; an unknown flag, an empty or oversized frame is refused
+  (`a_frame_that_inflates_past_its_file_is_refused`).
 - **A cut and a landing exclude each other** (`moves/link.rs`'s `Gate`): a
   move zettyd stops before landing lands nothing; once landing began it
   finishes.

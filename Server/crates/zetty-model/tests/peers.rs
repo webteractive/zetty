@@ -1,5 +1,5 @@
 use zetty_model::peers::{
-    Node, Refusal, Status, admit, candidates, find, parse_status, parse_whois,
+    self, Node, Refusal, Status, admit, candidates, find, parse_status, parse_whois,
 };
 
 fn node(id: &str, host: &str, user: i64, os: &str, tags: &[&str]) -> Node {
@@ -238,4 +238,37 @@ fn a_peers_last_sighting_is_kept() {
     };
     assert_eq!(seen("zetty-box").as_deref(), Some("2026-12-26T01:02:03Z"));
     assert_eq!(seen("zetty-new"), None);
+}
+
+#[test]
+fn a_ping_straight_to_the_peer_is_direct() {
+    let json = br#"{"IP":"192.0.2.2","Err":"","LatencySeconds":0.0042,"Endpoint":"192.168.1.5:41641","PeerRelay":"","DERPRegionID":0,"DERPRegionCode":""}"#;
+    let path = peers::parse_ping(json).unwrap();
+    assert!(path.direct);
+    assert_eq!(path.relay, None);
+    assert_eq!(path.latency_ms, 4);
+}
+
+#[test]
+fn a_ping_through_derp_names_its_region() {
+    let json = br#"{"IP":"192.0.2.2","Err":"","LatencySeconds":0.1301,"Endpoint":"","PeerRelay":"","DERPRegionID":30,"DERPRegionCode":"hkg"}"#;
+    let path = peers::parse_ping(json).unwrap();
+    assert!(!path.direct);
+    assert_eq!(path.relay.as_deref(), Some("hkg"));
+    assert_eq!(path.latency_ms, 130);
+}
+
+#[test]
+fn a_ping_through_a_peer_relay_says_so() {
+    let json = br#"{"IP":"192.0.2.2","Err":"","LatencySeconds":0.02,"Endpoint":"","PeerRelay":"10.0.0.9:7777:vni:3","DERPRegionID":0,"DERPRegionCode":""}"#;
+    let path = peers::parse_ping(json).unwrap();
+    assert!(!path.direct);
+    assert_eq!(path.relay.as_deref(), Some("a peer relay"));
+}
+
+#[test]
+fn a_failed_ping_is_its_error() {
+    let json = br#"{"IP":"192.0.2.2","Err":"timeout","LatencySeconds":0}"#;
+    assert_eq!(peers::parse_ping(json), Err("timeout".to_owned()));
+    assert!(peers::parse_ping(b"not json").is_err());
 }

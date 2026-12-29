@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use zetty_model::peers::{Node, Status};
+use zetty_model::peers::{LinkPath, Node, Status};
 use zetty_proto::TailnetInfo;
 
 /// The server protocol's port on the machine's one Zetty device.
@@ -54,6 +54,14 @@ pub trait Transport: Send + Sync {
     fn dial(&self, addr: &str, port: u16, timeout: Duration) -> io::Result<UnixStream>;
     /// The node's view of the tailnet.
     fn status(&self) -> io::Result<Status>;
+    /// How data reaches the peer at `addr`: straight to it, or through a
+    /// relay (a disco ping, so it can take up to `timeout`).
+    fn path(&self, _addr: &str, _timeout: Duration) -> io::Result<LinkPath> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this node cannot tell the path",
+        ))
+    }
     /// How the node stands, for `zettyd tailnet status`.
     fn info(&self) -> TailnetInfo {
         match self.status() {
