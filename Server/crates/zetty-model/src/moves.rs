@@ -187,6 +187,19 @@ pub struct SourceGit {
     pub roots: Vec<String>,
 }
 
+/// What a target needs beside the bundle to land a git move.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct PackInfo {
+    pub branch: String,
+    pub head: String,
+    /// The commit of the source's working tree.
+    pub worktree: String,
+    /// The commit of the source's index.
+    pub index: String,
+    /// The source's root commits: the same repository or not.
+    pub roots: Vec<String>,
+}
+
 /// How incoming git work lands on a copy that exists (Glen, 2026-12-28).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]

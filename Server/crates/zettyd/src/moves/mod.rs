@@ -2,3 +2,4 @@
 //! See `.hydra/rules/project-move.md`.
 
 pub mod files;
+pub mod git;
