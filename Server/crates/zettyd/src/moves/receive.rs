@@ -119,8 +119,7 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
             if !changed.is_empty() {
                 return Err(format!(
                     // Read on the Mac the move started from.
-                    "the copy there ({}) changed since it moved away ({}{}): move that copy back first, \
-                     or undo the change there",
+                    "the copy there ({}) changed since it moved away ({}{}): rename or remove that copy there, and the move brings a fresh one",
                     path.display(),
                     changed
                         .iter()

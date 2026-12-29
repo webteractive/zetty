@@ -137,6 +137,11 @@ link or disk faults fail after that.
 - **Records** (`<state>/moves/records/`, 0700, one file per key): what a Mac
   handed away (files: every path, size and fingerprint; git: HEAD, branch,
   worktree fingerprint). A `sync` move refuses when the copy changed since.
+  The check is size and time (as rsync's), so a file edited back to what it
+  was still counts: the refusal offers renaming or removing that copy, which
+  the next move replaces with a full copy, never "put it back". Refusals the
+  target writes are read on the source: they say "there", not "here"
+  (two-Mac run, 2026-12-29).
 - **Briefs on the target**: `~/.zetty/transfers/move-<id>-<tab>-<leaf>.md`;
   the stored manifest gives each agent its `brief_path` (`GetMove`).
 - **A cut and a landing exclude each other** (`moves/link.rs`'s `Gate`): a

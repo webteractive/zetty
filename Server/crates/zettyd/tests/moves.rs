@@ -238,6 +238,12 @@ fn non_git_sync_refuses_target_edited_since() {
         err.contains("the copy there") && !err.contains(" here "),
         "{err}"
     );
+    // The quick check is size and time: a file edited back still differs,
+    // so the way out offered is one that works.
+    assert!(
+        err.contains("rename") && !err.contains("put it back") && !err.contains("undo"),
+        "{err}"
+    );
     assert_eq!(read(&a.join("f.txt")), "worked on the parked copy\n");
     assert_eq!(read(&a.join("notes/n.txt")), "n\n");
 }
