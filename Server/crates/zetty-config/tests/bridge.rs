@@ -129,7 +129,7 @@ fn pure_requests_finish_while_every_file_service_is_locked() {
         })
         .filter(ConfigRequest::is_pure)
         .collect();
-    assert_eq!(pure_ones.len(), 8);
+    assert_eq!(pure_ones.len(), 9);
     let (locked, release) = (mpsc::channel(), mpsc::channel::<()>());
     std::thread::scope(|s| {
         let core = &o.core;
@@ -352,4 +352,49 @@ fn project_settings_are_saved_under_the_projects_key() {
         panic!("not saved")
     };
     assert_eq!(file.get("@home"), Some(&settings));
+}
+
+#[test]
+fn ghostty_lines_keep_terminal_lines_and_name_the_rest() {
+    let o = open();
+    let reply = o.core.call(ConfigRequest::GhosttyLines {
+        text: "font-size = 15\n# a comment\nhibernate-after = 2h\nnonsense\n".into(),
+    });
+    let ConfigReply::GhosttyLines { directives, issues } = reply else {
+        panic!("unexpected reply: {reply:?}");
+    };
+    assert_eq!(directives.len(), 1);
+    assert_eq!(
+        (directives[0].key.as_str(), directives[0].value.as_str()),
+        ("font-size", "15")
+    );
+    assert_eq!(
+        issues,
+        vec![
+            "hibernate-after is a Zetty setting, not a terminal one".to_string(),
+            "expected key = value: \"nonsense\"".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn values_that_change_nothing_leave_the_file_alone() {
+    let o = open();
+    let set = || {
+        o.core.call(ConfigRequest::SetValues {
+            values: vec![("hibernate-after".into(), "2h".into())],
+            context: app(),
+        })
+    };
+    let ConfigReply::Config { snapshot: first } = set() else {
+        panic!("not saved")
+    };
+    let written = std::fs::metadata(&o.config).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let ConfigReply::Config { snapshot: again } = set() else {
+        panic!("not answered")
+    };
+    assert_eq!(again.seq, first.seq);
+    let after = std::fs::metadata(&o.config).unwrap().modified().unwrap();
+    assert_eq!(after, written);
 }

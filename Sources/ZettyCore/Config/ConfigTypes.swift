@@ -75,6 +75,41 @@ extension KeyBindingConfiguration {
             }
         }
     }
+
+    /// Settings' Keys editor: the prefix field (blank is the default) and
+    /// the bindings text as the file's key lines, keeping only the lines
+    /// that applied, plus one message per line that did not. Blank lines
+    /// and full-line `#` comments are skipped; a `prefix` line is refused
+    /// (it has its own field, and two sources would make the editor lie
+    /// about which one won), as is anything but `bind` / `copy-bind`.
+    public static func editing(prefix: String, lines text: String) -> (lines: [KeyLine], issues: [String]) {
+        var layer = KeyBindingConfiguration(passPrefixToMultiplexer: true)
+        var issues: [String] = []
+        let prefixValue = prefix.trimmingCharacters(in: .whitespaces)
+        if !prefixValue.isEmpty { layer.applyPrefix(prefixValue) }
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let eq = line.firstIndex(of: "=") else {
+                issues.append("not a binding: \"\(line)\"")
+                continue
+            }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            switch key {
+            case "bind": layer.applyBind(value, toCopyTable: false)
+            case "copy-bind": layer.applyBind(value, toCopyTable: true)
+            case "prefix": issues.append("set the prefix in its own field, not as a line")
+            default: issues.append("not a binding: \"\(line)\"")
+            }
+        }
+        // The layer keeps a source line only for what it applied.
+        let kept = layer.sourceLines.compactMap { source -> KeyLine? in
+            guard let range = source.range(of: " = ") else { return nil }
+            return KeyLine(key: String(source[..<range.lowerBound]), value: String(source[range.upperBound...]))
+        }
+        return (kept, layer.issues + issues)
+    }
 }
 
 // MARK: - The app's config

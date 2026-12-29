@@ -202,10 +202,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// (owner applies + persists).
     var onSetFontSize: ((Float?) -> Void)?
 
-    /// Called after this window writes the config file, so the owner reloads
-    /// at once instead of on the file watcher's next poll — until then its
-    /// in-memory copy is stale, and a save of its own would overwrite this one.
-    var onConfigSaved: (() -> Void)?
+    /// The config core's snapshot (the app's), or nil while it is not open.
+    var configSnapshotProvider: (() -> ConfigSnapshot?)?
+
+    /// Saves values through the config core; the app applies the reply.
+    /// The callback gets the refusal, or nil once saved.
+    var onSetValues: (([(key: String, value: String)], @escaping @MainActor @Sendable (String?) -> Void) -> Void)?
+
+    /// Changes the config as a whole (the key lines, the Ghostty lines, a
+    /// value back to none), checked by the app before it is committed.
+    var onChangeConfig: ((String, @escaping @Sendable (inout ConfigMirror.AppConfig) -> Void,
+                          @escaping @MainActor @Sendable (String?) -> Void) -> Void)?
+
+    /// Asks the config core a pure question (the Ghostty editor's lines).
+    var pureConfig: ((ConfigRequest) -> ConfigReply?)?
 
     /// Called with a directory picked for the Home project (the owner writes
     /// `zetty-home-path` and re-roots Home); the account's home means default.
@@ -1260,7 +1270,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     /// Syncs the appearance + theme popups with the config on disk.
     private func refreshAppearance() {
-        let config = ConfigStore(fileURL: configURL).load()
+        let config = currentConfig
         if let index = AppearanceMode.allCases.firstIndex(of: config.appearance) {
             appearancePopup.selectItem(at: index)
         }
@@ -1333,7 +1343,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func commitFontFamily(_ raw: String) {
         let value = raw.trimmingCharacters(in: .whitespaces)
         let family: String? = (value.isEmpty || value == Self.defaultFontItem) ? nil : value
-        let current = ConfigStore(fileURL: configURL).load().ghosttyValue("font-family")
+        let current = currentConfig.ghosttyValue("font-family")
         guard family != current else { return }
         onSetFontFamily?(family)
     }
@@ -1343,7 +1353,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// see `commitFontFamily`.
     private func commitFontSize(_ raw: String) {
         let value = raw.trimmingCharacters(in: .whitespaces)
-        let current = ConfigStore(fileURL: configURL).load().ghosttyValue("font-size").flatMap(Double.init)
+        let current = currentConfig.ghosttyValue("font-size").flatMap(Double.init)
         guard !value.isEmpty else {
             guard current != nil else { return }
             onSetFontSize?(nil)   // blank → default
@@ -1454,7 +1464,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Syncs the preserve toggle + status line with the config and zmx state,
     /// and refreshes the orphaned-session count off-main.
     private func refreshSessions() {
-        let config = ConfigStore(fileURL: configURL).load()
+        let config = currentConfig
         preserveSwitch.state = config.preserveSessions ? .on : .off
         handoffsSwitch.state = config.hibernateHandoffs ? .on : .off
         notifySoundSwitch.state = config.notifySound ? .on : .off
@@ -1536,28 +1546,42 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Persists the toggle to the config file; the app's config watcher picks
     /// up the change and re-threads preservation (new panes only).
     private func savePreserveSessions(_ enabled: Bool) {
-        updateConfig { $0.preserveSessions = enabled }
+        set("preserve-sessions", enabled)
     }
 
     // MARK: - Config-backed controls
 
-    /// Loads the config, applies `change`, and saves only when something
-    /// actually changed (a field commits on Enter AND on focus loss, so the
-    /// same value often arrives twice). Then tells the owner to reload.
-    private func updateConfig(_ change: (inout AppConfig) -> Void) {
-        let store = ConfigStore(fileURL: configURL)
-        let current = store.load()
-        var config = current
-        change(&config)
-        guard config != current else { return }
-        store.save(config)
-        onConfigSaved?()
+    /// The config as the core last read it (the app's snapshot), or the
+    /// file read here while the core is not open.
+    private var currentConfig: AppConfig {
+        if let snapshot = configSnapshotProvider?() { return AppConfig(snapshot.config) }
+        return ConfigStore(fileURL: configURL).load()
+    }
+
+    /// Saves one setting through the core, which writes nothing when the
+    /// value is unchanged (a field commits on Enter AND on focus loss). The
+    /// app applies the reply and refreshes this window from it.
+    private func set(_ key: String, _ raw: String) {
+        precondition(SettingsControlKeys.shown.contains(key), "\(key) has no control in Settings")
+        guard let onSetValues else { return settingRefused(AppDelegate.noCore) }
+        onSetValues([(key, raw)]) { [weak self] in self?.settingRefused($0) }
+    }
+
+    private func set(_ key: String, _ on: Bool) { set(key, on ? "true" : "false") }
+
+    /// A save the core refused (nil: saved): logged, and the controls go
+    /// back to the file's values.
+    private func settingRefused(_ refusal: String?) {
+        guard let refusal else { return }
+        ZettyLog.lifecycle.error("settings: not saved: \(refusal)")
+        refreshSessions()
+        refreshConfigControls()
     }
 
     /// Syncs every control added for the General, Files, Keys and Terminal
     /// tabs (and the Sessions ones beside preservation) with the file.
     private func refreshConfigControls() {
-        let config = ConfigStore(fileURL: configURL).load()
+        let config = currentConfig
 
         let home = config.resolvedHomePath(defaultHome: NSHomeDirectory())
         homePathLabel.stringValue = Self.abbreviated(home)
@@ -1657,19 +1681,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func checkUpdatesToggled(_ sender: NSSwitch) {
-        updateConfig { $0.checkUpdates = sender.state == .on }
+        set("check-updates", sender.state == .on)
     }
 
     @objc private func serveRemoteToggled(_ sender: NSSwitch) {
-        updateConfig { $0.serveRemote = sender.state == .on }
+        set("zetty-serve", sender.state == .on)
     }
 
     @objc private func showRemoteToggled(_ sender: NSSwitch) {
-        updateConfig { $0.showRemoteMachines = sender.state == .on }
+        set("zetty-remote-machines", sender.state == .on)
     }
 
     @objc private func sidebarHibernatingToggled(_ sender: NSSwitch) {
-        updateConfig { $0.showHibernatingInSidebar = sender.state == .on }
+        set("zetty-sidebar-hibernating", sender.state == .on)
     }
 
     private func showDeviceName() {
@@ -1766,19 +1790,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func restoreScrollbackToggled(_ sender: NSSwitch) {
-        updateConfig { $0.restoreScrollback = sender.state == .on }
+        set("restore-scrollback", sender.state == .on)
     }
 
     @objc private func restartRecoveryToggled(_ sender: NSSwitch) {
-        updateConfig { $0.restartRecovery = sender.state == .on }
+        set("zetty-restart-recovery", sender.state == .on)
     }
 
     @objc private func zmxAutoMigrateToggled(_ sender: NSSwitch) {
-        updateConfig { $0.zmxAutoMigrate = sender.state == .on }
+        set("zetty-zmx-auto-migrate", sender.state == .on)
     }
 
     @objc private func serverToggled(_ sender: NSSwitch) {
-        updateConfig { $0.serverEnabled = sender.state == .on }
+        set("zetty-server", sender.state == .on)
         // Offered at the switch: the rows appear now, and fill in as the
         // server starts.
         holderGrants.isHidden = sender.state != .on
@@ -1793,7 +1817,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func sshHostsEntered(_ sender: NSTextField) {
         let hosts = SSHServerHost.usable(sender.stringValue.split(separator: ",").map(String.init))
         sender.stringValue = hosts.joined(separator: ", ")
-        updateConfig { $0.serverSSHHosts = hosts }
+        set("zetty-server-ssh-hosts", hosts.joined(separator: ", "))
     }
 
     /// The server's service line (`zettyd service status`, or an error).
@@ -1804,19 +1828,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func hibernateAfterPicked(_ sender: NSPopUpButton) {
         guard let value = (sender.selectedItem?.representedObject as? NSNumber)?.doubleValue else { return }
-        updateConfig { $0.hibernateAfter = value }
+        set("hibernate-after", String(Int(value)))
     }
 
     @objc private func showHiddenToggled(_ sender: NSSwitch) {
-        updateConfig { $0.fileTree.showHidden = sender.state == .on }
+        set("zetty-file-tree-show-hidden", sender.state == .on)
     }
 
     @objc private func respectGitignoreToggled(_ sender: NSSwitch) {
-        updateConfig { $0.fileTree.respectGitignore = sender.state == .on }
+        set("zetty-file-tree-respect-gitignore", sender.state == .on)
     }
 
     @objc private func tmuxPassthroughToggled(_ sender: NSSwitch) {
-        updateConfig { $0.keybindings.passPrefixToMultiplexer = sender.state == .on }
+        set("zetty-tmux-passthrough", sender.state == .on)
     }
 
     @objc private func sessionsViewPicked(_ sender: NSPopUpButton) {
@@ -1841,7 +1865,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         panel.prompt = "Choose"
         panel.message = "Choose the directory new Home tabs and panes open in"
         panel.directoryURL = URL(fileURLWithPath:
-            ConfigStore(fileURL: configURL).load().resolvedHomePath(defaultHome: NSHomeDirectory()))
+            currentConfig.resolvedHomePath(defaultHome: NSHomeDirectory()))
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let path = panel.url?.path else { return }
             self?.onSetHomeDirectory?(path)
@@ -1865,34 +1889,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let value = field.stringValue.trimmingCharacters(in: .whitespaces)
         switch field {
         case treeIgnoreField:
-            updateConfig {
-                $0.fileTree.extraIgnores = value.split(separator: ",")
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty }
-            }
+            set("zetty-file-tree-ignore", value)   // the core splits at commas
         case treeWidthField:
             if value.isEmpty {
-                updateConfig { $0.fileTree.width = FileTreeSettings.defaultWidth }
-            } else if let width = Double(value), width > 0 {
-                updateConfig { $0.fileTree.width = width.rounded() }
+                set("zetty-file-tree-width", String(Int(FileTreeSettings.defaultWidth)))
+            } else if let width = Double(value), width > 0, width < 100_000 {
+                set("zetty-file-tree-width", String(Int(width.rounded())))
             }
         case highlightField:
-            // Blank is "off": the file writes it as `off`, the parser reads "".
-            updateConfig { $0.viewerHighlightCommand = value }
+            // Blank is "off", the word the file writes for it.
+            set("viewer-highlight-command", value.isEmpty ? "off" : value)
         case viewerMaxField:
             if value.isEmpty {
-                updateConfig { $0.viewerMaxBytes = AppConfig.defaultViewerMaxBytes }
-            } else if let megabytes = Double(value), megabytes > 0 {
-                updateConfig { $0.viewerMaxBytes = max(1, Int(megabytes * 1_048_576)) }
+                set("viewer-max-bytes", String(AppConfig.defaultViewerMaxBytes))
+            } else if let megabytes = Double(value), megabytes > 0, megabytes < 1_000_000 {
+                set("viewer-max-bytes", String(max(1, Int(megabytes * 1_048_576))))
             }
         case prefixField:
-            let config = ConfigStore(fileURL: configURL).load()
-            let result = config.settingKeybindings(prefix: value, lines: config.bindingLinesText)
+            let result = KeyBindingConfiguration.editing(prefix: value, lines: currentConfig.bindingLinesText)
             guard result.issues.isEmpty else {
                 showStatus(bindingsStatus, issues: result.issues)
                 break
             }
-            updateConfig { $0.keybindings = result.config.keybindings }
+            replaceKeyLines(result.lines, issues: [])
         default:
             return
         }
@@ -1900,21 +1919,36 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func applyBindings(_ sender: Any?) {
-        let config = ConfigStore(fileURL: configURL).load()
-        let result = config.settingKeybindings(prefix: config.prefixSourceValue ?? "",
-                                               lines: bindingsTextView.string)
+        let result = KeyBindingConfiguration.editing(prefix: currentConfig.prefixSourceValue ?? "",
+                                                     lines: bindingsTextView.string)
         // Applied even with issues: the good lines land, the bad ones are named.
-        updateConfig { $0.keybindings = result.config.keybindings }
         loadedBindingsText = bindingsTextView.string   // keep the typed text on refresh
-        showStatus(bindingsStatus, issues: result.issues)
+        replaceKeyLines(result.lines, issues: result.issues)
     }
 
+    /// The file's key lines replaced by `lines` (checked by the key layer,
+    /// then committed); the status names `issues` and any refusal.
+    private func replaceKeyLines(_ lines: [KeyLine], issues: [String]) {
+        guard let onChangeConfig else { return showStatus(bindingsStatus, issues: issues + [AppDelegate.noCore]) }
+        onChangeConfig("bind", { $0.keyLines = lines }) { [weak self] refusal in
+            guard let self else { return }
+            self.showStatus(self.bindingsStatus, issues: issues + (refusal.map { [$0] } ?? []))
+            self.refreshConfigControls()
+        }
+    }
+
+    /// The editor's lines as the core reads them (terminal lines kept, the
+    /// rest named), checked by libghostty, then committed.
     @objc private func applyGhostty(_ sender: Any?) {
-        let config = ConfigStore(fileURL: configURL).load()
-        let result = config.settingGhosttyDirectives(ghosttyTextView.string)
-        updateConfig { $0.ghostty = result.config.ghostty }
-        loadedGhosttyText = ghosttyTextView.string
-        showStatus(ghosttyStatus, issues: result.issues)
+        let text = ghosttyTextView.string
+        guard let onChangeConfig, case .ghosttyLines(let directives, let issues)? = pureConfig?(.ghosttyLines(text: text))
+        else { return showStatus(ghosttyStatus, issues: [AppDelegate.noCore]) }
+        loadedGhosttyText = text
+        onChangeConfig("ghostty", { $0.ghostty = directives }) { [weak self] refusal in
+            guard let self else { return }
+            self.showStatus(self.ghosttyStatus, issues: issues + (refusal.map { [$0] } ?? []))
+            self.refreshConfigControls()
+        }
     }
 
     /// "Applied." or the lines that were skipped, in the error color. A
@@ -1954,27 +1988,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func notifySoundToggled(_ sender: NSSwitch) {
-        updateConfig { $0.notifySound = sender.state == .on }
+        set("notify-sound", sender.state == .on)
     }
 
     @objc private func notifyBadgeToggled(_ sender: NSSwitch) {
-        updateConfig { $0.notifyBadge = sender.state == .on }
+        set("notify-badge", sender.state == .on)
     }
 
     @objc private func notifySystemToggled(_ sender: NSSwitch) {
-        updateConfig { $0.notifySystem = sender.state == .on }
+        set("notify-system", sender.state == .on)
     }
 
     @objc private func claudeModToggled(_ sender: NSSwitch) {
-        updateConfig { $0.claudeMod = sender.state == .on }
+        set("zetty-claude-mod", sender.state == .on)
     }
 
     @objc private func handoffsToggled(_ sender: NSSwitch) {
-        updateConfig { $0.hibernateHandoffs = sender.state == .on }
+        set("zetty-hibernate-handoffs", sender.state == .on)
     }
 
     @objc private func claudeToolsToggled(_ sender: NSSwitch) {
-        updateConfig { $0.claudeTools = sender.state == .on }
+        set("zetty-claude-tools", sender.state == .on)
     }
 
     @objc private func killOrphans(_ sender: Any?) {
@@ -1995,7 +2029,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func populateEditorPopup() {
         editorApps = EditorCatalog.installed()
 
-        let current = ConfigStore(fileURL: configURL).load().editor?
+        let current = currentConfig.editor?
             .trimmingCharacters(in: .whitespaces) ?? ""
 
         // A hand-configured editor outside the roster still gets an entry.
@@ -2026,7 +2060,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let editor = index <= 0 || index > editorApps.count
             ? nil
             : EditorCatalog.displayName(of: editorApps[index - 1])
-        updateConfig { $0.editor = editor }
+        if let editor {
+            set("editor", editor)
+        } else {
+            onChangeConfig?("editor", { $0.editor = nil }) { [weak self] in self?.settingRefused($0) }
+        }
     }
 
     // MARK: - Actions
@@ -2037,7 +2075,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func openConfig(_ sender: Any?) {
         let store = ConfigStore(fileURL: configURL)
         store.writeDefaultIfMissing()
-        if let editor = store.load().editor, let appURL = EditorCatalog.resolve(editor) {
+        if let editor = currentConfig.editor, let appURL = EditorCatalog.resolve(editor) {
             NSWorkspace.shared.open([configURL], withApplicationAt: appURL,
                                     configuration: NSWorkspace.OpenConfiguration())
         } else {

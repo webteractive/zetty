@@ -50,10 +50,8 @@ extension AppDelegate {
             let before = AppConfig(fresh.config)
             let done = try Self.planAndCommit(edit, core: core, context: configContext(), current: fresh.config)
             if let snapshot = done.snapshot {
-                // What a change on disk does, then show it in Settings,
-                // minimized or not: its editors keep typed text.
+                // What a change on disk does (an open Settings refreshes).
                 applyConfigSnapshot(snapshot)
-                settingsWindowController?.refresh()
                 MainActor.assumeIsolated { moveShownViews(from: before) }   // the socket handler runs on main
             }
             return ConfigReport(scope: "app", settings: [], message: done.message)

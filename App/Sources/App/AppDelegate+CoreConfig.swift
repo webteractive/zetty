@@ -81,7 +81,10 @@ extension AppDelegate {
     fileprivate func keep(_ result: Result<ConfigReply, ServerError>, doing what: String) {
         switch result {
         case .success(.config(let snapshot)):
-            if snapshot.seq >= (configSnapshot?.seq ?? 0) { configSnapshot = snapshot }
+            if snapshot.seq >= (configSnapshot?.seq ?? 0) {
+                configSnapshot = snapshot
+                refreshShownSettings()   // it reads the snapshot
+            }
         case .success(.refused(let message)), .success(.error(let message)):
             ZettyLog.lifecycle.error("config: \(what) refused: \(message)")
         case .success(let other):
@@ -115,7 +118,7 @@ extension AppDelegate {
             case .refused(let message), .error(let message): throw SettingRefusal(message)
             case let other: throw SettingRefusal("\(key): the config core answered \(String(describing: other))")
             }
-            if let lines = planned.checks.ghostty, let issue = GhosttyConfigCheck.issue(for: lines) {
+            if let lines = planned.checks.ghostty, let issue = ghosttyIssue(lines) {
                 throw SettingRefusal("\(key.isEmpty ? "ghostty" : key): Ghostty refused it: \(issue)")
             }
             if let lines = planned.checks.keyLines,
@@ -132,6 +135,96 @@ extension AppDelegate {
         }
         throw SettingRefusal("\(key): the config file kept changing while it was saved; try again")
     }
+
+    /// libghostty's word on Ghostty lines, always asked on main, where the
+    /// app made its runtime and has asked every check since.
+    nonisolated static func ghosttyIssue(_ lines: [GhosttyDirective]) -> String? {
+        if Thread.isMainThread { return GhosttyConfigCheck.issue(for: lines) }
+        return DispatchQueue.main.sync { GhosttyConfigCheck.issue(for: lines) }
+    }
+
+    /// Settings' values, saved through the core and applied at once (what a
+    /// change on disk does). `done` gets the refusal, or nil once saved.
+    func setConfigValues(_ values: [(key: String, value: String)],
+                         done: @escaping @MainActor @Sendable (String?) -> Void) {
+        guard let core = agentCore else { return MainActor.assumeIsolated { done(Self.noCore) } }
+        let target = CoreTarget(app: self)
+        core.config(.setValues(values: values, context: configContext())) { result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    switch result {
+                    case .success(.config(let snapshot)):
+                        // An unchanged value answers the snapshot already held.
+                        if snapshot.seq != target.app?.configSnapshot?.seq { target.app?.applyConfigSnapshot(snapshot) }
+                        done(nil)
+                    case .success(.refused(let message)), .success(.error(let message)): done(message)
+                    case .success(let other): done("the config core answered \(String(describing: other))")
+                    case .failure(let error): done(error.message)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Settings' edits a single value cannot say: the key lines or Ghostty
+    /// lines replaced whole, the editor back to System Default. The file as
+    /// it is now is changed, its new Ghostty and key lines checked, and the
+    /// result committed with the file's seq; read again if the file changed
+    /// in between. Off main; `done` (on main) gets the refusal, or nil once
+    /// saved or when nothing changed.
+    func changeConfig(_ what: String, _ change: @escaping @Sendable (inout ConfigMirror.AppConfig) -> Void,
+                      done: @escaping @MainActor @Sendable (String?) -> Void) {
+        guard let core = agentCore else { return MainActor.assumeIsolated { done(Self.noCore) } }
+        let target = CoreTarget(app: self)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result { () throws(SettingRefusal) in try Self.readChangeCommit(what, change, core: core) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    switch outcome {
+                    case .success(let snapshot):
+                        if let snapshot { target.app?.applyConfigSnapshot(snapshot) }
+                        done(nil)
+                    case .failure(let refusal): done(refusal.message)
+                    }
+                }
+            }
+        }
+    }
+
+    nonisolated private static func readChangeCommit(
+        _ what: String, _ change: (inout ConfigMirror.AppConfig) -> Void, core: AgentCore
+    ) throws(SettingRefusal) -> ConfigSnapshot? {
+        func ask(_ request: ConfigRequest) throws(SettingRefusal) -> ConfigReply {
+            do { return try core.configWaiting(request) } catch {
+                throw SettingRefusal("the config core did not answer: \(error)")
+            }
+        }
+        for _ in 0..<2 {
+            guard case .config(let fresh) = try ask(.loadConfig) else {
+                throw SettingRefusal("\(what): the config core did not answer with the config")
+            }
+            var next = fresh.config
+            change(&next)
+            if next == fresh.config { return nil }
+            if next.ghostty != fresh.config.ghostty,
+               let issue = ghosttyIssue(directivesWithoutCore + next.ghostty) {
+                throw SettingRefusal("\(what): Ghostty refused it: \(issue)")
+            }
+            if next.keyLines != fresh.config.keyLines,
+               let issue = KeyBindingConfiguration(lines: next.keyLines, passthrough: next.tmuxPassthrough).issues.first {
+                throw SettingRefusal("\(what): \(issue)")
+            }
+            switch try ask(.commitConfig(config: next, seq: fresh.seq)) {
+            case .config(let snapshot): return snapshot
+            case .stale: continue
+            case .refused(let message), .error(let message): throw SettingRefusal(message)
+            case let other: throw SettingRefusal("\(what): the config core answered \(String(describing: other))")
+            }
+        }
+        throw SettingRefusal("\(what): the config file kept changing while it was saved; try again")
+    }
+
+    static let noCore = "the config core did not start, so settings cannot be saved: see the log"
 
     /// Zetty's own Ghostty lines, for a launch where the core did not open.
     static let directivesWithoutCore = [

@@ -32,7 +32,7 @@ extension AgentCore {
     /// `is_pure`): the only ones the main thread may ask.
     public static let pureConfigTypes: Set<String> = [
         "describe", "report_config", "resolve_project", "report_project", "plan_project_edit",
-        "home_path_value", "capture_layout", "sanitize_env",
+        "home_path_value", "capture_layout", "sanitize_env", "ghostty_lines",
     ]
 
     /// The event types the config core sends.

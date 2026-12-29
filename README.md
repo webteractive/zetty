@@ -496,7 +496,7 @@ passthrough, `bind`/`copy-bind` lines), **Terminal** (pasted ghostty lines),
 Agents, Accounts and **Remote** (Other Macs). Settings stays in front of
 Zetty's windows while Zetty is the active app, without blocking the panes. The
 Keys and Terminal editors apply with their **Apply** button and name any line
-they couldn't use.
+they couldn't use; Terminal lines Ghostty itself rejects are not saved.
 
 | Key | Default | Meaning |
 |---|---|---|

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use zetty_config::app_config::AppConfig;
+use zetty_config::app_config::{AppConfig, GhosttyDirective};
 use zetty_config::app_editor::plan;
 use zetty_config::bridge::{
     ConfigEvent, ConfigReply, ConfigRequest, WindowAnswer, WindowRequest, pure, snapshot,
@@ -138,6 +138,9 @@ fn requests() -> Vec<ConfigRequest> {
         SanitizeEnv {
             env: BTreeMap::from([("A".into(), "1".into()), ("BAD=".into(), "x".into())]),
         },
+        GhosttyLines {
+            text: "font-size = 15\nhibernate-after = 2h\n".into(),
+        },
         LoadConfig,
         PlanConfigEdit {
             command: command("hibernate-after", "15m", false),
@@ -220,6 +223,13 @@ fn replies() -> Vec<ConfigReply> {
         Env {
             env: BTreeMap::from([("A".into(), "1".into())]),
         },
+        GhosttyLines {
+            directives: vec![GhosttyDirective {
+                key: "font-size".into(),
+                value: "15".into(),
+            }],
+            issues: vec!["hibernate-after is a Zetty setting, not a terminal one".into()],
+        },
         Config {
             snapshot: snapshot(3, fifteen_minutes(), "/Users/me"),
         },
@@ -260,6 +270,7 @@ const REPLIES: &[&str] = &[
     "home_path",
     "layout",
     "env",
+    "ghostty_lines",
     "config",
     "config_planned",
     "refused",

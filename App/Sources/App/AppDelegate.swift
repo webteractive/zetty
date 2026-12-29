@@ -970,6 +970,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         configSnapshot = snapshot
         appConfig = AppConfig(snapshot.config)
         applyLoadedConfig()
+        refreshShownSettings()
+    }
+
+    /// An open Settings window (minimized too) shows the core's latest
+    /// snapshot: after a hand edit, the CLI, or a save of the app's or its
+    /// own. Its editors keep typed text.
+    func refreshShownSettings() {
+        if let window = settingsWindowController?.window, window.isVisible || window.isMiniaturized {
+            settingsWindowController?.refresh()
+        }
     }
 
     /// `appConfig` as just read, applied everywhere.
@@ -2038,9 +2048,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controller.onTryAgain = { [weak self] in self?.tailnet.retry() }
         controller.onShowSignInCode = { [weak self] in self?.showTailscaleSignInCode() }
         controller.onRename = { [weak self] input in self?.renameTailnetDevice(input) ?? input }
-        controller.onConfigSaved = { [weak self] in
-            self?.reloadConfiguration(nil)
-        }
+        controller.configSnapshotProvider = { [weak self] in self?.configSnapshot }
+        controller.onSetValues = { [weak self] values, done in self?.setConfigValues(values, done: done) }
+        controller.onChangeConfig = { [weak self] what, change, done in self?.changeConfig(what, change, done: done) }
+        controller.pureConfig = { [weak self] request in try? self?.agentCore?.pure(request) }
         controller.onSetHomeDirectory = { [weak self] path in self?.setHomeDirectory(path) }
         controller.onSetSessionsView = { [weak self] mode in
             MainActor.assumeIsolated { self?.setSessionsView(mode) }

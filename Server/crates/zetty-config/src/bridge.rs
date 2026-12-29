@@ -117,6 +117,11 @@ pub enum ConfigRequest {
     SanitizeEnv {
         env: BTreeMap<String, String>,
     },
+    /// The Settings window's Ghostty editor text, read line by line as
+    /// the file parser would: the terminal lines kept, the rest named.
+    GhosttyLines {
+        text: String,
+    },
     // Service: the files, off the main thread.
     /// The config file now (written with the starter text when missing).
     LoadConfig,
@@ -178,6 +183,7 @@ impl ConfigRequest {
         "home_path_value",
         "capture_layout",
         "sanitize_env",
+        "ghostty_lines",
         "load_config",
         "plan_config_edit",
         "commit_config",
@@ -202,6 +208,7 @@ impl ConfigRequest {
                 | ConfigRequest::HomePathValue { .. }
                 | ConfigRequest::CaptureLayout { .. }
                 | ConfigRequest::SanitizeEnv { .. }
+                | ConfigRequest::GhosttyLines { .. }
         )
     }
 
@@ -241,6 +248,10 @@ pub enum ConfigReply {
     },
     Env {
         env: BTreeMap<String, String>,
+    },
+    GhosttyLines {
+        directives: Vec<GhosttyDirective>,
+        issues: Vec<String>,
     },
     Config {
         snapshot: ConfigSnapshot,
@@ -348,6 +359,14 @@ pub fn pure(request: ConfigRequest) -> ConfigReply {
         ConfigRequest::CaptureLayout { template, root } => ConfigReply::Layout {
             template: capture(&template, &root),
         },
+        ConfigRequest::GhosttyLines { text } => {
+            let (config, issues) =
+                crate::app_editor::setting_ghostty_directives(&AppConfig::default(), &text);
+            ConfigReply::GhosttyLines {
+                directives: config.ghostty,
+                issues,
+            }
+        }
         ConfigRequest::SanitizeEnv { env } => ConfigReply::Env {
             env: zetty_model::env::sanitized(&env),
         },
@@ -521,10 +540,12 @@ impl ConfigCore {
 
     /// Plans every value on the current file and saves them together; a
     /// plan made stale by an outside edit is planned again (nothing here
-    /// was shown to anyone).
+    /// was shown to anyone). Values that change nothing write nothing (a
+    /// Settings field commits on Enter and again on focus loss).
     fn set_values(&self, values: &[(String, String)], context: &Context) -> ConfigReply {
         for _ in 0..3 {
-            let (seq, mut next) = self.service.current();
+            let (seq, current) = self.service.current();
+            let mut next = current.clone();
             for (key, value) in values {
                 let command = ConfigCommand {
                     key: Some(key.clone()),
@@ -542,6 +563,11 @@ impl ConfigCore {
                     Ok(planned) => next = planned.config,
                     Err(e) => return refused(e),
                 }
+            }
+            if next == current {
+                return ConfigReply::Config {
+                    snapshot: snapshot(seq, current, &self.home),
+                };
             }
             match self.commit(next, seq) {
                 ConfigReply::Stale => continue,

@@ -14,13 +14,14 @@ import Testing
     static let variants: [String: [String]] = [
         "config-request": [
             "describe", "report_config", "resolve_project", "report_project", "plan_project_edit",
-            "home_path_value", "capture_layout", "sanitize_env", "load_config", "plan_config_edit",
+            "home_path_value", "capture_layout", "sanitize_env", "ghostty_lines", "load_config",
+            "plan_config_edit",
             "commit_config", "set_values", "load_project_settings", "save_project_settings",
             "resolve_layout", "write_repo_layout", "approve_commands", "window_answer",
         ],
         "config-reply": [
             "descriptors", "report", "resolved_project", "project_planned", "home_path", "layout",
-            "env", "config", "config_planned", "refused", "stale", "project_settings",
+            "env", "ghostty_lines", "config", "config_planned", "refused", "stale", "project_settings",
             "layout_resolved", "approval", "done", "error",
         ],
         "config-event": ["config_changed"],
@@ -77,7 +78,7 @@ import Testing
         }
         #expect(pure.sorted() == ConfigRequest.pureTypes.sorted())
         #expect(pure.sorted() == [
-            "capture_layout", "describe", "home_path_value", "plan_project_edit",
+            "capture_layout", "describe", "ghostty_lines", "home_path_value", "plan_project_edit",
             "report_config", "report_project", "resolve_project", "sanitize_env",
         ])
     }

@@ -1,0 +1,12 @@
+{
+  "directives": [
+    {
+      "key": "font-size",
+      "value": "15"
+    }
+  ],
+  "issues": [
+    "hibernate-after is a Zetty setting, not a terminal one"
+  ],
+  "type": "ghostty_lines"
+}

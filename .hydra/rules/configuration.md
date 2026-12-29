@@ -48,11 +48,19 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   re-applies theme + terminal overrides to every live pane. Runtime scheme /
   appearance switches persist back to the file (the core's `set_values`).
 - **Every config key has a control in Settings (⌘,)** — a new key ships with
-  one in `SettingsWindowController`, or with the reason it has none written in
-  that file's doc comment (today only `free-background-panes-after`, whose
-  feature is disabled). Settings writes through `updateConfig`, which calls
-  `onConfigSaved` so `AppDelegate` reloads at once: its in-memory `appConfig`
-  is otherwise stale until the core's file watch reports the change.
+  one in `SettingsWindowController` and in `SettingsControlKeys.shown`, or
+  with its reason in `SettingsControlKeys.withoutControl` (today only
+  `free-background-panes-after`, whose feature is disabled).
+  `everyDescriptorHasASettingsControl` holds the list to the core's
+  descriptors, and `set(_:_:)` refuses a key not in `shown`. Settings reads
+  the app's snapshot and writes through the core (since slice 2's Task 15):
+  a value with `set` (`set_values`, which writes nothing when it is
+  unchanged), and the Keys and Ghostty editors' Apply, the prefix field and
+  the editor back to System Default with `changeConfig`: the file as it is
+  now, changed, its key lines checked by the key layer and its Ghostty lines
+  by libghostty, then committed with the file's seq. The Ghostty editor's
+  text is read by the core (`ghostty_lines`). Every applied or kept snapshot
+  refreshes an open Settings window (`refreshShownSettings`).
 - **Every config key has a descriptor in `AppSettingKeys`** too (2026-12-23):
   its kind, group, default, and how `zetty config` reads, checks and writes
   it (`SettingDescriptor`). The parser stays lenient for hand edits; the

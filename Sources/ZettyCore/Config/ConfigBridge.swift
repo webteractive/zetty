@@ -16,6 +16,8 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
     case homePathValue(path: String, home: String)
     case captureLayout(template: LayoutTemplate, root: String)
     case sanitizeEnv(env: [String: String])
+    /// Settings' Ghostty editor text, read as the file parser would.
+    case ghosttyLines(text: String)
     case loadConfig
     case planConfigEdit(command: ConfigMirror.ConfigCommand, context: ConfigMirror.Context)
     case commitConfig(config: ConfigMirror.AppConfig, seq: UInt64)
@@ -31,7 +33,7 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
     /// The request types that compute only (the core's `is_pure`).
     public static let pureTypes = [
         "describe", "report_config", "resolve_project", "report_project", "plan_project_edit",
-        "home_path_value", "capture_layout", "sanitize_env",
+        "home_path_value", "capture_layout", "sanitize_env", "ghostty_lines",
     ]
 
     /// Asks nothing of a file: allowed on the main thread.
@@ -47,6 +49,7 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
         case .homePathValue: "home_path_value"
         case .captureLayout: "capture_layout"
         case .sanitizeEnv: "sanitize_env"
+        case .ghosttyLines: "ghostty_lines"
         case .loadConfig: "load_config"
         case .planConfigEdit: "plan_config_edit"
         case .commitConfig: "commit_config"
@@ -68,7 +71,7 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
 
     enum K: String, CodingKey {
         case type, config, all, key, settings, fallbackName = "fallback_name", global, state, project
-        case palette, command, context, path, home, template, root, env, seq, values
+        case palette, command, context, path, home, template, root, env, seq, values, text
         case isHome = "is_home", projectName = "project_name", source, commands, ask, answer
     }
 
@@ -99,6 +102,7 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
             self = .captureLayout(template: try c.decode(LayoutTemplate.self, forKey: .template),
                                   root: try c.decode(String.self, forKey: .root))
         case "sanitize_env": self = .sanitizeEnv(env: try c.decode([String: String].self, forKey: .env))
+        case "ghostty_lines": self = .ghosttyLines(text: try c.decode(String.self, forKey: .text))
         case "load_config": self = .loadConfig
         case "plan_config_edit":
             self = .planConfigEdit(command: try c.decode(ConfigMirror.ConfigCommand.self, forKey: .command),
@@ -157,6 +161,7 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
         case .captureLayout(let template, let root):
             try c.encode(template, forKey: .template); try c.encode(root, forKey: .root)
         case .sanitizeEnv(let env): try c.encode(env, forKey: .env)
+        case .ghosttyLines(let text): try c.encode(text, forKey: .text)
         case .planConfigEdit(let command, let context):
             try c.encode(command, forKey: .command); try c.encode(context, forKey: .context)
         case .commitConfig(let config, let seq):
@@ -186,6 +191,9 @@ public enum ConfigReply: Codable, Sendable, Equatable {
     case homePath(String?)
     case layout(LayoutTemplate)
     case env([String: String])
+    /// The Ghostty editor's lines: what the file would forward, and one
+    /// message per line it would not.
+    case ghosttyLines(directives: [GhosttyDirective], issues: [String])
     case config(ConfigSnapshot)
     case configPlanned(ConfigMirror.Planned, seq: UInt64)
     /// The edit is not allowed; `message` says why, as the CLI prints it.
@@ -200,7 +208,7 @@ public enum ConfigReply: Codable, Sendable, Equatable {
 
     enum K: String, CodingKey {
         case type, app, project, report, resolved, settings, action, message, value, template, env
-        case snapshot, planned, seq, file, commands, status, run
+        case snapshot, planned, seq, file, commands, status, run, directives, issues
     }
 
     public init(from decoder: Decoder) throws {
@@ -218,6 +226,9 @@ public enum ConfigReply: Codable, Sendable, Equatable {
         case "home_path": self = .homePath(try c.decodeIfPresent(String.self, forKey: .value))
         case "layout": self = .layout(try c.decode(LayoutTemplate.self, forKey: .template))
         case "env": self = .env(try c.decode([String: String].self, forKey: .env))
+        case "ghostty_lines":
+            self = .ghosttyLines(directives: try c.decode([GhosttyDirective].self, forKey: .directives),
+                                 issues: try c.decode([String].self, forKey: .issues))
         case "config": self = .config(try c.decode(ConfigSnapshot.self, forKey: .snapshot))
         case "config_planned":
             self = .configPlanned(try c.decode(ConfigMirror.Planned.self, forKey: .planned),
@@ -251,6 +262,10 @@ public enum ConfigReply: Codable, Sendable, Equatable {
         case .homePath(let v): try c.encode("home_path", forKey: .type); try c.encodeIfPresent(v, forKey: .value)
         case .layout(let t): try c.encode("layout", forKey: .type); try c.encode(t, forKey: .template)
         case .env(let e): try c.encode("env", forKey: .type); try c.encode(e, forKey: .env)
+        case .ghosttyLines(let directives, let issues):
+            try c.encode("ghostty_lines", forKey: .type)
+            try c.encode(directives, forKey: .directives)
+            try c.encode(issues, forKey: .issues)
         case .config(let s): try c.encode("config", forKey: .type); try c.encode(s, forKey: .snapshot)
         case .configPlanned(let p, let seq):
             try c.encode("config_planned", forKey: .type); try c.encode(p, forKey: .planned)
