@@ -27,9 +27,61 @@ extension AppDelegate {
         }
     }
 
+    // MARK: - The sidebar
+
+    /// "Move to ▸ <Mac>": the CLI's request, without `--force` until a busy
+    /// agent's interrupt is confirmed. The row says it is moving meanwhile.
+    func moveFromUI(_ project: ProjectRuntime, to machine: String, force: Bool = false) {
+        guard let tvc = terminalViewController else { return }
+        tvc.projectsMoving[project.id] = machine
+        tvc.refreshSidebar()
+        let ask = MoveFlow.Ask(project: project.name, to: machine, force: force)
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.runMove(ask) { outcome in
+                DispatchQueue.main.async { self.movedFromUI(project, outcome: outcome, force: force) }
+            }
+        }
+    }
+
+    private func movedFromUI(_ project: ProjectRuntime, outcome: MoveOutcome, force: Bool) {
+        guard let tvc = terminalViewController else { return }
+        tvc.projectsMoving[project.id] = nil
+        tvc.refreshSidebar()
+        guard outcome.outcome != "moved", let window = tvc.view.window else { return }
+        let alert = NSAlert()
+        let busy = !force && outcome.outcome == "refused" && outcome.next?.hasSuffix("--force") == true
+        if busy {
+            alert.messageText = "An agent in \(project.name) is mid-turn"
+            alert.informativeText = "Moving interrupts it: it writes its brief now, and the turn is left unfinished."
+            alert.addButton(withTitle: "Interrupt and Move")
+            alert.addButton(withTitle: "Cancel")
+        } else {
+            alert.messageText = outcome.outcome == "uncertain"
+                ? "\(project.name) may have moved to \(outcome.to)" : "\(project.name) did not move"
+            let details = ControlCLI.moveLines(outcome).dropFirst().joined(separator: "\n")
+            alert.informativeText = details.isEmpty ? (outcome.reason ?? "") : details
+            alert.addButton(withTitle: "OK")
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard busy, response == .alertFirstButtonReturn else { return }
+            self?.moveFromUI(project, to: outcome.to, force: true)
+        }
+    }
+
+    /// "Resume Here" on a failed or uncertain move.
+    func resumeFromUI(_ project: ProjectRuntime) {
+        guard case .error(let message) = resumeMove(project.name),
+              let window = terminalViewController?.view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "\(project.name) could not be resumed here"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window)
+    }
+
     // MARK: - The source
 
-    private func runMove(_ ask: MoveFlow.Ask, reply: @escaping (MoveOutcome) -> Void) {
+    fileprivate func runMove(_ ask: MoveFlow.Ask, reply: @escaping (MoveOutcome) -> Void) {
         let id = UUID().uuidString.lowercased()
         var flow = MoveFlow(ask: ask)
         var project: ProjectRuntime?

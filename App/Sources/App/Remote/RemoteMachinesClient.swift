@@ -226,6 +226,7 @@ final class RemoteMachinesClient {
                 link.liveness = FeedLiveness(serverHello: theirs, at: Date())
                 // Whether the window may edit its projects (phase 4).
                 byID[machineKey]?.takesCommands = theirs.offers(RemoteFeature.remoteControl)
+                byID[machineKey]?.takesMoves = theirs.offers(RemoteFeature.projectMove)
             case .snapshot(let snapshot):
                 guard link.greeted else { return drop(id, retry: true) }
                 let machineKey = key(forNode: id)

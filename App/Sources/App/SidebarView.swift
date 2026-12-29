@@ -33,6 +33,9 @@ struct SidebarProject: Equatable {
     let accountColor: NSColor?           // project's DEFAULT agent account (nil = the default login)
     let accountName: String?             // that account's name, for the row's tooltip
     let tabAccountColors: [NSColor?]     // parallel to tabTitles; nil = the default login
+    var moveTag: ProjectMove.RowTag? = nil   // "Moved to mini", "Moving to mini…" (`zetty move`)
+    var moveTooltip: String? = nil       // what waking a project moved away means
+    var canResumeMove: Bool = false      // a failed or uncertain move: "Resume Here"
 }
 
 /// Plain data for one Space header row: identity and appearance only. Counts
@@ -219,6 +222,12 @@ final class SidebarView: NSView {
     /// Called with the project index for the context menu's "Rename…".
     var onRenameProject: ((Int) -> Void)?
     var onToggleHibernate: ((Int) -> Void)?
+    /// "Move to ▸ <Mac>" (`zetty move`): the project's index and the Mac's name.
+    var onMoveToMac: ((Int, String) -> Void)?
+    /// "Resume Here" on a failed or uncertain move.
+    var onResumeMove: ((Int) -> Void)?
+    /// The Macs "Move to ▸" offers, read when the menu opens.
+    var moveTargets: [ProjectMove.MoveMenuEntry] = []
 
     /// Called with the project index for the context menu's "Project Settings…".
     var onOpenProjectSettings: ((Int) -> Void)?
@@ -969,6 +978,16 @@ final class SidebarView: NSView {
         onMergeToSource?(projectIndex)
     }
 
+    @objc private func moveProjectMenuClicked(_ sender: NSMenuItem) {
+        guard projects.indices.contains(sender.tag), let machine = sender.representedObject as? String else { return }
+        onMoveToMac?(sender.tag, machine)
+    }
+
+    @objc private func resumeMoveMenuClicked(_ sender: NSMenuItem) {
+        guard projects.indices.contains(sender.tag) else { return }
+        onResumeMove?(sender.tag)
+    }
+
     @objc private func hibernateMenuClicked(_ sender: NSMenuItem) {
         let projectIndex = sender.tag
         guard projects.indices.contains(projectIndex) else { return }
@@ -1198,6 +1217,36 @@ extension SidebarView: NSMenuDelegate {
                 hibernate.target = self
                 hibernate.tag = p
                 menu.addItem(hibernate)
+            }
+
+            // `zetty move` from the menu: the whole project to another Mac.
+            if !isHome && !projects[p].isClone && !projects[p].isPendingClone {
+                let moveTo = NSMenuItem(title: "Move to", action: nil, keyEquivalent: "")
+                let submenu = NSMenu()
+                submenu.autoenablesItems = false
+                for target in moveTargets {
+                    let item = NSMenuItem(title: target.title, action: #selector(moveProjectMenuClicked(_:)),
+                                          keyEquivalent: "")
+                    item.target = self
+                    item.tag = p
+                    item.representedObject = target.name
+                    item.isEnabled = target.enabled
+                    submenu.addItem(item)
+                }
+                if moveTargets.isEmpty {
+                    let none = NSMenuItem(title: "No other Mac online", action: nil, keyEquivalent: "")
+                    none.isEnabled = false
+                    submenu.addItem(none)
+                }
+                moveTo.submenu = submenu
+                menu.addItem(moveTo)
+                if projects[p].canResumeMove {
+                    let resume = NSMenuItem(title: "Resume Here", action: #selector(resumeMoveMenuClicked(_:)),
+                                            keyEquivalent: "")
+                    resume.target = self
+                    resume.tag = p
+                    menu.addItem(resume)
+                }
             }
 
             if !isHome && !projects[p].isClone {
@@ -1774,7 +1823,9 @@ extension SidebarView: NSOutlineViewDelegate {
                 spaceName: project.spaceName,
                 isPendingClone: project.isPendingClone,
                 accountColor: project.accountColor,
-                accountName: project.accountName
+                accountName: project.accountName,
+                moveTag: project.moveTag,
+                moveTooltip: project.moveTooltip
             )
             return cellView
 
@@ -2165,7 +2216,9 @@ private final class ProjectCellView: NSTableCellView {
                    spaceName: String? = nil,
                    isPendingClone: Bool = false,
                    accountColor: NSColor? = nil,
-                   accountName: String? = nil) {
+                   accountName: String? = nil,
+                   moveTag: ProjectMove.RowTag? = nil,
+                   moveTooltip: String? = nil) {
         glyphLeading.constant = isClone ? 18 : 4
 
         // Re-resolved per render (the palette flips with the scheme), and
@@ -2196,7 +2249,7 @@ private final class ProjectCellView: NSTableCellView {
         nameLabel.textColor = nameColor
 
         let spaceTag = isHibernated ? (spaceName ?? "") : ""
-        if !spaceTag.isEmpty || isWritingHandoffs || handoffFailed {
+        if !spaceTag.isEmpty || isWritingHandoffs || handoffFailed || moveTag != nil {
             // Hibernated rows all collect under Hibernating, so the row itself
             // has to say which Space it will return to when woken. Attributed
             // text rather than another subview — this cell is recycled on every
@@ -2210,7 +2263,11 @@ private final class ProjectCellView: NSTableCellView {
                     string: "  \(string)",
                     attributes: [.foregroundColor: color, .font: ZTheme.chromeFont(size: 10)]))
             }
-            if !spaceTag.isEmpty { tag(spaceTag) }
+            if let moveTag {
+                tag(moveTag.text, color: moveTag.attention ? ZTheme.current.yellowColor : ZTheme.current.fg3Color)
+            } else if !spaceTag.isEmpty {
+                tag(spaceTag)
+            }
             // Still awake: it is put away once its agents' handoffs are
             // written, which is what the extra claude or codex processes are.
             if isWritingHandoffs {
@@ -2228,7 +2285,7 @@ private final class ProjectCellView: NSTableCellView {
         } else if handoffFailed {
             nameLabel.toolTip = "A handoff could not be written, so this project was left awake."
         } else {
-            nameLabel.toolTip = nil
+            nameLabel.toolTip = moveTooltip
         }
 
         // Single-tab projects surface the pane's tool logo on the row itself

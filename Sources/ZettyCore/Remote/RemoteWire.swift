@@ -153,8 +153,10 @@ public enum RemoteFeature {
     /// after `FeedLiveness.resendInterval` of quiet, so a relay can take a
     /// silent pane for a dead link (the other Mac's zettyd restarted).
     public static let paneHeartbeat = "pane-heartbeat"
+    /// It opens a project moved to it (`zetty move`'s `move-in`).
+    public static let projectMove = "project-move"
     /// Everything this build offers.
-    public static let all = [attachMarker, feedHeartbeat, remoteControl, viewVisibility, paneHeartbeat]
+    public static let all = [attachMarker, feedHeartbeat, remoteControl, viewVisibility, paneHeartbeat, projectMove]
 }
 
 /// Everything that crosses a remote-machines connection.

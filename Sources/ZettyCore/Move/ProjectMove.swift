@@ -258,6 +258,39 @@ public enum ProjectMove {
                      layout: layout, agents: agents, screens: screens)
     }
 
+    /// One Mac in a project's "Move to ▸" menu.
+    public struct MoveMenuEntry: Equatable, Sendable {
+        public var name: String
+        public var enabled: Bool
+        /// What to do there first, for a Mac shown disabled.
+        public var note: String?
+
+        public init(name: String, enabled: Bool, note: String?) {
+            self.name = name
+            self.enabled = enabled
+            self.note = note
+        }
+
+        public var title: String { note.map { "\(name) — \($0)" } ?? name }
+    }
+
+    /// "Move to ▸": the online Macs by name, each disabled with what to turn
+    /// on there when it can't take a move. Whether its server is on is
+    /// learned when the move checks it.
+    public static func moveMenu(_ machines: [RemoteMachine]) -> [MoveMenuEntry] {
+        machines.filter { $0.state == .online }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .map { machine in
+                if !machine.takesCommands {
+                    return MoveMenuEntry(name: machine.name, enabled: false, note: "turn on zetty-serve there")
+                }
+                if !machine.takesMoves {
+                    return MoveMenuEntry(name: machine.name, enabled: false, note: "update Zetty there")
+                }
+                return MoveMenuEntry(name: machine.name, enabled: true, note: nil)
+            }
+    }
+
     /// Keeps the asking agent's own brief for `zetty move --resume`, as
     /// `~/.zetty/transfers/move-<id>-asker.md`: the folder 0700, the file
     /// 0600 from the moment it exists. Returns its path.
@@ -269,6 +302,33 @@ public enum ProjectMove {
         let file = dir.appendingPathComponent("move-\(id)-asker.md")
         try DurableFile.write(Data(text.utf8), to: file)
         return file.path
+    }
+
+    /// Shown when a project moved away is woken here anyway.
+    public static func wakeWarning(machine: String, time: String) -> String {
+        "Moved to \(machine) at \(time). Working here is fine: moving it back from \(machine) commits or "
+            + "stashes this copy's changes (git) or refuses (no git)."
+    }
+
+    /// A project row's move tag; `attention` for a move to look at.
+    public struct RowTag: Equatable, Sendable {
+        public var text: String
+        public var attention: Bool
+
+        public init(text: String, attention: Bool) {
+            self.text = text
+            self.attention = attention
+        }
+    }
+
+    public static func rowTag(_ mark: ProjectMoveMark?, movingTo: String?) -> RowTag? {
+        if let movingTo { return RowTag(text: "Moving to \(movingTo)\u{2026}", attention: false) }
+        guard let mark else { return nil }
+        switch mark.state {
+        case .moved: return RowTag(text: "Moved to \(mark.machine)", attention: false)
+        case .uncertain: return RowTag(text: "May be on \(mark.machine)", attention: true)
+        case .failed: return RowTag(text: "Move failed", attention: true)
+        }
     }
 
     /// What an agent moving its own project is told to do first, as the

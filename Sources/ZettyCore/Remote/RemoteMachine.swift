@@ -36,6 +36,13 @@ public struct RemoteMachine: Codable, Equatable, Sendable {
         set { offersCommands = newValue }
     }
     private var offersCommands: Bool?
+    /// Whether its Zetty takes a project moved to it (its hello offers
+    /// `project-move`). False for a Mac saved before the field.
+    public var takesMoves: Bool {
+        get { offersMoves ?? false }
+        set { offersMoves = newValue }
+    }
+    private var offersMoves: Bool?
 
     public init(stableID: String, name: String, state: State, lastSeen: Date?, workspace: StatusSnapshot?,
                 address: String? = nil, node: String? = nil) {

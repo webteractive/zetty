@@ -1,3 +1,5 @@
+import Foundation
+import Testing
 import XCTest
 @testable import ZettyCore
 
@@ -124,4 +126,59 @@ final class ProjectMoveTests: XCTestCase {
         XCTAssertEqual(json["next"] as? String, "zetty move proj --to mini")
         XCTAssertEqual(json["notMoved"] as? [String], [])
     }
+}
+
+// MARK: - The sidebar (Task 9)
+
+private func mac(_ name: String, _ state: RemoteMachine.State, commands: Bool = true,
+                 moves: Bool = true) -> RemoteMachine {
+    var m = RemoteMachine(stableID: "id-\(name)", name: name, state: state, lastSeen: nil, workspace: nil)
+    m.takesCommands = commands
+    m.takesMoves = moves
+    return m
+}
+
+/// "Move to ▸" lists the online Macs, by name; one that can't take a move
+/// shows disabled with what to turn on there.
+@Test func menuListsOnlineMacsThatTakeMoves() {
+    let menu = ProjectMove.moveMenu([
+        mac("studio", .online),
+        mac("air", .offline),
+        mac("mini", .online, commands: false),
+        mac("old", .online, moves: false),
+        mac("beam", .connecting),
+    ])
+    #expect(menu == [
+        ProjectMove.MoveMenuEntry(name: "mini", enabled: false, note: "turn on zetty-serve there"),
+        ProjectMove.MoveMenuEntry(name: "old", enabled: false, note: "update Zetty there"),
+        ProjectMove.MoveMenuEntry(name: "studio", enabled: true, note: nil),
+    ])
+    #expect(menu[0].title == "mini — turn on zetty-serve there")
+    #expect(menu[2].title == "studio")
+}
+
+@Test func wakeWarningText() {
+    #expect(ProjectMove.wakeWarning(machine: "mini", time: "10:42")
+        == "Moved to mini at 10:42. Working here is fine: moving it back from mini commits or stashes "
+        + "this copy's changes (git) or refuses (no git).")
+}
+
+/// The row's tag: where it went, or that a move needs looking at.
+@Test func rowTagSaysWhereItWent() {
+    let at = Date(timeIntervalSince1970: 0)
+    #expect(ProjectMove.rowTag(nil, movingTo: nil) == nil)
+    #expect(ProjectMove.rowTag(nil, movingTo: "mini") == .init(text: "Moving to mini…", attention: false))
+    let moved = ProjectMoveMark(state: .moved, machine: "mini", machineID: "", at: at, id: "m")
+    #expect(ProjectMove.rowTag(moved, movingTo: nil) == .init(text: "Moved to mini", attention: false))
+    let unsure = ProjectMoveMark(state: .uncertain, machine: "mini", machineID: "", at: at, id: "m")
+    #expect(ProjectMove.rowTag(unsure, movingTo: nil) == .init(text: "May be on mini", attention: true))
+    let failed = ProjectMoveMark(state: .failed, machine: "mini", machineID: "", at: at, id: "m")
+    #expect(ProjectMove.rowTag(failed, movingTo: nil) == .init(text: "Move failed", attention: true))
+}
+
+/// A remembered Mac from before moves reads as not taking them.
+@Test func aSavedMacWithoutTheFieldTakesNoMoves() throws {
+    let saved = #"{"stableID":"x","name":"mini","state":{"online":{}}}"#
+    let m = try JSONDecoder().decode(RemoteMachine.self, from: Data(saved.utf8))
+    #expect(!m.takesMoves)
 }

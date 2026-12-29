@@ -246,6 +246,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyThemeForActiveProject()   // initial active project's theme override
         // Autosave on every structural change (debounced), so the on-disk
         // workspace always reflects the current layout — not just on clean quit.
+        tvc.onMoveToMac = { [weak self] project, machine in self?.moveFromUI(project, to: machine) }
+        tvc.onResumeMove = { [weak self] project in self?.resumeFromUI(project) }
         tvc.onWorkspaceDidChange = { [weak self] in
             self?.scheduleSave()
             self?.checkpointWriter?.setNeedsRecordsPass()

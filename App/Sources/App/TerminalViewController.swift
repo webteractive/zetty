@@ -1285,6 +1285,14 @@ final class TerminalViewController: NSViewController {
             self.closeSidebarDrawer()
         }
         sidebar.onToggleHibernate = { [weak self] index in self?.toggleHibernation(at: index) }
+        sidebar.onMoveToMac = { [weak self] index, machine in
+            guard let self, self.workspace.projects.indices.contains(index) else { return }
+            self.onMoveToMac?(self.workspace.projects[index], machine)
+        }
+        sidebar.onResumeMove = { [weak self] index in
+            guard let self, self.workspace.projects.indices.contains(index) else { return }
+            self.onResumeMove?(self.workspace.projects[index])
+        }
 
         sidebar.onShowBellMenu = { [weak self] anchor in self?.showAttentionMenu(from: anchor) }
         sidebar.onOpenSettings = { [weak self] in self?.onOpenSettings?() }
@@ -3029,6 +3037,12 @@ final class TerminalViewController: NSViewController {
     /// Brief-only handoffs a move waits on, per pane (`writeBriefOnly`):
     /// where the brief lands, and who is told once the job ends.
     var briefOnlyWaiters: [UUID: (path: String, done: (BriefOnlyResult) -> Void)] = [:]
+    /// Projects being moved from the menu, to the Mac's name: their rows say so.
+    var projectsMoving: [UUID: String] = [:]
+    /// "Move to ▸ <Mac>" chosen in the sidebar; the app runs the move.
+    var onMoveToMac: ((ProjectRuntime, String) -> Void)?
+    /// "Resume Here" chosen on a failed or uncertain move.
+    var onResumeMove: ((ProjectRuntime) -> Void)?
     /// The handoff menu's targets, as the core last listed them
     /// (`refreshHandoffTargets`).
     var handoffTargetList: [AgentCore.TargetEntry] = []
@@ -7995,7 +8009,12 @@ final class TerminalViewController: NSViewController {
                             sidebarAccounts.first { $0.id == id }
                         }
                     }.flatMap { ZTheme.projectColor(id: $0.colorID) }
-                } : []
+                } : [],
+                moveTag: ProjectMove.rowTag(project.moved, movingTo: projectsMoving[project.id]),
+                moveTooltip: project.moved.flatMap { mark in
+                    mark.state == .moved ? Self.movedWarning(mark) : nil
+                },
+                canResumeMove: project.moved.map { $0.state != .moved } ?? false
             )
         }
         // Splice in "Cloning…" placeholder rows: each nests under its source via
@@ -8030,6 +8049,7 @@ final class TerminalViewController: NSViewController {
                 isCollapsed: space.isCollapsed
             )
         }
+        sidebarView?.moveTargets = ProjectMove.moveMenu(remoteMachines)
         sidebarView?.update(
             projects: sidebarProjects,
             spaces: sidebarSpaces,
@@ -9463,7 +9483,22 @@ final class TerminalViewController: NSViewController {
     /// A wake somebody asked for in the GUI, away from the hibernated
     /// project's own screen (the sidebar, the palette). With handoffs to
     /// pick from it shows that screen instead of deciding for them.
-    func wakeFromUI(_ project: ProjectRuntime) {
+    func wakeFromUI(_ project: ProjectRuntime, warned: Bool = false) {
+        // Moved to another Mac: waking it here is allowed, said first. The
+        // mark stays: the row keeps saying where the other copy is.
+        if !warned, let mark = project.moved, mark.state == .moved, project.isHibernated,
+           let window = view.window {
+            let alert = NSAlert()
+            alert.messageText = "Wake \(project.name) here?"
+            alert.informativeText = Self.movedWarning(mark)
+            alert.addButton(withTitle: "Wake Here")
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { [weak self] response in
+                guard response == .alertFirstButtonReturn, let self else { return }
+                self.wakeFromUI(project, warned: true)
+            }
+            return
+        }
         guard project.isHibernated, !tileMode,
               let index = workspace.projects.firstIndex(where: { $0.id == project.id }),
               !waitingHandoffs(for: project).isEmpty else {
@@ -9471,6 +9506,12 @@ final class TerminalViewController: NSViewController {
             return
         }
         if index != workspace.activeIndex { selectProject(at: index) }
+    }
+
+    /// What waking a project moved to another Mac means, with its time.
+    static func movedWarning(_ mark: ProjectMoveMark) -> String {
+        ProjectMove.wakeWarning(machine: mark.machine,
+                                time: DateFormatter.localizedString(from: mark.at, dateStyle: .medium, timeStyle: .short))
     }
 
     /// Toggles hibernate/wake for the project at `index` (sidebar menu).
