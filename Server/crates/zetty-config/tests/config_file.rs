@@ -223,3 +223,21 @@ fn a_commit_sees_an_edit_the_watch_has_not() {
     assert_eq!(service.current().1.hibernate_after, 7200.0);
     assert_eq!(fs::read_to_string(&path).unwrap(), "hibernate-after = 2h\n");
 }
+
+/// The user's own file keeps the mode they gave it.
+#[test]
+fn the_config_file_keeps_its_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = config_in(dir.path());
+    file.save(&AppConfig::default()).unwrap();
+    fs::set_permissions(&file.path, fs::Permissions::from_mode(0o600)).unwrap();
+    file.save(&AppConfig {
+        hibernate_after: 60.0,
+        ..AppConfig::default()
+    })
+    .unwrap();
+    assert_eq!(
+        fs::metadata(&file.path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

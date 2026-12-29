@@ -66,32 +66,83 @@ impl Paths {
     }
 }
 
-/// Writes `bytes` to `path` whole or not at all: a temporary file beside
-/// it, flushed to disk, then renamed over it. The folder is made first.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Who a written file is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The app's own files (env values, approvals, the default layout): the
+    /// file is 0600 and a folder made for it 0700.
+    Private,
+    /// The user's or the repo's file: it keeps the mode it has, a new one
+    /// gets the usual 0666 less the umask.
+    Keep,
+}
+
+/// Writes `bytes` to `path` whole or not at all: a file of its own beside
+/// it (made new, so a link planted at its name is never written through),
+/// flushed to disk, then renamed over `path`. The folder is made first.
+pub fn write_atomic(path: &Path, bytes: &[u8], access: Access) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
+    match access {
+        Access::Private => fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?,
+        Access::Keep => fs::create_dir_all(dir)?,
+    }
+    let mode = match access {
+        Access::Private => 0o600,
+        Access::Keep => fs::metadata(path).map_or(0o666, |m| m.permissions().mode() & 0o777),
+    };
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = dir.join(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let written = fs::File::create(&tmp).and_then(|mut f| {
-        f.write_all(bytes)?;
-        f.sync_all()
-    });
-    match written.and_then(|()| fs::rename(&tmp, path)) {
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let (tmp, mut file) = (0..64)
+        .find_map(|_| {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let tmp = dir.join(format!(
+                ".{name}.{}-{nanos:08x}-{n}.tmp",
+                std::process::id()
+            ));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(&tmp)
+            {
+                Ok(file) => Some(Ok((tmp, file))),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+                Err(e) => Some(Err(e)),
+            }
+        })
+        .unwrap_or_else(|| {
+            Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "no free temporary name",
+            ))
+        })?;
+    let written = (|| {
+        file.write_all(bytes)?;
+        // The umask may have narrowed a mode being kept.
+        if access == Access::Keep {
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    match written {
         Ok(()) => {
             // The rename is durable once the folder is; best-effort.
             let _ = fs::File::open(dir).and_then(|d| d.sync_all());
             Ok(())
         }
         Err(e) => {
+            // Ours: made new above.
             let _ = fs::remove_file(&tmp);
             Err(e)
         }
@@ -102,9 +153,9 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+fn write_json<T: Serialize>(path: &Path, value: &T, access: Access) -> io::Result<()> {
     let value = serde_json::to_value(value).map_err(io::Error::other)?;
-    write_atomic(path, to_swift_pretty(&value).as_bytes())
+    write_atomic(path, to_swift_pretty(&value).as_bytes(), access)
 }
 
 // MARK: - The config file
@@ -130,14 +181,14 @@ impl ConfigFile {
     pub fn load_or_seed(&self) -> (AppConfig, Option<String>) {
         let loaded = self.load();
         if loaded.1.is_none() && fs::symlink_metadata(&self.path).is_err() {
-            let _ = write_atomic(&self.path, DEFAULT_FILE.as_bytes());
+            let _ = write_atomic(&self.path, DEFAULT_FILE.as_bytes(), Access::Keep);
         }
         loaded
     }
 
     /// Writes `config` in the file's documented form.
     pub fn save(&self, config: &AppConfig) -> io::Result<()> {
-        write_atomic(&self.path, config.render().as_bytes())
+        write_atomic(&self.path, config.render().as_bytes(), Access::Keep)
     }
 
     fn modified(&self) -> Option<SystemTime> {
@@ -395,7 +446,7 @@ impl ProjectSettingsStore {
     }
 
     pub fn save(&self, file: &ProjectSettingsFile) -> io::Result<()> {
-        write_atomic(&self.path(), file.to_json().as_bytes())
+        write_atomic(&self.path(), file.to_json().as_bytes(), Access::Private)
     }
 }
 
@@ -460,9 +511,23 @@ pub fn load_project_file(root: &Path) -> Option<ProjectFile> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Writes the file, making `.zetty/`.
+/// Writes the file, making `.zetty/`. The repo is someone else's: a
+/// `.zetty` that is a link (or not a folder) is refused, so a save never
+/// lands outside the repo.
 pub fn save_project_file(root: &Path, file: &ProjectFile) -> io::Result<()> {
-    write_json(&project_file_path(root), file)
+    let folder = root.join(".zetty");
+    match fs::symlink_metadata(&folder) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            return Err(io::Error::other(format!(
+                "{} is not a folder (a link is not followed)",
+                folder.display()
+            )));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::create_dir(&folder)?,
+        Err(e) => return Err(e),
+    }
+    write_json(&project_file_path(root), file, Access::Keep)
 }
 
 // MARK: - The app's other files
@@ -485,7 +550,7 @@ impl LayoutTemplateStore {
     }
 
     pub fn save(&self, template: &LayoutTemplate) -> io::Result<()> {
-        write_json(&self.path(), template)
+        write_json(&self.path(), template, Access::Private)
     }
 }
 
@@ -506,6 +571,6 @@ impl TrustStore {
     }
 
     pub fn save(&self, trust: &StartupCommandTrust) -> io::Result<()> {
-        write_json(&self.path(), trust)
+        write_json(&self.path(), trust, Access::Private)
     }
 }

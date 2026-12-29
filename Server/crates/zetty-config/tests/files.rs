@@ -172,3 +172,110 @@ fn files_are_written_as_swift_wrote_them() {
         fixture("json/project-file.json")
     );
 }
+
+// What a hostile folder cannot make a save do (security review of 1db422c).
+
+use std::os::unix::fs::PermissionsExt;
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// A link waiting at the temporary file's name is never written through:
+/// the save makes a file of its own or fails.
+#[test]
+fn a_planted_link_at_the_temporary_name_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let victim = dir.path().join("victim");
+    fs::write(&victim, "untouched").unwrap();
+    for n in 0..256 {
+        let name = format!(".project-settings.json.{}.{n}.tmp", std::process::id());
+        symlink(&victim, dir.path().join(name)).unwrap();
+    }
+    let mut file = ProjectSettingsFile::default();
+    file.set(
+        "/work/api",
+        ProjectSettings {
+            name: Some("API".into()),
+            ..Default::default()
+        },
+    );
+    ProjectSettingsStore {
+        dir: dir.path().into(),
+    }
+    .save(&file)
+    .unwrap();
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "untouched");
+    assert_eq!(
+        ProjectSettingsStore {
+            dir: dir.path().into()
+        }
+        .load(),
+        file
+    );
+}
+
+/// The app's own files (env values, approvals, the default layout) are the
+/// user's alone, and so is the folder made for them.
+#[test]
+fn private_files_are_written_for_the_owner_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let support = dir.path().join("support");
+    let mut file = ProjectSettingsFile::default();
+    file.set(
+        "/w",
+        ProjectSettings {
+            env: Some([("TOKEN".to_owned(), "s3cret".to_owned())].into()),
+            ..Default::default()
+        },
+    );
+    ProjectSettingsStore {
+        dir: support.clone(),
+    }
+    .save(&file)
+    .unwrap();
+    assert_eq!(mode(&support), 0o700);
+    assert_eq!(mode(&support.join("project-settings.json")), 0o600);
+    TrustStore {
+        dir: support.clone(),
+    }
+    .save(&StartupCommandTrust::default())
+    .unwrap();
+    assert_eq!(mode(&support.join("startup-command-trust.json")), 0o600);
+    let template: LayoutTemplate = serde_json::from_str(r#"{"tabs":[]}"#).unwrap();
+    LayoutTemplateStore {
+        dir: support.clone(),
+    }
+    .save(&template)
+    .unwrap();
+    assert_eq!(mode(&support.join("layout-template.json")), 0o600);
+    // A file the app wrote readable by all before is narrowed on its next save.
+    fs::set_permissions(
+        support.join("project-settings.json"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    ProjectSettingsStore {
+        dir: support.clone(),
+    }
+    .save(&file)
+    .unwrap();
+    assert_eq!(mode(&support.join("project-settings.json")), 0o600);
+}
+
+/// A repo whose `.zetty` is a link elsewhere is not written through it.
+#[test]
+fn a_linked_zetty_folder_is_not_written_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, elsewhere) = (dir.path().join("repo"), dir.path().join("elsewhere"));
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    symlink(&elsewhere, root.join(".zetty")).unwrap();
+    assert!(save_project_file(&root, &ProjectFile::default()).is_err());
+    assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
+    // Nor is one that is a file.
+    let other = dir.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join(".zetty"), "").unwrap();
+    assert!(save_project_file(&other, &ProjectFile::default()).is_err());
+}
