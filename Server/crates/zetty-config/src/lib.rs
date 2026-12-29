@@ -3,6 +3,7 @@
 //! code it replaces is the reference: `tests/fixtures` pins what Swift
 //! wrote for each input, and every module is checked against it.
 
+pub mod app_config;
 pub mod json;
 pub mod sha256;
 pub mod text;
