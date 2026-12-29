@@ -52,6 +52,16 @@ struct KeyBindingEditorTests {
         #expect(result.lines.isEmpty)
     }
 
+    /// The key check the app runs on a planned edit's key lines (the core
+    /// hands a binding change to it): a bind it cannot build is refused,
+    /// named; good lines pass.
+    @Test func aBindWithIssuesFailsTheKeyCheck() {
+        let bad = [KeyLine(key: "bind", value: "s not-a-command")]
+        #expect(KeyBindingConfiguration.keyCheckIssue(bad, passthrough: true) != nil)
+        let good = [KeyLine(key: "bind", value: "s split-vertical")]
+        #expect(KeyBindingConfiguration.keyCheckIssue(good, passthrough: true) == nil)
+    }
+
     @Test func theLinesBuildTheLayerTheEditorShowed() {
         let result = KeyBindingConfiguration.editing(prefix: "ctrl+a", lines: "bind = s split-vertical")
         var direct = KeyBindingConfiguration(passPrefixToMultiplexer: true)

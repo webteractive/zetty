@@ -70,6 +70,12 @@ extension KeyBindingConfiguration {
         }
     }
 
+    /// The key check on a planned edit's key lines (C5: the key layer stays
+    /// Swift): the first line the layer could not build, or nil.
+    public static func keyCheckIssue(_ lines: [KeyLine], passthrough: Bool) -> String? {
+        KeyBindingConfiguration(lines: lines, passthrough: passthrough).issues.first
+    }
+
     /// Settings' Keys editor: the prefix field (blank is the default) and
     /// the bindings text as the file's key lines, keeping only the lines
     /// that applied, plus one message per line that did not. Blank lines

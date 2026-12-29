@@ -131,7 +131,7 @@ extension AppDelegate {
                 throw SettingRefusal("\(key.isEmpty ? "ghostty" : key): Ghostty refused it: \(issue)")
             }
             if let lines = planned.checks.keyLines,
-               let issue = KeyBindingConfiguration(lines: lines, passthrough: planned.config.tmuxPassthrough).issues.first {
+               let issue = KeyBindingConfiguration.keyCheckIssue(lines, passthrough: planned.config.tmuxPassthrough) {
                 throw SettingRefusal("\(key): \(issue)")
             }
             if let current, current == planned.config { return (nil, planned.message) }
