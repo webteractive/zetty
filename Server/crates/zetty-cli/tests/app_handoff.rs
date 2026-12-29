@@ -185,3 +185,42 @@ fn an_unreachable_server_hands_the_verb_to_the_app() {
     );
     assert_eq!(out.status.code(), Some(7));
 }
+
+/// `config` goes to the app only while its control socket answers; with
+/// no app running, zetty-rs edits the file itself.
+#[test]
+fn config_stays_with_zetty_rs_when_the_app_is_not_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    let link = bundle(tmp.path(), true);
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let none = tempfile::tempdir().unwrap();
+    let out = run_env(
+        &link,
+        &["config", "list", "--all"],
+        &[
+            ("HOME", &home),
+            ("ZETTY_SERVER_DIR", none.path()),
+            ("ZETTY_CONFIG_FILE", &home.join("config")),
+            ("ZETTY_APP_SUPPORT_DIR", &home.join("support")),
+        ],
+    );
+    assert!(stayed(&out), "{out:?}");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+#[test]
+fn config_goes_to_the_app_when_its_socket_answers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let link = bundle(tmp.path(), true);
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(home.join(".zetty")).unwrap();
+    let _app = std::os::unix::net::UnixListener::bind(home.join(".zetty/zetty.sock")).unwrap();
+    let none = tempfile::tempdir().unwrap();
+    let out = run_env(
+        &link,
+        &["config", "list"],
+        &[("HOME", &home), ("ZETTY_SERVER_DIR", none.path())],
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "app: config list\n");
+}

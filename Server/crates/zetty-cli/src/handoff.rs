@@ -132,7 +132,7 @@ fn first_positional(args: &[String]) -> Option<&str> {
 
 /// The local zettyd's workspace and whether an app is attached, within
 /// `ROUTE_WITHIN`; None when it cannot be read.
-fn local_view() -> Option<ServerView> {
+pub fn local_view() -> Option<ServerView> {
     let dirs = zettyd::dirs::ServerDirs::resolve().ok()?;
     let mut c = zetty_proto::client::Conn::connect_within(
         &dirs.socket,
@@ -158,7 +158,11 @@ fn local_view() -> Option<ServerView> {
 /// Whether the call is the app's command's: local (no `--server`, anywhere
 /// before a `--`, and `ZETTY_SERVER` unset or `local`) and not one of
 /// zetty-rs's own verbs. No verb (`zetty`, `--help`, `-V`) is the app's.
-pub fn app_route(args: &[OsString], zetty_server: Option<&str>) -> bool {
+pub fn app_route(
+    args: &[OsString],
+    zetty_server: Option<&str>,
+    app_running: &dyn Fn() -> bool,
+) -> bool {
     // Read as `Target::parse` reads it, or the two disagree on " local".
     if zetty_server.is_some_and(|s| !s.trim().is_empty() && s.trim() != "local") {
         return false;
@@ -175,9 +179,28 @@ pub fn app_route(args: &[OsString], zetty_server: Option<&str>) -> bool {
         return false;
     }
     match args.iter().find(|a| !a.starts_with('-')) {
+        // `config` edits the file itself with no app to carry it.
+        Some(&"config") => app_running(),
         Some(verb) => !OWN_VERBS.contains(verb),
         None => true,
     }
+}
+
+/// Whether the Zetty app's control socket (`~/.zetty/zetty.sock`) takes a
+/// connection: the app is running.
+pub fn app_answers() -> bool {
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+        return false;
+    };
+    std::os::unix::net::UnixStream::connect(Path::new(&home).join(".zetty/zetty.sock")).is_ok()
+}
+
+/// Whether a Zetty app is attached to the server `sup` talks to.
+pub fn app_attached(sup: &mut zettyd::client::Conn) -> bool {
+    matches!(
+        sup.request(Msg::GetSettings),
+        Ok(Msg::Settings { app: true, .. })
+    )
 }
 
 /// The app's own executable beside a zetty-rs bundled in it:
@@ -217,7 +240,7 @@ pub fn hand_to_app(own_help: impl FnOnce() -> String) -> Result<Option<u8>, CliE
     };
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let server = std::env::var("ZETTY_SERVER").ok();
-    if !app_route(&args, server.as_deref()) {
+    if !app_route(&args, server.as_deref(), &app_answers) {
         return Ok(None);
     }
     // An agent verb for what zettyd holds stays here.
@@ -259,7 +282,17 @@ mod tests {
 
     fn apps(args: &[&str], server: Option<&str>) -> bool {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        app_route(&args, server)
+        app_route(&args, server, &|| true)
+    }
+
+    #[test]
+    fn config_goes_to_the_app_only_while_it_runs() {
+        let args: Vec<OsString> = ["config", "list"].iter().map(OsString::from).collect();
+        assert!(app_route(&args, None, &|| true));
+        assert!(!app_route(&args, None, &|| false));
+        // Every other verb is the app's whether or not it answers.
+        let status: Vec<OsString> = vec!["status".into()];
+        assert!(app_route(&status, None, &|| false));
     }
 
     #[test]

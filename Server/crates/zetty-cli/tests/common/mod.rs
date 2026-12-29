@@ -109,8 +109,22 @@ impl Server {
         // This test's server, and no pane of the one these tests run in.
         c.env("ZETTY_SERVER_DIR", self.dir.path())
             .env_remove("ZETTY_SERVER")
-            .env_remove("ZETTY_PANE");
+            .env_remove("ZETTY_PANE")
+            // The test home's config and app files, never the user's.
+            .env("ZETTY_CONFIG_FILE", self.config_file())
+            .env("ZETTY_APP_SUPPORT_DIR", self.home().join("app-support"))
+            .env_remove("XDG_CONFIG_HOME");
         c
+    }
+
+    /// The home this server and its CLI calls are given.
+    pub fn home(&self) -> PathBuf {
+        self.dir.path().join("home")
+    }
+
+    /// The config file `config` reads and writes in tests.
+    pub fn config_file(&self) -> PathBuf {
+        self.home().join(".config/zetty/config")
     }
 
     pub fn run(&self, args: &[&str]) -> Output {

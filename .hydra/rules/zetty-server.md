@@ -1112,14 +1112,24 @@ here too). How each is carried out:
   project, started in a new pane (the chooser): the line planned as the
   core's `PlanWake` plans it on `account`'s login, and the record spent;
   zettyd types nothing (the new pane is the app's to start).
-- **Settings and hibernate-after** (`settings.rs`, `auto_hibernate.rs`).
-  zettyd keeps `hibernate-after`, `zetty-hibernate-handoffs` and
-  `preserve-sessions` in `<state>/settings.json` (a durable write; nothing
-  else is kept): `SetSettings { values }` (this machine's clients only;
-  values checked as the app's Settings would, all or nothing; answered
-  `Edited`) and `GetSettings` → `Settings { values, app }`. An attached app
-  pushes its values at attach and on every change, so its win; with none,
-  `zetty-rs config` sets them. Handoffs need both booleans (default on).
+- **Settings and hibernate-after** (`settings.rs`, `project_settings.rs`,
+  `auto_hibernate.rs`). zettyd reads `hibernate-after`,
+  `zetty-hibernate-handoffs` and `preserve-sessions` from the user's config
+  file itself (zetty-config's `ConfigService`: `ZETTY_CONFIG_FILE`, else
+  `$XDG_CONFIG_HOME/zetty/config`, else `~/.config/zetty/config`), watched
+  every second; it never writes or makes that file (no file: every
+  default). `GetSettings` → `Settings { values, app, from_file }`.
+  `SetSettings` is retired: the previous release's apps still send it at
+  attach, answered `Edited`, changing nothing; the old
+  `<state>/settings.json` is left unread. A project's env and
+  `autoHibernate` come from the app's `project-settings.json`
+  (`ZETTY_APP_SUPPORT_DIR` or the app's support folder; Home under
+  `@home`, any other by `canonical_key(root)`), looked at on every lookup;
+  with no entry, what the app sent with the project counts. With no app
+  running, `zetty-rs config` edits the file through the app's editors
+  (`local_config.rs`); it goes to the app while the app is attached, and
+  is refused while the app runs unattached. Handoffs need both booleans
+  (default on).
   `AppUse { on_screen, used }` (this machine's app, or a peer's view of
   this server; refused relayed) stamps those projects used now; each
   connection's `on_screen` replaces what it said before and goes when it

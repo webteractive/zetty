@@ -27,9 +27,9 @@ mod drive;
 mod handoff;
 mod hooks;
 mod layout;
+mod local_config;
 mod output;
 mod panes;
-mod server_config;
 mod status;
 mod switch;
 mod window;
@@ -226,9 +226,10 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// List, read, set or unset settings (the Zetty app's; with no app
-    /// attached, the server's own: hibernate-after, zetty-hibernate-handoffs
-    /// and preserve-sessions)
+    /// List, read, set or unset settings (the Zetty app's while it runs;
+    /// with no app, the config file ~/.config/zetty/config itself, and a
+    /// project's settings with --project; keys only the app can check are
+    /// refused)
     Config {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -957,21 +958,34 @@ fn scratch(focus: bool) -> Result<String, CliError> {
         other => return Err(unexpected(&other)),
     };
     let short = pane.get(..8).unwrap_or(&pane).to_owned();
-    if focus && matches!(server_config::settings()?, Some((_, true))) {
+    if focus && handoff::app_attached(&mut sup) {
         layout::focus(&mut sup, &short);
     }
     Ok(short)
 }
 
-/// `config`: the app's settings while one is attached, else the server's.
+/// `config`: the app's while one is attached to the server, else the
+/// config file edited here (and refused while the app runs unattached,
+/// whose own `zetty config` would be overwritten by its next save).
 fn config(args: &[String]) -> Result<(), CliError> {
-    if !asks_help("config", args)
-        && let Some((values, false)) = server_config::settings()?
-    {
-        out!("{}", server_config::run(args, values)?);
-        return Ok(());
+    if asks_help("config", args) {
+        return app_verb("config", args);
     }
-    app_verb("config", args)
+    let view = handoff::local_view();
+    if view.as_ref().is_some_and(|v| v.app) {
+        return app_verb("config", args);
+    }
+    if handoff::app_answers() {
+        return Err(CliError::new(
+            client::EXIT_ERROR,
+            "the Zetty app is running; its `zetty config` changes this",
+        ));
+    }
+    out!(
+        "{}",
+        local_config::run(args, &zetty_config::files::Paths::current(), view.as_ref())?
+    );
+    Ok(())
 }
 
 fn app_verb(verb: &str, args: &[String]) -> Result<(), CliError> {

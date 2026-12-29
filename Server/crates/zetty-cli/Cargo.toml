@@ -15,6 +15,7 @@ zetty-proto.workspace = true
 zetty-model.workspace = true
 zettyd.workspace = true
 zetty-agent-core.workspace = true
+zetty-config.workspace = true
 nix.workspace = true
 libc.workspace = true
 serde.workspace = true
