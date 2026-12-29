@@ -55,7 +55,11 @@ arrival: a future `ts` or `turn.at` pinned the pane until its agent exited;
 native security review of v0.1.62..475736a), a tie goes to the mod, a hook or mod
 "needs you" also beats a terminal signal stamped up to 1 s after it
 (`terminalStampSlack`: Claude clears its progress as it stops to ask, and that
-clear, stamped on arrival, hid the prompt; release review 2026-11-20), two empty
+clear, stamped on arrival, hid the prompt; release review 2026-11-20), a
+progress clear ends the turn its pane's own last set began even before the
+board has answered that set (`progressSentRunning`: a background pane's set
+and clear come out of one 3 s drain, and the clear read the board as idle and
+said nothing, leaving the set's `running` stuck; two-Mac run, 2026-12-29), two empty
 foreground probes in a row end the agent (only an idle shell is a miss; a
 tool the agent runs is presence; an unprobed pane is decided by reports
 alone), and the probe's end outranks every earlier report so a dead agent's

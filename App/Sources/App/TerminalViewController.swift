@@ -3757,6 +3757,9 @@ final class TerminalViewController: NSViewController {
     /// that answered the one before, and a tick's signals all tied
     /// (review of 70c34a5).
     private var drainedSignalStamp: TimeInterval?
+    /// Panes whose last progress report was a set: a clear in the same drain
+    /// ends that turn before the board has answered it.
+    private var progressSentRunning: Set<UUID> = []
     private var lastMailboxDrain: TimeInterval?
 
     /// A live pane's terminal reported a notification, progress, a finished
@@ -3808,10 +3811,13 @@ final class TerminalViewController: NSViewController {
                 break
             }
         case .progress(let active):
+            let sentRunning = progressSentRunning.remove(surfaceID) != nil
             guard let kind,
                   let state = TerminalProgressPolicy.report(active: active,
-                                                            current: agentState(for: surfaceID).status)
+                                                            current: agentState(for: surfaceID).status,
+                                                            sentRunning: sentRunning)
             else { return }
+            if state == .running { progressSentRunning.insert(surfaceID) }
             report(state, agent: kind)
         case .commandFinished:
             // The shell is back at its prompt: whatever agent the pane had has

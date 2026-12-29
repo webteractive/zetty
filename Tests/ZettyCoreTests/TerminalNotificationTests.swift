@@ -78,3 +78,12 @@ import Testing
     #expect(!PromptAnswerPolicy.answers(KeyChord.parse("cmd+c")!))
     #expect(!PromptAnswerPolicy.answers(KeyChord.parse("cmd+shift+]")!))
 }
+
+/// Two-Mac run 2026-12-29: a background pane's set and clear arrive in one
+/// mailbox drain, the clear before the core has answered the set, so the
+/// board still reads idle: the set this pane just sent is what the clear ends.
+@Test func aClearRightAfterASetEndsTheTurn() {
+    #expect(TerminalProgressPolicy.report(active: false, current: .idle, sentRunning: true) == .idle)
+    #expect(TerminalProgressPolicy.report(active: false, current: nil, sentRunning: true) == .idle)
+    #expect(TerminalProgressPolicy.report(active: false, current: .needsAttention, sentRunning: true) == nil)
+}

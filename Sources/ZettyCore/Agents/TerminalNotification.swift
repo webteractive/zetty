@@ -6,11 +6,15 @@ public enum TerminalProgressPolicy {
     /// running and a clear ends a running turn, but neither moves a pane out
     /// of "needs you": Claude may clear or re-send its progress while it waits
     /// to ask, and the mod or a hook already raised that yellow.
-    public static func report(active: Bool, current: AgentStatus?) -> AgentReport.State? {
+    /// `sentRunning`: this pane's last progress report was a set the board
+    /// may not have answered yet (one drain can carry a turn's set and clear).
+    public static func report(active: Bool, current: AgentStatus?,
+                              sentRunning: Bool = false) -> AgentReport.State? {
         if current == .needsAttention { return nil }
         if active { return .running }
-        return current == .running ? .idle : nil
+        return current == .running || sentRunning ? .idle : nil
     }
+
 }
 
 /// What a key typed into an agent pane says about it.
