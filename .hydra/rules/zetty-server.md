@@ -859,6 +859,17 @@ here too). How each is carried out:
   (`ApplyResult.raised_attention` / `finished`) is pushed as
   `AgentAttention { pane, raised, finished }`, for the app's notification
   and banner.
+- **Handoff states are pushed too**: after each `WorkspaceChanged` and
+  whenever a hibernation starts, is called off, fails or a waiting handoff
+  is deleted (`Hibernations::touched`), a subscriber gets
+  `Handoffs { panes }`, every pane's `writing`/`failed`/`ready` by full
+  id, only when it changed (none while no pane has one). A pane that finishes writing while others
+  still write is seen at the next of those. The app hears all of it
+  through `ServerAgentFeed` (ZettyServer: statuses, attention, jobs, and
+  each project's `hibernated`, panes and handoffs; it subscribes again
+  every 2 s while the server is away). `OwnHibernation` (local only) tells
+  zettyd the app has handed hibernation over: from then `ReplaceProject`
+  keeps zettyd's own `hibernated` flag instead of the app's.
 - **Presence comes from the pty**: zettyd's probe reads what is in front
   through `HolderPane::foreground` (the core's `front_from_holder`; a
   nested shell is the shell, an unreadable front is no reading at all).

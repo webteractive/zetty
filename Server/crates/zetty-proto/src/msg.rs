@@ -265,6 +265,18 @@ pub enum Msg {
         pane: String,
         agent: serde_json::Value,
     },
+    /// Pushed to subscribers after the workspace and whenever a hibernation
+    /// starts, ends or fails: every pane's handoff state, by full pane id
+    /// (`writing`, `failed`, or `ready` for a hibernated pane with a
+    /// waiting record). Sent only when it changed: none while no pane has
+    /// a state.
+    Handoffs {
+        panes: std::collections::BTreeMap<String, String>,
+    },
+    /// The app has handed hibernation to this server (local only): from now
+    /// on `ReplaceProject` keeps the server's own `hibernated` flag.
+    /// Answered with `Edited`.
+    OwnHibernation,
     /// Pushed to subscribers when a pane's agent asks for the person
     /// (`raised`) or ends a turn (`finished`): the app's notification and
     /// banner.

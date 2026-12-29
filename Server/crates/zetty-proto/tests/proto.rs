@@ -209,6 +209,10 @@ fn agent_core_messages_round_trip() {
             values: [("hibernate-after".to_owned(), "2h".to_owned())].into(),
         },
         Msg::GetSettings,
+        Msg::OwnHibernation,
+        Msg::Handoffs {
+            panes: [("p".to_owned(), "writing".to_owned())].into(),
+        },
         Msg::Scratch {
             owner: Some("t".into()),
         },

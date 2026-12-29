@@ -527,3 +527,54 @@ fn a_replace_that_changes_nothing_keeps_the_seq() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Once the app says zettyd owns hibernation, the app's layout (which still
+/// says awake) does not wake a project zettyd put away.
+#[test]
+fn replace_project_keeps_the_servers_hibernated_flag_once_owned() {
+    let dir = server_dir();
+    let s = Server::start(dir.path());
+    let mut c = s.conn();
+    let app = import_app(&mut c, dir.path());
+    let project = app["id"].as_str().unwrap().to_lowercase().replace('-', "");
+    let hibernated = |c: &mut Conn| match c.request(Msg::GetWorkspace).unwrap() {
+        Msg::WorkspaceState { workspace } => workspace["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == project.as_str())
+            .map(|p| p["hibernated"].as_bool().unwrap_or(false))
+            .unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let replace = |c: &mut Conn| match c
+        .request(Msg::ReplaceProject {
+            project: app.clone(),
+            elsewhere: json!({}),
+            client: None,
+        })
+        .unwrap()
+    {
+        Msg::Edited { .. } => {}
+        other => panic!("{other:?}"),
+    };
+    let put_away = |c: &mut Conn| {
+        edit(
+            c,
+            json!({"type": "set_hibernated", "project": project, "hibernated": true}),
+        );
+    };
+
+    // Before the cut-over the app's flag still wins.
+    put_away(&mut c);
+    replace(&mut c);
+    assert!(!hibernated(&mut c), "the app's layout says awake");
+
+    match c.request(Msg::OwnHibernation).unwrap() {
+        Msg::Edited { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    put_away(&mut c);
+    replace(&mut c);
+    assert!(hibernated(&mut c), "zettyd's own flag is kept");
+}

@@ -420,6 +420,7 @@ pub async fn delete_handoff(state: &Arc<State>, pane: &str) -> Msg {
     if !gone {
         return error(ErrorCode::NotFound, "no handoff of that pane is waiting");
     }
+    state.hibernations.touched();
     Msg::Edited {
         seq: state.workspace.workspace().seq,
         applied: serde_json::json!({}),

@@ -995,3 +995,53 @@ fn a_typed_line_is_spent_at_the_backstop_even_if_its_agent_is_gone() {
     assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
     wait_for("the record to be spent", 20, || w.records().is_empty());
 }
+
+/// The handoffs a subscriber is pushed, until `want` holds.
+fn pushed_handoffs(
+    sub: &mut Conn,
+    secs: u64,
+    want: impl Fn(&std::collections::BTreeMap<String, String>) -> bool,
+) -> bool {
+    sub.set_timeout(Some(Duration::from_millis(200))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        if let Ok(Some(Frame::Control(Msg::Handoffs { panes }))) = sub.recv()
+            && want(&panes)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// A subscriber hears a handoff being written, and its end, without asking
+/// for the status.
+#[test]
+fn a_subscriber_is_pushed_each_handoff_state() {
+    let mut w = world(&["busy"]);
+    let mut sub = w.s.conn();
+    assert!(matches!(
+        sub.request(Msg::Subscribe).unwrap(),
+        Msg::WorkspaceChanged { .. }
+    ));
+    let pane = w.panes[0].0.clone();
+    assert!(matches!(w.hibernate(true, None), Msg::Hibernating { .. }));
+    assert!(
+        pushed_handoffs(&mut sub, 15, |p| p.get(&pane).map(String::as_str)
+            == Some("writing")),
+        "writing is pushed"
+    );
+    let project = w.project.clone();
+    assert!(matches!(
+        w.c.request(Msg::Wake {
+            project,
+            mode: "resume".into(),
+        })
+        .unwrap(),
+        Msg::Woke { .. }
+    ));
+    assert!(
+        pushed_handoffs(&mut sub, 15, |p| !p.contains_key(&pane)),
+        "its end is pushed"
+    );
+}

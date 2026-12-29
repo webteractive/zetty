@@ -427,6 +427,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         settings: zettyd::settings::Settings::load(&state_dirs.root),
         auto: Default::default(),
         start_locked: Default::default(),
+        owns_hibernation: Default::default(),
         app: Default::default(),
         transport: OnceLock::new(),
         node_start: Default::default(),

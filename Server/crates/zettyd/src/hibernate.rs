@@ -67,6 +67,9 @@ pub struct Hibernations {
     /// Compactions in flight across attempts: one still running from an
     /// attempt called off is waited on by the next (B4).
     compactor: Compactor,
+    /// Fires when a pane's handoff state may have changed: subscribers are
+    /// pushed `Handoffs` again.
+    changed: tokio::sync::broadcast::Sender<()>,
 }
 
 impl Default for Hibernations {
@@ -75,6 +78,7 @@ impl Default for Hibernations {
             running: Mutex::new(HashMap::new()),
             failures: Mutex::new(HashMap::new()),
             compactor: Compactor::with_timing(timing()),
+            changed: tokio::sync::broadcast::channel(16).0,
         }
     }
 }
@@ -93,6 +97,16 @@ fn timing() -> Timing {
 }
 
 impl Hibernations {
+    /// Told whenever a handoff state may have changed.
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<()> {
+        self.changed.subscribe()
+    }
+
+    /// A handoff state may have changed.
+    pub fn touched(&self) {
+        let _ = self.changed.send(());
+    }
+
     /// Whether the pane's handoff is being written now.
     pub fn writing(&self, pane: Id) -> bool {
         let id = pane.to_string();
@@ -125,6 +139,7 @@ impl Hibernations {
         if let Some(run) = r.run {
             run.cancel("called off");
         }
+        self.touched();
         true
     }
 }
@@ -346,6 +361,7 @@ pub async fn hibernate(
             },
         );
     }
+    state.hibernations.touched();
     let job = Job {
         project: id,
         every,
@@ -505,6 +521,7 @@ async fn fail(state: &Arc<State>, project: Id, pane: Id, reason: &str) {
         return;
     }
     lock(&state.hibernations.failures).insert(project, (pane, reason.to_owned()));
+    state.hibernations.touched();
     let _ = state
         .workspace
         .edit(
@@ -585,6 +602,7 @@ async fn put_away(
             other => format!("{other:?}"),
         };
         lock(&state.hibernations.failures).insert(project, (project, reason));
+        state.hibernations.touched();
     }
 }
 
@@ -651,6 +669,22 @@ async fn teardown(state: &Arc<State>, project: Id) {
         }
     })
     .await;
+}
+
+/// Every pane's handoff state, by full pane id (`Handoffs`).
+pub fn handoff_states(state: &State) -> std::collections::BTreeMap<String, String> {
+    let ws = state.workspace.workspace();
+    let mut states = std::collections::BTreeMap::new();
+    for p in &ws.projects {
+        for t in &p.tabs {
+            for pane in t.root.panes() {
+                if let Some(s) = pane_state(state, pane, p.hibernated) {
+                    states.insert(pane.id.to_string(), s.to_owned());
+                }
+            }
+        }
+    }
+    states
 }
 
 /// The handoff state a pane shows: `writing`, `failed`, or `ready` for a

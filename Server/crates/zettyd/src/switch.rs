@@ -81,7 +81,21 @@ pub async fn replace(
     client: Option<String>,
 ) -> Msg {
     match parse(project, elsewhere, client.as_deref()) {
-        Ok(project) => applied(state, Edit::ReplaceProject { project }).await,
+        Ok(mut project) => {
+            if state
+                .owns_hibernation
+                .load(std::sync::atomic::Ordering::SeqCst)
+                && let Some(ours) = state
+                    .workspace
+                    .workspace()
+                    .projects
+                    .iter()
+                    .find(|p| p.id == project.id)
+            {
+                project.hibernated = ours.hibernated;
+            }
+            applied(state, Edit::ReplaceProject { project }).await
+        }
         Err(m) => m,
     }
 }

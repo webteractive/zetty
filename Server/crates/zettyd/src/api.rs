@@ -52,6 +52,9 @@ pub struct State {
     /// The last start found the login Keychain locked: tried again at the
     /// next `GetTailnet`, `Peers` or `Dial`, until it is unlocked.
     pub start_locked: std::sync::atomic::AtomicBool,
+    /// The app has handed hibernation over (`OwnHibernation`):
+    /// `ReplaceProject` keeps this server's `hibernated` flag.
+    pub owns_hibernation: std::sync::atomic::AtomicBool,
     /// The state directory, where the node keeps its working files.
     pub state_root: PathBuf,
     /// Other Macs callers waiting for the app to take them.
@@ -724,6 +727,13 @@ async fn serve_connection(mut s: UnixStream, state: &Arc<State>, origin: Origin)
                                 "only this machine's panes report their agents",
                             )
                         }
+                        // So is the app that hands hibernation over.
+                        Frame::Control(Msg::OwnHibernation) if origin != Origin::Local => {
+                            error(
+                                ErrorCode::Refused,
+                                "only this machine's app hands hibernation over",
+                            )
+                        }
                         // The settings are this machine's own.
                         Frame::Control(Msg::SetSettings { .. }) if origin != Origin::Local => {
                             error(
@@ -979,12 +989,20 @@ async fn next_call(calls: &mut Option<mpsc::UnboundedReceiver<Msg>>) -> Option<M
 struct Pushes {
     changes: Option<broadcast::Receiver<Change>>,
     statuses: Option<broadcast::Receiver<Msg>>,
+    handoffs: Option<broadcast::Receiver<()>>,
     last_seq: u64,
+    /// The handoff states last pushed: none at first, so a subscriber is
+    /// pushed them only once a pane has one.
+    last_handoffs: std::collections::BTreeMap<String, String>,
+    /// The handoff states are to be pushed next (after the workspace).
+    handoffs_due: bool,
 }
 
 enum Push {
     Status(Result<Msg, broadcast::error::RecvError>),
     Change(Result<Change, broadcast::error::RecvError>),
+    /// The handoff states, if they changed.
+    Handoffs,
 }
 
 impl Pushes {
@@ -992,6 +1010,8 @@ impl Pushes {
     fn subscribe(&mut self, state: &State) -> Msg {
         self.changes = Some(state.workspace.subscribe());
         self.statuses = Some(state.agents.subscribe());
+        self.handoffs = Some(state.hibernations.subscribe());
+        self.handoffs_due = true;
         let now = state.workspace.current();
         self.last_seq = now.seq;
         now.msg()
@@ -1000,9 +1020,19 @@ impl Pushes {
     /// The next push; never ends for a connection that has not subscribed.
     /// Cancel-safe (a broadcast receive is).
     async fn recv(&mut self) -> Push {
+        if self.handoffs_due {
+            self.handoffs_due = false;
+            return Push::Handoffs;
+        }
         tokio::select! {
             s = next(&mut self.statuses) => Push::Status(s),
             c = next(&mut self.changes) => Push::Change(c),
+            h = next(&mut self.handoffs) => {
+                if matches!(h, Err(broadcast::error::RecvError::Closed)) {
+                    self.handoffs = None;
+                }
+                Push::Handoffs
+            }
         }
     }
 
@@ -1034,6 +1064,15 @@ impl Pushes {
                 if change.seq > self.last_seq {
                     self.last_seq = change.seq;
                     send(wr, change.msg()).await?;
+                    // A project put away or woken: its panes' states too.
+                    self.handoffs_due = true;
+                }
+            }
+            Push::Handoffs => {
+                let now = crate::hibernate::handoff_states(state);
+                if self.last_handoffs != now {
+                    self.last_handoffs = now.clone();
+                    send(wr, Msg::Handoffs { panes: now }).await?;
                 }
             }
         }
@@ -1229,6 +1268,15 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             values: state.settings.values(),
             app: state.app.attached(),
         },
+        Msg::OwnHibernation => {
+            state
+                .owns_hibernation
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Msg::Edited {
+                seq: state.workspace.workspace().seq,
+                applied: serde_json::json!({}),
+            }
+        }
         Msg::SetSettings { values } => {
             let st = state.clone();
             match tokio::task::spawn_blocking(move || st.settings.set(values)).await {
