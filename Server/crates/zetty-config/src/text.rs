@@ -36,6 +36,27 @@ pub fn swift_number(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// Swift's `Int(String)`: an optional sign and ASCII digits that fit an
+/// `i64`.
+pub fn swift_int(s: &str) -> Option<i64> {
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// A line break of any kind (`CharacterSet.newlines`: LF, VT, FF, CR, NEL,
+/// LS, PS).
+pub fn has_line_break(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c,
+            '\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    })
+}
+
 /// The largest whole-second count the app can hold (`Int(Double)` traps at
 /// 2^63).
 const MAX_WHOLE: f64 = 9_223_372_036_854_775_808.0;

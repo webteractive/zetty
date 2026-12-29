@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::text::{file_bool, file_duration, holdable, lines, swift_number, swift_trim};
+use crate::text::{file_bool, file_duration, holdable, lines, swift_int, swift_number, swift_trim};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -269,15 +269,6 @@ impl Default for AppConfig {
             unsupported_keys: Vec::new(),
         }
     }
-}
-
-/// Swift's `Int(String)`: an optional sign and decimal digits that fit.
-fn swift_int(s: &str) -> Option<i64> {
-    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
 }
 
 /// A positive width the file can be written back with (P2: finite, below

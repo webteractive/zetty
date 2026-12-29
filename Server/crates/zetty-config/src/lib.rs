@@ -4,7 +4,10 @@
 //! wrote for each input, and every module is checked against it.
 
 pub mod app_config;
+pub mod app_editor;
+pub mod descriptors;
 pub mod json;
+pub mod report;
 pub mod sha256;
 pub mod text;
 pub mod value;
