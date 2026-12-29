@@ -159,13 +159,13 @@ pub fn run(
                 .sum();
             let file_count = sending.iter().filter(|e| e.kind == EntryKind::File).count() as u64;
             summary["skipped"] = json!(skipped);
+            room(total)?;
             if ask.plan_only {
                 return Ok(Done::Planned(json!({
                     "mode": mode, "path": path, "files": file_count, "bytes": total,
                     "skipped": skipped, "free": free,
                 })));
             }
-            room(total)?;
             let limit = drop_after();
             let (mut sent, mut done_files) = (0u64, 0u64);
             let mut buf = vec![0u8; CHUNK];
@@ -217,18 +217,23 @@ pub fn run(
         "git" => {
             let target: TargetGit =
                 serde_json::from_value(plan["git"].clone()).map_err(|e| e.to_string())?;
+            // Refused before anything is packed or briefed: a branch there
+            // that this Mac's HEAD does not hold.
+            if let Some(src) = &source_git {
+                zetty_model::moves::git_landing(&target, src, |tip| git::has_ancestor(root, tip))?;
+            }
             let scratch = Scratch::new(ask.state_root, ask.id)?;
             let pack = git::pack(root, ask.id, &target.refs, &scratch.0)?;
             let size = std::fs::metadata(&pack.bundle)
                 .map_err(|e| e.to_string())?
                 .len();
+            room(size)?;
             if ask.plan_only {
                 return Ok(Done::Planned(json!({
                     "mode": mode, "path": path, "bytes": size, "free": free,
                     "landing": plan["landing"],
                 })));
             }
-            room(size)?;
             let info = git::PackInfo {
                 branch: pack.branch.clone(),
                 head: pack.head.clone(),
@@ -238,6 +243,7 @@ pub fn run(
                     .as_ref()
                     .map(|g| g.roots.clone())
                     .unwrap_or_default(),
+                refs: pack.refs.clone(),
             };
             link.send(Msg::MoveBundle {
                 size,

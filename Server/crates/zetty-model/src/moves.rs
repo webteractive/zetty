@@ -198,6 +198,11 @@ pub struct PackInfo {
     pub index: String,
     /// The source's root commits: the same repository or not.
     pub roots: Vec<String>,
+    /// The source's branches and tags (`refs/heads/x` → commit). A bundle
+    /// leaves out any whose tip the target already has, so the target
+    /// sets them from here. Empty from a source before 2026-12-29.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub refs: BTreeMap<String, String>,
 }
 
 /// How incoming git work lands on a copy that exists (Glen, 2026-12-28).

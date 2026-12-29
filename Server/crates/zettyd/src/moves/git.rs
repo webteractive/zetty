@@ -206,6 +206,26 @@ pub struct Pack {
     pub index: String,
     pub branch: String,
     pub head: String,
+    /// Its branches and tags, for `PackInfo::refs`.
+    pub refs: BTreeMap<String, String>,
+}
+
+/// The branches and tags at `root`, name → commit.
+fn branches_and_tags(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let list = git(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/heads/",
+            "refs/tags/",
+        ],
+    )?;
+    Ok(list
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(n, s)| (n.to_owned(), s.to_owned()))
+        .collect())
 }
 
 fn temp_ref(id: &str, name: &str) -> String {
@@ -309,6 +329,7 @@ pub fn pack(
         index,
         branch: src.branch,
         head: src.head,
+        refs: branches_and_tags(root)?,
     })
 }
 
@@ -565,8 +586,10 @@ fn land_inner(
     nothing_in_the_way(root, &pack.worktree)?;
     let base = git(root, &["write-tree"])?;
     git(root, &["read-tree", "-m", "-u", &base, &pack.worktree])?;
-    let mut not_updated = Vec::new();
-    let incoming = git(
+    // The refs as they are now: the save above may have moved one.
+    let have_now = branches_and_tags(root)?;
+    let mut incoming: BTreeMap<String, String> = BTreeMap::new();
+    let fetched = git(
         root,
         &[
             "for-each-ref",
@@ -576,24 +599,49 @@ fn land_inner(
         ],
     )?;
     let prefix = format!("refs/zetty-move/{id}/");
-    for line in incoming.lines() {
-        let Some((name, sha)) = line.split_once(' ') else {
-            continue;
-        };
-        let Some(rest) = name.strip_prefix(&prefix) else {
-            continue;
-        };
-        let local = format!("refs/{rest}");
-        match target.refs.get(&local) {
-            None => {
-                git(root, &["update-ref", &local, sha])?;
-            }
-            Some(have) if have == sha => {}
-            Some(have) if rest.starts_with("heads/") && contains(root, have, sha) => {
-                git(root, &["update-ref", &local, sha, have])?;
-            }
-            Some(_) => not_updated.push(rest.to_owned()),
+    for line in fetched.lines() {
+        if let Some((name, sha)) = line.split_once(' ')
+            && let Some(rest) = name.strip_prefix(&prefix)
+        {
+            incoming.insert(format!("refs/{rest}"), sha.to_owned());
         }
+    }
+    // A bundle leaves out every ref whose tip is here already: the
+    // source's own list says where they go, and its branch is at its head.
+    for (name, sha) in &pack.refs {
+        let wanted = name.starts_with("refs/heads/") || name.starts_with("refs/tags/");
+        if wanted && is_object_id(sha) && git(root, &["check-ref-format", name]).is_ok() {
+            incoming.entry(name.clone()).or_insert_with(|| sha.clone());
+        }
+    }
+    incoming.insert(branch_ref.clone(), pack.head.clone());
+    // The files have changed by now: a ref that cannot be set is reported,
+    // never a failure halfway through.
+    let mut not_updated = Vec::new();
+    for (local, sha) in &incoming {
+        let rest = local.strip_prefix("refs/").unwrap_or(local).to_owned();
+        if git(root, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_err() {
+            not_updated.push(rest);
+            continue;
+        }
+        let set = match have_now.get(local) {
+            None => git(root, &["update-ref", local, sha, ""]).is_ok(),
+            Some(have) if have == sha => true,
+            Some(have) if rest.starts_with("heads/") && contains(root, have, sha) => {
+                git(root, &["update-ref", local, sha, have]).is_ok()
+            }
+            Some(_) => false,
+        };
+        if !set {
+            not_updated.push(rest);
+        }
+    }
+    if git(root, &["rev-parse", "-q", "--verify", &branch_ref]).ok() != Some(pack.head.clone()) {
+        return Err(format!(
+            "branch {} could not be set to the incoming commit here; the files have changed: \
+             check out {} by hand",
+            pack.branch, pack.head
+        ));
     }
     git(root, &["symbolic-ref", "HEAD", &branch_ref])?;
     git(root, &["read-tree", &pack.index])?;
@@ -664,6 +712,7 @@ mod tests {
             worktree: p.worktree.clone(),
             index: p.index.clone(),
             roots,
+            refs: p.refs.clone(),
         }
     }
 
@@ -972,5 +1021,78 @@ mod tests {
             std::fs::read_to_string(dst.join("b.txt")).unwrap(),
             "edited there\n"
         );
+    }
+
+    // Final review 2026-12-29: a branch made at a commit the target has is
+    // left out of the bundle by git; the target must still end on it.
+    #[test]
+    fn a_new_branch_at_a_shared_commit_lands_checked_out() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        clone_of(&src, &dst);
+        sh(&src, &["checkout", "-q", "-b", "feature"]);
+        std::fs::write(src.join("a.txt"), "on feature\n").unwrap();
+        move_over(&src, &dst, "m12").unwrap();
+        assert_eq!(sh(&dst, &["symbolic-ref", "--short", "HEAD"]), "feature");
+        assert_eq!(
+            sh(&dst, &["rev-parse", "HEAD"]),
+            sh(&src, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("a.txt")).unwrap(),
+            "on feature\n"
+        );
+        assert_eq!(sh(&dst, &["status", "--porcelain"]), "M a.txt");
+    }
+
+    // Final review 2026-12-29: main moved up to a commit another branch
+    // there already holds; git leaves main out of the bundle.
+    #[test]
+    fn a_branch_fast_forwarded_to_a_tip_the_target_holds_follows() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        sh(&src, &["checkout", "-q", "-b", "feature"]);
+        std::fs::write(src.join("a.txt"), "two\n").unwrap();
+        sh(&src, &["commit", "-q", "-am", "two"]);
+        sh(&src, &["checkout", "-q", "main"]);
+        clone_of(&src, &dst);
+        sh(&dst, &["branch", "feature", "origin/feature"]);
+        sh(&src, &["merge", "-q", "--ff-only", "feature"]);
+        move_over(&src, &dst, "m13").unwrap();
+        assert_eq!(
+            sh(&dst, &["rev-parse", "main"]),
+            sh(&src, &["rev-parse", "main"])
+        );
+        assert_eq!(sh(&dst, &["symbolic-ref", "--short", "HEAD"]), "main");
+        assert_eq!(sh(&dst, &["status", "--porcelain"]), "");
+    }
+
+    // Final review 2026-12-29: the branch this copy's changes were just
+    // committed on has moved since it was read; it is left, not a failure
+    // halfway through the landing.
+    #[test]
+    fn a_branch_the_save_moved_is_left_as_it_is() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        sh(&src, &["branch", "feature"]);
+        clone_of(&src, &dst);
+        sh(&dst, &["checkout", "-q", "-b", "feature", "origin/feature"]);
+        std::fs::write(dst.join("b.txt"), "dirty there\n").unwrap();
+        sh(&src, &["checkout", "-q", "feature"]);
+        std::fs::write(src.join("a.txt"), "ahead\n").unwrap();
+        sh(&src, &["commit", "-q", "-am", "ahead"]);
+        sh(&src, &["checkout", "-q", "main"]);
+        let landed = move_over(&src, &dst, "m14").unwrap();
+        assert_eq!(landed.landing, GitLanding::CommitThenCheckOut);
+        assert!(landed.not_updated.contains(&"heads/feature".to_owned()));
+        assert_eq!(sh(&dst, &["symbolic-ref", "--short", "HEAD"]), "main");
+        assert_eq!(
+            sh(&dst, &["rev-parse", "feature"]),
+            landed.saved.clone().unwrap()
+        );
+        assert_eq!(sh(&dst, &["status", "--porcelain"]), "");
     }
 }

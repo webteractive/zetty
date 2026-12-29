@@ -1050,6 +1050,19 @@ async fn move_plan(state: &Arc<State>, root: String, peer: String) -> Msg {
     }
 }
 
+/// How often a quiet move tells its client it is still going: well inside
+/// the app's 60 s silence limit (`ServerMoves.silence`).
+fn move_heartbeat() -> Duration {
+    if cfg!(debug_assertions)
+        && let Some(ms) = std::env::var("ZETTY_TEST_MOVE_HEARTBEAT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_secs(15)
+}
+
 /// Runs a move that took the connection, to its end.
 async fn run_move(state: &Arc<State>, take: MoveTake, stream: UnixStream) {
     match take {
@@ -1070,18 +1083,51 @@ async fn run_move(state: &Arc<State>, take: MoveTake, stream: UnixStream) {
             let Ok(progress_out) = client.try_clone() else {
                 return;
             };
-            let Ok(mut progress_out) = crate::moves::link::Link::new(progress_out) else {
+            let Ok(progress_out) = crate::moves::link::Link::new(progress_out) else {
                 return;
             };
-            let mut last = std::time::Instant::now() - Duration::from_secs(1);
+            // One writer for progress and the heartbeat, so their frames
+            // never interleave; the last numbers are repeated while the move
+            // is quiet (dialing, packing, the landing there), so the client
+            // never takes a slow step for a dropped link.
+            let posted = Arc::new(std::sync::Mutex::new((
+                progress_out,
+                std::time::Instant::now() - Duration::from_secs(1),
+                (0u64, 0u64, 0u64),
+            )));
+            let beat_posted = posted.clone();
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let beat_done = done.clone();
+            let every = move_heartbeat();
+            let beat = std::thread::spawn(move || {
+                use std::sync::atomic::Ordering;
+                while !beat_done.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(100).min(every));
+                    let Ok(mut p) = beat_posted.lock() else {
+                        return;
+                    };
+                    if beat_done.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if p.1.elapsed() >= every {
+                        let (sent, total, files) = p.2;
+                        p.1 = std::time::Instant::now();
+                        let _ = p.0.send(Msg::MoveProgress { sent, total, files });
+                    }
+                }
+            });
             let progress = move |sent: u64, total: u64, files: u64| {
-                if last.elapsed() >= Duration::from_millis(200) || sent == total {
-                    last = std::time::Instant::now();
-                    let _ = progress_out.send(Msg::MoveProgress { sent, total, files });
+                let Ok(mut p) = posted.lock() else { return };
+                p.2 = (sent, total, files);
+                if p.1.elapsed() >= Duration::from_millis(200) || sent == total {
+                    p.1 = std::time::Instant::now();
+                    let _ = p.0.send(Msg::MoveProgress { sent, total, files });
                 }
             };
-            let answer = match move_against(state, &peer, id, root, manifest, false, progress).await
-            {
+            let moved = move_against(state, &peer, id, root, manifest, false, progress).await;
+            done.store(true, std::sync::atomic::Ordering::Release);
+            let _ = blocking(move || beat.join()).await;
+            let answer = match moved {
                 Ok(crate::moves::send::Done::Moved { path, summary }) => {
                     Msg::MoveSent { path, summary }
                 }

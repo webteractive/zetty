@@ -37,6 +37,10 @@ impl Pair {
 
     /// `one_env` goes to the first server only.
     fn with(one_env: &[(&str, &str)]) -> Pair {
+        Pair::with_both(one_env, &[])
+    }
+
+    fn with_both(one_env: &[(&str, &str)], two_env: &[(&str, &str)]) -> Pair {
         let dir = server_dir();
         let net = private_dirs(dir.path(), "net");
         let whois = json!({ ONE: node("n-1", "zetty-one", 7), TWO: node("n-2", "zetty-two", 7) });
@@ -62,7 +66,7 @@ impl Pair {
             (s, srv)
         };
         let one = start(ONE, &home_one, one_env);
-        let two = start(TWO, &home_two, &[]);
+        let two = start(TWO, &home_two, two_env);
         Pair {
             _dir: dir,
             one,
@@ -354,5 +358,75 @@ fn plan_changes_nothing() {
                     .count()
                     == 0
         );
+    }
+}
+
+fn plan(srv: &Path, peer: &str, root: &Path) -> Value {
+    match conn(srv)
+        .request(Msg::MovePlan {
+            root: root.display().to_string(),
+            peer: peer.into(),
+        })
+        .unwrap()
+    {
+        Msg::MovePlanned { plan } => plan,
+        other => panic!("{other:?}"),
+    }
+}
+
+// Final review 2026-12-29: a branch the other Mac moved on is refused by the
+// plan, before any agent is asked for a brief.
+#[test]
+fn plan_refuses_a_diverged_branch() {
+    let p = Pair::new();
+    let a = p.home_one.join("AI/proj");
+    repo(&a);
+    send(&p.one.1, "zetty-two", &a, "m1").unwrap();
+    let b = p.home_two.join("AI/proj");
+    std::fs::write(b.join("a.txt"), "only on two\n").unwrap();
+    sh(&b, &["commit", "-q", "-am", "only on two"]);
+    std::fs::write(a.join("a.txt"), "only on one\n").unwrap();
+    sh(&a, &["commit", "-q", "-am", "only on one"]);
+    let got = plan(&p.one.1, "zetty-two", &a);
+    let why = got["refusal"].as_str().unwrap_or_default();
+    assert!(why.contains("commits this Mac lacks"), "{got}");
+}
+
+// Final review 2026-12-29: too little room there is a plan's refusal too.
+#[test]
+fn plan_refuses_too_little_room() {
+    let p = Pair::with(&[("ZETTY_TEST_MOVE_FREE", "1")]);
+    let b = p.home_two.join("notes");
+    plain(&b);
+    let got = plan(&p.two.1, "zetty-one", &b);
+    let why = got["refusal"].as_str().unwrap_or_default();
+    assert!(why.contains("too little room"), "{got}");
+}
+
+// Final review 2026-12-29: a slow landing there (a pre-commit hook) is not a
+// quiet link here: the source keeps its client posted.
+#[test]
+fn a_slow_landing_keeps_the_client_posted() {
+    let p = Pair::with_both(
+        &[("ZETTY_TEST_MOVE_LAND_DELAY_MS", "2500")],
+        &[("ZETTY_TEST_MOVE_HEARTBEAT_MS", "300")],
+    );
+    let b = p.home_two.join("notes");
+    plain(&b);
+    let mut c = conn(&p.two.1);
+    c.set_timeout(Some(Duration::from_secs(1))).unwrap();
+    c.send(&Frame::Control(Msg::MoveSend {
+        id: "m1".into(),
+        root: b.display().to_string(),
+        peer: "zetty-one".into(),
+        manifest: json!({"version": 1, "agents": []}),
+    }))
+    .unwrap();
+    loop {
+        match c.recv() {
+            Ok(Some(Frame::Control(Msg::MoveProgress { .. }))) => {}
+            Ok(Some(Frame::Control(Msg::MoveSent { .. }))) => break,
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }

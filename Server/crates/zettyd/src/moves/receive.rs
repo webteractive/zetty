@@ -80,7 +80,7 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
         .take(64)
         .collect();
     let source_git: Option<SourceGit> = serde_json::from_value(i.source["git"].clone()).ok();
-    let mut plan = json!({ "path": path.display().to_string(), "free": super::free_bytes(&path) });
+    let mut plan = json!({ "path": path.display().to_string(), "free": free_here(&path) });
     let mode = match std::fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Mode::Full,
         Err(e) => return Err(format!("could not look at {}: {e}", path.display())),
@@ -232,6 +232,13 @@ fn receive(link: &mut Link, state_root: &Path, home: &Path, i: &Incoming) -> Res
             } => {
                 if !need.is_empty() {
                     return Err(format!("{} files never arrived", need.len()));
+                }
+                if cfg!(debug_assertions)
+                    && let Some(ms) = std::env::var("ZETTY_TEST_MOVE_LAND_DELAY_MS")
+                        .ok()
+                        .and_then(|v| v.parse::<u64>().ok())
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
                 }
                 // The server may have been turned off since the last read.
                 if link.is_cut() {
@@ -393,6 +400,18 @@ pub fn landed(state_root: &Path, id: &str) -> Option<(String, Value)> {
     let at = state_root.join("moves/incoming").join(format!("{id}.json"));
     let v: Value = serde_json::from_slice(&std::fs::read(at).ok()?).ok()?;
     Some((v["path"].as_str()?.to_owned(), v["manifest"].clone()))
+}
+
+/// Free bytes at `path`; a debug build's tests may say less.
+fn free_here(path: &Path) -> u64 {
+    if cfg!(debug_assertions)
+        && let Some(n) = std::env::var("ZETTY_TEST_MOVE_FREE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+    {
+        return n;
+    }
+    super::free_bytes(path)
 }
 
 #[cfg(test)]
