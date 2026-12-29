@@ -170,6 +170,7 @@ impl Server {
                 "ZETTY_CONFIG_FILE",
                 home.path().join(".config/zetty/config"),
             )
+            .env("ZETTY_APP_SUPPORT_DIR", home.path().join("app-support"))
             .env_remove("XDG_CONFIG_HOME")
             // Pane sessions run $SHELL -l: keep the user's shell setup out.
             .env("SHELL", "/bin/sh")

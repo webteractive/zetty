@@ -29,6 +29,7 @@ pub mod owners;
 pub mod pane_handoff;
 pub mod permissions;
 pub mod pipe;
+pub mod project_settings;
 pub mod projects;
 pub mod reap;
 pub mod recovery;

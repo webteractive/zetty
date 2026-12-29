@@ -217,7 +217,7 @@ async fn pass(state: &Arc<State>, after: f64) {
             is_home: p.home,
             active: false,
             hibernated: p.hibernated,
-            auto_disabled: p.auto_hibernate == Some(false),
+            auto_disabled: state.project_settings.auto_disabled(p),
             kept_awake,
             on_screen: shown.contains(&p.id),
             last_used_at: Some(state.auto.used_at(p, at)),

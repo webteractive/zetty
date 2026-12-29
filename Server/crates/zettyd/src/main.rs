@@ -382,12 +382,16 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         Err(_) => {}
     }
     let mut workspace = Workspaces::load(&state_dirs, accounts.clone())?;
+    let paths = zetty_config::files::Paths::current();
+    let project_settings = zettyd::project_settings::ProjectSettingsView::open(&paths);
+    workspace.use_project_settings(project_settings.clone());
     let recovered = recover(
         &registry,
         &holder_exe,
         &workspace.workspace(),
         &accounts.all(),
         &state_dirs,
+        &project_settings,
     );
     // Scratch projects whose sessions are all gone (a reboot, or ended
     // while zettyd was off) go: they are never rebuilt.
@@ -429,7 +433,8 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         agents: Agents::default(),
         hibernations: Default::default(),
         wakes: Default::default(),
-        settings: zettyd::settings::Settings::open(&zetty_config::files::Paths::current()),
+        settings: zettyd::settings::Settings::open(&paths),
+        project_settings,
         auto: Default::default(),
         start_locked: Default::default(),
         owns_hibernation: zettyd::api::handed_over(&state_dirs.root).into(),

@@ -48,6 +48,9 @@ pub struct Workspaces {
     file: PathBuf,
     set_aside: bool,
     accounts: Arc<AccountStore>,
+    /// The app's settings per project: a pane's environment comes from it
+    /// where it has an entry.
+    project_settings: Option<Arc<crate::project_settings::ProjectSettingsView>>,
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
@@ -161,7 +164,17 @@ impl Workspaces {
             file,
             set_aside,
             accounts,
+            project_settings: None,
         })
+    }
+
+    /// Takes each new pane's environment from the app's project settings
+    /// where they have an entry for its project.
+    pub fn use_project_settings(
+        &mut self,
+        view: Arc<crate::project_settings::ProjectSettingsView>,
+    ) {
+        self.project_settings = Some(view);
     }
 
     /// After a reboot, before the server serves: every pane of an awake
@@ -275,7 +288,10 @@ impl Workspaces {
                 let env = next
                     .panes()
                     .find(|(_, _, q)| q.id == p.id)
-                    .map(|(project, _, _)| project.env.clone())
+                    .map(|(project, _, _)| match &self.project_settings {
+                        Some(view) => view.env(project),
+                        None => project.env.clone(),
+                    })
                     .unwrap_or_default();
                 (p.clone(), env)
             })

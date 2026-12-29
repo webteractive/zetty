@@ -39,6 +39,8 @@ pub struct State {
     pub wakes: crate::wake::Wakes,
     /// The settings kept for the agent features zettyd runs.
     pub settings: std::sync::Arc<crate::settings::Settings>,
+    /// The app's settings per project (environment, auto-hibernate).
+    pub project_settings: std::sync::Arc<crate::project_settings::ProjectSettingsView>,
     /// What the apps show and when each project was used, for
     /// `hibernate-after`.
     pub auto: crate::auto_hibernate::AutoHibernate,

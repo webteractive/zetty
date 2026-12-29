@@ -55,6 +55,7 @@ pub fn recover(
     ws: &Workspace,
     accounts: &[Account],
     dirs: &StateDirs,
+    settings: &crate::project_settings::ProjectSettingsView,
 ) -> Recovered {
     // Neither failure below may stop the server from starting: every
     // running session would be out of reach.
@@ -81,7 +82,7 @@ pub fn recover(
             match sessions::start(
                 registry,
                 holder_exe,
-                pane_spec(pane, &project.env, replay, accounts),
+                pane_spec(pane, &settings.env(project), replay, accounts),
             ) {
                 Ok(_) => {
                     done.started += 1;

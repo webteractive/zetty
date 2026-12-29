@@ -458,7 +458,7 @@ pub struct ProjectSettingsStore {
 }
 
 impl ProjectSettingsStore {
-    fn path(&self) -> PathBuf {
+    pub fn path(&self) -> PathBuf {
         self.dir.join("project-settings.json")
     }
 
