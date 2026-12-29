@@ -244,7 +244,7 @@ public struct MoveFlow: Sendable {
             return (why, nil)
         }
         if let asker = facts.asker, facts.agents.contains(where: { $0.pane == asker }), ask.brief == nil {
-            let path = (facts.home as NSString).appendingPathComponent(".zetty/transfers/move-\(asker.prefix(8)).md")
+            let path = (facts.home as NSString).appendingPathComponent(".zetty/transfers/move-\(asker.prefix(8).lowercased()).md")
             return ("this pane's agent must write its own brief",
                     ProjectMove.writePrompt(briefPath: path) + " Then run: "
                         + command(ask, extra: ["--brief", path]))

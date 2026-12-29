@@ -229,3 +229,12 @@ private func outcome(_ step: MoveFlow.Step) -> MoveOutcome? {
     #expect(file == 0o600)
     #expect(dir == 0o700)
 }
+
+/// The app names panes by their UUID; the suggested brief takes the pane's
+/// short id, as every other pane name the CLI shows.
+@Test func theAskersBriefIsNamedByItsShortID() {
+    let id = "B487CB82-1111-2222-3333-444455556666"
+    var f = flow()
+    let step = f.next(after: .checked(facts(agents: [agent(id)], asker: id), plan, .ready))
+    #expect(outcome(step)?.next?.contains("\(home)/.zetty/transfers/move-b487cb82.md") == true)
+}
