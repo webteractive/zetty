@@ -6,6 +6,7 @@
 pub mod app_config;
 pub mod app_editor;
 pub mod descriptors;
+pub mod files;
 pub mod json;
 pub mod layout;
 pub mod project;
