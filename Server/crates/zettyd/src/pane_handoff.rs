@@ -2,7 +2,7 @@
 //! is their host (the app is the other). Each job runs on a thread of its
 //! own; its start and end reach subscribers as `AgentJob`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -70,7 +70,7 @@ fn home() -> PathBuf {
 
 /// The app's accounts file on this Mac (`ZettyPaths`), which wins when
 /// present: the logins a pane's agent can run under are the app's.
-fn app_accounts(home: &std::path::Path) -> PathBuf {
+fn app_accounts(home: &Path) -> PathBuf {
     home.join("Library/Application Support/zetty/agent-accounts.json")
 }
 
@@ -79,7 +79,7 @@ fn app_accounts(home: &std::path::Path) -> PathBuf {
 pub fn ctx(state: &State) -> Arc<CoreCtx> {
     let home = home();
     let accounts = AccountList::for_this_machine(
-        &app_accounts(&home),
+        &app_accounts(Path::new(&sessions::app_home())),
         &state.state_root.join("accounts.json"),
         &home,
     );

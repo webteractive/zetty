@@ -67,6 +67,12 @@ fn screen(c: &mut Conn, session: &str) -> String {
 /// A server pane running the fake Claude in `mode`, its conversation
 /// reported.
 fn world(mode: &str) -> World {
+    world_with(mode, false)
+}
+
+/// `world`, and with `app_home` the app's home apart from `HOME`
+/// (`ZETTY_APP_HOME`, a test copy's), at `<root>/apphome`.
+fn world_with(mode: &str, app_home: bool) -> World {
     let dir = server_dir();
     let root = dir.path().to_owned();
     let home = private_dirs(&root, "home");
@@ -90,6 +96,11 @@ fn world(mode: &str) -> World {
         ("HOME".to_owned(), home.display().to_string()),
         ("ZETTY_PROBE_SECS".to_owned(), "1".to_owned()),
     ];
+    let mut env = env;
+    if app_home {
+        let app = private_dirs(&root, "apphome");
+        env.push(("ZETTY_APP_HOME".to_owned(), app.display().to_string()));
+    }
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let s = Server::start_env(&root.join("server"), &pairs);
     let mut c = s.conn();
@@ -269,6 +280,38 @@ fn handoff_to_an_unknown_account_names_the_choices() {
         other => panic!("{other:?}"),
     }
     assert!(!w.brief().exists());
+}
+
+/// An app's `agent-accounts.json` under `home`, with one login, `id`.
+fn app_accounts(home: &std::path::Path, id: &str) {
+    let dir = home.join("Library/Application Support/zetty");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("agent-accounts.json"),
+        format!(
+            r#"{{"accounts":[{{"agentID":"claude","directory":"~/.zetty/accounts/{id}","id":"{id}","name":"{id}"}}]}}"#
+        ),
+    )
+    .unwrap();
+}
+
+// A test copy's zettyd runs under launchd with the account's HOME; the
+// logins a pane can hand off to are its own app's (ZETTY_APP_HOME), never
+// the real app's.
+#[test]
+fn the_logins_are_the_app_homes_not_homes() {
+    let mut w = world_with("compacts", true);
+    app_accounts(&w.root.join("apphome"), "copys-login");
+    app_accounts(&w.home, "real-login");
+    let pane = w.pane.clone();
+    match handoff(&mut w.c, &pane, Some("nobody"), false, false) {
+        Msg::Error { code, message } => {
+            assert_eq!(code, ErrorCode::NotFound);
+            assert!(message.contains("copys-login"), "{message}");
+            assert!(!message.contains("real-login"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

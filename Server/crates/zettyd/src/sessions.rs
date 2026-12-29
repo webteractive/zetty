@@ -33,6 +33,17 @@ pub fn home() -> String {
     std::env::var("HOME").unwrap_or_else(|_| "/".into())
 }
 
+/// The home of the app whose files zettyd reads (its handoffs, its
+/// `agent-accounts.json`): `ZETTY_APP_HOME` when set, else `HOME`. A test
+/// copy's zettyd runs under launchd with the account's `HOME`, which its
+/// panes keep; its app lives under another home.
+pub fn app_home() -> String {
+    std::env::var("ZETTY_APP_HOME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(home)
+}
+
 /// `$SHELL -l`; with no `SHELL` (a service gets none), the login shell
 /// the password database names, then `/bin/sh`.
 pub fn login_shell() -> Vec<String> {

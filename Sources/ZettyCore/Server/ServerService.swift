@@ -93,12 +93,16 @@ public enum ServerService {
     /// `CFFIXED_USER_HOME`), it gets a label and folders of its own derived
     /// from that home, so it can never replace the real server, whose unit a
     /// LaunchAgent would otherwise share by label. `environment` holds what
-    /// zettyd needs on top of the app's own (pinned into the unit).
+    /// zettyd needs on top of the app's own (pinned into the unit). Under
+    /// another home it includes `ZETTY_APP_HOME`: launchd starts zettyd with
+    /// the account's `HOME`, and the app files it reads (handoffs,
+    /// `agent-accounts.json`) are this copy's.
     public static func identity(home: String, accountHome: String, environment: [String: String]) -> ServerServiceIdentity {
         let keys = ["ZETTY_SERVER_DIR", "ZETTY_STATE_DIR"]
         if let label = environment["ZETTY_SERVICE_LABEL"], !label.isEmpty {
             var env = environment.filter { keys.contains($0.key) && !$0.value.isEmpty }
             env["ZETTY_SERVICE_LABEL"] = label
+            if home != accountHome { env["ZETTY_APP_HOME"] = home }
             return ServerServiceIdentity(label: label, environment: env)
         }
         if home == accountHome {
@@ -110,6 +114,7 @@ public enum ServerService {
             // Short: the socket path must fit sun_path.
             "ZETTY_SERVER_DIR": home + "/zs",
             "ZETTY_STATE_DIR": home + "/zs-state",
+            "ZETTY_APP_HOME": home,
         ])
     }
 

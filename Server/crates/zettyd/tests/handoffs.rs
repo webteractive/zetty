@@ -73,6 +73,12 @@ fn screen(c: &mut Conn, session: &str) -> String {
 /// A server with one project of `modes.len()` tabs, each running the fake
 /// Claude in that mode with a conversation `conv-<n>` it has replied in.
 fn world(modes: &[&str]) -> World {
+    world_with(modes, None)
+}
+
+/// `world`, with `app_home` as the app's home apart from `HOME`
+/// (`ZETTY_APP_HOME`, a test copy's).
+fn world_with(modes: &[&str], app_home: Option<&Path>) -> World {
     let dir = server_dir();
     let root = dir.path().to_owned();
     let home = private_dirs(&root, "home");
@@ -91,15 +97,16 @@ fn world(modes: &[&str]) -> World {
     for f in [&claude, &shell] {
         std::fs::set_permissions(f, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     }
-    let s = Server::start_env(
-        &root.join("server"),
-        &[
-            ("SHELL", shell.to_str().unwrap()),
-            ("HOME", home.to_str().unwrap()),
-            ("ZETTY_HANDOFF_TIMING", "test"),
-            ("ZETTY_PROBE_SECS", "1"),
-        ],
-    );
+    let mut env = vec![
+        ("SHELL", shell.to_str().unwrap()),
+        ("HOME", home.to_str().unwrap()),
+        ("ZETTY_HANDOFF_TIMING", "test"),
+        ("ZETTY_PROBE_SECS", "1"),
+    ];
+    if let Some(app) = app_home {
+        env.push(("ZETTY_APP_HOME", app.to_str().unwrap()));
+    }
+    let s = Server::start_env(&root.join("server"), &env);
     let mut c = s.conn();
     let a = edit(
         &mut c,
@@ -1113,24 +1120,7 @@ fn the_apps_handoffs_are_brought_in_at_the_handover() {
     let mut w = world(&["compacts"]);
     let pane = w.panes[0].0.clone();
     let conv = format!("conv-0-{}", &pane[..8]);
-    let upper = pane.to_uppercase();
-    let app_id = format!(
-        "{}-{}-{}-{}-{}",
-        &upper[..8],
-        &upper[8..12],
-        &upper[12..16],
-        &upper[16..20],
-        &upper[20..]
-    );
-    let app_dir = w.home.join(".zetty/handoffs");
-    std::fs::create_dir_all(&app_dir).unwrap();
-    std::fs::write(
-        app_dir.join(format!("{app_id}.json")),
-        format!(
-            r#"{{"surface":"{app_id}","agent":"claude","sessionID":"{conv}","cwd":"/tmp","requestedAt":1000,"project":"/tmp","title":"T"}}"#
-        ),
-    )
-    .unwrap();
+    let record = app_record(&w.home, &pane);
     let project = w.project.clone();
     edit(
         &mut w.c,
@@ -1141,13 +1131,62 @@ fn the_apps_handoffs_are_brought_in_at_the_handover() {
         Msg::Edited { .. }
     ));
     assert_eq!(w.records(), vec![format!("{pane}.json")]);
-    assert!(!app_dir.join(format!("{app_id}.json")).exists());
+    assert!(!record.exists());
     assert!(matches!(w.wake("resume"), Msg::Woke { agents: 1 }));
     wait_for("the agent to be resumed", 20, || w.starts().len() == 2);
     assert_eq!(
         w.starts()[1],
         format!("--resume {conv} {}", zetty_model::handoff::WAKE_LINE)
     );
+}
+
+/// An app handoff record for `pane` under `home`, as the app files it.
+fn app_record(home: &Path, pane: &str) -> PathBuf {
+    let conv = format!("conv-0-{}", &pane[..8]);
+    let u = pane.to_uppercase();
+    let app_id = format!(
+        "{}-{}-{}-{}-{}",
+        &u[..8],
+        &u[8..12],
+        &u[12..16],
+        &u[16..20],
+        &u[20..]
+    );
+    let dir = home.join(".zetty/handoffs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{app_id}.json"));
+    std::fs::write(
+        &file,
+        format!(
+            r#"{{"surface":"{app_id}","agent":"claude","sessionID":"{conv}","cwd":"/tmp","requestedAt":1000,"project":"/tmp","title":"T"}}"#
+        ),
+    )
+    .unwrap();
+    file
+}
+
+// A test copy's zettyd runs under launchd with the account's HOME: the
+// handoffs it brings in are its own app's (ZETTY_APP_HOME), and the real
+// app's are left where they are.
+#[test]
+fn the_handoffs_brought_in_are_the_app_homes() {
+    let apps = tempfile::tempdir().unwrap();
+    let mut w = world_with(&["compacts"], Some(apps.path()));
+    let pane = w.panes[0].0.clone();
+    let copys = app_record(apps.path(), &pane);
+    let real = app_record(&w.home, &pane);
+    let project = w.project.clone();
+    edit(
+        &mut w.c,
+        json!({"type": "set_hibernated", "project": project, "hibernated": true}),
+    );
+    assert!(matches!(
+        w.c.request(Msg::OwnHibernation).unwrap(),
+        Msg::Edited { .. }
+    ));
+    assert_eq!(w.records(), vec![format!("{pane}.json")]);
+    assert!(!copys.exists(), "the copy's own handoff was not brought in");
+    assert!(real.exists(), "the real app's handoff was taken");
 }
 
 // Ruling 177 reversed (Glen: "decide for me", 2026-12-29): a handoff left

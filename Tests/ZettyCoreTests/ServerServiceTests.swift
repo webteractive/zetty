@@ -68,6 +68,9 @@ private let bundled = "/Applications/zetty.app/Contents/Helpers"
     #expect(id.environment["ZETTY_SERVER_DIR"]?.hasPrefix("/tmp/zti/") == true)
     #expect(id.environment["ZETTY_STATE_DIR"]?.hasPrefix("/tmp/zti/") == true)
     #expect(id.environment["ZETTY_SERVICE_LABEL"] == id.label)
+    // launchd starts it with the account's HOME: the app files it reads
+    // (handoffs, agent-accounts.json) are this copy's.
+    #expect(id.environment["ZETTY_APP_HOME"] == "/tmp/zti")
     // Stable, so a relaunch finds what it installed.
     #expect(ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me", environment: [:]).label == id.label)
     #expect(ServerService.identity(home: "/tmp/zti2", accountHome: "/Users/me", environment: [:]).label != id.label)
@@ -78,6 +81,13 @@ private let bundled = "/Applications/zetty.app/Contents/Helpers"
     let id = ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me", environment: env)
     #expect(id.label == "x.test")
     #expect(id.environment["ZETTY_SERVER_DIR"] == "/tmp/s")
+    #expect(id.environment["ZETTY_APP_HOME"] == "/tmp/zti")
+}
+
+@Test func anExplicitLabelUnderTheRealHomeReadsTheRealApp() {
+    let env = ["ZETTY_SERVICE_LABEL": "x.test"]
+    let id = ServerService.identity(home: "/Users/me", accountHome: "/Users/me", environment: env)
+    #expect(id.environment["ZETTY_APP_HOME"] == nil)
 }
 
 private let installed = "installed at /Users/me/Library/LaunchAgents/x.plist, running"

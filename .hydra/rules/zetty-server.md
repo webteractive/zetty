@@ -1551,7 +1551,13 @@ delete guards, `cp` noise), `zettyd/src/clone.rs` is `CloneRunner`, and
 - launchd and systemd give a service no `SHELL` and a bare `PATH`, so the
   unit pins `SHELL` (the login shell from the password database when unset),
   `PATH`, `LANG` and any `ZETTY_SERVER_DIR`/`ZETTY_STATE_DIR`/
-  `ZETTY_CLONES_DIR`/`ZETTY_PROBE_SECS` set at install. Output goes to
+  `ZETTY_CLONES_DIR`/`ZETTY_PROBE_SECS`/`ZETTY_APP_HOME` set at install.
+  launchd also gives the account's `HOME`, which panes keep (their agents'
+  logins live there), so the app files zettyd reads (`~/.zetty/handoffs` at
+  the hibernation handover, `agent-accounts.json` for a core job's logins)
+  come from `sessions::app_home()`: `ZETTY_APP_HOME`, else `HOME`. A test
+  copy's identity sets it to its own home; without it a test copy read the
+  real app's handoffs and logins (2026-12-30). Output goes to
   `<state>/zettyd.log`. A server with no `SHELL` all the same starts a
   pane with the password database's login shell too, `/bin/sh` only
   when it names none (`sessions::login_shell`).

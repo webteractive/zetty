@@ -1648,7 +1648,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 state.workspace.workspace(),
             );
             let app = zetty_agent_core::records::RecordStore {
-                dir: std::path::Path::new(&crate::sessions::home()).join(".zetty/handoffs"),
+                dir: std::path::Path::new(&crate::sessions::app_home()).join(".zetty/handoffs"),
             };
             let moved = tokio::task::spawn_blocking(move || {
                 crate::hibernate::import_app_records(&store, &app, &ws)

@@ -88,7 +88,8 @@ security delete-generic-password -s co.webteractive.zetty.tailscale-state -a "/t
   Under a home other than the account's (`CFFIXED_USER_HOME=/tmp/zti`) the
   copy installs it under a label of its own,
   `co.webteractive.zetty.server.home-<hash of the home>`, with
-  `ZETTY_SERVER_DIR=/tmp/zti/zs` and `ZETTY_STATE_DIR=/tmp/zti/zs-state`
+  `ZETTY_SERVER_DIR=/tmp/zti/zs`, `ZETTY_STATE_DIR=/tmp/zti/zs-state` and
+  `ZETTY_APP_HOME=/tmp/zti` (the app files it reads: handoffs, logins)
   pinned in, and the plist in `/tmp/zti/Library/LaunchAgents`
   (`ServerService.identity`), so the real `co.webteractive.zetty.server` is
   never touched; `ZETTY_SERVICE_LABEL` names one outright. Turn the setting
