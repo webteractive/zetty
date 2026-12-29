@@ -640,6 +640,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "zetty-agent-core",
+ "zetty-config",
  "zetty-model",
  "zetty-proto",
 ]

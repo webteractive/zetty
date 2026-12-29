@@ -579,11 +579,8 @@ pub enum Msg {
         line: Option<String>,
         resuming: bool,
     },
-    /// Sets the settings zettyd keeps for the agent features it runs
-    /// (`hibernate-after`, `zetty-hibernate-handoffs`, `preserve-sessions`,
-    /// as the config file writes them): pushed by an attached app at attach
-    /// and on every change, or by `zetty-rs config` with no app. Any other
-    /// key is refused. This machine's own clients only. Answered `Edited`.
+    /// Retired: zettyd reads the user's config file itself. The previous
+    /// release's apps send it; answered `Edited`, it changes nothing.
     SetSettings {
         values: std::collections::BTreeMap<String, String>,
     },
@@ -609,10 +606,16 @@ pub enum Msg {
     /// Answered `Settings`.
     GetSettings,
     Settings {
+        /// `hibernate-after`, `zetty-hibernate-handoffs` and
+        /// `preserve-sessions`, as the config file writes them.
         values: std::collections::BTreeMap<String, String>,
-        /// A Zetty app is attached: its values are the ones in force.
+        /// A Zetty app is attached.
         #[serde(default)]
         app: bool,
+        /// The values come from the config file; false when there is none
+        /// (every default), or from a zettyd older than this field.
+        #[serde(default)]
+        from_file: bool,
     },
     /// What an app shows (`on_screen`, its whole view: it replaces what this
     /// connection said before, and goes when the connection ends) and the

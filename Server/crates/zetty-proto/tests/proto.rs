@@ -230,6 +230,7 @@ fn agent_core_messages_round_trip() {
         Msg::Settings {
             values: [("preserve-sessions".to_owned(), "true".to_owned())].into(),
             app: true,
+            from_file: true,
         },
         Msg::AppUse {
             on_screen: vec!["p".into()],
@@ -282,4 +283,18 @@ fn agent_core_messages_round_trip() {
     )
     .unwrap();
     assert!(matches!(at, Msg::AgentAttention { raised: true, .. }));
+}
+
+/// An older zettyd's `Settings` has no `from_file`.
+#[test]
+fn settings_without_from_file_decodes_as_false() {
+    let old: Msg = serde_json::from_str(r#"{"type":"settings","values":{},"app":true}"#).unwrap();
+    assert_eq!(
+        old,
+        Msg::Settings {
+            values: Default::default(),
+            app: true,
+            from_file: false
+        }
+    );
 }

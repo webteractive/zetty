@@ -55,6 +55,9 @@ pub fn zettyd_command(
         .arg(sibling("zetty-holder"))
         .env("ZETTY_SERVER_DIR", dir)
         .env("HOME", home)
+        // The test home's config file, never the user's.
+        .env("ZETTY_CONFIG_FILE", home.join(".config/zetty/config"))
+        .env_remove("XDG_CONFIG_HOME")
         // The host's own Zetty (these tests may run in one of its panes).
         .env_remove("ZETTY_BIN")
         .env_remove("CLAUDE_CODE_PLUGIN_DIRS");

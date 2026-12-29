@@ -38,7 +38,7 @@ pub struct State {
     /// One wake of a project at a time.
     pub wakes: crate::wake::Wakes,
     /// The settings kept for the agent features zettyd runs.
-    pub settings: crate::settings::Settings,
+    pub settings: std::sync::Arc<crate::settings::Settings>,
     /// What the apps show and when each project was used, for
     /// `hibernate-after`.
     pub auto: crate::auto_hibernate::AutoHibernate,
@@ -1629,6 +1629,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
         Msg::GetSettings => Msg::Settings {
             values: state.settings.values(),
             app: state.app.attached(),
+            from_file: state.settings.from_file(),
         },
         Msg::OwnHibernation => {
             state
@@ -1663,17 +1664,12 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
                 applied: serde_json::json!({}),
             }
         }
-        Msg::SetSettings { values } => {
-            let st = state.clone();
-            match tokio::task::spawn_blocking(move || st.settings.set(values)).await {
-                Ok(Ok(())) => Msg::Edited {
-                    seq: state.workspace.workspace().seq,
-                    applied: serde_json::json!({}),
-                },
-                Ok(Err(refusal)) => refusal,
-                Err(e) => error(ErrorCode::Internal, e.to_string()),
-            }
-        }
+        // Retired: an app of the previous release still pushes its values
+        // at attach. zettyd reads the config file itself.
+        Msg::SetSettings { .. } => Msg::Edited {
+            seq: state.workspace.workspace().seq,
+            applied: serde_json::json!({}),
+        },
         // Answered where the connection is known (`serve_connection`).
         Msg::AppUse { .. } => error(ErrorCode::Unsupported, "AppUse needs its connection"),
         Msg::ImportProject {

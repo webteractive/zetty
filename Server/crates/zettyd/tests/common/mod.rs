@@ -164,6 +164,13 @@ impl Server {
             .arg(holder_exe())
             .env("ZETTY_SERVER_DIR", dir)
             .env("HOME", home.path())
+            // The test home's config file, never the user's (a test that
+            // wants another sets it again).
+            .env(
+                "ZETTY_CONFIG_FILE",
+                home.path().join(".config/zetty/config"),
+            )
+            .env_remove("XDG_CONFIG_HOME")
             // Pane sessions run $SHELL -l: keep the user's shell setup out.
             .env("SHELL", "/bin/sh")
             .envs(env.iter().copied())

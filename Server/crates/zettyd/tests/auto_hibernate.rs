@@ -4,7 +4,6 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use common::{Server, fake_harness, server_dir};
@@ -29,20 +28,18 @@ struct World {
 fn world() -> World {
     let dir = server_dir();
     let shell = fake_harness(dir.path(), false);
+    let config = dir.path().join("config");
+    std::fs::write(&config, "hibernate-after = 2\n").unwrap();
     let s = Server::start_env(
         dir.path(),
         &[
             ("SHELL", shell.as_str()),
             ("ZETTY_PROBE_SECS", "1"),
             ("ZETTY_AUTO_HIBERNATE_TICK_SECS", "1"),
+            ("ZETTY_CONFIG_FILE", config.to_str().unwrap()),
         ],
     );
-    let mut c = s.conn();
-    let values = BTreeMap::from([("hibernate-after".to_owned(), "2".to_owned())]);
-    assert!(matches!(
-        c.request(Msg::SetSettings { values }).unwrap(),
-        Msg::Edited { .. }
-    ));
+    let c = s.conn();
     World { s, c, _dir: dir }
 }
 

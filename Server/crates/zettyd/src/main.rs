@@ -429,7 +429,7 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
         agents: Agents::default(),
         hibernations: Default::default(),
         wakes: Default::default(),
-        settings: zettyd::settings::Settings::load(&state_dirs.root),
+        settings: zettyd::settings::Settings::open(&zetty_config::files::Paths::current()),
         auto: Default::default(),
         start_locked: Default::default(),
         owns_hibernation: zettyd::api::handed_over(&state_dirs.root).into(),

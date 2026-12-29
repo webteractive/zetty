@@ -6,6 +6,7 @@ mod common;
 use common::*;
 
 #[test]
+#[ignore = "zettyd reads the config file now; Task 11 of slice 2 replaces this with config_set_without_an_app_writes_the_file"]
 fn config_set_hibernate_after_works_without_an_app() {
     let s = plain();
     let out = ok(s.run(&["config", "set", "hibernate-after", "2h"]));

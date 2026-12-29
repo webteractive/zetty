@@ -36,7 +36,7 @@ pub type Kept = (BTreeMap<String, String>, bool);
 pub fn settings() -> Result<Option<Kept>, CliError> {
     let mut sup = client::supervisor()?;
     match request(&mut sup, Msg::GetSettings) {
-        Ok(Msg::Settings { values, app }) => Ok(Some((values, app))),
+        Ok(Msg::Settings { values, app, .. }) => Ok(Some((values, app))),
         _ => Ok(None),
     }
 }

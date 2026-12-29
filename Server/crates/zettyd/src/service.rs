@@ -25,7 +25,7 @@ pub fn label() -> String {
 /// Variables the service is started with: what launchd and systemd do not
 /// give a service (`SHELL`, the user's `PATH` for pane shells' tools), and
 /// the server's own directories when set (tests, a second server).
-const PINNED: [&str; 12] = [
+const PINNED: [&str; 14] = [
     "SHELL",
     "PATH",
     "LANG",
@@ -35,6 +35,10 @@ const PINNED: [&str; 12] = [
     "ZETTY_PROBE_SECS",
     // A test copy's app home (`sessions::app_home`): launchd gives HOME.
     "ZETTY_APP_HOME",
+    // The config file zettyd reads, and the app's support folder, when
+    // not the usual ones (a test copy's).
+    "ZETTY_CONFIG_FILE",
+    "ZETTY_APP_SUPPORT_DIR",
     // The node's: a test copy's own auth key file and ports, and its name.
     "ZETTY_TAILSCALE_AUTH_KEY_FILE",
     "ZETTY_REMOTE_PORT",
@@ -409,6 +413,14 @@ mod pinned_tests {
         ] {
             assert!(PINNED.contains(&name), "{name} is not passed on");
         }
+    }
+
+    // zettyd reads the config file the app edits: a test copy's (or one
+    // the user moved) must reach the service too.
+    #[test]
+    fn the_service_pins_the_config_file() {
+        assert!(PINNED.contains(&"ZETTY_CONFIG_FILE"));
+        assert!(PINNED.contains(&"ZETTY_APP_SUPPORT_DIR"));
     }
 
     // launchd gives a test copy's zettyd the account's HOME; its app's

@@ -282,7 +282,8 @@ fn whole(seconds: f64) -> i64 {
     seconds as i64
 }
 
-fn duration_text(seconds: f64) -> String {
+/// A duration as the file writes it: whole seconds, or `off` for 0.
+pub fn duration_text(seconds: f64) -> String {
     if seconds == 0.0 {
         "off".into()
     } else {
