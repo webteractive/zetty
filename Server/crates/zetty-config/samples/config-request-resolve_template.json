@@ -1,0 +1,17 @@
+{
+  "root": "/Users/me/web",
+  "source": "global_default",
+  "template": {
+    "schemaVersion": 1,
+    "tabs": [
+      {
+        "root": {
+          "command": "npm run dev",
+          "type": "pane",
+          "workingDir": "api"
+        }
+      }
+    ]
+  },
+  "type": "resolve_template"
+}

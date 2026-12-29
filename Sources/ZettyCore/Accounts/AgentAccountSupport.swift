@@ -10,7 +10,7 @@ public enum AgentAccountSupport {
     /// picker so the default is always selectable, and it resolves to an EMPTY
     /// environment so the pane inherits the process environment exactly as it
     /// did before accounts existed. The `@` prefix is what makes it collision
-    /// proof — `slug` cannot emit one — mirroring `ProjectSettingsStore.homeKey`.
+    /// proof — `slug` cannot emit one — mirroring `CanonicalPath.homeKey`.
     public static let defaultID = "@default"
 
     /// The only agent with a verified isolation variable today.

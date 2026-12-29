@@ -64,7 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var updateTimer: Timer?
 
     /// User config (`~/.config/zetty/config`) and its store.
-    let configStore = ConfigStore()
+    /// Zetty's config file, which the config core reads, watches and writes.
+    let configFileURL = ConfigFileLocation.url()
     /// The bundled server's LaunchAgent, kept in step with `zetty-server`.
     let serverService = ServerServiceRunner()
     /// Panes on Zetty's own server (`Surface.onServer`). Idle, with no
@@ -107,7 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private(set) var serverSwitchesRunning: Set<UUID> = []
     /// Set from the config core's snapshot (`applyConfigSnapshot`), or
     /// ahead of a save the app makes itself (`persistConfig`).
-    var appConfig = AppConfig()
+    var appConfig = AppConfig() {
+        didSet { resolvedSettingsCache.removeAll() }   // projects inherit the app's settings
+    }
     /// The config core's last snapshot: the config plus what is derived
     /// from it (the panes' Ghostty lines). Nil while the core is not open.
     var configSnapshot: ConfigSnapshot?
@@ -138,25 +141,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The persistent workspace store backed by `~/Library/Application Support/zetty/`.
     private lazy var workspaceStore = WorkspaceStore(directory: appSupportDirectory)
 
-    /// Private per-project settings (identity + overrides), keyed by rootPath.
-    private lazy var projectSettingsStore = ProjectSettingsStore(directory: appSupportDirectory)
-
     /// The saved tile-view library. Global rather than per-project — a tile
     /// view spans projects by definition.
     private lazy var tileProfileStore = TileProfileStore(directory: appSupportDirectory)
 
-    /// Global default layout template (hand-editable; a project's repo file
-    /// wins when it carries its own).
-    private(set) lazy var layoutTemplateStore = LayoutTemplateStore(directory: appSupportDirectory)
-
-    /// Repo startup commands the user agreed to run, per project.
-    private lazy var startupCommandTrustStore = StartupCommandTrustStore(directory: appSupportDirectory)
-
     /// Named agent logins (Claude accounts), each with its own config directory.
     private lazy var agentAccountStore = AgentAccountStore(directory: appSupportDirectory)
 
-    /// In-memory project settings; loaded at launch, saved on every edit.
-    private(set) var projectSettings = ProjectSettingsFile()
+    /// In-memory project settings: the core's read at launch, changed here
+    /// at once on every edit and saved through the core.
+    private(set) var projectSettings = ProjectSettingsFile() {
+        didSet { resolvedSettingsCache.removeAll() }
+    }
+
+    /// `resolvedSettings(for:)`'s answers, asked again once the project
+    /// settings or the app's config change (sidebar refreshes ask often).
+    var resolvedSettingsCache: [String: ResolvedProjectSettings] = [:]
 
     /// In-memory agent accounts; loaded at launch, saved on every edit.
     private(set) var agentAccounts = AgentAccountsFile()
@@ -228,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         repairClaudeHooks()
         syncModIntoClaudeSettings()
         let launchResumes = applyLaunchRecovery(to: tvc, restoredFromDisk: restoredFromDisk)
-        projectSettings = projectSettingsStore.load()
+        projectSettings = loadProjectSettingsAtLaunch()
         // Drop stamps naming an account that no longer exists, so workspace.json
         // stays honest about which login each pane actually got.
         if tvc.workspace.healAccountIDs(known: Set(agentAccounts.accounts.map(\.id))) {
@@ -407,17 +407,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         tvc.editorProvider = { [weak self] in self?.appConfig.editor }
         tvc.zmxAutoMigrate = { [weak self] in self?.appConfig.zmxAutoMigrate ?? true }
-        tvc.layoutTemplateProvider = { [weak self] project in
-            if let template = ProjectFileIO.load(projectRoot: project.rootPath)?.layoutTemplate {
-                return ResolvedLayoutTemplate(template: template, source: .repoFile)
-            }
-            return self?.layoutTemplateStore.load().map {
-                ResolvedLayoutTemplate(template: $0, source: .globalDefault)
-            }
-        }
-        tvc.templateCommandApproval = { [weak self] project, resolved, decide in
+        tvc.layoutTemplateProvider = { [weak self] project in self?.resolveLayout(for: project).resolution }
+        tvc.templateCommandApproval = { [weak self] project, resolution, decide in
             guard let self else { return decide(false) }
-            self.approveTemplateCommands(resolved, for: project, decide: decide)
+            self.approveTemplateCommands(resolution, for: project, decide: decide)
         }
         tvc.surfaceEnvironmentProvider = { [weak self, weak tvc] surface in
             // The mod's variables are per pane, never process-wide: see
@@ -425,7 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             var env: [String: String] = self?.modInstaller.paneEnvironment ?? [:]
             // `zetty-rs config` in a pane edits this app's config file, the
             // one the core reads (a test copy's, not the account's).
-            if let path = self?.configStore.fileURL.path { env["ZETTY_CONFIG_FILE"] = path }
+            if let path = self?.configFileURL.path { env["ZETTY_CONFIG_FILE"] = path }
             if let self, let tvc {
                 var projectAccountID: String?
                 if let project = tvc.workspace.project(containing: surface.id) {
@@ -950,8 +943,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// the theme + terminal overrides to every live pane — no relaunch needed.
     @objc func reloadConfiguration(_ sender: Any?) {
         guard let core = agentCore else {
-            appConfig = configStore.load()
-            return applyLoadedConfig()
+            return ZettyLog.lifecycle.error("config: not reloaded, the config core did not start")
         }
         let target = CoreTarget(app: self)
         core.config(.loadConfig) { result in
@@ -968,7 +960,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The core's config, applied to every part of the app that reads it.
     func applyConfigSnapshot(_ snapshot: ConfigSnapshot) {
         configSnapshot = snapshot
-        appConfig = AppConfig(snapshot.config)
+        appConfig = snapshot.config
         applyLoadedConfig()
         refreshShownSettings()
     }
@@ -1114,10 +1106,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let fallbackName = project.isHome ? "Home"
             : project.cloneSource != nil ? project.name
             : (project.rootPath as NSString).lastPathComponent
-        return ProjectSettingsResolver.resolve(
-            own ?? inherited,
-            fallbackName: fallbackName,
-            global: appConfig)
+        let cacheKey = project.settingsKey + "\u{0}" + fallbackName + (project.cloneSource.map { "\u{0}" + $0 } ?? "")
+        if let cached = resolvedSettingsCache[cacheKey] { return cached }
+        let resolved = resolvedProjectSettings(own ?? inherited, fallbackName: fallbackName)
+        resolvedSettingsCache[cacheKey] = resolved
+        return resolved
     }
 
     // MARK: - Agent accounts
@@ -1348,16 +1341,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var settings = projectSettings.settings(for: project.settingsKey) ?? ProjectSettings()
         settings.broadcastScope = scope.code
         projectSettings.set(settings, for: project.settingsKey)
-        try? projectSettingsStore.save(projectSettings)
+        saveProjectSettings(settings, for: project)
     }
 
-    /// The save's error, for a caller that reports it (`zetty config`).
-    @discardableResult
-    func updateProjectSettings(_ new: ProjectSettings, for project: ProjectRuntime) -> Error? {
+    /// Applied at once and saved through the core off main (`save: false`
+    /// for a caller that saved first: `zetty config` waits to report it).
+    func updateProjectSettings(_ new: ProjectSettings, for project: ProjectRuntime, save: Bool = true) {
         projectSettings.set(new, for: project.settingsKey)
-        var saveError: Error?
-        do { try projectSettingsStore.save(projectSettings) } catch { saveError = error }
-        guard let tvc = terminalViewController else { return saveError }
+        if save { saveProjectSettings(new, for: project) }
+        guard let tvc = terminalViewController else { return }
         if let index = tvc.workspace.projects.firstIndex(where: { $0 === project }) {
             tvc.workspace.rename(projectAt: index, to: resolvedSettings(for: project).name)
         }
@@ -1368,7 +1360,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tvc.refreshSidebar()
         tvc.refreshTabBar()
         scheduleSave()   // runtime name persists via the workspace snapshot
-        return saveError
     }
 
     /// `add-project --name`: the name is stored as the project's own, as the
@@ -1389,13 +1380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// get --project <p> layout`): the repo file's template, the global
     /// default, or "None".
     func layoutStatus(for project: ProjectRuntime) -> String {
-        if let template = ProjectFileIO.load(projectRoot: project.rootPath)?.layoutTemplate {
-            return "Repo file — \(template.tabs.count) tab\(template.tabs.count == 1 ? "" : "s")"
-        }
-        if let template = layoutTemplateStore.load() {
-            return "Global default — \(template.tabs.count) tab\(template.tabs.count == 1 ? "" : "s")"
-        }
-        return "None"
+        resolveLayout(for: project).status
     }
 
     /// Project menu / ⌥⌘, — opens the ACTIVE project's settings sheet.
@@ -1417,10 +1402,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             fallbackName: (project.rootPath as NSString).lastPathComponent,
             layoutStatus: layoutStatus,
             onSaveLayout: { [weak self] in
-                guard let tvc = self?.terminalViewController else { return }
-                var file = ProjectFileIO.load(projectRoot: project.rootPath) ?? ProjectFile()
-                file.layoutTemplate = tvc.captureLayoutTemplate(for: project)
-                try? ProjectFileIO.save(file, projectRoot: project.rootPath)
+                guard let self else { return }
+                if let error = self.writeRepoLayout(self.capturedLayout(of: project), for: project) {
+                    ZettyLog.lifecycle.error("layout: \(project.name) not captured: \(error)")
+                }
             },
             onApplyLayout: { [weak self] in
                 guard let self, let tvc = self.terminalViewController else { return }
@@ -1433,10 +1418,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
                 tvc.applyLayoutTemplate(to: project)
             },
-            onClearLayout: {
-                guard var file = ProjectFileIO.load(projectRoot: project.rootPath) else { return }
-                file.layoutTemplate = nil
-                try? ProjectFileIO.save(file, projectRoot: project.rootPath)
+            onClearLayout: { [weak self] in
+                if let error = self?.writeRepoLayout(nil, for: project) {
+                    ZettyLog.lifecycle.error("layout: \(project.name) not cleared: \(error)")
+                }
             },
             on: window,
             initialTab: initialTab,
@@ -1461,48 +1446,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// Asks before a repo's own `.zetty/project.json` types its startup
-    /// commands into the user's shells: they come from whoever wrote the repo,
-    /// so adding a cloned project would otherwise run them unseen. The answer
-    /// is remembered for exactly the commands shown, so a change asks again.
-    /// The user's own global template never asks.
-    private func approveTemplateCommands(_ resolved: ResolvedLayoutTemplate,
-                                         for project: ProjectRuntime,
-                                         decide: @escaping (Bool) -> Void) {
-        let commands = resolved.template.startupCommands
-        guard resolved.source == .repoFile, !commands.isEmpty else { return decide(true) }
-        let key = project.settingsKey
-        if startupCommandTrustStore.load().allows(commands, inProject: key) { return decide(true) }
-
-        StartupCommandPrompt.present(
-            projectName: project.name, commands: commands,
-            over: terminalViewController?.view.window
-        ) { [weak self] run in
-            guard run else {
-                ZettyLog.lifecycle.log("startup commands: not run for \(project.name)")
-                return decide(false)
-            }
-            if let store = self?.startupCommandTrustStore {
-                var trust = store.load()
-                trust.approve(commands, inProject: key)
-                do { try store.save(trust) } catch {
-                    ZettyLog.lifecycle.error(
-                        "startup commands: approval not saved: \(error.localizedDescription)")
-                }
-            }
-            decide(true)
-        }
-    }
-
     /// Applies a Home working directory picked in Project Settings: persisted as
     /// the global `zetty-home-path` key (tilde-abbreviated, and cleared outright
     /// when it IS the home directory) so the config stays the one source of
     /// truth, then re-rooted live. New tabs and panes only — a running shell
     /// owns its cwd, and a preserved session captured it at creation.
     private func setHomeDirectory(_ path: String) {
-        appConfig.homePath = AppConfig.homePathValue(for: path, defaultHome: NSHomeDirectory())
-        persistConfig([("zetty-home-path", appConfig.homePath ?? "default")])   // "default": the home folder
-        if let tvc = terminalViewController { applyHomeRoot(to: tvc) }
+        var value: String?
+        if let core = agentCore, case .homePath(let v)? = try? core.pure(.homePathValue(path: path, home: NSHomeDirectory())) {
+            value = v
+        } else {
+            value = path
+        }
+        // Applied as a change on disk is, which re-roots Home (`applyLoadedConfig`).
+        setConfigValues([("zetty-home-path", value ?? "default")]) { refusal in   // "default": the home folder
+            if let refusal { ZettyLog.config.error("zetty-home-path: \(path) not saved: \(refusal)") }
+        }
     }
 
     /// Re-roots Home from the current config. A moved root is persisted state
@@ -1792,7 +1751,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !ghosttyConfigRejectedAlertShown else { return }
         ghosttyConfigRejectedAlertShown = true
         let unsupported = appConfig.unsupportedKeys
-        let configPath = configStore.fileURL.path
+        let configPath = configFileURL.path
         // Deferred: this fires while a pane's surface is being built, and an
         // alert must not start inside that.
         DispatchQueue.main.async { [weak self] in
@@ -2052,6 +2011,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controller.onSetValues = { [weak self] values, done in self?.setConfigValues(values, done: done) }
         controller.onChangeConfig = { [weak self] what, change, done in self?.changeConfig(what, change, done: done) }
         controller.pureConfig = { [weak self] request in try? self?.agentCore?.pure(request) }
+        controller.seedConfigFile = { [weak self] in _ = try? self?.agentCore?.configWaiting(.loadConfig) }
         controller.onSetHomeDirectory = { [weak self] path in self?.setHomeDirectory(path) }
         controller.onSetSessionsView = { [weak self] mode in
             MainActor.assumeIsolated { self?.setSessionsView(mode) }
@@ -2399,7 +2359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             serverAccounts: "\(serverState)/accounts.json",
             // This app's own files, never the core's guess from $HOME: the
             // isolated test copy's home is CFFIXED_USER_HOME, not $HOME.
-            configFile: configStore.fileURL.path,
+            configFile: configFileURL.path,
             appSupport: appSupportDirectory.path)
         let host = {
             var host = ZmxPaneHost()
@@ -3617,7 +3577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let home = NSHomeDirectory()
         // Standardized like `addProject` does, so `zetty add-project` still
         // recognises this directory as already taken by Home.
-        let path = URL(fileURLWithPath: appConfig.resolvedHomePath(defaultHome: home))
+        let path = URL(fileURLWithPath: configSnapshot?.derived.homePathResolved ?? home)
             .standardizedFileURL.path
         guard path != home else { return home }
         var isDirectory: ObjCBool = false

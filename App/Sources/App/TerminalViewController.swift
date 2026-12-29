@@ -3252,14 +3252,15 @@ final class TerminalViewController: NSViewController {
     var onActiveProjectChanged: (() -> Void)?
 
     /// Resolves a project's layout template (repo `.zetty/project.json`
-    /// first, then the global default); nil → seed the usual single pane.
-    var layoutTemplateProvider: ((ProjectRuntime) -> ResolvedLayoutTemplate?)?
+    /// first, then the global default) through the config core, folders
+    /// absolute; nil → seed the usual single pane.
+    var layoutTemplateProvider: ((ProjectRuntime) -> LayoutResolution?)?
 
     /// Decides whether a template's startup commands may run, and calls back
     /// with the answer, at once or after asking (a repo's own commands need
     /// the user's OK: `AppDelegate.approveTemplateCommands`). Nil → they run.
     var templateCommandApproval:
-        ((ProjectRuntime, ResolvedLayoutTemplate, @escaping (Bool) -> Void) -> Void)?
+        ((ProjectRuntime, LayoutResolution, @escaping (Bool) -> Void) -> Void)?
 
     /// Panes whose pending command is a restart-recovery resume. Such a
     /// command must NEVER be typed into a pane that already has its agent
@@ -3285,7 +3286,7 @@ final class TerminalViewController: NSViewController {
     /// The panes themselves open either way: declining only keeps the
     /// commands from being typed.
     private func queueTemplateCommands(_ commands: [UUID: String],
-                                       from resolved: ResolvedLayoutTemplate,
+                                       from resolved: LayoutResolution,
                                        for project: ProjectRuntime) {
         guard !commands.isEmpty else { return }
         guard let approval = templateCommandApproval else {
@@ -3568,7 +3569,7 @@ final class TerminalViewController: NSViewController {
     @discardableResult
     func applyLayoutTemplate(to project: ProjectRuntime) -> Bool {
         guard let resolved = layoutTemplateProvider?(project),
-              let built = resolved.template.tabList(rootPath: project.rootPath) else { return false }
+              let built = resolved.layout.template.tabList(rootPath: project.rootPath) else { return false }
         let closingSurfaces = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }
         project.tabList.replaceTrees(from: built.tabList)
         stampAccounts(in: project)
@@ -3580,13 +3581,8 @@ final class TerminalViewController: NSViewController {
         return true
     }
 
-    /// Captures `project`'s live arrangement as its repo-file template.
-    /// Returns the captured template (the caller persists it).
-    func captureLayoutTemplate(for project: ProjectRuntime) -> LayoutTemplate {
-        LayoutTemplate.capture(from: project.tabList, rootPath: project.rootPath)
-    }
-
-    /// A project moved here (`zetty move`): its tabs become `template`'s.
+    /// A project moved here (`zetty move`): its tabs become `template`'s
+    /// (folders already made absolute by the config core).
     /// The commands are Zetty's own (each agent started on its brief), so
     /// they are typed as each shell starts, never put to the startup-command
     /// prompt. A parked project is woken, without moving the view. Returns
@@ -8323,7 +8319,7 @@ final class TerminalViewController: NSViewController {
         // (fresh project → nothing to confirm-discard).
         var usedTemplate = false
         if let resolved = layoutTemplateProvider?(project),
-           let built = resolved.template.tabList(rootPath: project.rootPath) {
+           let built = resolved.layout.template.tabList(rootPath: project.rootPath) {
             project.tabList.replaceTrees(from: built.tabList)
             queueTemplateCommands(built.commands, from: resolved, for: project)
             usedTemplate = true

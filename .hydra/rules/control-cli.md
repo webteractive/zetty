@@ -71,9 +71,9 @@ Commands (see `zetty --help` for full grammar and agent notes):
   id. `scratch-clear` closes and clears every scratch terminal at once.
 - `config list|get|set|unset [--project <name|id>] …` (2026-12-23) — read and
   change settings through the running app: the config file's keys (one
-  `SettingDescriptor` each in `AppSettingKeys`), `ghostty.<key>`,
-  `bind`/`copy-bind`, and with `--project` a project's (`ProjectSettingKeys`,
-  `project-settings.md`). **Options come before the key; everything after the
+  descriptor each in the config core's `descriptors.rs`), `ghostty.<key>`,
+  `bind`/`copy-bind`, and with `--project` a project's (the core's project
+  descriptors, `project-settings.md`). **Options come before the key; everything after the
   key is the value, flags included** (`parseConfig`), so an agent command
   keeps its own `--resume`. `set` with no value is usage (2); a refusal is 1
   with one line naming the key; `set` to the current value says "already".

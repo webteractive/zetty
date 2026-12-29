@@ -152,6 +152,13 @@ pub enum ConfigRequest {
     ResolveLayout {
         root: String,
     },
+    /// A template given here (a moved project's), its folders made absolute
+    /// against `root` as `ResolveLayout` makes a file's.
+    ResolveTemplate {
+        template: LayoutTemplate,
+        root: String,
+        source: LayoutSource,
+    },
     /// Captures (Some) or clears (None) the layout in the repo's file.
     WriteRepoLayout {
         root: String,
@@ -191,6 +198,7 @@ impl ConfigRequest {
         "load_project_settings",
         "save_project_settings",
         "resolve_layout",
+        "resolve_template",
         "write_repo_layout",
         "approve_commands",
         "window_answer",
@@ -486,9 +494,20 @@ impl ConfigCore {
                 }
             }
             ConfigRequest::ResolveLayout { root } => self.resolve_layout(&root),
+            ConfigRequest::ResolveTemplate {
+                template,
+                root,
+                source,
+            } => resolved_layout(template, source, &root),
             ConfigRequest::WriteRepoLayout { root, template } => {
                 let root = Path::new(&root);
-                let mut file = load_project_file(root).unwrap_or_default();
+                let existing = load_project_file(root);
+                // Clearing where there is no file: nothing to clear, and no
+                // untracked file is left in the repo.
+                if template.is_none() && existing.is_none() {
+                    return ConfigReply::Done;
+                }
+                let mut file = existing.unwrap_or_default();
                 file.layout_template = template;
                 match save_project_file(root, &file) {
                     Ok(()) => ConfigReply::Done,
@@ -592,18 +611,7 @@ impl ConfigCore {
                 }
             },
         };
-        let status = status_line(Some(&ResolvedLayout {
-            template: template.clone(),
-            source,
-        }));
-        let commands = startup_commands(&template);
-        let resolved = resolve_dirs(&template, root, &|p| Path::new(p).is_dir())
-            .map(|template| ResolvedLayout { template, source });
-        ConfigReply::LayoutResolved {
-            resolved,
-            commands,
-            status,
-        }
+        resolved_layout(template, source, root)
     }
 
     /// A repo's startup commands run only once the person has seen exactly
@@ -677,5 +685,22 @@ impl ConfigCore {
 impl Drop for ConfigCore {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// `template`'s folders made absolute against `root` (a missing one opens
+/// at the root), with its startup commands and the Layout row's words.
+fn resolved_layout(template: LayoutTemplate, source: LayoutSource, root: &str) -> ConfigReply {
+    let status = status_line(Some(&ResolvedLayout {
+        template: template.clone(),
+        source,
+    }));
+    let commands = startup_commands(&template);
+    let resolved = resolve_dirs(&template, root, &|p| Path::new(p).is_dir())
+        .map(|template| ResolvedLayout { template, source });
+    ConfigReply::LayoutResolved {
+        resolved,
+        commands,
+        status,
     }
 }

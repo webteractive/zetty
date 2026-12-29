@@ -16,8 +16,9 @@ triggers:
 > limit). This file is authoritative: edit it here, then run `hydra sync`.
 
 Zetty reads `~/.config/zetty/config` (or `$XDG_CONFIG_HOME/zetty/config`),
-seeded with a documented default on first launch. Parsing is pure + unit-tested
-in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies it.
+seeded with a documented default on first launch. The config core
+(`Server/crates/zetty-config`, Rust) parses, checks and writes it
+(`app_config.rs`); the app holds its `AppConfig` and `AppDelegate` applies it.
 
 - **`appearance = system | dark | light`** — `system` (default) follows macOS
   live (KVO on `NSApp.effectiveAppearance`); `dark`/`light` pin one axis.
@@ -61,12 +62,12 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   by libghostty, then committed with the file's seq. The Ghostty editor's
   text is read by the core (`ghostty_lines`). Every applied or kept snapshot
   refreshes an open Settings window (`refreshShownSettings`).
-- **Every config key has a descriptor in `AppSettingKeys`** too (2026-12-23):
-  its kind, group, default, and how `zetty config` reads, checks and writes
-  it (`SettingDescriptor`). The parser stays lenient for hand edits; the
-  descriptor refuses what Settings could not have written (`ture`, an
-  unknown scheme, an ssh host starting with `-`).
-  `everyParsedKeyHasADescriptor` reads `AppConfig.parse`'s `case` labels and
+- **Every config key has a descriptor in the core** too (2026-12-23;
+  `descriptors.rs` since slice 2): its kind, group, default, and how
+  `zetty config` reads, checks and writes it. The parser stays lenient for
+  hand edits; the descriptor refuses what Settings could not have written
+  (`ture`, an unknown scheme, an ssh host starting with `-`).
+  `every_parsed_key_has_a_descriptor` reads the parser's `match` arms and
   fails on a key without one.
 - **The app reads, watches and writes the file through the config core**
   (zetty-config, since slice 2's Task 14; `AppDelegate+CoreConfig`). Launch
@@ -77,7 +78,8 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   `configFile` and `appSupport` paths, never its own `$HOME` guess, so a test
   copy (`CFFIXED_USER_HOME`) never touches the account's file; panes get the
   same path as `ZETTY_CONFIG_FILE`. Without a core (it failed to open) the
-  Swift `ConfigStore` reads and writes as before.
+  defaults apply and nothing is saved; the log says so. The Swift parser,
+  editors and stores are gone (Task 16).
 - **`zetty config` plans, checks and commits** (`AppDelegate+ConfigCommand`,
   `planAndCommit`): the core plans the edit against the file as it is now,
   the app puts the planned Ghostty lines to libghostty and key lines to the

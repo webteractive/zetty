@@ -32,7 +32,7 @@ it: its panes run there and survive the app (`zetty-server.md`).
 Restore injects a Home when a saved workspace has none
 (`WorkspaceModel.restored(from:activeIndex:homeRoot:)`), so existing users' old
 home-rooted project stays as an ordinary, now-removable project. Home's
-settings are keyed by the reserved sentinel `ProjectSettingsStore.homeKey`
+settings are keyed by the reserved sentinel `CanonicalPath.homeKey`
 (`@home`) via `ProjectRuntime.settingsKey`, so they never collide with a
 user-added `~` project — including one at the same path as a custom
 `zetty-home-path`. `isHome` is persisted in `workspace.json`.

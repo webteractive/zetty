@@ -91,16 +91,6 @@ import Testing
 
 // MARK: - Config
 
-@Test func autoMigrateDefaultsOnAndRoundTrips() {
-    #expect(AppConfig.parse("").zmxAutoMigrate == true)
-    #expect(AppConfig.parse("zetty-zmx-auto-migrate = false").zmxAutoMigrate == false)
-    #expect(AppConfig.parse("zetty-zmx-auto-migrate = off").zmxAutoMigrate == false)
-    #expect(AppConfig(zmxAutoMigrate: false).rendered().contains("zetty-zmx-auto-migrate = false"))
-    #expect(AppConfig().rendered().contains("zetty-zmx-auto-migrate = true"))
-    // Zetty's own key: never forwarded to ghostty.
-    #expect(AppConfig.parse("zetty-zmx-auto-migrate = true").ghostty.isEmpty)
-}
-
 // MARK: - The replayed screen
 
 @Test func aMovedPaneSaysSoInsteadOfRestart() {

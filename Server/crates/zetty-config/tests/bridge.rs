@@ -398,3 +398,86 @@ fn values_that_change_nothing_leave_the_file_alone() {
     let after = std::fs::metadata(&o.config).unwrap().modified().unwrap();
     assert_eq!(after, written);
 }
+
+/// A moved project's layout comes in its manifest, folders relative to the
+/// project: they are made absolute here as a repo file's are, and a folder
+/// the project no longer has opens at its root.
+#[test]
+fn a_template_is_resolved_against_its_root() {
+    use zetty_config::layout::{LayoutTemplate, TemplateNode, TemplateTab};
+    let o = open();
+    let root = o._dir.path().join("web");
+    std::fs::create_dir_all(root.join("api")).unwrap();
+    let pane = |dir: &str| TemplateTab {
+        root: TemplateNode::Pane {
+            working_dir: dir.into(),
+            command: Some("make".into()),
+        },
+    };
+    let template = LayoutTemplate {
+        schema_version: 1,
+        tabs: vec![pane("."), pane("api"), pane("gone")],
+    };
+    let root_str = root.to_str().unwrap().to_owned();
+    let reply = o.core.call(ConfigRequest::ResolveTemplate {
+        template,
+        root: root_str.clone(),
+        source: LayoutSource::GlobalDefault,
+    });
+    let ConfigReply::LayoutResolved {
+        resolved: Some(resolved),
+        commands,
+        ..
+    } = reply
+    else {
+        panic!("unexpected reply: {reply:?}");
+    };
+    let dirs: Vec<String> = resolved
+        .template
+        .tabs
+        .iter()
+        .map(|tab| match &tab.root {
+            TemplateNode::Pane { working_dir, .. } => working_dir.clone(),
+            TemplateNode::Split { .. } => panic!("a split"),
+        })
+        .collect();
+    assert_eq!(
+        dirs,
+        vec![
+            root_str.clone(),
+            format!("{root_str}/api"),
+            root_str.clone()
+        ]
+    );
+    assert_eq!(commands.len(), 3);
+    let empty = o.core.call(ConfigRequest::ResolveTemplate {
+        template: LayoutTemplate {
+            schema_version: 1,
+            tabs: vec![],
+        },
+        root: root_str,
+        source: LayoutSource::GlobalDefault,
+    });
+    assert!(matches!(
+        empty,
+        ConfigReply::LayoutResolved { resolved: None, .. }
+    ));
+}
+
+/// Clearing a layout in a repo that has no `.zetty/project.json` leaves the
+/// repo alone, as the Swift clear did: no untracked file appears.
+#[test]
+fn clearing_a_layout_where_there_is_no_project_file_writes_nothing() {
+    let o = open();
+    let root = o._dir.path().join("plain");
+    std::fs::create_dir_all(&root).unwrap();
+    let reply = o.core.call(ConfigRequest::WriteRepoLayout {
+        root: root.to_str().unwrap().into(),
+        template: None,
+    });
+    assert!(
+        matches!(reply, ConfigReply::Done),
+        "unexpected reply: {reply:?}"
+    );
+    assert!(!root.join(".zetty").exists());
+}

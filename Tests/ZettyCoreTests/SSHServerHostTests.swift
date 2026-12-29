@@ -7,21 +7,6 @@ import Testing
 
 private var snapshot: [String: Any] { ["projects": [[String: Any]]()] }
 
-@Test func sshHostsRoundTripThroughTheConfig() {
-    let c = AppConfig.parse("zetty-server-ssh-hosts = box, me@vm.local\n")
-    #expect(c.serverSSHHosts == ["box", "me@vm.local"])
-    #expect(c.rendered().contains("zetty-server-ssh-hosts = box, me@vm.local"))
-    #expect(AppConfig.parse(c.rendered()) == c)
-    #expect(AppConfig.parse("").serverSSHHosts == [])
-}
-
-/// A name ssh could read as an option, or a shell as more than a word, is
-/// dropped; a repeat shows once.
-@Test func unusableSSHHostsAreDropped() {
-    let c = AppConfig.parse("zetty-server-ssh-hosts = -oProxyCommand=x, a b, box, box ,ok_1, $(id)\n")
-    #expect(c.serverSSHHosts == ["box", "ok_1"])
-}
-
 @Test func anSSHHostIsANameOrUserAtName() {
     for good in ["box", "me@box", "web1.example.com", "a-b_c.d", "_x"] {
         #expect(SSHServerHost.isValid(good), "\(good)")

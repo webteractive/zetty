@@ -7,27 +7,29 @@ import Foundation
 
 public enum ConfigRequest: Codable, Sendable, Equatable {
     case describe
-    case reportConfig(config: ConfigMirror.AppConfig, all: Bool, key: String?)
-    case resolveProject(settings: ConfigMirror.ProjectSettings?, fallbackName: String, global: ConfigMirror.AppConfig)
-    case reportProject(state: ConfigMirror.ProjectConfigState, project: ConfigMirror.ProjectRef,
+    case reportConfig(config: AppConfig, all: Bool, key: String?)
+    case resolveProject(settings: ProjectSettings?, fallbackName: String, global: AppConfig)
+    case reportProject(state: ProjectConfigState, project: ConfigReport.ProjectRef,
                        all: Bool, key: String?, palette: [String])
-    case planProjectEdit(command: ConfigMirror.ConfigCommand, state: ConfigMirror.ProjectConfigState,
-                         context: ConfigMirror.Context)
+    case planProjectEdit(command: ConfigCommand, state: ProjectConfigState,
+                         context: Context)
     case homePathValue(path: String, home: String)
     case captureLayout(template: LayoutTemplate, root: String)
     case sanitizeEnv(env: [String: String])
     /// Settings' Ghostty editor text, read as the file parser would.
     case ghosttyLines(text: String)
     case loadConfig
-    case planConfigEdit(command: ConfigMirror.ConfigCommand, context: ConfigMirror.Context)
-    case commitConfig(config: ConfigMirror.AppConfig, seq: UInt64)
-    case setValues(values: [(key: String, value: String)], context: ConfigMirror.Context)
+    case planConfigEdit(command: ConfigCommand, context: Context)
+    case commitConfig(config: AppConfig, seq: UInt64)
+    case setValues(values: [(key: String, value: String)], context: Context)
     case loadProjectSettings
-    case saveProjectSettings(root: String, isHome: Bool, settings: ConfigMirror.ProjectSettings)
+    case saveProjectSettings(root: String, isHome: Bool, settings: ProjectSettings)
     case resolveLayout(root: String)
+    /// A given template (a moved project's) resolved against `root`.
+    case resolveTemplate(template: LayoutTemplate, root: String, source: LayoutSource)
     case writeRepoLayout(root: String, template: LayoutTemplate?)
-    case approveCommands(key: String, projectName: String, source: ConfigMirror.LayoutSource,
-                         commands: [ConfigMirror.TemplateCommand])
+    case approveCommands(key: String, projectName: String, source: LayoutSource,
+                         commands: [TemplateCommand])
     case windowAnswer(ask: UInt64, answer: WindowAnswer)
 
     /// The request types that compute only (the core's `is_pure`).
@@ -57,6 +59,7 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
         case .loadProjectSettings: "load_project_settings"
         case .saveProjectSettings: "save_project_settings"
         case .resolveLayout: "resolve_layout"
+        case .resolveTemplate: "resolve_template"
         case .writeRepoLayout: "write_repo_layout"
         case .approveCommands: "approve_commands"
         case .windowAnswer: "window_answer"
@@ -81,21 +84,21 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
         switch try c.decode(String.self, forKey: .type) {
         case "describe": self = .describe
         case "report_config":
-            self = .reportConfig(config: try c.decode(ConfigMirror.AppConfig.self, forKey: .config),
+            self = .reportConfig(config: try c.decode(AppConfig.self, forKey: .config),
                                  all: try flag(.all), key: try c.decodeIfPresent(String.self, forKey: .key))
         case "resolve_project":
-            self = .resolveProject(settings: try c.decodeIfPresent(ConfigMirror.ProjectSettings.self, forKey: .settings),
+            self = .resolveProject(settings: try c.decodeIfPresent(ProjectSettings.self, forKey: .settings),
                                    fallbackName: try c.decode(String.self, forKey: .fallbackName),
-                                   global: try c.decode(ConfigMirror.AppConfig.self, forKey: .global))
+                                   global: try c.decode(AppConfig.self, forKey: .global))
         case "report_project":
-            self = .reportProject(state: try c.decode(ConfigMirror.ProjectConfigState.self, forKey: .state),
-                                  project: try c.decode(ConfigMirror.ProjectRef.self, forKey: .project),
+            self = .reportProject(state: try c.decode(ProjectConfigState.self, forKey: .state),
+                                  project: try c.decode(ConfigReport.ProjectRef.self, forKey: .project),
                                   all: try flag(.all), key: try c.decodeIfPresent(String.self, forKey: .key),
                                   palette: try c.decodeIfPresent([String].self, forKey: .palette) ?? [])
         case "plan_project_edit":
-            self = .planProjectEdit(command: try c.decode(ConfigMirror.ConfigCommand.self, forKey: .command),
-                                    state: try c.decode(ConfigMirror.ProjectConfigState.self, forKey: .state),
-                                    context: try c.decode(ConfigMirror.Context.self, forKey: .context))
+            self = .planProjectEdit(command: try c.decode(ConfigCommand.self, forKey: .command),
+                                    state: try c.decode(ProjectConfigState.self, forKey: .state),
+                                    context: try c.decode(Context.self, forKey: .context))
         case "home_path_value":
             self = .homePathValue(path: try c.decode(String.self, forKey: .path), home: try c.decode(String.self, forKey: .home))
         case "capture_layout":
@@ -105,10 +108,10 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
         case "ghostty_lines": self = .ghosttyLines(text: try c.decode(String.self, forKey: .text))
         case "load_config": self = .loadConfig
         case "plan_config_edit":
-            self = .planConfigEdit(command: try c.decode(ConfigMirror.ConfigCommand.self, forKey: .command),
-                                   context: try c.decode(ConfigMirror.Context.self, forKey: .context))
+            self = .planConfigEdit(command: try c.decode(ConfigCommand.self, forKey: .command),
+                                   context: try c.decode(Context.self, forKey: .context))
         case "commit_config":
-            self = .commitConfig(config: try c.decode(ConfigMirror.AppConfig.self, forKey: .config),
+            self = .commitConfig(config: try c.decode(AppConfig.self, forKey: .config),
                                  seq: try c.decode(UInt64.self, forKey: .seq))
         case "set_values":
             let pairs = try c.decode([[String]].self, forKey: .values)
@@ -116,20 +119,24 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
                 throw DecodingError.dataCorruptedError(forKey: .values, in: c, debugDescription: "a value is not a key and a value")
             }
             self = .setValues(values: pairs.map { (key: $0[0], value: $0[1]) },
-                              context: try c.decode(ConfigMirror.Context.self, forKey: .context))
+                              context: try c.decode(Context.self, forKey: .context))
         case "load_project_settings": self = .loadProjectSettings
         case "save_project_settings":
             self = .saveProjectSettings(root: try c.decode(String.self, forKey: .root), isHome: try flag(.isHome),
-                                        settings: try c.decode(ConfigMirror.ProjectSettings.self, forKey: .settings))
+                                        settings: try c.decode(ProjectSettings.self, forKey: .settings))
         case "resolve_layout": self = .resolveLayout(root: try c.decode(String.self, forKey: .root))
+        case "resolve_template":
+            self = .resolveTemplate(template: try c.decode(LayoutTemplate.self, forKey: .template),
+                                    root: try c.decode(String.self, forKey: .root),
+                                    source: try c.decode(LayoutSource.self, forKey: .source))
         case "write_repo_layout":
             self = .writeRepoLayout(root: try c.decode(String.self, forKey: .root),
                                     template: try c.decodeIfPresent(LayoutTemplate.self, forKey: .template))
         case "approve_commands":
             self = .approveCommands(key: try c.decode(String.self, forKey: .key),
                                     projectName: try c.decode(String.self, forKey: .projectName),
-                                    source: try c.decode(ConfigMirror.LayoutSource.self, forKey: .source),
-                                    commands: try c.decode([ConfigMirror.TemplateCommand].self, forKey: .commands))
+                                    source: try c.decode(LayoutSource.self, forKey: .source),
+                                    commands: try c.decode([TemplateCommand].self, forKey: .commands))
         case "window_answer":
             self = .windowAnswer(ask: try c.decode(UInt64.self, forKey: .ask),
                                  answer: try c.decode(WindowAnswer.self, forKey: .answer))
@@ -172,6 +179,9 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
             try c.encode(root, forKey: .root); try c.encode(isHome, forKey: .isHome)
             try c.encode(settings, forKey: .settings)
         case .resolveLayout(let root): try c.encode(root, forKey: .root)
+        case .resolveTemplate(let template, let root, let source):
+            try c.encode(template, forKey: .template); try c.encode(root, forKey: .root)
+            try c.encode(source, forKey: .source)
         case .writeRepoLayout(let root, let template):
             try c.encode(root, forKey: .root); try c.encodeIfPresent(template, forKey: .template)
         case .approveCommands(let key, let projectName, let source, let commands):
@@ -184,10 +194,10 @@ public enum ConfigRequest: Codable, Sendable, Equatable {
 }
 
 public enum ConfigReply: Codable, Sendable, Equatable {
-    case descriptors(app: [ConfigMirror.DescriptorInfo], project: [ConfigMirror.DescriptorInfo])
-    case report(ConfigMirror.ConfigReport)
-    case resolvedProject(ConfigMirror.ResolvedProjectSettings)
-    case projectPlanned(settings: ConfigMirror.ProjectSettings, action: ConfigMirror.ProjectAction?, message: String)
+    case descriptors(app: [DescriptorInfo], project: [DescriptorInfo])
+    case report(ConfigReport)
+    case resolvedProject(ResolvedProjectSettings)
+    case projectPlanned(settings: ProjectSettings, action: ProjectAction?, message: String)
     case homePath(String?)
     case layout(LayoutTemplate)
     case env([String: String])
@@ -195,13 +205,13 @@ public enum ConfigReply: Codable, Sendable, Equatable {
     /// message per line it would not.
     case ghosttyLines(directives: [GhosttyDirective], issues: [String])
     case config(ConfigSnapshot)
-    case configPlanned(ConfigMirror.Planned, seq: UInt64)
+    case configPlanned(Planned, seq: UInt64)
     /// The edit is not allowed; `message` says why, as the CLI prints it.
     case refused(message: String)
     /// The file changed after the plan was made: plan again.
     case stale
-    case projectSettings(ConfigMirror.ProjectSettingsFile)
-    case layoutResolved(ConfigMirror.ResolvedLayout?, commands: [ConfigMirror.TemplateCommand], status: String)
+    case projectSettings(ProjectSettingsFile)
+    case layoutResolved(ResolvedLayout?, commands: [TemplateCommand], status: String)
     case approval(run: Bool)
     case done
     case error(message: String)
@@ -215,13 +225,13 @@ public enum ConfigReply: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: K.self)
         switch try c.decode(String.self, forKey: .type) {
         case "descriptors":
-            self = .descriptors(app: try c.decode([ConfigMirror.DescriptorInfo].self, forKey: .app),
-                                project: try c.decode([ConfigMirror.DescriptorInfo].self, forKey: .project))
-        case "report": self = .report(try c.decode(ConfigMirror.ConfigReport.self, forKey: .report))
-        case "resolved_project": self = .resolvedProject(try c.decode(ConfigMirror.ResolvedProjectSettings.self, forKey: .resolved))
+            self = .descriptors(app: try c.decode([DescriptorInfo].self, forKey: .app),
+                                project: try c.decode([DescriptorInfo].self, forKey: .project))
+        case "report": self = .report(try c.decode(ConfigReport.self, forKey: .report))
+        case "resolved_project": self = .resolvedProject(try c.decode(ResolvedProjectSettings.self, forKey: .resolved))
         case "project_planned":
-            self = .projectPlanned(settings: try c.decode(ConfigMirror.ProjectSettings.self, forKey: .settings),
-                                   action: try c.decodeIfPresent(ConfigMirror.ProjectAction.self, forKey: .action),
+            self = .projectPlanned(settings: try c.decode(ProjectSettings.self, forKey: .settings),
+                                   action: try c.decodeIfPresent(ProjectAction.self, forKey: .action),
                                    message: try c.decode(String.self, forKey: .message))
         case "home_path": self = .homePath(try c.decodeIfPresent(String.self, forKey: .value))
         case "layout": self = .layout(try c.decode(LayoutTemplate.self, forKey: .template))
@@ -231,14 +241,14 @@ public enum ConfigReply: Codable, Sendable, Equatable {
                                  issues: try c.decode([String].self, forKey: .issues))
         case "config": self = .config(try c.decode(ConfigSnapshot.self, forKey: .snapshot))
         case "config_planned":
-            self = .configPlanned(try c.decode(ConfigMirror.Planned.self, forKey: .planned),
+            self = .configPlanned(try c.decode(Planned.self, forKey: .planned),
                                   seq: try c.decode(UInt64.self, forKey: .seq))
         case "refused": self = .refused(message: try c.decode(String.self, forKey: .message))
         case "stale": self = .stale
-        case "project_settings": self = .projectSettings(try c.decode(ConfigMirror.ProjectSettingsFile.self, forKey: .file))
+        case "project_settings": self = .projectSettings(try c.decode(ProjectSettingsFile.self, forKey: .file))
         case "layout_resolved":
-            self = .layoutResolved(try c.decodeIfPresent(ConfigMirror.ResolvedLayout.self, forKey: .resolved),
-                                   commands: try c.decode([ConfigMirror.TemplateCommand].self, forKey: .commands),
+            self = .layoutResolved(try c.decodeIfPresent(ResolvedLayout.self, forKey: .resolved),
+                                   commands: try c.decode([TemplateCommand].self, forKey: .commands),
                                    status: try c.decode(String.self, forKey: .status))
         case "approval": self = .approval(run: try c.decode(Bool.self, forKey: .run))
         case "done": self = .done
@@ -313,7 +323,7 @@ public enum ConfigEvent: Codable, Sendable, Equatable {
 /// What the core asks a window to show.
 public enum WindowRequest: Codable, Sendable, Equatable {
     /// A repo's startup commands, to run or not.
-    case trustCommands(projectName: String, commands: [ConfigMirror.TemplateCommand])
+    case trustCommands(projectName: String, commands: [TemplateCommand])
 
     enum K: String, CodingKey { case kind, projectName = "project_name", commands }
 
@@ -322,7 +332,7 @@ public enum WindowRequest: Codable, Sendable, Equatable {
         switch try c.decode(String.self, forKey: .kind) {
         case "trust_commands":
             self = .trustCommands(projectName: try c.decode(String.self, forKey: .projectName),
-                                  commands: try c.decode([ConfigMirror.TemplateCommand].self, forKey: .commands))
+                                  commands: try c.decode([TemplateCommand].self, forKey: .commands))
         case let other:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "no window request \(other)")
         }

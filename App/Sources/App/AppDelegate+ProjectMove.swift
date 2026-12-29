@@ -353,8 +353,7 @@ extension AppDelegate {
             }
             return ProjectMove.manifest(id: id, name: project.name, color: settings.colorID, icon: settings.icon,
                                         space: space,
-                                        layout: LayoutTemplate.capture(from: project.tabList,
-                                                                       rootPath: project.rootPath),
+                                        layout: self.capturedLayout(of: project),
                                         agents: agents)
         }
         guard let data = try? JSONEncoder().encode(manifest),
@@ -558,7 +557,8 @@ extension AppDelegate {
             }
             let layout = ProjectMove.targetLayout(manifest, briefPaths: briefPaths,
                                                   accounts: self.agentAccounts.accounts, home: NSHomeDirectory())
-            guard tvc.openMoved(project, with: layout) != nil else {
+            guard let resolved = self.resolveMovedLayout(layout, root: project.rootPath),
+                  tvc.openMoved(project, with: resolved) != nil else {
                 return .error("the move brought no tabs")
             }
             if isNew {

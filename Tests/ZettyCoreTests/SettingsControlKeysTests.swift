@@ -7,7 +7,7 @@ import Testing
 /// not describe. The descriptors are the Rust side's sample, which its own
 /// test keeps current.
 struct SettingsControlKeysTests {
-    private func appDescriptors() throws -> [ConfigMirror.DescriptorInfo] {
+    private func appDescriptors() throws -> [DescriptorInfo] {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .appendingPathComponent("../../Server/crates/zetty-config/samples/config-reply-descriptors.json")

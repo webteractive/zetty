@@ -264,3 +264,24 @@ import Foundation
     #expect(ws.projects.map(\.name) == ["pin", "web"])
     #expect(ws.activeProject.name == "web")
 }
+
+// MARK: - Finding a project by name or id (zetty config --project)
+
+@Test func ambiguousNameListsIds() {
+    let model = WorkspaceModel(homeRoot: "/Users/me")
+    let a = model.addProject(name: "web", rootPath: "/Users/me/a")
+    let b = model.addProject(name: "Web", rootPath: "/Users/me/b")
+    guard case .failure(let refusal) = model.project(matching: "web") else {
+        Issue.record("an ambiguous name picked a project"); return
+    }
+    #expect(refusal.message.contains(String(a.id.uuidString.lowercased().prefix(8))))
+    #expect(refusal.message.contains(String(b.id.uuidString.lowercased().prefix(8))))
+}
+
+@Test func idPrefixPicksOne() throws {
+    let model = WorkspaceModel(homeRoot: "/Users/me")
+    _ = model.addProject(name: "web", rootPath: "/Users/me/a")
+    let b = model.addProject(name: "web", rootPath: "/Users/me/b")
+    let prefix = String(b.id.uuidString.lowercased().prefix(8))
+    #expect(try model.project(matching: prefix).get() === b)
+}

@@ -15,9 +15,11 @@ triggers:
 > limit). This file is authoritative: edit it here, then run `hydra sync`.
 
 Right-click a project row → **Rename…** / **Project Settings…** (name, curated
-color, SF Symbol icon, preserve-sessions + notifications tri-states). Pure
-model in `ZettyCore/Settings/` (`ProjectSettings` · `ProjectSettingsFile` ·
-`ProjectSettingsStore` · `ProjectSettingsResolver`); private JSON at
+color, SF Symbol icon, preserve-sessions + notifications tri-states). The
+config core (`Server/crates/zetty-config`: `project.rs`, `files.rs`) reads,
+resolves and writes them; the app holds `ProjectSettingsFile` in memory,
+changes it at once and saves through `save_project_settings`
+(`AppDelegate+ProjectConfig`). Private JSON at
 `~/Library/Application Support/zetty/project-settings.json` keyed by
 **canonical rootPath** (survives remove/re-add; a moved directory orphans its
 settings — accepted for v1). Precedence: project override → global config →
@@ -54,14 +56,18 @@ v2/v3 additions (same design doc):
   `applyThemeForActiveProject`, and on the default `system` mode that
   looped at ~400k invalidations a minute until macOS quarantined the app's
   log (found 2026-12-29; it hid the app's own log lines during a check).
-- **Layout templates** — `LayoutTemplate`/`TemplateNode` (pure, mirrors
-  `SurfaceNode`; panes carry root-relative cwds + startup commands;
-  `capture(from:rootPath:)` / `tabList(rootPath:)`). Storage: the
+- **Layout templates** — `LayoutTemplate`/`TemplateNode` (mirrors
+  `SurfaceNode`; panes carry root-relative cwds + startup commands). The core
+  reads and resolves them (`resolve_layout`: folders made absolute, a missing
+  one opening at the root; `resolve_template` for a moved project's), and
+  relativizes a capture (`capture_layout`); Swift only walks a resolved
+  template to tabs and back (`LayoutTemplate+TabList.swift`). Storage: the
   `layoutTemplate` field of the git-committable `.zetty/project.json`
-  (`ProjectFile`/`ProjectFileIO` — shareable keys ONLY: layoutTemplate,
+  (`layout.rs`/`files.rs` — shareable keys ONLY: layoutTemplate,
   startupCommand, envNames; no env-values field exists, and a hand-edited one
-  is dropped on read) with a global fallback (`LayoutTemplateStore`,
-  `layout-template.json` in App Support). Applied on `add-project` (replaces
+  is dropped on read) with a global fallback (`layout-template.json` in App
+  Support). Resolving reads files, so on main it waits for the core
+  (`configWaiting`), which never needs main to answer it. Applied on `add-project` (replaces
   the single-pane seed) or on demand from the sheet's Layout row
   (Save Current / Apply / Clear). Startup commands inject once via
   `registry.sendText` ~0.8s after the pane spawns
@@ -70,10 +76,12 @@ v2/v3 additions (same design doc):
 - **Startup-command trust** (2026-11-14) — a repo's `.zetty/project.json` is
   written by whoever wrote the repo, so its commands are held
   (`TerminalViewController.heldTemplateCommands`) until
-  `AppDelegate.approveTemplateCommands` says yes. The provider returns a
-  `ResolvedLayoutTemplate` naming its source: the user's global template
-  (`.globalDefault`) runs without asking. A repo's asks once per project
-  (`settingsKey`) and per exact command list: `StartupCommandTrust` stores a
+  `AppDelegate.approveTemplateCommands` says yes, which asks the core
+  (`approve_commands`; the core shows the prompt through the window seam).
+  The provider returns a `LayoutResolution` naming its source: the user's
+  global template (`.globalDefault`) runs without asking. A repo's asks once
+  per project (`settingsKey`) and per exact command list: the core's
+  `trust.rs` stores a
   length-prefixed SHA-256 of every pane's folder and command in
   `startup-command-trust.json` (App Support), so any change asks again.
   Declining opens the panes without typing anything and is not remembered.
@@ -98,7 +106,7 @@ v2/v3 additions (same design doc):
   counting newlines. "Open Without Running" is the default button. The window
   floats above the main window (hidden while Zetty is in the background), so a
   click behind it doesn't bury it with its commands waiting.
-- **`.zetty/project.json` is read with limits** (`ProjectFileIO.load`): a
+- **`.zetty/project.json` is read with limits** (`files.rs`, `PROJECT_FILE_MAX`): a
   regular file (a link to one is fine) of at most 1 MB. git can commit it as a
   link to `/dev/zero`, which was read forever on the main thread before any
   prompt appeared.
@@ -119,8 +127,9 @@ v2/v3 additions (same design doc):
 ## From the CLI (`zetty config --project`, 2026-12-23)
 
 `zetty config set|unset|get|list --project <name or id>` reads and changes
-these settings through the running app, saving through
-`updateProjectSettings` like the sheet. Keys (`ProjectSettingKeys`): `name`,
+these settings through the running app: the core reports and plans the edit
+(`report_project`, `plan_project_edit`) and the app saves it, waiting for the
+save to report its error. Keys (the core's project descriptors): `name`,
 `color` (a palette id), `icon` (an SF Symbol that exists), `appearance`,
 `theme-dark`, `theme-light`, `preserve-sessions`, `notifications`,
 `auto-hibernate`, `account` (id or name), `prompt-agent`, `broadcast`,
@@ -130,7 +139,8 @@ buttons), `server-panes` and `server-project` (offered only where the sheet
 shows them). `follow` (or `unset`) clears an override. `list` masks env
 values (`••••`); only `get env.<NAME>` prints one; `--json` lists the
 palette as `color`'s choices. `layout clear` clears only the repo file's
-layout (the global default is Settings'). `server-project` reads
+layout (the global default is Settings'), and in a repo without
+`.zetty/project.json` it writes none. `server-project` reads
 `switching` while a switch the app started runs, and another `set` is refused
 until it ends (`AppDelegate.serverSwitchesRunning`). A project's sheet open
 refuses changes to it, so neither the sheet's Save nor the CLI silently

@@ -8,35 +8,38 @@ import ZettyServer
 /// checks first (Ghostty lines, key bindings) and then commits.
 extension AppDelegate {
     /// The one read on main, before the window (it needs the theme): the
-    /// core's snapshot, or the Swift reader while the core is not open.
+    /// core's snapshot, or the defaults when the core did not open.
     func loadConfigAtLaunch() -> AppConfig {
-        guard let core = agentCore else { return configStore.load() }
+        guard let core = agentCore else {
+            ZettyLog.lifecycle.error("config: the config core did not start, so the defaults apply")
+            return AppConfig()
+        }
         do {
             guard case .config(let snapshot) = try core.configWaiting(.loadConfig) else {
                 throw ServerError(message: "the core did not answer with the config")
             }
             configSnapshot = snapshot
-            return AppConfig(snapshot.config)
+            return snapshot.config
         } catch {
-            ZettyLog.lifecycle.error("config: launch read failed: \(String(describing: error))")
-            return configStore.load()
+            ZettyLog.lifecycle.error("config: launch read failed, so the defaults apply: \(String(describing: error))")
+            return AppConfig()
         }
     }
 
     /// The panes' Ghostty lines: the core's list (Zetty's defaults first,
-    /// then the user's), or the same built here while the core is not open.
+    /// then the user's), or Zetty's own while the core is not open.
     var ghosttyDirectives: [GhosttyDirective] {
         configSnapshot?.derived.ghosttyDirectives ?? (Self.directivesWithoutCore + appConfig.ghostty)
     }
 
     /// What only the app knows for checking a value.
-    func configContext() -> ConfigMirror.Context {
-        ConfigMirror.Context(
+    func configContext() -> Context {
+        Context(
             app: true,
             darkSchemes: ZColorScheme.darkSchemes.map(\.displayName),
             lightSchemes: ZColorScheme.lightSchemes.map(\.displayName),
             palette: ZTheme.projectPalette.map(\.id),
-            accounts: agentAccounts.accounts.map { ConfigMirror.Account(id: $0.id, name: $0.name) },
+            accounts: agentAccounts.accounts.map { Account(id: $0.id, name: $0.name) },
             agentIDs: SpawnableAgent.catalog.map(\.id))
     }
 
@@ -44,7 +47,7 @@ extension AppDelegate {
     /// e.g. the scheme switcher's pick. The core's snapshot is kept; the app
     /// is not reloaded, it already shows the change.
     func persistConfig(_ values: [(key: String, value: String)]) {
-        guard let core = agentCore else { return configStore.save(appConfig) }
+        guard let core = agentCore else { return ZettyLog.lifecycle.error("config: not saved: \(Self.noCore)") }
         let target = CoreTarget(app: self)
         let keys = values.map(\.key)
         core.config(.setValues(values: values, context: configContext())) { result in
@@ -55,8 +58,8 @@ extension AppDelegate {
     /// Saves one Ghostty line the app has already applied (a font change):
     /// planned, checked by libghostty, then committed, off main.
     func persistGhostty(key: String, value: String?) {
-        guard let core = agentCore else { return configStore.save(appConfig) }
-        let command = ConfigMirror.ConfigCommand(action: value == nil ? .unset : .set,
+        guard let core = agentCore else { return ZettyLog.lifecycle.error("config: not saved: \(Self.noCore)") }
+        let command = ConfigCommand(action: value == nil ? .unset : .set,
                                                  key: "ghostty.\(key)", value: value)
         let context = configContext()
         let target = CoreTarget(app: self)
@@ -100,9 +103,9 @@ extension AppDelegate {
     /// between. `snapshot` is nil when nothing changed (`current` equals the
     /// plan), and nothing is written. Waits for the core: never call it on
     /// main except where main already waited for its files (the socket).
-    nonisolated static func planAndCommit(_ command: ConfigMirror.ConfigCommand, core: AgentCore,
-                                          context: ConfigMirror.Context,
-                                          current: ConfigMirror.AppConfig?)
+    nonisolated static func planAndCommit(_ command: ConfigCommand, core: AgentCore,
+                                          context: Context,
+                                          current: AppConfig?)
         throws(SettingRefusal) -> (snapshot: ConfigSnapshot?, message: String) {
         func ask(_ request: ConfigRequest) throws(SettingRefusal) -> ConfigReply {
             do { return try core.configWaiting(request) } catch {
@@ -111,7 +114,7 @@ extension AppDelegate {
         }
         let key = command.key ?? ""
         for _ in 0..<2 {
-            let planned: ConfigMirror.Planned
+            let planned: Planned
             let seq: UInt64
             switch try ask(.planConfigEdit(command: command, context: context)) {
             case .configPlanned(let p, let s): planned = p; seq = s
@@ -172,7 +175,7 @@ extension AppDelegate {
     /// result committed with the file's seq; read again if the file changed
     /// in between. Off main; `done` (on main) gets the refusal, or nil once
     /// saved or when nothing changed.
-    func changeConfig(_ what: String, _ change: @escaping @Sendable (inout ConfigMirror.AppConfig) -> Void,
+    func changeConfig(_ what: String, _ change: @escaping @Sendable (inout AppConfig) -> Void,
                       done: @escaping @MainActor @Sendable (String?) -> Void) {
         guard let core = agentCore else { return MainActor.assumeIsolated { done(Self.noCore) } }
         let target = CoreTarget(app: self)
@@ -192,7 +195,7 @@ extension AppDelegate {
     }
 
     nonisolated private static func readChangeCommit(
-        _ what: String, _ change: (inout ConfigMirror.AppConfig) -> Void, core: AgentCore
+        _ what: String, _ change: (inout AppConfig) -> Void, core: AgentCore
     ) throws(SettingRefusal) -> ConfigSnapshot? {
         func ask(_ request: ConfigRequest) throws(SettingRefusal) -> ConfigReply {
             do { return try core.configWaiting(request) } catch {
@@ -231,12 +234,6 @@ extension AppDelegate {
         GhosttyDirective(key: "shell-integration", value: "zsh"),
         GhosttyDirective(key: "shell-integration-features", value: "ssh-env,ssh-terminfo"),
     ]
-}
-
-/// One value as the other side's type, through JSON: the socket's config
-/// types and the core's are the same JSON until the cut-over makes them one.
-func bridged<T: Encodable, U: Decodable>(_ value: T, as _: U.Type = U.self) throws -> U {
-    try JSONDecoder().decode(U.self, from: JSONEncoder().encode(value))
 }
 
 /// Where the core's events go: the app and its view controller, held

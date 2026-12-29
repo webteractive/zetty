@@ -85,7 +85,7 @@ Gotchas, all deliberate:
   environment, so `pair(for:)` emits no `env` directive at all and the pane
   inherits the process environment exactly as before accounts existed. It is
   collision-proof because `slug` cannot emit `@` (same trick as
-  `ProjectSettingsStore.homeKey`).
+  `CanonicalPath.homeKey`, `@home`).
 - **An unresolvable account id falls THROUGH** — pane → project → `@default` —
   so removing an account can never strand a pane. `WorkspaceModel
   .healAccountIDs(known:)` additionally clears dangling stamps on launch and

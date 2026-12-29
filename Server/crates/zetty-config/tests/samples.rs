@@ -166,6 +166,11 @@ fn requests() -> Vec<ConfigRequest> {
         ResolveLayout {
             root: "/Users/me/web".into(),
         },
+        ResolveTemplate {
+            template: template("api"),
+            root: "/Users/me/web".into(),
+            source: LayoutSource::GlobalDefault,
+        },
         WriteRepoLayout {
             root: "/Users/me/web".into(),
             template: Some(template(".")),

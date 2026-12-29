@@ -9,8 +9,8 @@ Conventions every spec below assumes (from [`CLAUDE.md`](../CLAUDE.md)):
 - Pure, testable logic lands in `Sources/ZettyCore/**` (no AppKit import);
   process IO and views land in `App/Sources/App/**`.
 - A new file under `App/Sources/` requires `mise exec -- tuist generate`.
-- A new config key **must** be added to `AppConfig`'s `switch` (around
-  `Sources/ZettyCore/Config/AppConfig.swift:214`). Forget it and the key is
+- A new config key **must** be added to the parser's `match` (the config
+  core's `Server/crates/zetty-config/src/app_config.rs`, `AppConfig::parse`). Forget it and the key is
   forwarded to ghostty, fails its all-or-nothing validation, and silently drops
   the *entire* custom config including the per-surface `command` — which
   strands preserved sessions into plain shells.

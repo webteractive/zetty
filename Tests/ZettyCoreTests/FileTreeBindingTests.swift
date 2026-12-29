@@ -23,10 +23,10 @@ import Testing
     #expect(configuration.issues.isEmpty)
 }
 
-/// An accepted `bind` line must survive a config persist.
+/// An accepted `bind` line, as the core hands it back after a save, still
+/// binds the file tree (the core's half: it keeps the line through a render).
 @Test func reboundToggleSurvivesARenderRoundTrip() {
-    let original = AppConfig.parse("bind = f toggle-file-tree")
-    let reparsed = AppConfig.parse(original.rendered())
+    let layer = KeyBindingConfiguration(lines: [KeyLine(key: "bind", value: "f toggle-file-tree")], passthrough: true)
     let chord = KeyChord.parse("f")!.normalized
-    #expect(reparsed.keybindings.prefixTable[chord] == .toggleFileTree)
+    #expect(layer.prefixTable[chord] == .toggleFileTree)
 }

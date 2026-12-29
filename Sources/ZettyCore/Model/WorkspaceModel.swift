@@ -59,7 +59,7 @@ public final class ProjectRuntime {
     /// The key under which this project's settings are stored. Home uses a
     /// reserved sentinel so it never shares an entry with a user `~` project.
     public var settingsKey: String {
-        isHome ? ProjectSettingsStore.homeKey : rootPath
+        isHome ? CanonicalPath.homeKey : rootPath
     }
 }
 
@@ -217,14 +217,14 @@ public final class WorkspaceModel {
     }
 
     /// The project rooted at `path`, compared through
-    /// `ProjectSettingsStore.canonicalKey` — the same key tile slots resolve
+    /// `CanonicalPath.canonicalKey` — the same key tile slots resolve
     /// by — so a trailing slash, a `..` or a symlink cannot mint a duplicate.
     /// Scratch terminals never match: they are rooted at home, and Home is the
     /// real project there.
     public func projectIndex(forRoot path: String) -> Int? {
-        let key = ProjectSettingsStore.canonicalKey(path)
+        let key = CanonicalPath.canonicalKey(path)
         return projects.firstIndex {
-            !$0.isScratch && ProjectSettingsStore.canonicalKey($0.rootPath) == key
+            !$0.isScratch && CanonicalPath.canonicalKey($0.rootPath) == key
         }
     }
 

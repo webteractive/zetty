@@ -113,52 +113,6 @@ private func turnsDetachKeyOffBeforeAttaching(_ script: String) -> Bool {
     #expect(orphans == ["zetty-deadbeef"])
 }
 
-@Test func configParsesNotificationKeys() {
-    #expect(AppConfig.parse("notify-sound = false").notifySound == false)
-    #expect(AppConfig.parse("notify-badge = false").notifyBadge == false)
-    #expect(AppConfig.parse("notify-system = false").notifySystem == false)
-    #expect(AppConfig.parse("").notifySound == true)    // defaults on
-    #expect(AppConfig.parse("").notifyBadge == true)
-    #expect(AppConfig.parse("").notifySystem == true)
-    // Reserved: must not leak into the ghostty passthrough.
-    #expect(AppConfig.parse("notify-sound = false\nnotify-badge = false\nnotify-system = false").ghostty.isEmpty)
-    // Round-trips through rendered().
-    let config = AppConfig(notifySound: false, notifyBadge: false, notifySystem: false)
-    #expect(AppConfig.parse(config.rendered()) == config)
-}
-
-@Test func configParsesPreserveSessions() {
-    #expect(AppConfig.parse("preserve-sessions = true").preserveSessions == true)
-    #expect(AppConfig.parse("preserve-sessions = false").preserveSessions == false)
-    #expect(AppConfig.parse("").preserveSessions == true)    // default on since zmx ships inside
-    // Reserved: must not leak into the ghostty passthrough.
-    #expect(AppConfig.parse("preserve-sessions = true").ghostty.isEmpty)
-    // Round-trips through rendered().
-    let config = AppConfig(preserveSessions: true)
-    #expect(AppConfig.parse(config.rendered()) == config)
-}
-
-@Test func configParsesRestoreScrollback() {
-    #expect(AppConfig.parse("restore-scrollback = false").restoreScrollback == false)
-    #expect(AppConfig.parse("restore-scrollback = true").restoreScrollback == true)
-    #expect(AppConfig.parse("").restoreScrollback == true)   // default on
-    // Reserved: must not leak into the ghostty passthrough.
-    #expect(AppConfig.parse("restore-scrollback = false").ghostty.isEmpty)
-    // Round-trips through rendered().
-    let config = AppConfig(restoreScrollback: false)
-    #expect(AppConfig.parse(config.rendered()) == config)
-}
-
-@Test func configParsesRestartRecovery() {
-    #expect(AppConfig.parse("").restartRecovery == true)
-    #expect(AppConfig.parse("zetty-restart-recovery = false").restartRecovery == false)
-    #expect(AppConfig.parse("zetty-restart-recovery = off").restartRecovery == false)
-    let rendered = AppConfig(restartRecovery: false).rendered()
-    #expect(rendered.contains("zetty-restart-recovery = false"))
-    // Reserved: must never reach ghostty (which would drop the whole config).
-    #expect(AppConfig.parse("zetty-restart-recovery = true").ghostty.isEmpty)
-}
-
 // MARK: - Restart snapshots
 
 @Test func attachCommandAppendsSnapshotPathAsFourthToken() {

@@ -151,26 +151,6 @@ private func parse(_ json: String) -> AgentUsage? {
 
 // MARK: - Config
 
-@Test func claudeModKeyIsZettysOwnAndDefaultsOn() {
-    #expect(AppConfig.parse("").claudeMod)
-    let off = AppConfig.parse("zetty-claude-mod = false")
-    #expect(!off.claudeMod)
-    // Never forwarded to ghostty, whose all-or-nothing validation would drop
-    // every custom setting with it.
-    #expect(!off.ghostty.contains { $0.key == "zetty-claude-mod" })
-    #expect(!off.unsupportedKeys.contains("zetty-claude-mod"))
-    #expect(AppConfig.parse(off.rendered()).claudeMod == false)
-}
-
-@Test func claudeToolsKeyIsZettysOwnAndDefaultsOn() {
-    #expect(AppConfig.parse("").claudeTools)
-    let off = AppConfig.parse("zetty-claude-tools = false")
-    #expect(!off.claudeTools)
-    #expect(off.claudeMod)   // the tools switch does not take the mod with it
-    #expect(!off.ghostty.contains { $0.key == "zetty-claude-tools" })
-    #expect(AppConfig.parse(off.rendered()).claudeTools == false)
-}
-
 // MARK: - Attention and failed turns
 
 @Test func agentUsageReadsTheAttentionMessageAsOneBoundedLine() throws {

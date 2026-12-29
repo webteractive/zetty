@@ -58,7 +58,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private let installer: HookInstaller
     private var switches: [(harness: Harness, control: NSSwitch)] = []
-    private let configURL = ConfigStore().fileURL
+    private let configURL = ConfigFileLocation.url()
 
     /// Every live surface ID (for orphaned-session diffing).
     private let liveSurfaceIDs: () -> [UUID]
@@ -211,11 +211,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     /// Changes the config as a whole (the key lines, the Ghostty lines, a
     /// value back to none), checked by the app before it is committed.
-    var onChangeConfig: ((String, @escaping @Sendable (inout ConfigMirror.AppConfig) -> Void,
+    var onChangeConfig: ((String, @escaping @Sendable (inout AppConfig) -> Void,
                           @escaping @MainActor @Sendable (String?) -> Void) -> Void)?
 
     /// Asks the config core a pure question (the Ghostty editor's lines).
     var pureConfig: ((ConfigRequest) -> ConfigReply?)?
+
+    /// Has the config core write the starter file (one is missing), so
+    /// "Open Config File" has something to open.
+    var seedConfigFile: (() -> Void)?
 
     /// Called with a directory picked for the Home project (the owner writes
     /// `zetty-home-path` and re-roots Home); the account's home means default.
@@ -1552,11 +1556,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - Config-backed controls
 
     /// The config as the core last read it (the app's snapshot), or the
-    /// file read here while the core is not open.
-    private var currentConfig: AppConfig {
-        if let snapshot = configSnapshotProvider?() { return AppConfig(snapshot.config) }
-        return ConfigStore(fileURL: configURL).load()
-    }
+    /// defaults while the core is not open (nothing can be saved then).
+    private var currentConfig: AppConfig { configSnapshotProvider?()?.config ?? AppConfig() }
+
+    /// What the core derived from that config: the editors' text, the
+    /// Home folder. Nil while the core is not open.
+    private var derived: Derived? { configSnapshotProvider?()?.derived }
 
     /// Saves one setting through the core, which writes nothing when the
     /// value is unchanged (a field commits on Enter AND on focus loss). The
@@ -1583,7 +1588,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private func refreshConfigControls() {
         let config = currentConfig
 
-        let home = config.resolvedHomePath(defaultHome: NSHomeDirectory())
+        let home = derived?.homePathResolved ?? NSHomeDirectory()
         homePathLabel.stringValue = Self.abbreviated(home)
         homePathLabel.toolTip = home
         homeDefaultButton.isHidden = config.homePath == nil
@@ -1624,16 +1629,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         highlightField.stringValue = config.viewerHighlightCommand
         viewerMaxField.stringValue = Self.megabytes(config.viewerMaxBytes)
 
-        prefixField.stringValue = config.prefixSourceValue ?? ""
+        let derived = self.derived
+        prefixField.stringValue = derived?.prefix ?? ""
         tmuxPassthroughSwitch.state = config.keybindings.passPrefixToMultiplexer ? .on : .off
         if bindingsTextView.string == loadedBindingsText {
-            bindingsTextView.string = config.bindingLinesText
+            bindingsTextView.string = derived?.bindingLinesText ?? ""
         }
-        loadedBindingsText = config.bindingLinesText
+        loadedBindingsText = derived?.bindingLinesText ?? ""
         if ghosttyTextView.string == loadedGhosttyText {
-            ghosttyTextView.string = config.ghosttyDirectivesText
+            ghosttyTextView.string = derived?.ghosttyText ?? ""
         }
-        loadedGhosttyText = config.ghosttyDirectivesText
+        loadedGhosttyText = derived?.ghosttyText ?? ""
     }
 
     private static func abbreviated(_ path: String) -> String {
@@ -1864,8 +1870,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
         panel.message = "Choose the directory new Home tabs and panes open in"
-        panel.directoryURL = URL(fileURLWithPath:
-            currentConfig.resolvedHomePath(defaultHome: NSHomeDirectory()))
+        panel.directoryURL = URL(fileURLWithPath: derived?.homePathResolved ?? NSHomeDirectory())
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let path = panel.url?.path else { return }
             self?.onSetHomeDirectory?(path)
@@ -1906,7 +1911,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 set("viewer-max-bytes", String(max(1, Int(megabytes * 1_048_576))))
             }
         case prefixField:
-            let result = KeyBindingConfiguration.editing(prefix: value, lines: currentConfig.bindingLinesText)
+            let result = KeyBindingConfiguration.editing(prefix: value, lines: derived?.bindingLinesText ?? "")
             guard result.issues.isEmpty else {
                 showStatus(bindingsStatus, issues: result.issues)
                 break
@@ -1919,7 +1924,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func applyBindings(_ sender: Any?) {
-        let result = KeyBindingConfiguration.editing(prefix: currentConfig.prefixSourceValue ?? "",
+        let result = KeyBindingConfiguration.editing(prefix: derived?.prefix ?? "",
                                                      lines: bindingsTextView.string)
         // Applied even with issues: the good lines land, the bad ones are named.
         loadedBindingsText = bindingsTextView.string   // keep the typed text on refresh
@@ -2073,8 +2078,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// or bundle id); when unset/unresolvable, the system default app for the
     /// file. Seeds the file first so there's something to open.
     @objc private func openConfig(_ sender: Any?) {
-        let store = ConfigStore(fileURL: configURL)
-        store.writeDefaultIfMissing()
+        if !FileManager.default.fileExists(atPath: configURL.path) { seedConfigFile?() }
         if let editor = currentConfig.editor, let appURL = EditorCatalog.resolve(editor) {
             NSWorkspace.shared.open([configURL], withApplicationAt: appURL,
                                     configuration: NSWorkspace.OpenConfiguration())

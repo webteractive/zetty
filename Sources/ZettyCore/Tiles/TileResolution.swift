@@ -25,7 +25,7 @@ public enum TileResolution {
         // first would shadow the others. A scratch slot resolves by tab id.
         let byRoot = Dictionary(
             projects.enumerated().filter { !$0.element.isScratch }.map {
-                (ProjectSettingsStore.canonicalKey($0.element.rootPath), $0.offset)
+                (CanonicalPath.canonicalKey($0.element.rootPath), $0.offset)
             },
             uniquingKeysWith: { first, _ in first })
 
@@ -40,7 +40,7 @@ public enum TileResolution {
             guard let slot else { return .empty }
             let owner = slot.scratch
                 ? scratchIndex(holding: slot.tabID)
-                : byRoot[ProjectSettingsStore.canonicalKey(slot.projectRoot)]
+                : byRoot[CanonicalPath.canonicalKey(slot.projectRoot)]
             guard let projectIndex = owner,
                   let tabIndex = projects[projectIndex].tabList.trees
                       .firstIndex(where: { $0.id == slot.tabID })
