@@ -123,3 +123,28 @@ private func chord(_ text: String) -> KeyChord { KeyChord.parse(text)!.normalize
     #expect(config.ghostty.isEmpty)
     #expect(!AppConfig.parse(config.rendered()).keybindings.passPrefixToMultiplexer)
 }
+
+// MARK: - From the core's key lines
+
+/// The core keeps the key layer as its file lines; the app builds the layer
+/// from them, and it must be the one the file parse built.
+@Test func linesBuildTheSameLayerTheFileDid() {
+    let text = """
+    prefix = ctrl+a
+    bind = x split-right
+    copy-bind = n copy-cursor-down
+    bind = nonsense
+    zetty-tmux-passthrough = false
+    """
+    let parsed = AppConfig.parse(text).keybindings
+    let lines = [
+        KeyLine(key: "prefix", value: "ctrl+a"),
+        KeyLine(key: "bind", value: "x split-right"),
+        KeyLine(key: "copy-bind", value: "n copy-cursor-down"),
+        KeyLine(key: "bind", value: "nonsense"),
+    ]
+    let built = KeyBindingConfiguration(lines: lines, passthrough: false)
+    #expect(built == parsed)
+    #expect(built.issues.contains { $0.contains("\"nonsense\"") }, "\(built.issues)")
+    #expect(!built.passPrefixToMultiplexer)
+}

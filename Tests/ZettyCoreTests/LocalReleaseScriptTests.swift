@@ -234,11 +234,11 @@ private func ownCrates(_ lock: String) -> [String: String] {
     #expect(toml.contains("[workspace.package]\nversion = \"9.8.7\"\n"))
     let lock = try String(contentsOf: dir.appendingPathComponent("Cargo.lock"), encoding: .utf8)
     let own = ownCrates(lock)
-    #expect(own.count == 7 && own.values.allSatisfy { $0 == "9.8.7" }, "\(own)")
+    #expect(own.count == 8 && own.values.allSatisfy { $0 == "9.8.7" }, "\(own)")
     let before = lockBefore.split(separator: "\n", omittingEmptySubsequences: false)
     let after = lock.split(separator: "\n", omittingEmptySubsequences: false)
     #expect(before.count == after.count)
-    #expect(zip(before, after).filter { $0 != $1 }.count == 7, "only our seven crates' version lines change")
+    #expect(zip(before, after).filter { $0 != $1 }.count == 8, "only our eight crates' version lines change")
 }
 
 @Test func setVersionRefusesWhatIsNotXYZ() throws {

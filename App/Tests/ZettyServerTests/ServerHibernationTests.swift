@@ -82,7 +82,11 @@ import Testing
         #expect(error?.code == "not_found", "\(String(describing: error))")
     }
 
-    @Test func settingsSentAreTheServersSettings() throws {
+    // zettyd reads the config file itself since core slice 2's Task 9: a
+    // pushed copy changes nothing. Task 14 replaces this with
+    // settingsArePushedOnlyToAServerThatDoesNotReadTheFile.
+    @Test(.disabled("zettyd reads the config file itself; replaced in core slice 2 Task 14"))
+    func settingsSentAreTheServersSettings() throws {
         let s = try ServerFixture(); defer { s.stop() }
         try ServerHibernation.setSettings(socket: s.serverSocket, values: ["hibernate-after": "2h"], timeout: 5)
         let reply = try ServerConnection(socket: s.serverSocket, client: "test").request(["type": "get_settings"])

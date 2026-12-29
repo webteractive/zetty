@@ -62,14 +62,23 @@ extension AgentCore {
         public var transfersDir: String
         public var appAccounts: String
         public var serverAccounts: String
+        /// The user's config file; nil for the usual place
+        /// (`ZETTY_CONFIG_FILE`, else `~/.config/zetty/config`).
+        public var configFile: String?
+        /// The app's support folder (project settings, layouts, trust); nil
+        /// for the usual place.
+        public var appSupport: String?
         public init(home: String, handoffsDir: String, transfersDir: String,
-                    appAccounts: String, serverAccounts: String) {
+                    appAccounts: String, serverAccounts: String,
+                    configFile: String? = nil, appSupport: String? = nil) {
             self.home = home; self.handoffsDir = handoffsDir; self.transfersDir = transfersDir
             self.appAccounts = appAccounts; self.serverAccounts = serverAccounts
+            self.configFile = configFile; self.appSupport = appSupport
         }
         enum CodingKeys: String, CodingKey {
             case home, handoffsDir = "handoffs_dir", transfersDir = "transfers_dir"
             case appAccounts = "app_accounts", serverAccounts = "server_accounts"
+            case configFile = "config_file", appSupport = "app_support"
         }
     }
 
@@ -793,9 +802,12 @@ public enum HostReply: Codable, Sendable, Equatable {
 private final class CoreSink {
     let host: @Sendable (HostRequest) -> HostReply
     let onEvent: @Sendable (CoreEvent) -> Void
-    init(host: @escaping @Sendable (HostRequest) -> HostReply, onEvent: @escaping @Sendable (CoreEvent) -> Void) {
+    let onConfigEvent: (@Sendable (Data) -> Void)?
+    init(host: @escaping @Sendable (HostRequest) -> HostReply, onEvent: @escaping @Sendable (CoreEvent) -> Void,
+         onConfigEvent: (@Sendable (Data) -> Void)?) {
         self.host = host
         self.onEvent = onEvent
+        self.onConfigEvent = onConfigEvent
     }
 }
 
@@ -818,7 +830,14 @@ private let answerHost: zcore_host_call = { ctx, request in
 private let deliverEvent: zcore_on_event = { ctx, event in
     guard let ctx, let event else { return }
     let sink = Unmanaged<CoreSink>.fromOpaque(ctx).takeUnretainedValue()
-    guard let e = try? JSONDecoder().decode(CoreEvent.self, from: Data(String(cString: event).utf8)) else { return }
+    let data = Data(String(cString: event).utf8)
+    // The config core's events go to the app as they came; its types live
+    // beside the app's config, not here.
+    if let type = jsonType(data), AgentCore.configEventTypes.contains(type) {
+        sink.onConfigEvent?(data)
+        return
+    }
+    guard let e = try? JSONDecoder().decode(CoreEvent.self, from: data) else { return }
     sink.onEvent(e)
 }
 
@@ -847,10 +866,13 @@ public final class AgentCore: @unchecked Sendable {
     private var inFlight = 0
     private let sink: Unmanaged<CoreSink>
 
+    /// `onConfigEvent` hears the config core's events (a changed config
+    /// file) as their JSON.
     public init(config: Config, host: @escaping @Sendable (HostRequest) -> HostReply,
-                onEvent: @escaping @Sendable (CoreEvent) -> Void) throws {
+                onEvent: @escaping @Sendable (CoreEvent) -> Void,
+                onConfigEvent: (@Sendable (Data) -> Void)? = nil) throws {
         let json = String(decoding: try JSONEncoder().encode(config), as: UTF8.self)
-        let sink = Unmanaged.passRetained(CoreSink(host: host, onEvent: onEvent))
+        let sink = Unmanaged.passRetained(CoreSink(host: host, onEvent: onEvent, onConfigEvent: onConfigEvent))
         var error: UnsafeMutablePointer<CChar>?
         guard let core = zcore_open(json, answerHost, deliverEvent, sink.toOpaque(), &error) else {
             // No core was made, so the callbacks never run.
@@ -930,14 +952,14 @@ public final class AgentCore: @unchecked Sendable {
     }
 
     /// The handle for one call, counted, or nil once closing.
-    private func enter() -> OpaquePointer? {
+    func enter() -> OpaquePointer? {
         state.lock(); defer { state.unlock() }
         guard !closing, let core else { return nil }
         inFlight += 1
         return core
     }
 
-    private func leave() {
+    func leave() {
         state.lock(); defer { state.unlock() }
         inFlight -= 1
         if inFlight == 0 { state.broadcast() }
