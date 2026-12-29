@@ -236,3 +236,26 @@ fn a_running_app_keeps_the_file_to_itself() {
     );
     assert!(!s.config_file().exists());
 }
+
+/// A value or name carrying a terminal escape prints as text, never as the
+/// escape (the file and a project's name are not the CLI's to trust).
+#[test]
+fn control_characters_never_reach_the_terminal() {
+    let s = plain();
+    std::fs::create_dir_all(s.config_file().parent().unwrap()).unwrap();
+    std::fs::write(s.config_file(), "editor = Zed\u{1b}[2J\u{7}\n").unwrap();
+    for args in [&["get", "editor"][..], &["list"]] {
+        let out = ok(config(&s, args));
+        assert!(
+            !out.contains('\u{1b}') && !out.contains('\u{7}'),
+            "{args:?}: {out:?}"
+        );
+        assert!(out.contains("editor"), "{out:?}");
+    }
+    // The message a set prints quotes the value it was given.
+    let out = ok(config(&s, &["set", "editor", "Zed\u{1b}]0;owned\u{7}"]));
+    assert!(!out.contains('\u{1b}') && !out.contains('\u{7}'), "{out:?}");
+    // JSON escapes them itself, so scripts still get the exact value.
+    let got = json(config(&s, &["get", "--json", "editor"]));
+    assert_eq!(got["settings"][0]["value"], "Zed\u{1b}]0;owned\u{7}");
+}

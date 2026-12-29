@@ -22,6 +22,7 @@ use zetty_model::{Project, Workspace};
 
 use crate::client::{CliError, EXIT_ERROR, EXIT_USAGE};
 use crate::handoff::ServerView;
+use crate::output::printable_text;
 
 fn refused(refusal: SettingRefusal) -> CliError {
     CliError::new(EXIT_ERROR, refusal.0)
@@ -56,9 +57,15 @@ pub fn run(
         }
         None => app_config(&command, paths)?,
     };
+    // Values and names come from files and other people's projects: never
+    // let one write to the terminal. JSON escapes them itself.
     Ok(match &report.message {
-        Some(message) if !json => format!("{message}\n"),
-        _ => format!("{}\n", render(&report, json, command.action)),
+        Some(message) if !json => format!("{}\n", printable_text(message)),
+        _ if !json => format!(
+            "{}\n",
+            printable_text(&render(&report, false, command.action))
+        ),
+        _ => format!("{}\n", render(&report, true, command.action)),
     })
 }
 
