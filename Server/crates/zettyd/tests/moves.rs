@@ -454,3 +454,50 @@ fn the_landing_counts_files_as_the_plan_did() {
     let (_, summary) = send(&p.one.1, "zetty-two", &a, "m-count").unwrap();
     assert_eq!(summary["files"], 2, "{summary}");
 }
+
+// Two-Mac run 2026-12-29: Zetty quit mid-send and zettyd sent on, with no
+// app left to park this copy or open the other: the work ended up live in
+// both. A send whose app goes away before the landing is given up, the
+// target left as it was, and the move can be run again.
+#[test]
+fn a_send_whose_app_goes_away_is_given_up() {
+    // 1 MiB chunks: an 8 MiB send takes 1.6 s that the test outlasts.
+    let p = Pair::with_both(&[("ZETTY_TEST_MOVE_CHUNK_DELAY_MS", "200")], &[]);
+    let a = p.home_one.join("notes");
+    plain(&a);
+    std::fs::write(a.join("big.bin"), vec![7u8; 8 << 20]).unwrap();
+    {
+        let mut c = conn(&p.one.1);
+        c.set_timeout(Some(Duration::from_secs(60))).unwrap();
+        c.send(&Frame::Control(Msg::MoveSend {
+            id: "m-quit".into(),
+            root: a.display().to_string(),
+            peer: "zetty-two".into(),
+            manifest: json!({"version": 1, "agents": []}),
+        }))
+        .unwrap();
+        loop {
+            match c.recv().unwrap() {
+                Some(Frame::Control(Msg::MoveProgress { sent, .. })) if sent > 0 => break,
+                Some(Frame::Control(Msg::MoveProgress { .. })) => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    } // the app quits
+    let b = p.home_two.join("notes");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!b.exists(), "nothing lands");
+    let deadline = Instant::now() + T;
+    while !staging_left(&b).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "staging kept: {:?}",
+            staging_left(&b)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The work is still here, and moves when asked again.
+    assert!(a.join("big.bin").exists());
+    send(&p.one.1, "zetty-two", &a, "m-again").unwrap();
+    assert_eq!(read(&b.join("f.txt")), "f\n");
+}

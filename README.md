@@ -444,7 +444,8 @@ Move it back the same way from the other Mac.
 - If the move fails after the briefs, the agents restart here from them. If
   the link drops and it may have moved, the project is parked here: check the
   other Mac, then `zetty move --resume api` (or **Resume Here**) if it
-  didn't arrive. The same holds if Zetty quits mid-move.
+  didn't arrive. The same holds if Zetty quits mid-move: a move whose files
+  were still on their way is given up, and nothing lands there.
 - `--json` answers one object (`outcome`, `path`, per-pane results, what
   didn't move, `next`); exit 0 moved, 1 refused or failed, 3 uncertain.
   Running programs (a dev server) don't move: their panes open as shells.

@@ -64,7 +64,15 @@ have moved; check <Mac>").
   The row shows "Moving to …" while the move runs, from the CLI too
   (`projectsMoving`, set by the driver), which hides that mark until it
   stops (final review 2026-12-29). The CLI going away does not stop a move:
-  zettyd finishes it and the app parks it.
+  zettyd finishes it and the app parks it. **The app going away does**, up
+  to the landing: zettyd marks it gone when a progress or heartbeat post
+  fails, and `send::run` stops before `MoveLand` (`APP_GONE`), dropping the
+  link so the target discards its staging. Past the landing it finishes.
+  Without this, an app quit mid-send left zettyd sending with nothing to
+  park this copy or open the other, and "Resume Here" made the work live on
+  both Macs (two-Mac run, 2026-12-29). The CLI that loses the app after
+  asking for a move answers `uncertain`, exit 3 (`ControlCLI.noResponse`);
+  a plan, a resume, or an app it never reached is a plain failure.
 - **A failure after the briefs restarts the agents here** from their briefs
   (`launchLine` typed into the shell the brief left), the mark written
   before the send is cleared (`.clearMark`), and the project stays awake;

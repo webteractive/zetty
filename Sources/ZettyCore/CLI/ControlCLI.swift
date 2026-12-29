@@ -300,6 +300,10 @@ public enum ControlCLI {
     /// share it.
     @TaskLocal static var environment: [String: String]?
 
+    /// A request that went out and got no answer: the app quit, crashed or
+    /// timed out with it in hand.
+    static let noResponse = "no response from zetty (timed out or connection closed)"
+
     /// Where help text goes for the current task; nil means stdout.
     @TaskLocal public static var helpOutput: HelpSink?
 
@@ -1717,8 +1721,16 @@ public enum ControlCLI {
             request = .moveProject(project: project, to: to, dryRun: dryRun, force: force,
                                    brief: brief, asker: asker)
         }
-        let response = transport.map { $0.send(request) }
+        var response = transport.map { $0.send(request) }
             ?? socketRoundTrip(request, timeout: ProjectMove.callLimit + 30)
+        // The app went quiet after a move was asked of it (it quit, or
+        // crashed): the move was under way and may have landed. A plan or a
+        // resume moves nothing, and an app never reached was never asked.
+        if case .error(let message) = response, message == noResponse, !resume, !dryRun, let to {
+            response = .move(MoveOutcome(outcome: "uncertain", project: project, from: "", to: to,
+                                         reason: "Zetty stopped answering mid-move",
+                                         next: "zetty move --resume \(project)"))
+        }
         switch response {
         case .move(let outcome):
             if json {
@@ -2822,9 +2834,7 @@ public enum ControlCLI {
         let sent = ControlSocketIO.writeAll(Array(out.utf8), to: fd, timeout: timeout)
         // No size cap: a `capture` or `status --json` reply can be large.
         guard let line = ControlSocketIO.readLine(from: fd, timeout: timeout, limit: .max) else {
-            return .error(sent
-                ? "no response from zetty (timed out or connection closed)"
-                : "cannot send request to zetty (timed out or connection closed)")
+            return .error(sent ? noResponse : "cannot send request to zetty (timed out or connection closed)")
         }
         guard let response = try? ControlWire.decodeResponse(line) else {
             return .error("malformed response from app")

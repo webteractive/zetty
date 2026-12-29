@@ -52,10 +52,31 @@ fn drop_after() -> Option<u64> {
     }
 }
 
+/// Debug builds only: a pause after each chunk sent, so a test can act
+/// mid-send.
+fn chunk_delay() -> Option<std::time::Duration> {
+    if cfg!(debug_assertions) {
+        std::env::var("ZETTY_TEST_MOVE_CHUNK_DELAY_MS")
+            .ok()?
+            .parse()
+            .ok()
+            .map(std::time::Duration::from_millis)
+    } else {
+        None
+    }
+}
+
+/// Why a send stopped when the app that asked for it went away.
+const APP_GONE: &str = "the app that started the move went away; nothing landed";
+
+/// `progress` posts how far the send is, and answers whether the app that
+/// asked for it is still there: once it is gone, the send stops before the
+/// landing, since nothing would park this copy or open the other (two-Mac
+/// run, 2026-12-29).
 pub fn run(
     link: &mut Link,
     ask: Ask<'_>,
-    progress: &mut dyn FnMut(u64, u64, u64),
+    progress: &mut dyn FnMut(u64, u64, u64) -> bool,
 ) -> Result<Done, String> {
     if !super::valid_id(ask.id) {
         return Err("not a move id".to_owned());
@@ -167,6 +188,7 @@ pub fn run(
                 })));
             }
             let limit = drop_after();
+            let delay = chunk_delay();
             let (mut sent, mut done_files) = (0u64, 0u64);
             let mut buf = vec![0u8; CHUNK];
             for e in sending {
@@ -194,10 +216,17 @@ pub fn run(
                     if limit.is_some_and(|l| sent >= l) {
                         return Err("the link dropped (test)".to_owned());
                     }
-                    progress(sent, total, done_files);
+                    if let Some(pause) = delay {
+                        std::thread::sleep(pause);
+                    }
+                    if !progress(sent, total, done_files) {
+                        return Err(APP_GONE.to_owned());
+                    }
                 }
                 done_files += 1;
-                progress(sent, total, done_files);
+                if !progress(sent, total, done_files) {
+                    return Err(APP_GONE.to_owned());
+                }
             }
             mark = source_git.as_ref().map(|g| GitMark {
                 head: g.head.clone(),
@@ -260,7 +289,9 @@ pub fn run(
                 }
                 link.send_bytes(&buf[..n]).map_err(|e| e.to_string())?;
                 sent += n as u64;
-                progress(sent, size, 0);
+                if !progress(sent, size, 0) {
+                    return Err(APP_GONE.to_owned());
+                }
             }
             if sent != size {
                 return Err("the bundle changed while it was sent".to_owned());
@@ -383,7 +414,7 @@ mod tests {
             manifest: Value::Null,
             plan_only: false,
         };
-        let err = match run(&mut link, ask, &mut |_, _, _| {}) {
+        let err = match run(&mut link, ask, &mut |_, _, _| true) {
             Err(e) => e,
             Ok(_) => panic!("a git probe for a plain folder was followed"),
         };

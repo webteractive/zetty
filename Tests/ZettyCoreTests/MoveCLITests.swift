@@ -107,3 +107,22 @@ private func briefFile(_ text: String) throws -> URL {
     #expect(ServerAppCalls.plan(verb: "move", argv: ["api", "--to", "mini"], cwd: nil, pane: "p1", origin: "local")
         == .run(arguments: ["move", "api", "--to", "mini", "--asker", "p1"], cwd: nil))
 }
+
+/// Two-Mac run 2026-12-29: Zetty quit mid-move and the CLI said "no response"
+/// with exit 1, as if nothing had happened. The move was under way: it may
+/// have landed, so the answer is uncertain (3). An app it never reached is
+/// still a plain failure.
+@Test func anAppThatGoesQuietMidMoveIsUncertain() {
+    func run(_ response: ControlResponse, _ arguments: [String]) -> Int32 {
+        ControlCLI.$environment.withValue([:]) {
+            ControlCLI.$transport.withValue(ControlTransport { _ in response }) { ControlCLI.run(arguments) }
+        }
+    }
+    let quiet = ControlResponse.error(ControlCLI.noResponse)
+    #expect(run(quiet, ["move", "api", "--to", "mini"]) == 3)
+    #expect(run(quiet, ["move", "api", "--to", "mini", "--json"]) == 3)
+    // Nothing moves in a plan or a resume.
+    #expect(run(quiet, ["move", "api", "--to", "mini", "--dry-run"]) == 1)
+    #expect(run(quiet, ["move", "--resume", "api"]) == 1)
+    #expect(run(.error("cannot reach zetty at /x — is the app running?"), ["move", "api", "--to", "mini"]) == 1)
+}

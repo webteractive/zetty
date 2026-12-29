@@ -987,7 +987,7 @@ async fn move_against(
     root: String,
     manifest: serde_json::Value,
     plan_only: bool,
-    mut progress: impl FnMut(u64, u64, u64) + Send + 'static,
+    mut progress: impl FnMut(u64, u64, u64) -> bool + Send + 'static,
 ) -> Result<crate::moves::send::Done, String> {
     let Some(home) = home_dir() else {
         return Err("this server has no home folder".to_owned());
@@ -1038,7 +1038,7 @@ async fn move_plan(state: &Arc<State>, root: String, peer: String) -> Msg {
         root,
         serde_json::Value::Null,
         true,
-        |_, _, _| {},
+        |_, _, _| true,
     )
     .await
     {
@@ -1096,6 +1096,10 @@ async fn run_move(state: &Arc<State>, take: MoveTake, stream: UnixStream) {
                 (0u64, 0u64, 0u64),
             )));
             let beat_posted = posted.clone();
+            // Set when a post fails: the app that asked has gone, and the
+            // send stops before the landing (`send::run`).
+            let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let beat_gone = gone.clone();
             let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let beat_done = done.clone();
             let every = move_heartbeat();
@@ -1112,17 +1116,25 @@ async fn run_move(state: &Arc<State>, take: MoveTake, stream: UnixStream) {
                     if p.1.elapsed() >= every {
                         let (sent, total, files) = p.2;
                         p.1 = std::time::Instant::now();
-                        let _ = p.0.send(Msg::MoveProgress { sent, total, files });
+                        if p.0.send(Msg::MoveProgress { sent, total, files }).is_err() {
+                            beat_gone.store(true, Ordering::Release);
+                        }
                     }
                 }
             });
             let progress = move |sent: u64, total: u64, files: u64| {
-                let Ok(mut p) = posted.lock() else { return };
+                use std::sync::atomic::Ordering;
+                let Ok(mut p) = posted.lock() else {
+                    return !gone.load(Ordering::Acquire);
+                };
                 p.2 = (sent, total, files);
                 if p.1.elapsed() >= Duration::from_millis(200) || sent == total {
                     p.1 = std::time::Instant::now();
-                    let _ = p.0.send(Msg::MoveProgress { sent, total, files });
+                    if p.0.send(Msg::MoveProgress { sent, total, files }).is_err() {
+                        gone.store(true, Ordering::Release);
+                    }
                 }
+                !gone.load(Ordering::Acquire)
             };
             let moved = move_against(state, &peer, id, root, manifest, false, progress).await;
             done.store(true, std::sync::atomic::Ordering::Release);
