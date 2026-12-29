@@ -2373,7 +2373,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             transfersDir: "\(home)/.zetty/transfers",
             appAccounts: appSupportDirectory.appendingPathComponent("agent-accounts.json").path,
             serverAccounts: "\(serverState)/accounts.json")
-        let host = ZmxPaneHost()
+        var host = ZmxPaneHost()
+        host.window = WindowHost(
+            core: { [weak self] in self?.agentCore },
+            window: { [weak tvc] in tvc?.view.window })
         do {
             let core = try AgentCore(config: config, host: { host.answer($0) }, onEvent: { [weak tvc] event in
                 switch event {

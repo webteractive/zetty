@@ -5,9 +5,11 @@ import ZettyServer
 /// Answers the agent core (`AgentCore`) about the app's zmx panes: the
 /// process table, a session's shell, its screen, typing into it, and
 /// SIGTERM to an agent. Each call blocks for at most `timeout`: it runs on
-/// the core's threads, never the main one.
+/// the core's threads, never the main one. The config core's window
+/// requests go to `window`.
 struct ZmxPaneHost {
     var zmxPath: String? = ZmxRunner.locate()
+    var window: WindowHost?
     var timeout: TimeInterval = 2
     /// The most of a screen the core reads (its `compact::SCREEN_READ`).
     static let screenTail = 64 * 1024
@@ -50,6 +52,8 @@ struct ZmxPaneHost {
             return .sent(ok: ZmxRunner.send(session: session, text: text, zmxPath: zmxPath, timeout: timeout))
         case .kill(let pid):
             return .killed(ok: pid > 1 && Darwin.kill(pid, SIGTERM) == 0)
+        case .window(let ask, let request):
+            return window?.answer(request, ask: ask) ?? .notShown
         }
     }
 }

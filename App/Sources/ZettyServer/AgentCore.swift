@@ -732,8 +732,12 @@ public enum HostRequest: Codable, Sendable, Equatable {
     case send(session: String, text: String)
     /// SIGTERM to a process.
     case kill(pid: Int32)
+    /// Show the config core's window request (its JSON: a `WindowRequest`
+    /// in ZettyCore); the person's answer is sent later as `window_answer`
+    /// with this `ask`.
+    case window(ask: UInt64, request: JSONValue)
 
-    enum K: String, CodingKey { case type, session, text, pid }
+    enum K: String, CodingKey { case type, session, text, pid, ask, request }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -744,6 +748,8 @@ public enum HostRequest: Codable, Sendable, Equatable {
         case "screen": self = .screen(session: try c.decode(String.self, forKey: .session))
         case "send": self = .send(session: try c.decode(String.self, forKey: .session), text: try c.decode(String.self, forKey: .text))
         case "kill": self = .kill(pid: try c.decode(Int32.self, forKey: .pid))
+        case "window":
+            self = .window(ask: try c.decode(UInt64.self, forKey: .ask), request: try c.decode(JSONValue.self, forKey: .request))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "no host request \(type)")
         }
@@ -758,6 +764,8 @@ public enum HostRequest: Codable, Sendable, Equatable {
         case .send(let s, let text):
             try c.encode("send", forKey: .type); try c.encode(s, forKey: .session); try c.encode(text, forKey: .text)
         case .kill(let pid): try c.encode("kill", forKey: .type); try c.encode(pid, forKey: .pid)
+        case .window(let ask, let request):
+            try c.encode("window", forKey: .type); try c.encode(ask, forKey: .ask); try c.encode(request, forKey: .request)
         }
     }
 }
@@ -768,6 +776,10 @@ public enum HostReply: Codable, Sendable, Equatable {
     case screen(vt: String?)
     case sent(ok: Bool)
     case killed(ok: Bool)
+    /// A window request is on screen; its answer follows.
+    case shown
+    /// A window request could not be shown: the core declines it.
+    case notShown
 
     enum K: String, CodingKey { case type, output, pid, vt, ok }
 
@@ -780,6 +792,8 @@ public enum HostReply: Codable, Sendable, Equatable {
         case "screen": self = .screen(vt: try c.decodeIfPresent(String.self, forKey: .vt))
         case "sent": self = .sent(ok: try c.decode(Bool.self, forKey: .ok))
         case "killed": self = .killed(ok: try c.decode(Bool.self, forKey: .ok))
+        case "shown": self = .shown
+        case "not_shown": self = .notShown
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "no host reply \(type)")
         }
@@ -793,6 +807,8 @@ public enum HostReply: Codable, Sendable, Equatable {
         case .screen(let vt): try c.encode("screen", forKey: .type); try c.encodeIfPresent(vt, forKey: .vt)
         case .sent(let ok): try c.encode("sent", forKey: .type); try c.encode(ok, forKey: .ok)
         case .killed(let ok): try c.encode("killed", forKey: .type); try c.encode(ok, forKey: .ok)
+        case .shown: try c.encode("shown", forKey: .type)
+        case .notShown: try c.encode("not_shown", forKey: .type)
         }
     }
 }
