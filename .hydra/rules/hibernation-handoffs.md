@@ -9,6 +9,8 @@ paths:
     - "Server/crates/zetty-model/src/prompt_box.rs"
     - "App/Sources/App/Handoff*.swift"
     - "App/Sources/App/TerminalViewController+Handoffs.swift"
+    - "App/Sources/App/TerminalViewController+ServerHibernation.swift"
+    - "App/Sources/ZettyServer/ServerHibernation.swift"
 commands:
     - "zetty hibernate"
     - "zetty wake"
@@ -45,7 +47,12 @@ putting away, the records cache, the wake-line holds) and `HandoffBanner`.
 The prompt-box fixtures live in
 `Server/crates/zetty-model/tests/fixtures/promptbox`. `hibernate-after`'s rules are the agent
 core's `auto_hibernate.rs`, which zettyd's own timer runs for server projects
-(`zetty-server.md`, "Settings and hibernate-after").
+(`zetty-server.md`, "Settings and hibernate-after"). A Server Project's
+hibernation is zettyd's once the app has handed it over (`zetty-server.md`,
+"The app hands a Server Project's hibernation over"): the app asks zettyd
+and mirrors its feed (`TerminalViewController+ServerHibernation.swift`),
+with no boot cover (zettyd types the wake line) and the waiting handoffs
+read through `GetHandoffs`.
 Needs `preserve-sessions` (`handoffsEnabled`); without zmx both hibernation and
 `hibernate-after` behave as they did before.
 

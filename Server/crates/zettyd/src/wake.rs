@@ -427,6 +427,26 @@ pub async fn delete_handoff(state: &Arc<State>, pane: &str) -> Msg {
     }
 }
 
+/// `GetHandoffs`: the project's records, as the bridge writes them.
+pub async fn handoffs_of(state: &Arc<State>, project: &str) -> Msg {
+    let Some(id) = Id::parse(project) else {
+        return error(ErrorCode::BadName, format!("not a project id: {project}"));
+    };
+    let records: RecordStore = hibernate::store(&state.state_root);
+    let project = id.to_string();
+    let found = tokio::task::spawn_blocking(move || {
+        records
+            .all()
+            .into_iter()
+            .filter(|r| r.project.as_deref() == Some(project.as_str()))
+            .filter_map(|r| serde_json::to_value(&r).ok())
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    Msg::HandoffList { records: found }
+}
+
 /// At start: a wake line a stopped zettyd had not typed yet is typed now,
 /// once, into each awake pane whose record is on its way back (W3). An
 /// agent already in front is left alone.

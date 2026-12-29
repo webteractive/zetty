@@ -1254,6 +1254,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             start,
         } => crate::wake::wake_pane(state, &project, &pane, &start).await,
         Msg::DeleteHandoff { pane } => crate::wake::delete_handoff(state, &pane).await,
+        Msg::GetHandoffs { project } => crate::wake::handoffs_of(state, &project).await,
         Msg::Hibernate {
             project,
             handoff,

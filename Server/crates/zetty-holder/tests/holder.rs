@@ -1320,3 +1320,61 @@ fn a_one_shot_send_does_not_stamp_last_input() {
     view.output_until("typed by an agent");
     assert_eq!(view.info().last_input_unix_ms, None);
 }
+
+// A view gaining or losing focus writes `ESC [ I` / `ESC [ O` to a program
+// that asked for focus reports (Claude does). The terminal sends those when
+// the app redraws or moves focus, not because a person typed: stamped, they
+// called off a hibernate the app had just asked for (2026-12-29).
+#[test]
+fn a_focus_report_alone_does_not_stamp_last_input() {
+    let (h, _tmp) = start("exec cat");
+    let mut view = Client::connect(&h);
+    view.attach();
+    view.input(b"\x1b[O\x1b[I");
+    view.input(b"after\n");
+    view.output_until("after");
+    let typed = view
+        .info()
+        .last_input_unix_ms
+        .expect("the typed line stamps");
+    // A stamp in the same millisecond could not be told apart.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let mut other = Client::connect(&h);
+    other.attach();
+    other.input(b"\x1b[I");
+    other.input(b"\x1b[O");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(view.info().last_input_unix_ms, Some(typed));
+}
+
+// A program's queries are answered by the terminal through the view: the
+// device attributes, a size report, a colour, a mode. Those answers are the
+// terminal's, not a person's; stamped, they called off a hibernate the
+// moment Claude redrew (2026-12-29). A key, an arrow included, still counts.
+#[test]
+fn a_terminal_reply_alone_does_not_stamp_last_input() {
+    let (h, _tmp) = start("exec cat");
+    let mut view = Client::connect(&h);
+    view.attach();
+    for reply in [
+        &b"\x1b[?62;22;52c"[..],
+        b"\x1b[6;37;17t",
+        b"\x1b[12;40R",
+        b"\x1b[?2026;2$y",
+        b"\x1b[?1u",
+        b"\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\",
+        b"\x1b]10;rgb:ffff/ffff/ffff\x07",
+        b"\x1bP>|ghostty 1.2\x1b\\",
+        b"\x1b[O\x1b[?62;22;52c\x1b[I",
+    ] {
+        view.input(reply);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(view.info().last_input_unix_ms, None);
+    view.input(b"\x1b[A");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        view.info().last_input_unix_ms.is_some(),
+        "an arrow key is a person"
+    );
+}

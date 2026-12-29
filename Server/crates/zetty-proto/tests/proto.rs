@@ -205,6 +205,12 @@ fn agent_core_messages_round_trip() {
             start: "handoff:q".into(),
         },
         Msg::DeleteHandoff { pane: "q".into() },
+        Msg::GetHandoffs {
+            project: "p".into(),
+        },
+        Msg::HandoffList {
+            records: vec![serde_json::json!({"surface": "q"})],
+        },
         Msg::SetSettings {
             values: [("hibernate-after".to_owned(), "2h".to_owned())].into(),
         },

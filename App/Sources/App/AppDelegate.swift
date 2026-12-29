@@ -86,6 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private(set) var agentCore: AgentCore?
     /// zettyd's agent statuses for server panes, while Server Panes is on.
     private var serverAgentFeed: ServerAgentFeed?
+    /// What is on screen and used, told to zettyd on a connection of its own.
+    private var serverUseReporter: ServerUseReporter?
+    /// A handover to zettyd is out (`handOverHibernation`).
+    private var handingOverHibernation = false
     /// Every pane in the workspace at launch, and the zmx migration's
     /// replacements of them: each keeps the path it had (its zmx session or a
     /// plain shell); only panes made since may start on the server
@@ -379,7 +383,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tvc.onSetBroadcastScope = { [weak self] project, scope in
             self?.setBroadcastScope(scope, for: project)
         }
-        tvc.onActiveProjectChanged = { [weak self] in self?.applyThemeForActiveProject() }
+        tvc.onActiveProjectChanged = { [weak self] in
+            self?.applyThemeForActiveProject()
+            self?.terminalViewController?.reportServerUse(throttled: false)
+        }
         tvc.viewerSettingsProvider = { [weak self] in
             let config = self?.appConfig ?? AppConfig()
             return (config.viewerHighlightCommand, config.viewerMaxBytes)
@@ -2409,11 +2416,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard appConfig.serverEnabled else {
             serverAgentFeed?.stop()
             serverAgentFeed = nil
+            serverUseReporter?.stop()
+            serverUseReporter = nil
+            terminalViewController?.serverOwnsHibernation = false
+            terminalViewController?.onServerUse = nil
             return
+        }
+        // At every config change too: zettyd runs Server Projects' agent
+        // features with the app's settings.
+        handOverHibernation()
+        if serverUseReporter == nil {
+            let reporter = ServerUseReporter(socket: serverPanes.socket)
+            serverUseReporter = reporter
+            terminalViewController?.onServerUse = { [weak self] shown, used, periodic in
+                reporter.report(onScreen: shown, used: used)
+                if periodic { self?.handOverHibernation() }
+            }
         }
         guard serverAgentFeed == nil else { return }
         serverAgentFeed = ServerAgentFeed(socket: serverPanes.socket, client: "zetty-app") { [weak self] update in
             DispatchQueue.main.async { self?.terminalViewController?.applyServerAgentUpdate(update) }
+        }
+    }
+
+    /// Hands Server Projects' hibernation to zettyd (`OwnHibernation`) with
+    /// the settings it runs it by (`SetSettings`), off main. Again at each
+    /// minute's pass and config change: a zettyd restarted since has
+    /// forgotten both, and until it has them the app's core runs them.
+    private func handOverHibernation() {
+        guard appConfig.serverEnabled, !handingOverHibernation else { return }
+        handingOverHibernation = true
+        let socket = serverPanes.socket
+        let values = [
+            "hibernate-after": String(Int(appConfig.hibernateAfter.rounded())),
+            "zetty-hibernate-handoffs": appConfig.hibernateHandoffs ? "true" : "false",
+            "preserve-sessions": appConfig.preserveSessions ? "true" : "false",
+        ]
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var failure: Error?
+            do {
+                try ServerHibernation.setSettings(socket: socket, values: values,
+                                                  timeout: TerminalViewController.serverRequestTimeout)
+                try ServerHibernation.ownHibernation(socket: socket,
+                                                     timeout: TerminalViewController.serverRequestTimeout)
+            } catch { failure = error }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.handingOverHibernation = false
+                guard self.appConfig.serverEnabled, let tvc = self.terminalViewController else { return }
+                if let failure {
+                    // zettyd not up yet: the next pass tries again.
+                    if tvc.serverOwnsHibernation {
+                        ZettyLog.lifecycle.error("server: hibernation handover failed: \(failure)")
+                    }
+                    return
+                }
+                if !tvc.serverOwnsHibernation {
+                    ZettyLog.lifecycle.log("server: zettyd runs Server Projects' hibernation")
+                    tvc.serverOwnsHibernation = true
+                }
+            }
         }
     }
 
@@ -3771,13 +3833,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// is in zmx when there since launch, opened off the server since, or
     /// new with Server Panes unticked (`ServerPanes.inZmx`, `backend`'s rule).
     /// A server pane with no holder yet (`serverLive`, the holders' files)
-    /// is marked the app's, so switching over starts nothing for it.
+    /// is marked the app's, so switching over starts nothing for it; not in
+    /// a hibernated project zettyd runs, whose wake starts them.
     private func serverMarks(for project: Project, serverLive: Set<String>) -> [String: [String: String]] {
         ServerPanes.elsewhere(of: project, zmx: { [existingPanes, startedOffServer] id in
             ServerPanes.inZmx(id, existing: existingPanes, startedOffServer: startedOffServer,
                               newPanesOnServer: project.newPanesOnServer)
                 ? ZmxBinaries.binary(for: SessionPersistence.sessionName(for: id)) : nil
-        }, held: { serverLive.contains(ServerPanes.sessionName(for: $0)) })
+        }, held: { serverLive.contains(ServerPanes.sessionName(for: $0)) },
+           wokenByServer: project.isHibernated && terminalViewController?.serverOwnsHibernation == true)
     }
 
     /// Switches `project` onto the server, or back, from Project Settings.
@@ -3832,6 +3896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let live = Set(ServerPane.holderPIDs(socket: socket).keys)
             serverSwitchesRunning.insert(project.id)
             serverProjects.switchOn(socket: socket, project: copy,
+                                    autoHibernate: projectSettings.settings(for: project.settingsKey)?.autoHibernate,
                                     elsewhere: serverMarks(for: copy, serverLive: live), done: finish)
         } else {
             serverSwitchesRunning.insert(project.id)
@@ -3844,14 +3909,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard appConfig.serverEnabled else { return }
         var switched: [Project] = []
         var marks: [UUID: [String: [String: String]]] = [:]
+        var autoHibernate: [UUID: Bool] = [:]
         var serverLive: Set<String>?     // read once, only with a switched project
         for project in tvc.workspace.projects where project.serverOwned {
             guard let copy = serverCopy(of: project, in: tvc, saved: saved) else { continue }
             switched.append(copy)
+            autoHibernate[copy.id] = projectSettings.settings(for: project.settingsKey)?.autoHibernate
             if serverLive == nil { serverLive = Set(ServerPane.holderPIDs(socket: serverPanes.socket).keys) }
             marks[copy.id] = serverMarks(for: copy, serverLive: serverLive ?? [])
         }
-        serverProjects.sync(socket: serverPanes.socket, switched: switched, marks: marks)
+        serverProjects.sync(socket: serverPanes.socket, switched: switched, autoHibernate: autoHibernate,
+                            marks: marks)
     }
 
     /// After a reboot the server rebuilt each switched project's panes, zmx

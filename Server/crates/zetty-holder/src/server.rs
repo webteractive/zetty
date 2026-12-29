@@ -280,6 +280,75 @@ impl Client {
     }
 }
 
+/// Whether `bytes` is nothing but the terminal answering a program, never
+/// a person: focus reports (`ESC [ I` / `ESC [ O`), and the replies to its
+/// queries (device attributes `CSI ? … c` / `CSI > … c`, a size or window
+/// report `CSI … t`, the cursor's place `CSI … R`, a status `CSI … n`, a
+/// mode `CSI ? … $ y`, keyboard flags `CSI ? … u`, any OSC or DCS answer).
+/// A key, an arrow (`CSI A`) included, is a person's.
+fn only_terminal_replies(bytes: &[u8]) -> bool {
+    const ESC: u8 = 0x1b;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != ESC || i + 1 >= bytes.len() {
+            return false;
+        }
+        match bytes[i + 1] {
+            b'[' => {
+                let start = i + 2;
+                let mut j = start;
+                while j < bytes.len() && (0x30..=0x3f).contains(&bytes[j]) {
+                    j += 1;
+                }
+                let params = &bytes[start..j];
+                let inter = j;
+                while j < bytes.len() && (0x20..=0x2f).contains(&bytes[j]) {
+                    j += 1;
+                }
+                let intermediates = &bytes[inter..j];
+                let Some(&last) = bytes.get(j) else {
+                    return false;
+                };
+                let private = matches!(params.first(), Some(b'?' | b'>'));
+                let reply = match last {
+                    b'I' | b'O' => params.is_empty() && intermediates.is_empty(),
+                    b'c' => private,
+                    b't' | b'R' | b'n' => !params.is_empty(),
+                    b'y' => intermediates == b"$",
+                    b'u' => params.first() == Some(&b'?'),
+                    _ => false,
+                };
+                if !reply {
+                    return false;
+                }
+                i = j + 1;
+            }
+            b']' | b'P' => {
+                // Up to BEL (OSC only) or ST (`ESC \`).
+                let osc = bytes[i + 1] == b']';
+                let mut j = i + 2;
+                loop {
+                    match bytes.get(j) {
+                        None => return false,
+                        Some(0x07) if osc => {
+                            j += 1;
+                            break;
+                        }
+                        Some(&ESC) if bytes.get(j + 1) == Some(&b'\\') => {
+                            j += 2;
+                            break;
+                        }
+                        Some(_) => j += 1,
+                    }
+                }
+                i = j;
+            }
+            _ => return false,
+        }
+    }
+    !bytes.is_empty()
+}
+
 fn now_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -713,8 +782,9 @@ impl Holder {
         match frame {
             Frame::Input(bytes) => {
                 // Only a view is a person typing; a one-shot send is a
-                // program (an agent, zettyd) acting on the pane.
-                if self.clients[i].attached {
+                // program (an agent, zettyd) acting on the pane. A focus
+                // report or a reply to a query is the terminal's.
+                if self.clients[i].attached && !only_terminal_replies(&bytes) {
                     self.last_input_unix_ms = Some(now_unix_ms());
                 }
                 self.session.queue_input(&bytes)

@@ -224,3 +224,16 @@ fn the_exported_fixture_is_what_export_writes() {
         "export changed: write the fixture again with ZETTY_WRITE_FIXTURES=1"
     );
 }
+
+// A project's `auto-hibernate` override lives in the app's project settings
+// file, not its workspace entry; the app adds it to the copy it sends, and
+// zettyd's hibernate-after honors it.
+#[test]
+fn the_auto_hibernate_override_comes_with_the_project() {
+    let mut json: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+    assert_eq!(imported().auto_hibernate, None, "no override: the default");
+    json["autoHibernate"] = serde_json::json!(false);
+    let app: AppProject = serde_json::from_value(json).unwrap();
+    let p = import(&app, &BTreeMap::new(), None).unwrap();
+    assert_eq!(p.auto_hibernate, Some(false));
+}

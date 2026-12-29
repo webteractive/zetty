@@ -686,7 +686,9 @@ here too). How each is carried out:
   the real workspace and starts its panes.
 - **Durable writes** (`durable::write`): a fresh 0600 temp file, full flush
   (F_FULLFSYNC on macOS), the old file hard-linked to `.bak`, rename, flush
-  the directory. A newest file that will not parse (for the workspace,
+  the directory. The backup never fails the write: two writers of one
+  file (the app's `zettyd serving` and zettyd) race to link it, so a link
+  that finds another's is tried once more and then left. A newest file that will not parse (for the workspace,
   or fails `Workspace::validate`: a pane whose session is not its id's,
   an id used twice) falls back to `.bak`,
   and is moved aside as `.corrupt-<time>` first (`durable::set_aside`), so
@@ -892,6 +894,9 @@ here too). How each is carried out:
   last input from an **attached** view (Unix ms), never from a one-shot
   connection (`zc_send`, zettyd's own sends), so an agent typing into a
   pane does not count as use. An older holder leaves it out (`None`).
+  Nor does a write that is only focus reports (`ESC [ I` / `ESC [ O`):
+  the terminal sends those to Claude on a redraw or a focus move, and
+  stamped they called off a hibernate the app had just asked for.
   `HolderPane::detached_work` reads `ps` on the holder's machine once
   (`ProcessTable::read`): a child of the program in front with no terminal.
 - **What resume needs is saved, once**: when a pane's agent first names its
@@ -1074,7 +1079,9 @@ here too). How each is carried out:
   `fresh:<claude|codex>` starts a harness, `shell` nothing; the handoffs
   not picked keep waiting (one filed under the kept pane's id is re-filed
   under a new id). `DeleteHandoff { pane }` throws a waiting one away
-  (`Edited`).
+  (`Edited`). `GetHandoffs { project }` → `HandoffList { records }`: every
+  record of the project in the core's wire shape (titles, agents, ages),
+  for the app's chooser and placeholder.
 - **Settings and hibernate-after** (`settings.rs`, `auto_hibernate.rs`).
   zettyd keeps `hibernate-after`, `zetty-hibernate-handoffs` and
   `preserve-sessions` in `<state>/settings.json` (a durable write; nothing
@@ -1101,6 +1108,33 @@ here too). How each is carried out:
   its own `auto_hibernate = false`, or the only project never goes. It
   hibernates with `HibernateKind::Automatic` (a conversation quiet for
   over a week leaves no handoff).
+- **The app hands a Server Project's hibernation over**
+  (`TerminalViewController+ServerHibernation.swift`, `ServerHibernation`
+  in `ZettyServer`). With `zetty-server` on, `AppDelegate` sends
+  `SetSettings` (its `hibernate-after`, `zetty-hibernate-handoffs`,
+  `preserve-sessions`) then `OwnHibernation`, again at each config change
+  and each minute's pass (a restarted zettyd has forgotten both), and only
+  then sets `serverOwnsHibernation`; until then the app's core runs it.
+  From then a Server Project's hibernate, cancel, wake, one-pane wake,
+  handoff list and delete are zettyd's (`Hibernate`, `CancelHibernate`,
+  `Wake`, `WakePane`, `GetHandoffs`, `DeleteHandoff`); the app's own
+  `hibernate-after` pass skips them (`ServerProjectScope.appTimed`) and
+  reports use instead (`ServerUseReporter`: `AppUse` on a held connection,
+  the shown panes and those typed into, at most every 5 s while typing,
+  at once on a project switch, and at each minute's pass). The project's
+  `auto-hibernate` override goes with its copy (`autoHibernate`,
+  `ServerProjectScope.payload`; `AppProject.auto_hibernate`). The app
+  mirrors the feed: a run it asked for is followed by its panes' handoff
+  words (`ServerHibernationRun`: nothing writing is read again 3 s later,
+  since the words turn `ready` just before the hibernated flag lands), a
+  project zettyd put away is put away here without ending sessions again,
+  and one zettyd woke (the app quit, or `zetty-rs wake`) is opened here.
+  While such a project is hibernated its server panes are not marked the
+  app's (`ServerPanes.elsewhere`'s `wokenByServer`): zettyd's wake starts
+  them and types each agent's line. Those panes get zettyd's environment,
+  not the app's, so the app's hook is quiet in them, as in every pane
+  zettyd starts; their agents reach zettyd's board only through
+  `zettyd setup`'s hooks (`ZETTY_BIN`) or what the app forwards.
 - **Scratch panes** (`scratch.rs`; the core's `scratch::next_name` and
   `IDLE_DETACHED`). `Scratch { owner }` → `ScratchMade { project, pane }`
   adds a project with `scratch: true` (`Edit::NewScratch`), named as the

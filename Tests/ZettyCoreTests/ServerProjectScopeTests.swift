@@ -1,0 +1,55 @@
+import Foundation
+import Testing
+@testable import ZettyCore
+
+/// A Server Project's `hibernate-after` is zettyd's: it keeps counting with
+/// the app quit, and the app timing it too would put it away twice.
+@Test func theAppNeverTimesAServerProject() {
+    let home = ProjectRuntime(name: "Home", rootPath: "/Users/me", isHome: true)
+    let local = ProjectRuntime(name: "local", rootPath: "/Users/me/code/local")
+    let onServer = ProjectRuntime(name: "served", rootPath: "/Users/me/code/served")
+    onServer.serverOwned = true
+
+    let timed = ServerProjectScope.appTimed([home, local, onServer])
+
+    #expect(timed.map(\.name) == ["Home", "local"])
+}
+
+/// zettyd's handoff words go writing → ready, and the hibernated flag lands
+/// a moment later: nothing writing alone is not a hibernate called off.
+@Test func aRunWhoseHandoffsAreReadyIsNotCalledOff() {
+    var run = ServerHibernationRun()
+    #expect(run.step(hibernated: false, handoffs: ["a": "writing"], recheck: false) == .waiting)
+    #expect(run.step(hibernated: false, handoffs: ["a": "ready"], recheck: false) == .settling)
+    #expect(run.step(hibernated: true, handoffs: ["a": "ready"], recheck: false) == .putAway)
+}
+
+/// Still nothing writing and still awake at the recheck: called off (typed
+/// into, or cancelled from elsewhere).
+@Test func aRunStillAwakeAtTheRecheckIsCalledOff() {
+    var run = ServerHibernationRun()
+    _ = run.step(hibernated: false, handoffs: ["a": "writing"], recheck: false)
+    #expect(run.step(hibernated: false, handoffs: [:], recheck: false) == .settling)
+    #expect(run.step(hibernated: false, handoffs: [:], recheck: true) == .calledOff)
+}
+
+/// A run never seen writing (nothing to hand off, or not yet begun) only
+/// ends with the put-away or a failure.
+@Test func aRunNeverSeenWritingWaits() {
+    var run = ServerHibernationRun()
+    #expect(run.step(hibernated: false, handoffs: [:], recheck: true) == .waiting)
+    #expect(run.step(hibernated: false, handoffs: ["a": "failed"], recheck: false) == .failed(pane: "a"))
+}
+
+/// The copy a Server Project is sent as carries its `auto-hibernate`
+/// override (kept in the project's settings file, not its workspace entry),
+/// which zettyd's hibernate-after honors; no override sends nothing.
+@Test func aServerProjectsCopyCarriesItsAutoHibernateOverride() throws {
+    let project = Project(name: "p", rootPath: "/tmp")
+    let off = try #require(ServerProjectScope.payload(project, autoHibernate: false))
+    #expect(off.json["autoHibernate"] as? Bool == false)
+    #expect(off.json["name"] as? String == "p")
+    let unset = try #require(ServerProjectScope.payload(project, autoHibernate: nil))
+    #expect(unset.json["autoHibernate"] == nil)
+    #expect(off.data != unset.data, "a changed override is sent again")
+}

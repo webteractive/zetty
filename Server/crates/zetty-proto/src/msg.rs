@@ -442,6 +442,16 @@ pub enum Msg {
     DeleteHandoff {
         pane: String,
     },
+    /// Every handoff record of `project` (a project id), waiting or on
+    /// its way back: the app lists a Server Project's from here. Answered
+    /// `HandoffList`.
+    GetHandoffs {
+        project: String,
+    },
+    /// Records in the agent core's wire shape (`HandoffRecord`).
+    HandoffList {
+        records: Vec<serde_json::Value>,
+    },
     /// Sets the settings zettyd keeps for the agent features it runs
     /// (`hibernate-after`, `zetty-hibernate-handoffs`, `preserve-sessions`,
     /// as the config file writes them): pushed by an attached app at attach

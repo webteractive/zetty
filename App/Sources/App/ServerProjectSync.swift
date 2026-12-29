@@ -27,15 +27,6 @@ final class ServerProjectSync: @unchecked Sendable {
         known = record.load()
     }
 
-    /// A project as the server reads it: the app's `workspace.json` shape.
-    private static func encoded(_ project: Project) -> (data: Data, json: [String: Any])? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(project),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return (data, json)
-    }
-
     /// What `sent` keeps for a send: the project and its marks.
     private static func sentKey(_ data: Data, _ marks: [String: [String: String]]) -> Data {
         data + ((try? JSONSerialization.data(withJSONObject: marks, options: .sortedKeys)) ?? Data())
@@ -52,9 +43,9 @@ final class ServerProjectSync: @unchecked Sendable {
 
     /// Switches `project` over (`ImportProject`); `done` runs on main with
     /// nil on success or what went wrong, and must end with `settle`.
-    func switchOn(socket: String, project: Project, elsewhere: [String: [String: String]],
+    func switchOn(socket: String, project: Project, autoHibernate: Bool?, elsewhere: [String: [String: String]],
                   done: @escaping @MainActor (Error?) -> Void) {
-        let payload = Self.encoded(project)
+        let payload = ServerProjectScope.payload(project, autoHibernate: autoHibernate)
         queue.async { [self] in
             switching.insert(project.id)
             var failure: Error?
@@ -108,9 +99,12 @@ final class ServerProjectSync: @unchecked Sendable {
     /// and tried again at the next save; the app keeps working on its own
     /// copy meanwhile. The projects are encoded on the queue, never on main;
     /// the server skips a replace that leaves its copy as it was.
-    func sync(socket: String, switched: [Project], marks: [UUID: [String: [String: String]]]) {
+    func sync(socket: String, switched: [Project], autoHibernate: [UUID: Bool],
+              marks: [UUID: [String: [String: String]]]) {
         queue.async { [self] in
-            let payloads = switched.compactMap { p in Self.encoded(p).map { (p.id, $0) } }
+            let payloads = switched.compactMap { p in
+                ServerProjectScope.payload(p, autoHibernate: autoHibernate[p.id]).map { (p.id, $0) }
+            }
             let releases = ServerProjectRecord.releases(known: known, switched: Set(payloads.map(\.0)),
                                                         switching: switching)
             for gone in releases {

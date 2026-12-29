@@ -3816,9 +3816,8 @@ final class TerminalViewController: NSViewController {
             } else {
                 agentJobFinished(id, kind: kind, finish: finish ?? "back", message: message)
             }
-        case .workspace:
-            // Hibernation: Task 24.
-            break
+        case .workspace(_, let projects):
+            applyServerWorkspace(projects)
         }
     }
 
@@ -9023,6 +9022,28 @@ final class TerminalViewController: NSViewController {
     /// `queueHandoffWakes` leaves them alone. Beside the wake for the same
     /// reason the choices are.
     var singlePaneWakes: Set<UUID> = []
+    /// zettyd took Server Projects' hibernation over (`OwnHibernation`):
+    /// it runs and times them, and the app follows its feed
+    /// (`+ServerHibernation`). Off, the app's core runs them as any other.
+    var serverOwnsHibernation = false
+    /// Each Server Project pane's handoff state, from zettyd's feed.
+    var serverHandoffStates: [UUID: String] = [:]
+    /// Each hibernated Server Project's records, from zettyd.
+    var serverHandoffRecords: [UUID: [HandoffRecord]] = [:]
+    /// Server Projects zettyd is being asked to wake: its feed saying awake
+    /// meanwhile is that wake, not another.
+    var serverWakesInFlight: Set<UUID> = []
+    /// Server Projects zettyd has woken: the next `wakeProject` brings them
+    /// back here without asking it again.
+    var serverWoken: Set<UUID> = []
+    /// Server Projects typed into since the last use report, and when that was.
+    var serverUsedSinceReport: Set<UUID> = []
+    var lastServerUseReport: Date?
+    /// Sends zettyd what is on screen and used (zettyd ids), and whether
+    /// this is the minute's report. Wired by AppDelegate.
+    var onServerUse: (([String], [String], Bool) -> Void)?
+    /// Each Server Project as zettyd's feed last showed it.
+    var lastServerStates: [UUID: ServerProjectState] = [:]
 
     /// Frees a project's sessions, processes, and panes; keeps its layout.
     /// Never hibernates the active project (switches away first), and never
@@ -9062,7 +9083,9 @@ final class TerminalViewController: NSViewController {
     /// The hibernation itself: marks the project, ends its sessions and frees
     /// its panes. Its agents have compacted by now, and their records are
     /// already on disk.
-    func putAway(_ project: ProjectRuntime, surfaceIDs: [UUID]) {
+    /// `sessionsEnded`: zettyd put it away and ended them itself; the
+    /// surfaces only let go.
+    func putAway(_ project: ProjectRuntime, surfaceIDs: [UUID], sessionsEnded: Bool = false) {
         guard let index = workspace.projects.firstIndex(where: { $0.id == project.id }),
               !project.isHome, !project.isHibernated else { return }
         if index == workspace.activeIndex {
@@ -9084,7 +9107,11 @@ final class TerminalViewController: NSViewController {
         // A Space orders its members awake-before-dormant, so hibernating one
         // has to re-sort its Space. WorkspaceModel doesn't own this write.
         workspace.reapplyOrdering()
-        endSessionsForHibernation(of: project, surfaceIDs: surfaceIDs)
+        if sessionsEnded {
+            onSurfacesClosed?(surfaceIDs)
+        } else {
+            endSessionsForHibernation(of: project, surfaceIDs: surfaceIDs)
+        }
         // These panes are now gone, and the poll that would say so stops
         // while Zetty is in the background. A wake line is only typed into a
         // pane the probe does not show an agent in.
@@ -9232,6 +9259,12 @@ final class TerminalViewController: NSViewController {
                 ?? PendingWake(activeAtRequest: workspace.activeProject.id, movesView: movesView)
             if let then { pending.then.append(then) }
             wakeAfterTeardown[project.id] = pending
+            return
+        }
+        // A Server Project is woken by zettyd first; this runs again once
+        // it has (`serverWoken`).
+        if let socket = hibernationServer(for: project), serverWoken.remove(project.id) == nil {
+            requestServerWake(project, socket: socket, movesView: movesView, keeps: keeps, then: then)
             return
         }
         if tileMode || !movesView {

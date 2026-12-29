@@ -1045,3 +1045,29 @@ fn a_subscriber_is_pushed_each_handoff_state() {
         "its end is pushed"
     );
 }
+
+// The app lists a Server Project's waiting handoffs from here: its own
+// records only, in the bridge's wire shape.
+#[test]
+fn get_handoffs_lists_a_projects_records() {
+    let mut w = world(&["compacts"]);
+    let conv = format!("conv-0-{}", &w.panes[0].0[..8]);
+    w.leave_stale_record(0, &conv);
+    let ask = |w: &mut World, project: &str| match w
+        .c
+        .request(Msg::GetHandoffs {
+            project: project.to_owned(),
+        })
+        .unwrap()
+    {
+        Msg::HandoffList { records } => records,
+        other => panic!("{other:?}"),
+    };
+    let project = w.project.clone();
+    let records = ask(&mut w, &project);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["surface"], json!(w.panes[0].0));
+    assert_eq!(records[0]["sessionID"], json!(conv));
+    assert_eq!(records[0]["project"], json!(project));
+    assert!(ask(&mut w, "0123456789abcdef0123456789abcdef").is_empty());
+}

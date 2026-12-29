@@ -397,6 +397,20 @@ private func launch(_ shell: String, app extra: [String: String] = [:], surface 
     #expect(marks == [unopened.uuidString: ["kind": "app"]])
 }
 
+/// A hibernated Server Project whose hibernation zettyd runs: its server
+/// panes have no holders because zettyd put them away, and zettyd's wake
+/// starts them and types each agent back in. Marked the app's, zettyd's
+/// wake would skip them and the app would open bare shells.
+@Test func aHibernatedServerRunProjectKeepsItsServerPanesOnTheServer() {
+    var pane = Surface(id: UUID(), workingDir: "/tmp")
+    pane.onServer = true
+    let project = Project(name: "p", rootPath: "/tmp", preserveSessions: true,
+                          sessions: [Session(title: "p", tabs: [Tab(title: "", layout: Layout(root: .leaf(pane)))])])
+    let marks = ServerPanes.elsewhere(of: project, zmx: { _ in nil }, held: { _ in false },
+                                      wokenByServer: true)
+    #expect(marks.isEmpty)
+}
+
 // A served session's name says which path opened it: the server's
 // `p-<12 hex>`, or zmx's `zetty-<8 hex>` (remote-machines.md).
 @Test func aServerSessionNameIsToldFromAZmxOne() {

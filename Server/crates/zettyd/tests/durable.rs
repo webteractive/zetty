@@ -206,3 +206,19 @@ fn two_files_set_aside_in_one_second_are_both_kept() {
     kept.sort();
     assert_eq!(kept, vec![b"{ torn".to_vec(), b"{ torn again".to_vec()]);
 }
+
+// Two writers of one file (the app's `zettyd serving` while zettyd writes
+// it too) each clear the old backup and link a new one: the slower link
+// finds the faster one's and failed the whole write, so what the Mac
+// serves went unwritten (2026-12-29). The backup is a courtesy; the file is
+// the write.
+#[test]
+fn a_backup_that_cannot_be_made_does_not_fail_the_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("serving.json");
+    durable::write(&path, b"one").unwrap();
+    // A backup in the way that cannot be removed as a file.
+    std::fs::create_dir(dir.path().join("serving.json.bak")).unwrap();
+    durable::write(&path, b"two").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"two");
+}

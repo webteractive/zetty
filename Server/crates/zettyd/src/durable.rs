@@ -46,6 +46,23 @@ fn full_sync(f: &fs::File) -> io::Result<()> {
     f.sync_all()
 }
 
+/// Links `path`'s current contents as its backup. A courtesy, never the
+/// write's failure: another writer of the same file may have linked its own
+/// between the remove and the link (tried once more), and a backup that
+/// still cannot be made is left as it is.
+fn keep_backup(path: &Path) {
+    let Ok(bak) = backup_path(path) else {
+        return;
+    };
+    for _ in 0..2 {
+        let _ = fs::remove_file(&bak);
+        match fs::hard_link(path, &bak) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            _ => return,
+        }
+    }
+}
+
 /// Replaces `path` with `bytes`, mode 0600.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let rand = zetty_model::Id::random().to_string();
@@ -60,9 +77,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         full_sync(&f)?;
         drop(f);
         if path.exists() {
-            let bak = backup_path(path)?;
-            let _ = fs::remove_file(&bak);
-            fs::hard_link(path, &bak)?;
+            keep_backup(path);
         }
         fs::rename(&tmp, path)?;
         if let Some(dir) = path.parent() {

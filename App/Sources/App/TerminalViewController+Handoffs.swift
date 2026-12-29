@@ -10,7 +10,8 @@ import ZettyServer
 typealias HandoffRecord = AgentCore.HandoffRecord
 
 extension AgentCore.HandoffRecord {
-    var surfaceID: UUID? { UUID(uuidString: surface) }
+    /// The app's pane id, or zettyd's (a Server Project's records).
+    var surfaceID: UUID? { UUID(uuidString: surface) ?? UUID(serverID: surface) }
     var kind: AgentKind? { AgentKind(rawValue: agent) }
 
     /// "Claude · Fix the importer": whose it is and what it was called.
@@ -149,6 +150,11 @@ struct HibernationInProgress {
     var writing: Set<UUID> = []
     /// How many agents the banner counts.
     var agentPanes: Int
+    /// zettyd runs it (a Server Project): its feed says how it goes, and
+    /// `key` is zettyd's project id.
+    var onServer = false
+    /// How the feed says zettyd's run is going (`ServerHibernationRun`).
+    var serverRun = ServerHibernationRun()
 }
 
 /// Why a project was left awake: the pane that could not hand off (when the
@@ -158,16 +164,39 @@ struct HandoffFailure: Equatable {
     let reason: String
 }
 
-/// A hibernation the core has to be asked to run: built on main by
-/// `prepareHibernation`, asked off it, and answered to `hibernationAnswered`.
+/// A hibernation the core, or zettyd for a Server Project, has to be asked
+/// to run: built on main by `prepareHibernation`, asked off it, and answered
+/// to `hibernationAnswered`.
 struct HibernationTicket: Sendable {
-    let core: AgentCore
-    let projectID: UUID
-    let request: CoreRequest
+    enum Target: Sendable {
+        case core(AgentCore, CoreRequest)
+        /// zettyd's ids; `own` is the asking pane's.
+        case server(socket: String, project: String, handoff: Bool, own: String?)
+    }
 
-    /// Blocking: off main only.
+    let target: Target
+    let projectID: UUID
+
+    /// Blocking: off main only. zettyd's answer reads as the core's.
     func ask() -> CoreReply {
-        do { return try core.call(request) } catch { return .error(message: "\(error)") }
+        switch target {
+        case .core(let core, let request):
+            do { return try core.call(request) } catch { return .error(message: "\(error)") }
+        case .server(let socket, let project, let handoff, let own):
+            do {
+                // Cheap and idempotent: a zettyd restarted since the last
+                // handover would otherwise take the app's flag again.
+                try ServerHibernation.ownHibernation(socket: socket, timeout: TerminalViewController.serverRequestTimeout)
+                let answer = try ServerHibernation.hibernate(
+                    socket: socket, project: project, handoff: handoff, own: own,
+                    timeout: TerminalViewController.serverRequestTimeout)
+                return .hibernating(compactSelf: answer.own == SelfCompaction.compact.rawValue)
+            } catch let error as ServerError {
+                return .error(message: error.message)
+            } catch {
+                return .error(message: "\(error)")
+            }
+        }
     }
 }
 
@@ -184,6 +213,10 @@ extension TerminalViewController {
     /// itself (`--self`); it is waited on, never typed into.
     func prepareHibernation(of project: ProjectRuntime, panes: [UUID], request: HandoffRequest,
                             compactingItself asker: UUID?) -> HibernationTicket? {
+        if let socket = hibernationServer(for: project) {
+            return prepareServerHibernation(of: project, panes: panes, request: request,
+                                            compactingItself: asker, socket: socket)
+        }
         let kind: AgentCore.HibernateKind
         var lastActivity: [UUID: Date] = [:]
         switch request {
@@ -207,9 +240,9 @@ extension TerminalViewController {
                 ZettyLog.lifecycle.log("hibernate: \(project.name) asks the core to hand off \(agents.count) agent(s)")
                 hibernationChromeChanged(for: project.id)
                 return HibernationTicket(
-                    core: core, projectID: project.id,
-                    request: .hibernate(project: project.settingsKey, kind: kind, panes: asks,
-                                        asker: asker?.uuidString))
+                    target: .core(core, .hibernate(project: project.settingsKey, kind: kind, panes: asks,
+                                                   asker: asker?.uuidString)),
+                    projectID: project.id)
             }
             putAwayNow(project, panes: panes, answering: asker != nil)
             return nil
@@ -244,10 +277,12 @@ extension TerminalViewController {
         guard let run = hibernationsInProgress[projectID] else { return }
         switch reply {
         case .hibernating:
-            pollHibernationStates()
+            // zettyd's run is followed on its feed (`applyServerWorkspace`).
+            if !run.onServer { pollHibernationStates() }
         case .refused(let message), .error(let message):
             hibernationsInProgress.removeValue(forKey: projectID)
-            ZettyLog.lifecycle.error("hibernate: the core refused \(run.key): \(message)")
+            ZettyLog.lifecycle.error(
+                "hibernate: \(run.onServer ? "the server" : "the core") refused \(run.key): \(message)")
             hibernationChromeChanged(for: projectID)
         default:
             break
@@ -317,7 +352,7 @@ extension TerminalViewController {
     /// A pane could not hand off. The project stays awake, and says so (the
     /// sidebar row and `HandoffBanner`). Kept, so `hibernate-after` does not
     /// try again every minute.
-    private func leaveAwake(_ projectID: UUID, _ failure: HandoffFailure) {
+    func leaveAwake(_ projectID: UUID, _ failure: HandoffFailure) {
         handoffFailures[projectID] = failure
         if let project = workspace.projects.first(where: { $0.id == projectID }) {
             project.keptAwake = true
@@ -332,8 +367,19 @@ extension TerminalViewController {
     /// conversation that has already compacted stays compacted.
     func cancelHibernation(of projectID: UUID, why: String) {
         guard let run = hibernationsInProgress.removeValue(forKey: projectID) else { return }
-        abandonedHibernations[run.key] = run.startedAt
-        agentCore?.callAsync(.cancelHibernate(project: run.key)) { _ in }
+        if run.onServer, let socket = serverAgentSocket {
+            // zettyd saves nothing until it puts the project away.
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try ServerHibernation.cancel(socket: socket, project: run.key, timeout: Self.serverRequestTimeout)
+                } catch {
+                    ZettyLog.lifecycle.error("hibernate: the server did not take the cancel: \(error)")
+                }
+            }
+        } else {
+            abandonedHibernations[run.key] = run.startedAt
+            agentCore?.callAsync(.cancelHibernate(project: run.key)) { _ in }
+        }
         ZettyLog.lifecycle.log("hibernate: cancelled, \(why)")
         hibernationChromeChanged(for: projectID)
     }
@@ -356,9 +402,9 @@ extension TerminalViewController {
     /// Reads which panes are still compacting, once a second while any
     /// hibernation is under way: the sidebar row and `zetty status`.
     func pollHibernationStates() {
-        guard !hibernationStatePolling, !hibernationsInProgress.isEmpty, let core = agentCore else { return }
+        let keys = hibernationsInProgress.filter { !$0.value.onServer }.mapValues(\.key)
+        guard !hibernationStatePolling, !keys.isEmpty, let core = agentCore else { return }
         hibernationStatePolling = true
-        let keys = hibernationsInProgress.mapValues(\.key)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var writing: [UUID: Set<UUID>] = [:]
             for (id, key) in keys {
@@ -377,7 +423,7 @@ extension TerminalViewController {
                     changed = true
                 }
                 if changed { self.setNeedsChromeRefresh(tabBar: false, sidebar: true) }
-                guard !self.hibernationsInProgress.isEmpty else { return }
+                guard self.hibernationsInProgress.values.contains(where: { !$0.onServer }) else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.pollHibernationStates() }
             }
         }
@@ -462,6 +508,7 @@ extension TerminalViewController {
     /// its project awake, `ready` on a hibernated pane that will wake by
     /// resuming its compacted conversation.
     func handoffState(for surfaceID: UUID, in project: ProjectRuntime) -> String? {
+        if hibernationServer(for: project) != nil { return serverHandoffStates[surfaceID] }
         if let run = hibernationsInProgress[project.id] {
             return run.writing.contains(surfaceID) ? "writing" : nil
         }
@@ -474,6 +521,7 @@ extension TerminalViewController {
     /// one of a hibernated project's, and whatever an awake one has not
     /// started yet.
     func waitingHandoffs(for project: ProjectRuntime) -> [HandoffRecord] {
+        if hibernationServer(for: project) != nil { return serverWaitingHandoffs(for: project) }
         let panes = Set(project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id.uuidString) })
         return handoffRecords
             .filter { $0.isWaiting(in: project.settingsKey, panes: panes) }
@@ -485,6 +533,7 @@ extension TerminalViewController {
     /// The compacted conversation is the harness's and stays in its history,
     /// so this is not asked about first.
     func deleteHandoff(_ record: HandoffRecord) {
+        if deleteServerHandoff(record) { return }
         handoffRecords.removeAll { $0.surface == record.surface }
         agentCore?.callAsync(.deleteRecord(pane: record.surface)) { _ in }
         ZettyLog.lifecycle.log("handoff: \(record.surfaceID.map(SessionPersistence.shortID(for:)) ?? "?") deleted")
@@ -516,7 +565,8 @@ extension TerminalViewController {
         for surface in surfaces {
             if let choice = handoffWakeChoices.removeValue(forKey: surface.id) { choices[surface.id] = choice }
         }
-        guard !alreadyDecided else { return }
+        // zettyd types a Server Project's lines itself.
+        guard !alreadyDecided, hibernationServer(for: project) == nil else { return }
         // Every pane is asked about: the core plans only those with a record,
         // and `handoffRecords` may not have caught up with a put-away yet.
         planHandoffWakes(surfaces, project: project.settingsKey, choices: choices)
@@ -671,6 +721,9 @@ extension TerminalViewController {
     /// line and files the handoffs not picked so they are not overwritten.
     func wakeProject(_ project: ProjectRuntime, startingWith start: HandoffStart) {
         guard project.isHibernated else { return }
+        if let socket = hibernationServer(for: project) {
+            return wakeServerProject(project, startingWith: start, socket: socket)
+        }
         var picked: HandoffRecord?
         if case .handoff(let record) = start { picked = record }
         // The picked handoff's own pane when the layout still has it, so its
@@ -751,6 +804,10 @@ extension TerminalViewController {
         project.lastUsedAt = now
         project.keptAwake = false
         if let surface = keyboardSurfaceID { zmxMigration.lastKeyInput[surface] = now }
+        if project.serverOwned {
+            serverUsedSinceReport.insert(project.id)
+            reportServerUse(throttled: true)
+        }
         // Typing into a project that is on its way out is a change of mind.
         // After this key is delivered: the cancel rebuilds the pane area.
         guard hibernationsInProgress[project.id] != nil else { return }
@@ -780,6 +837,9 @@ extension TerminalViewController {
     /// really in front, a draft in an agent's box, when it last wrote its
     /// transcript) and says whether it goes.
     func evaluateAutoHibernation() {
+        // zettyd times Server Projects: it hears what is on screen and used
+        // every pass, whether or not the app times anything itself.
+        reportServerUse(throttled: false, periodic: true)
         let after = autoHibernateAfter?() ?? 0
         guard after > 0, workspace.projects.count > 1, let core = agentCore else { return }
         let now = Date()
@@ -787,6 +847,10 @@ extension TerminalViewController {
            now.timeIntervalSince(started) < Self.autoHibernationPassTimeout { return }
 
         let onScreen = projectsOnScreen
+        // Every project is shown to the core for its count; only these may
+        // be candidates (never a Server Project zettyd times).
+        let timed = Set((serverOwnsHibernation ? ServerProjectScope.appTimed(workspace.projects)
+                                               : workspace.projects).map(\.id))
         var uses: [AgentCore.ProjectUse] = []
         var rests: [String: [(UUID, AgentCore.RestAsk)]] = [:]
         // Every project, so the core counts them (one alone is never put
@@ -796,7 +860,7 @@ extension TerminalViewController {
             if isOnScreen || project.lastUsedAt == nil { project.lastUsedAt = now }
             let use = projectUse(project, onScreen: isOnScreen)
             uses.append(use)
-            guard !isOnScreen, !use.preparing, !use.hibernated else { continue }
+            guard !isOnScreen, !use.preparing, !use.hibernated, timed.contains(project.id) else { continue }
             rests[use.id] = project.tabList.trees.flatMap { $0.layout.surfaces.map(\.id) }.compactMap { id in
                 corePaneFacts(for: id).map {
                     (id, AgentCore.RestAsk(facts: $0, session: SessionPersistence.sessionName(for: id)))

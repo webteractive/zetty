@@ -243,13 +243,17 @@ public enum ServerPanes {
     /// there; any other pane is the app's, so the server starts nothing for it.
     /// So is a server pane with no holder yet (`held` false: not opened
     /// since it was made), which the app opens with its own command and
-    /// environment, not the server's shell.
+    /// environment, not the server's shell. Not while `wokenByServer`: a
+    /// hibernated project whose hibernation zettyd runs has no holders
+    /// because zettyd put it away (clearing its marks), and zettyd's wake
+    /// starts every pane and types each agent back in.
     public static func elsewhere(of project: Project, zmx: (UUID) -> String?,
-                                 held: (UUID) -> Bool = { _ in true }) -> [String: [String: String]] {
+                                 held: (UUID) -> Bool = { _ in true },
+                                 wokenByServer: Bool = false) -> [String: [String: String]] {
         var marks: [String: [String: String]] = [:]
         for surface in project.sessions.flatMap(\.tabs).flatMap(\.layout.surfaces) {
             if surface.onServer {
-                if !held(surface.id) { marks[surface.id.uuidString] = ["kind": "app"] }
+                if !wokenByServer, !held(surface.id) { marks[surface.id.uuidString] = ["kind": "app"] }
                 continue
             }
             if project.preserveSessions, let binary = zmx(surface.id) {

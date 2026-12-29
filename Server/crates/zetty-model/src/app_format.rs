@@ -34,6 +34,10 @@ pub struct AppProject {
     pub last_used_at: Option<f64>,
     #[serde(default)]
     pub sessions: Vec<AppSession>,
+    /// The project's `auto-hibernate` override. The app keeps it in the
+    /// project's settings file and adds it to the copy it sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_hibernate: Option<bool>,
 }
 
 /// Foundation's reference date, in seconds since 1970.
@@ -191,8 +195,7 @@ pub fn import(
         home: app.is_home,
         kept_awake: app.kept_awake,
         last_used_at: app.last_used_at.map(|t| t + APPLE_EPOCH),
-        // The app keeps it in the project's settings file, not here.
-        auto_hibernate: None,
+        auto_hibernate: app.auto_hibernate,
         scratch: false,
     })
 }
@@ -249,6 +252,7 @@ pub fn export(project: &Project) -> AppProject {
         is_home: project.home,
         kept_awake: project.kept_awake,
         last_used_at: project.last_used_at.map(|t| t - APPLE_EPOCH),
+        auto_hibernate: project.auto_hibernate,
         sessions: vec![AppSession {
             id: uuid(project.id),
             title: project.name.clone(),
