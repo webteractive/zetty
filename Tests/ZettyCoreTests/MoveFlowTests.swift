@@ -59,9 +59,11 @@ private func outcome(_ step: MoveFlow.Step) -> MoveOutcome? {
 @Test func failureAfterBriefsResumesLocally() {
     var f = flow()
     #expect(f.next(after: .checked(facts(), plan, .ready)) == .briefs([agent("p1")]))
-    #expect(f.next(after: .briefsWritten([brief("p1")])) == .send)
+    #expect(f.next(after: .briefsWritten([brief("p1")])) == .mark(.uncertain))
+    #expect(f.next(after: .marked) == .send)
     #expect(f.next(after: .sendFailed("mini refused: a folder is in the way")) == .resumeHere([brief("p1")]))
-    let step = f.next(after: .resumedHere(failures: []))
+    #expect(f.next(after: .resumedHere(failures: [])) == .clearMark)
+    let step = f.next(after: .cleared)
     #expect(outcome(step)?.outcome == "failed")
     #expect(outcome(step)?.reason?.contains("a folder is in the way") == true)
     // The project stays awake and unmarked.
@@ -72,6 +74,7 @@ private func outcome(_ step: MoveFlow.Step) -> MoveOutcome? {
     var f = flow()
     _ = f.next(after: .checked(facts(), plan, .ready))
     _ = f.next(after: .briefsWritten([brief("p1")]))
+    _ = f.next(after: .marked)
     _ = f.next(after: .sendFailed("no room"))
     #expect(f.next(after: .resumedHere(failures: ["tab 1 pane 1: no claude"])) == .mark(.failed))
     let step = f.next(after: .marked)
@@ -155,7 +158,8 @@ private func outcome(_ step: MoveFlow.Step) -> MoveOutcome? {
 
 @Test func aProjectWithoutAgentsGoesStraightToSending() {
     var f = flow()
-    #expect(f.next(after: .checked(facts(agents: []), plan, .ready)) == .send)
+    #expect(f.next(after: .checked(facts(agents: []), plan, .ready)) == .mark(.uncertain))
+    #expect(f.next(after: .marked) == .send)
 }
 
 @Test func namesWithSpacesAreQuotedInNext() {
@@ -237,4 +241,66 @@ private func outcome(_ step: MoveFlow.Step) -> MoveOutcome? {
     var f = flow()
     let step = f.next(after: .checked(facts(agents: [agent(id)], asker: id), plan, .ready))
     #expect(outcome(step)?.next?.contains("\(home)/.zetty/transfers/move-b487cb82.md") == true)
+}
+
+// Final review 2026-12-29: an app that quits mid-move still knows, when it
+// opens again, that the project may be on the other Mac.
+@Test func aMoveIsMarkedUncertainBeforeItsFilesGo() {
+    var f = flow()
+    _ = f.next(after: .checked(facts(), plan, .ready))
+    #expect(f.next(after: .briefsWritten([brief("p1")])) == .mark(.uncertain))
+    #expect(f.next(after: .marked) == .send)
+    var g = flow()
+    #expect(g.next(after: .checked(facts(agents: []), plan, .ready)) == .mark(.uncertain))
+    #expect(g.next(after: .marked) == .send)
+}
+
+@Test func aDefiniteFailureClearsTheMarkItLeft() {
+    var f = flow()
+    _ = f.next(after: .checked(facts(), plan, .ready))
+    _ = f.next(after: .briefsWritten([brief("p1")]))
+    _ = f.next(after: .marked)
+    #expect(f.next(after: .sendFailed("mini refused")) == .resumeHere([brief("p1")]))
+    #expect(f.next(after: .resumedHere(failures: [])) == .clearMark)
+    let step = f.next(after: .cleared)
+    #expect(outcome(step)?.outcome == "failed")
+    #expect(f.next(after: .answered) == .finished)
+}
+
+// Final review 2026-12-29: a brief declined as mid-turn is retried with
+// --force, not the same command that just failed.
+@Test func aDeclinedBriefSuggestsForce() {
+    var f = flow()
+    _ = f.next(after: .checked(facts(agents: [agent("p1"), agent("p2", leaf: 1)]), plan, .ready))
+    #expect(f.next(after: .briefsFailed("the agent in tab 1 pane 2 is mid-turn", written: [brief("p1")],
+                                        declined: true)) == .resumeHere([brief("p1")]))
+    let step = f.next(after: .resumedHere(failures: []))
+    #expect(outcome(step)?.next == "zetty move api --to mini --force")
+}
+
+// Final review 2026-12-29: zettyd names the special files it skips.
+@Test func skippedSpecialFilesAreNamed() {
+    let left = ProjectMove.notMoved(mode: "full", skipped: ["run/a.sock", "b.fifo"])
+    #expect(left == ["2 special files (sockets, pipes, devices): run/a.sock, b.fifo"])
+    #expect(ProjectMove.notMoved(mode: "git", skipped: [String]()) == ["files git ignores (the copy there keeps its own)"])
+}
+
+// Final review 2026-12-29: what the landing did to the copy there is said.
+@Test func theLandingSaysWhatItDidThere() {
+    let notes = ProjectMove.landingNotes([
+        "landing": "Stash", "saved": "zetty move m1 to laptop", "not_updated": ["heads/feature"],
+    ])
+    #expect(notes == [
+        "the copy there had changes: stashed as \"zetty move m1 to laptop\" (git stash list)",
+        "left as they were there (they had moved on): feature",
+    ])
+    #expect(ProjectMove.landingNotes(["landing": "CommitThenCheckOut", "saved": "0123456789abcdef"])
+        == ["the copy there had changes: committed on its branch as 01234567"])
+    #expect(ProjectMove.landingNotes(["mode": "sync", "deleted": 3])
+        == ["3 files deleted there, as they were here"])
+    var o = MoveOutcome(outcome: "moved", project: "api", from: "laptop", to: "mini",
+                        sent: MoveOutcome.Sent(mode: "git", bytes: 1, files: 1, there: ["x happened"]))
+    #expect(ControlCLI.moveLines(o).contains("there: x happened"))
+    o.sent = nil
+    #expect(!ControlCLI.moveLines(o).contains { $0.hasPrefix("there:") })
 }

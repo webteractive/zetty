@@ -170,11 +170,14 @@ public struct MoveOutcome: Codable, Equatable, Sendable {
         public var mode: String
         public var bytes: UInt64
         public var files: UInt64
+        /// What the landing did to the copy there (`ProjectMove.landingNotes`).
+        public var there: [String]?
 
-        public init(mode: String, bytes: UInt64, files: UInt64) {
+        public init(mode: String, bytes: UInt64, files: UInt64, there: [String]? = nil) {
             self.mode = mode
             self.bytes = bytes
             self.files = files
+            self.there = there
         }
     }
 
@@ -305,6 +308,43 @@ public enum ProjectMove {
     }
 
     /// Shown when a project moved away is woken here anyway.
+    /// What a plan leaves behind, in words: what git ignores, and the
+    /// special files zettyd skipped (it names them).
+    public static func notMoved(mode: String, skipped: Any?) -> [String] {
+        var left: [String] = []
+        if mode == "git" { left.append("files git ignores (the copy there keeps its own)") }
+        let names = (skipped as? [Any])?.compactMap { $0 as? String } ?? []
+        if !names.isEmpty {
+            let shown = names.prefix(5).joined(separator: ", ") + (names.count > 5 ? ", …" : "")
+            left.append("\(names.count) special files (sockets, pipes, devices): \(shown)")
+        }
+        return left
+    }
+
+    /// What the landing did to the copy there, from zettyd's summary:
+    /// changes it saved first, refs it left, files a sync deleted.
+    public static func landingNotes(_ summary: [String: Any]) -> [String] {
+        var notes: [String] = []
+        let saved = summary["saved"] as? String
+        switch summary["landing"] as? String {
+        case "Stash":
+            notes.append("the copy there had changes: stashed as \"\(saved ?? "zetty move")\" (git stash list)")
+        case "CommitThenCheckOut":
+            notes.append("the copy there had changes: committed on its branch as \(saved.map { String($0.prefix(8)) } ?? "a new commit")")
+        default: break
+        }
+        let left = ((summary["not_updated"] as? [Any]) ?? []).compactMap { $0 as? String }.map { name in
+            name.hasPrefix("heads/") ? String(name.dropFirst(6)) : name
+        }
+        if !left.isEmpty {
+            notes.append("left as they were there (they had moved on): " + left.joined(separator: ", "))
+        }
+        if let deleted = (summary["deleted"] as? NSNumber)?.intValue ?? summary["deleted"] as? Int, deleted > 0 {
+            notes.append("\(deleted) files deleted there, as they were here")
+        }
+        return notes
+    }
+
     public static func wakeWarning(machine: String, time: String) -> String {
         "Moved to \(machine) at \(time). Working here is fine: moving it back from \(machine) commits or "
             + "stashes this copy's changes (git) or refuses (no git)."

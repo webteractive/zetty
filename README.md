@@ -434,8 +434,8 @@ Move it back the same way from the other Mac.
   not, changing nothing.
 - A git project's first move copies every file; later ones send its commits
   and uncommitted work. If that Mac's copy has changes of its own they are
-  committed on their branch or stashed, never thrown away, and a branch with
-  commits this Mac lacks is refused. Ignored files there (`.env`,
+  committed on their branch or stashed, never thrown away (the answer says
+  which), and a branch with commits this Mac lacks is refused up front. Ignored files there (`.env`,
   dependencies) are left as they are. A project without git is copied, and
   is refused if that Mac's copy changed since it was last moved away.
 - An agent busy on a turn is refused unless you pass `--force` (the menu asks).
@@ -444,7 +444,7 @@ Move it back the same way from the other Mac.
 - If the move fails after the briefs, the agents restart here from them. If
   the link drops and it may have moved, the project is parked here: check the
   other Mac, then `zetty move --resume api` (or **Resume Here**) if it
-  didn't arrive.
+  didn't arrive. The same holds if Zetty quits mid-move.
 - `--json` answers one object (`outcome`, `path`, per-pane results, what
   didn't move, `next`); exit 0 moved, 1 refused or failed, 3 uncertain.
   Running programs (a dev server) don't move: their panes open as shells.

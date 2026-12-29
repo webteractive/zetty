@@ -99,7 +99,19 @@ extension AppDelegate {
         guard movesUnderWay.mutate({ $0.insert(project.id).inserted }) else {
             return refuse("\(project.name) is already being moved")
         }
-        defer { movesUnderWay.mutate { $0.remove(project.id) } }
+        // "Moving to …" while it runs, from the CLI too: the uncertain mark
+        // written before the send shows only if the move stops partway.
+        onMain {
+            self.terminalViewController?.projectsMoving[project.id] = ask.to
+            self.terminalViewController?.setNeedsChromeRefresh(sidebar: true)
+        }
+        defer {
+            movesUnderWay.mutate { $0.remove(project.id) }
+            onMain {
+                self.terminalViewController?.projectsMoving[project.id] = nil
+                self.terminalViewController?.setNeedsChromeRefresh(sidebar: true)
+            }
+        }
 
         var step = flow.next(after: .started)
         while true {
@@ -128,6 +140,13 @@ extension AppDelegate {
             case .mark(let state):
                 onMain { self.markMove(project, state: state, to: ask.to, id: id, briefs: flow.briefs) }
                 event = .marked
+            case .clearMark:
+                onMain {
+                    project.moved = nil
+                    self.terminalViewController?.onWorkspaceDidChange?()
+                    self.terminalViewController?.setNeedsChromeRefresh(sidebar: true)
+                }
+                event = .cleared
             case .answer(var outcome):
                 if outcome.outcome == "planned", outcome.path == nil { outcome.path = plannedPath }
                 if !answered { reply(outcome) }
@@ -137,8 +156,7 @@ extension AppDelegate {
                 let kept = flow.briefs + askerBrief(ask, agent: flow.askerAgent, id: id)
                 let failure = onMain { () -> String? in
                     self.markMove(project, state: state, to: ask.to, id: id, briefs: kept)
-                    return self.terminalViewController?.hibernateProjectNamed(project.name, force: true,
-                                                                               handoff: false)
+                    return self.terminalViewController?.parkMoved(project)
                 }
                 if let failure { ZettyLog.lifecycle.log("move: parking \(project.name) failed: \(failure)") }
                 event = failure.map { .parkFailed($0) } ?? .parked
@@ -212,11 +230,7 @@ extension AppDelegate {
         }
         if let refusal = plan["refusal"] as? String { return (.refused(refusal), nil) }
         let mode = plan["mode"] as? String ?? "full"
-        var notMoved: [String] = []
-        if mode == "git" { notMoved.append("files git ignores (the copy there keeps its own)") }
-        if let skipped = (plan["skipped"] as? NSNumber)?.uint64Value, skipped > 0 {
-            notMoved.append("\(skipped) special files (sockets, pipes, devices)")
-        }
+        let notMoved = ProjectMove.notMoved(mode: mode, skipped: plan["skipped"])
         return (.plan(mode: mode, bytes: Self.number(plan["bytes"]), files: Self.number(plan["files"]),
                       notMoved: notMoved), plan["path"] as? String)
     }
@@ -294,7 +308,8 @@ extension AppDelegate {
             }
         }
         guard inTime, failures.isEmpty else {
-            return .briefsFailed(failures.joined(separator: "; "), written: written)
+            let declined = panes.contains { got[$0.pane] == .declined }
+            return .briefsFailed(failures.joined(separator: "; "), written: written, declined: declined)
         }
         return .briefsWritten(written)
     }
@@ -339,7 +354,8 @@ extension AppDelegate {
             }
             return .sent(path: path, MoveOutcome.Sent(mode: summary["mode"] as? String ?? "",
                                                       bytes: Self.number(summary["bytes"]),
-                                                      files: Self.number(summary["files"])))
+                                                      files: Self.number(summary["files"]),
+                                                      there: ProjectMove.landingNotes(summary)))
         } catch let dropped as MoveDropped {
             return .sendDropped(dropped.message)
         } catch {
@@ -396,7 +412,7 @@ extension AppDelegate {
         project.moved = ProjectMoveMark(state: state, machine: to, machineID: "", at: Date(), id: id,
                                         briefs: state == .moved ? [] : briefs)
         terminalViewController?.onWorkspaceDidChange?()
-        terminalViewController?.refreshSidebar()
+        terminalViewController?.setNeedsChromeRefresh(sidebar: true)
     }
 
     /// The asking agent's own brief, kept with an uncertain move: parking
@@ -434,7 +450,7 @@ extension AppDelegate {
             if project.isHibernated { self.terminalViewController?.wakeProject(project, movesView: false) }
             project.moved = nil
             self.terminalViewController?.onWorkspaceDidChange?()
-            self.terminalViewController?.refreshSidebar()
+            self.terminalViewController?.setNeedsChromeRefresh(sidebar: true)
             let panes = briefs.map { brief in
                 MoveOutcome.PaneResult(tab: brief.tab, leaf: brief.leaf, kind: brief.harness.rawValue,
                                        result: failures.contains { $0.hasPrefix("tab \(brief.tab + 1) pane \(brief.leaf + 1)") }
@@ -492,6 +508,10 @@ extension AppDelegate {
         } catch {
             return .error("\(error)")
         }
+        // The check may be minutes old by now: opening replaces the
+        // project's panes, so whatever started there since is refused.
+        let check = checkMoveIn(path: landed.path)
+        if case .error = check { return check }
         let manifest: MoveManifest
         do {
             manifest = try JSONDecoder().decode(MoveManifest.self, from: landed.manifest)

@@ -53,9 +53,18 @@ Outcomes and exit codes: `moved` / `planned` / `resumed` 0; `refused` /
 `failed` 1 (the source still holds the work); usage 2; `uncertain` 3 ("may
 have moved; check <Mac>").
 
+- **The project is marked `uncertain` before the send** (`MoveFlow`'s
+  `.mark(.uncertain)`, with its briefs), so an app that quits or crashes
+  mid-move opens again knowing it may be on the other Mac ("Resume Here").
+  The row shows "Moving to …" while the move runs, from the CLI too
+  (`projectsMoving`, set by the driver), which hides that mark until it
+  stops (final review 2026-12-29). The CLI going away does not stop a move:
+  zettyd finishes it and the app parks it.
 - **A failure after the briefs restarts the agents here** from their briefs
-  (`launchLine` typed into the shell the brief left), the project stays awake
-  and unmarked; only a restart that itself fails marks it `failed`.
+  (`launchLine` typed into the shell the brief left), the mark written
+  before the send is cleared (`.clearMark`), and the project stays awake;
+  only a restart that itself fails marks it `failed`. A brief declined as
+  mid-turn makes `next` carry `--force`, never the command that just failed.
 - **Uncertain is never restarted here**: two live copies of the work is the
   one thing to avoid. A send that went quiet (`MoveDropped`), zettyd's "no
   answer from … after the files were sent" or "the move landed on … but this
@@ -80,7 +89,12 @@ Files never ride the Other Macs link (it ends in the app): the source zettyd
 dials the target's server (port 47392, as `Dial`), so **the target needs
 `zetty-server` on as well as `zetty-serve`**. `MovePlan` answers
 `MovePlanned { plan }` for every failure, dial failures included, so a dry
-run's refusal is its answer.
+run's refusal is its answer. **Every refusal that can be known up front is
+the plan's**: a branch there this Mac lacks (`git_landing` against the
+target's refs, with `has_ancestor`) and too little room (the send's size
+plus 10% against the target's free space), so a real move never briefs its
+agents only to be refused at the landing (final review 2026-12-29). Only
+link or disk faults fail after that.
 
 - **Where it lands**: the same path relative to the home folder; outside
   home, the same absolute path. A folder already there must be the same
@@ -97,6 +111,19 @@ run's refusal is its answer.
   files on the copy are never touched; a tracked file over an ignored one
   refuses, naming the paths. Zetty's own commits use the identity
   `Zetty <zetty@localhost>` via the environment, never config.
+- **Every branch and tag lands, the source's branch at its head.** `git
+  bundle` leaves out any ref whose tip the target already has (a new branch
+  at a shared commit, `main` fast-forwarded to a tip another branch there
+  holds), so `PackInfo.refs` carries the source's list and the landing sets
+  them from it; the source's branch is always set to `pack.head`. Refs are
+  read again after the save (the commit just moved one), and once the files
+  have changed a ref that can't be set is reported (`not_updated`), never a
+  failure halfway through (final review 2026-12-29).
+- **What the landing did there reaches the outcome**: zettyd's summary
+  (`landing`, `saved`, `not_updated`, `deleted`) becomes `sent.there`
+  (`ProjectMove.landingNotes`), printed as `there: …` lines: "stashed as …",
+  "committed on its branch as …", branches left, files a sync deleted.
+  Skipped special files are named (`ProjectMove.notMoved`).
 - **Records** (`<state>/moves/records/`, 0700, one file per key): what a Mac
   handed away (files: every path, size and fingerprint; git: HEAD, branch,
   worktree fingerprint). A `sync` move refuses when the copy changed since.
@@ -116,6 +143,15 @@ run's refusal is its answer.
   `MOVE_CALL_TIMEOUT`): the CLI's socket +30 s, zettyd's app call, zetty-rs,
   and `remote run`'s exchange (`ProjectMove.answerLimit`). A failed move's
   JSON reaches `zetty-rs` through `AppDone { failure, status }`.
+- **A quiet move is not a dropped one**: dialing, packing and the landing
+  there (fetch, a pre-commit hook, a stash) send nothing, so zettyd repeats
+  the last `MoveProgress` every 15 s (`move_heartbeat`, one locked writer
+  with the progress callback) and the app's 60 s silence limit
+  (`ServerMoves.silence`) only trips on a real drop.
+- **Parking is by identity** (`parkMoved`), not name: two projects may share
+  one. **`move-in` checks again** that the project there is idle before
+  `openMoved` replaces its panes: the check before the send may be minutes
+  old.
 - **`remote run <mac> move …` sends no asker**: a pane on this Mac means
   nothing there.
 - **The sidebar**: "Move to ▸" lists the online Macs
@@ -138,4 +174,5 @@ run's refusal is its answer.
   but not captured).
 - Busy detection reads the status board; an agent that never fired a hook
   reads idle, and its brief-only may be declined mid-move (the move then
-  fails and restarts the briefed agents here).
+  fails, restarts the briefed agents here, and `next` adds `--force`). A
+  draft in an agent's box is likewise found only at brief time.

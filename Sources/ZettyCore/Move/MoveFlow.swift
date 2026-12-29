@@ -115,6 +115,9 @@ public struct MoveFlow: Sendable {
         case park(ProjectMoveMark.State)
         /// Mark the project, which stays awake.
         case mark(ProjectMoveMark.State)
+        /// Drop the mark written before the send: the move definitely
+        /// failed and the agents are back here.
+        case clearMark
         case finished
     }
 
@@ -127,7 +130,7 @@ public struct MoveFlow: Sendable {
         case briefsWritten([PaneBrief])
         /// A brief was not written; `written` are the ones that were (their
         /// agents have quit).
-        case briefsFailed(String, written: [PaneBrief])
+        case briefsFailed(String, written: [PaneBrief], declined: Bool = false)
         case sent(path: String, MoveOutcome.Sent)
         /// Refused or failed with nothing landed on the target.
         case sendFailed(String)
@@ -143,6 +146,7 @@ public struct MoveFlow: Sendable {
         case parked
         case parkFailed(String)
         case marked
+        case cleared
     }
 
     public struct Refusal: Error, Equatable, Sendable {
@@ -163,6 +167,12 @@ public struct MoveFlow: Sendable {
     private var notMoved: [String] = []
     private var pending: MoveOutcome?
     private var afterAnswer: Step = .finished
+    /// The step after `.marked`: the send, once its in-flight mark is down.
+    private var afterMark: Step?
+    /// An uncertain mark went down before the send.
+    private var preMarked = false
+    /// A brief was declined as mid-turn: the retry needs `--force`.
+    private var needsForce = false
 
     public init(ask: Ask) {
         self.ask = ask
@@ -195,9 +205,10 @@ public struct MoveFlow: Sendable {
                                   next: retry))
         case .briefsWritten(let written):
             briefs = written
-            return .send
-        case .briefsFailed(let why, let written):
+            return sendStep()
+        case .briefsFailed(let why, let written, let declined):
             briefs = written
+            needsForce = declined
             return failure(why)
         case .sent(let path, let sent):
             self.path = path
@@ -216,13 +227,22 @@ public struct MoveFlow: Sendable {
         case .moveInRefused(let why):
             return failure("the files landed on \(ask.to), but it did not open the project: \(why)")
         case .resumedHere(let failures):
-            guard !failures.isEmpty, var failed = pending else { return answer(pending) }
+            guard !failures.isEmpty, var failed = pending else {
+                return preMarked ? .clearMark : answer(pending)
+            }
             failed.reason = [failed.reason, "these did not restart here: " + failures.joined(separator: "; ")]
                 .compactMap { $0 }.joined(separator: "; ")
             failed.next = resumeCommand
             pending = failed
             return .mark(.failed)
         case .marked:
+            if let step = afterMark {
+                afterMark = nil
+                return step
+            }
+            return answer(pending)
+        case .cleared:
+            preMarked = false
             return answer(pending)
         case .answered:
             let step = afterAnswer
@@ -279,12 +299,21 @@ public struct MoveFlow: Sendable {
 
     // MARK: - Pieces
 
-    private func briefsStep() -> Step {
+    private mutating func briefsStep() -> Step {
         let others = (facts?.agents ?? []).filter { $0.pane != facts?.asker }
-        return others.isEmpty ? .send : .briefs(others)
+        return others.isEmpty ? sendStep() : .briefs(others)
+    }
+
+    /// The send, after an uncertain mark that a quit mid-move leaves
+    /// behind (cleared on a definite failure, replaced at the end).
+    private mutating func sendStep() -> Step {
+        preMarked = true
+        afterMark = .send
+        return .mark(.uncertain)
     }
 
     private mutating func failure(_ why: String) -> Step {
+        afterMark = nil
         pending = outcome("failed", reason: why, next: retry)
         return briefs.isEmpty ? answer(pending) : .resumeHere(briefs)
     }
@@ -301,7 +330,7 @@ public struct MoveFlow: Sendable {
                     reason: reason, next: next)
     }
 
-    private var retry: String { Self.command(ask, extra: ask.force ? ["--force"] : []) }
+    private var retry: String { Self.command(ask, extra: ask.force || needsForce ? ["--force"] : []) }
     private var resumeCommand: String { "zetty move --resume \(Self.quoted(ask.project))" }
 
     static func command(_ ask: Ask, extra: [String]) -> String {

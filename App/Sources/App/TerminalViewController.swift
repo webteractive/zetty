@@ -9444,6 +9444,19 @@ final class TerminalViewController: NSViewController {
                                          compactingItself: asking))
     }
 
+    /// Parks a project that moved to another Mac: hibernated with no
+    /// handoffs, found by identity, since another project may share its
+    /// name. An error, or nil.
+    func parkMoved(_ project: ProjectRuntime) -> String? {
+        guard workspace.projects.contains(where: { $0.id == project.id }) else { return "it is no longer here" }
+        guard !project.isHome else { return "Home can't be hibernated" }
+        guard !project.isHibernated, hibernationsInProgress[project.id] == nil else { return nil }
+        if let ticket = startHibernating(project, confirmIfBusy: false, handoffs: .none, compactingItself: nil) {
+            runHibernation(ticket)
+        }
+        return nil
+    }
+
     /// Wake the named project (CLI, case-insensitive). Returns an error or nil.
     /// `movesView` false wakes it without selecting it (another Mac's window
     /// asking, phase 4): this Mac's screen stays where it is.

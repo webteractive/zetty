@@ -1772,6 +1772,7 @@ public enum ControlCLI {
         }
         if let sent = outcome.sent {
             lines.append("sent \(sent.files) files, \(sent.bytes) bytes (\(sent.mode))")
+            lines += (sent.there ?? []).map { "there: \($0)" }
         }
         lines += outcome.panes.map { "tab \($0.tab + 1) pane \($0.leaf + 1) (\($0.kind)): \($0.result)" }
         lines += outcome.notMoved.map { "not moved: \($0)" }
