@@ -14,6 +14,9 @@ fn invalid(m: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, m.into())
 }
 
+/// The permission bits a move carries: never setuid, setgid or sticky.
+const MODE_BITS: u32 = 0o777;
+
 fn mtime_ns(m: &fs::Metadata) -> i128 {
     i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec())
 }
@@ -61,7 +64,7 @@ pub fn scan_counting(root: &Path) -> io::Result<(Manifest, Vec<String>)> {
                     0
                 },
                 mtime_ns: mtime_ns(&meta),
-                mode: meta.mode() & 0o7777,
+                mode: meta.mode() & MODE_BITS,
                 link,
             });
         }
@@ -71,13 +74,24 @@ pub fn scan_counting(root: &Path) -> io::Result<(Manifest, Vec<String>)> {
     Ok((Manifest { entries }, skipped))
 }
 
-/// A file of `root` opened for sending, never through a symlink.
+/// A regular file of `root` opened for sending, never through a symlink:
+/// not the file itself, not a folder on the way to it.
 pub fn open_for_send(root: &Path, e: &Entry) -> io::Result<File> {
     let rel = safe_relative(&e.path).map_err(invalid)?;
-    OpenOptions::new()
+    real_parents(root, &rel, false)?;
+    let f = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(root.join(rel))
+        .open(root.join(rel))?;
+    if !f.metadata()?.file_type().is_file() {
+        return Err(invalid(format!("{} is not a file", e.path)));
+    }
+    Ok(f)
+}
+
+/// The permission bits of a project folder, for `Staging::finish_full`.
+pub fn root_mode(root: &Path) -> io::Result<u32> {
+    Ok(fs::symlink_metadata(root)?.mode() & MODE_BITS)
 }
 
 /// Sets a path's modification (and access) time without following a link.
@@ -189,7 +203,7 @@ impl Staging {
                     ));
                 }
                 f.flush()?;
-                fs::set_permissions(&at, fs::Permissions::from_mode(e.mode & 0o7777))?;
+                fs::set_permissions(&at, fs::Permissions::from_mode(e.mode & MODE_BITS))?;
                 set_mtime(&at, e.mtime_ns)?;
             }
         }
@@ -211,14 +225,16 @@ impl Staging {
         dirs.sort_by(|a, b| b.path.cmp(&a.path));
         for d in dirs {
             let at = base.join(&d.path);
-            fs::set_permissions(&at, fs::Permissions::from_mode(d.mode & 0o7777))?;
+            fs::set_permissions(&at, fs::Permissions::from_mode(d.mode & MODE_BITS))?;
             set_mtime(&at, d.mtime_ns)?;
         }
         Ok(())
     }
 
-    /// The staging folder becomes the project, which must not exist yet.
-    pub fn finish_full(mut self) -> io::Result<()> {
+    /// The staging folder becomes the project, which must not exist yet,
+    /// with the source folder's mode (`root_mode` there); unknown, it stays
+    /// private (`0700`).
+    pub fn finish_full(mut self, root_mode: Option<u32>) -> io::Result<()> {
         if fs::symlink_metadata(&self.root).is_ok() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -226,7 +242,8 @@ impl Staging {
             ));
         }
         self.settle_dirs(&self.dir)?;
-        fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o755))?;
+        let mode = root_mode.map_or(0o700, |m| m & MODE_BITS);
+        fs::set_permissions(&self.dir, fs::Permissions::from_mode(mode))?;
         fs::rename(&self.dir, &self.root)?;
         self.done = true;
         Ok(())
@@ -372,7 +389,7 @@ mod tests {
         for e in &entries {
             st.write(e, &mut &b"x"[..]).unwrap();
         }
-        st.finish_full().unwrap();
+        st.finish_full(Some(0o750)).unwrap();
         let m = scan(&root).unwrap();
         for (got, sent) in m.entries.iter().zip(&entries) {
             assert_eq!(got.path, sent.path);
@@ -424,5 +441,47 @@ mod tests {
             link: None,
         };
         assert!(open_for_send(tmp.path(), &e).is_err());
+    }
+
+    // Security review 2026-12-29: a symlinked folder is not a way out of
+    // the project when sending.
+    #[test]
+    fn open_for_send_does_not_follow_a_linked_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, elsewhere) = (tmp.path().join("p"), tmp.path().join("elsewhere"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("secret"), "s").unwrap();
+        symlink(&elsewhere, root.join("l")).unwrap();
+        let mut e = file("l/secret", 0, 0o644, 1);
+        assert!(open_for_send(&root, &e).is_err());
+        std::fs::create_dir(root.join("d")).unwrap();
+        e.path = "d".into();
+        assert!(
+            open_for_send(&root, &e).is_err(),
+            "a folder is not a file to send"
+        );
+    }
+
+    // Security review 2026-12-29: a peer cannot plant setuid or setgid
+    // files, and a full copy's folder takes the source's mode, never wider.
+    #[test]
+    fn modes_lose_setuid_and_the_root_keeps_the_sources_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("p");
+        let mut st = Staging::new(&root, "t5").unwrap();
+        st.write(&file("run", 0, 0o4755, 1), &mut &b"x"[..])
+            .unwrap();
+        let mut dir = file("shared", 0, 0o2775, 0);
+        dir.kind = EntryKind::Dir;
+        st.write(&dir, &mut &b""[..]).unwrap();
+        st.finish_full(None).unwrap();
+        let mode =
+            |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(&root.join("run")), 0o755);
+        assert_eq!(mode(&root.join("shared")), 0o775);
+        assert_eq!(mode(&root), 0o700, "an unknown mode stays private");
+        let m = scan(&root).unwrap();
+        assert!(m.entries.iter().all(|e| e.mode & !0o777 == 0));
     }
 }
