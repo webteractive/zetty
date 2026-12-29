@@ -6,7 +6,7 @@ import Testing
 /// `replies` and then stays silent until `stop` (or hangs up at once when
 /// `hangUp`). It speaks the frames zettyd does: a 4-byte big-endian length,
 /// a kind byte (0, control) and the message as JSON.
-private final class ScriptedServer: @unchecked Sendable {
+final class ScriptedServer: @unchecked Sendable {
     let dir: String
     var socket: String { dir + "/s.sock" }
     private let listener: Int32

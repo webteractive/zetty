@@ -94,3 +94,52 @@ import Testing
         #expect(snapshot.config.hibernateAfter == 900)
     }
 }
+
+/// Until the cut-over renames the core's config over the Swift one, the app
+/// keeps reading `AppConfig`: every field the core sends lands in its own.
+@Test func aCoreConfigBecomesTheAppsConfig() throws {
+    let json = #"""
+    {"appearance":"dark","theme_dark":"Ember","theme_light":"Paper","editor":"Zed",
+     "preserve_sessions":false,"restore_scrollback":false,"restart_recovery":false,
+     "zmx_auto_migrate":false,"server_enabled":true,"server_ssh_hosts":["beam"],
+     "check_updates":false,"serve_remote":true,"show_remote_machines":true,
+     "show_hibernating_in_sidebar":true,"hibernate_after":7200,"hibernate_handoffs":false,
+     "free_background_panes_after":600,"notify_sound":false,"notify_badge":false,
+     "notify_system":false,"claude_mod":false,"claude_tools":false,"sidebar_position":"right",
+     "home_path":"~/work","sessions_view":"window","tile_manager_view":"window",
+     "viewer_highlight_command":"cat","viewer_max_bytes":1024,
+     "file_tree":{"show_hidden":false,"respect_gitignore":true,"extra_ignores":["dist"],"width":300},
+     "ghostty":[{"key":"font-size","value":"15"}],
+     "key_lines":[{"key":"prefix","value":"ctrl+a"}],"tmux_passthrough":false,
+     "unsupported_keys":["bogus"]}
+    """#
+    let core = try JSONDecoder().decode(ConfigMirror.AppConfig.self, from: Data(json.utf8))
+    let expected = AppConfig(
+        appearance: .dark, themeDark: "Ember", themeLight: "Paper", editor: "Zed",
+        preserveSessions: false, restoreScrollback: false, restartRecovery: false,
+        zmxAutoMigrate: false, serverEnabled: true, serverSSHHosts: ["beam"], checkUpdates: false,
+        serveRemote: true, showRemoteMachines: true, showHibernatingInSidebar: true,
+        hibernateAfter: 7200, hibernateHandoffs: false, freeBackgroundPanesAfter: 600,
+        notifySound: false, notifyBadge: false, notifySystem: false, claudeMod: false,
+        claudeTools: false, sidebarPosition: .right, homePath: "~/work", sessionsView: .window,
+        tileManagerView: .window, viewerHighlightCommand: "cat", viewerMaxBytes: 1024,
+        fileTree: FileTreeSettings(showHidden: false, respectGitignore: true, extraIgnores: ["dist"], width: 300),
+        ghostty: [GhosttyDirective(key: "font-size", value: "15")],
+        keybindings: KeyBindingConfiguration(lines: [KeyLine(key: "prefix", value: "ctrl+a")], passthrough: false),
+        unsupportedKeys: ["bogus"])
+    #expect(AppConfig(core) == expected)
+}
+
+/// The panes' Ghostty lines are the core's list as sent: Zetty's two
+/// defaults first, so the user's lines after them win.
+@Test func theDirectiveListIsWhatTheCoreReturned() throws {
+    let data = try Data(contentsOf: ConfigBridgeTests.samples.appendingPathComponent("config-reply-config.json"))
+    guard case .config(let snapshot) = try JSONDecoder().decode(ConfigReply.self, from: data) else {
+        Issue.record("not a config reply")
+        return
+    }
+    #expect(Array(snapshot.derived.ghosttyDirectives.prefix(2)) == [
+        GhosttyDirective(key: "shell-integration", value: "zsh"),
+        GhosttyDirective(key: "shell-integration-features", value: "ssh-env,ssh-terminfo"),
+    ])
+}

@@ -105,7 +105,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Projects whose server-project switch has started and not finished
     /// (main only): `zetty config` reports them as switching.
     private(set) var serverSwitchesRunning: Set<UUID> = []
-    private(set) var appConfig = AppConfig()
+    /// Set from the config core's snapshot (`applyConfigSnapshot`), or
+    /// ahead of a save the app makes itself (`persistConfig`).
+    var appConfig = AppConfig()
+    /// The config core's last snapshot: the config plus what is derived
+    /// from it (the panes' Ghostty lines). Nil while the core is not open.
+    var configSnapshot: ConfigSnapshot?
     /// Keeps the rolling recovery checkpoint current (power-loss recovery).
     private var checkpointWriter: RecoveryCheckpointWriter?
 
@@ -117,7 +122,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var sigtermSource: DispatchSourceSignal?
 
     /// Watches the config file for external edits (auto-reload).
-    private(set) var configWatcher: ConfigFileWatcher?
 
     /// Installs/removes agent hooks in each harness's config.
     private let hookInstaller = HookInstaller()
@@ -183,16 +187,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sigterm.setEventHandler { NSApp.terminate(nil) }
         sigterm.resume()
         sigtermSource = sigterm
+        // Before anything lists, attaches or reads a session: maps every live
+        // session to the zmx its daemon runs, and installs the bundled one
+        // for new panes (session-preservation.md, "The bundled zmx"). Before
+        // the core too: its host finds the zmx when it opens.
+        ZmxBinaries.prepare()
+        // The core reads the config: open it first. Its events reach the
+        // view controller once there is one (`coreTarget.tvc` below).
+        let coreTarget = CoreTarget(app: self)
+        agentCore = openAgentCore(for: coreTarget)
         // Load config and resolve the active scheme BEFORE the view controller
         // is created (it reads ZTheme.current in viewDidLoad).
-        appConfig = configStore.load()
+        appConfig = loadConfigAtLaunch()
         // Before any pane spawns, like ZETTY above: its first call is the only
         // process-environment change it makes (ModInstaller.applyEnvironment).
         modInstaller.applyEnvironment(enabled: appConfig.claudeMod, tools: appConfig.claudeTools)
-        // Before anything lists, attaches or reads a session: maps every live
-        // session to the zmx its daemon runs, and installs the bundled one
-        // for new panes (session-preservation.md, "The bundled zmx").
-        ZmxBinaries.prepare()
         ZTheme.scheme = resolvedScheme()
         applyChromeFontFromConfig()             // chrome font before any view reads monoFont
         NSApp.appearance = appearanceOverride
@@ -200,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         let tvc = TerminalViewController()
         // Before the restore: the replayed hook events go to its board.
-        agentCore = openAgentCore(for: tvc)
+        coreTarget.tvc = tvc
         tvc.agentCore = agentCore
         tvc.sidebarPosition = appConfig.sidebarPosition
         tvc.showsHibernatingInSidebar = appConfig.showHibernatingInSidebar
@@ -414,6 +423,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // The mod's variables are per pane, never process-wide: see
             // ModInstaller.applyEnvironment.
             var env: [String: String] = self?.modInstaller.paneEnvironment ?? [:]
+            // `zetty-rs config` in a pane edits this app's config file, the
+            // one the core reads (a test copy's, not the account's).
+            if let path = self?.configStore.fileURL.path { env["ZETTY_CONFIG_FILE"] = path }
             if let self, let tvc {
                 var projectAccountID: String?
                 if let project = tvc.workspace.project(containing: surface.id) {
@@ -532,12 +544,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         startObservingSystemAppearance()
         buildMenuBar()
 
-        // Auto-reload when the config file changes on disk.
-        let watcher = ConfigFileWatcher(url: configStore.fileURL) { [weak self] in
-            self?.reloadConfiguration(nil)
-        }
-        watcher.start()
-        configWatcher = watcher
+        // A change to the config file on disk arrives from the core
+        // (`configChanged`, openAgentCore's onConfigEvent).
 
         startUpdateChecks()
         refreshCLIStatus()
@@ -741,11 +749,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// Persists the config, suppressing the watcher's self-write bounce.
-    private func saveConfig() {
-        configStore.save(appConfig)
-        configWatcher?.markSaved()
-    }
 
     // MARK: - Appearance
 
@@ -880,7 +883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else {
             appConfig.themeLight = scheme.displayName
         }
-        saveConfig()
+        persistConfig(scheme.isDark ? [("theme-dark", scheme.displayName)] : [("theme-light", scheme.displayName)])
         // Visuals route through the per-project decision point: while the
         // active project has a theme override it keeps winning (the new
         // global shows on projects without one); otherwise the newly
@@ -902,7 +905,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else {
             appConfig.themeLight = scheme.displayName
         }
-        saveConfig()
+        persistConfig(scheme.isDark ? [("theme-dark", scheme.displayName)] : [("theme-light", scheme.displayName)])
     }
 
     /// Switches the appearance axis (system / dark / light), re-resolving the
@@ -914,30 +917,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // winning over the new global.
         applyThemeForActiveProject()
         startObservingSystemAppearance()   // (re)arm the OS-follow observers
-        saveConfig()
+        persistConfig([("appearance", appConfig.appearance.rawValue)])
     }
 
     @objc private func setAppearanceSystem(_ sender: Any?) { setAppearanceMode(.system) }
     @objc private func setAppearanceDark(_ sender: Any?) { setAppearanceMode(.dark) }
     @objc private func setAppearanceLight(_ sender: Any?) { setAppearanceMode(.light) }
 
-    /// Ghostty directives Zetty ships as defaults. The user's own config
-    /// directives are applied after these, so they win on conflict (ghostty
-    /// last-wins semantics for scalar keys).
-    private static let defaultGhosttyDirectives: [(key: String, value: String)] = [
-        ("shell-integration", "zsh"),
-        ("shell-integration-features", "ssh-env,ssh-terminfo"),
-    ]
-
     /// Keeps the `ssh` stand-in in `~/.local/bin` while the panes' ssh
     /// integration is on (Zetty's default), and removes it when the user's
     /// directives turn it off.
     private func syncSSHShim() {
         let key = "shell-integration-features"
-        let values = (Self.defaultGhosttyDirectives.map { ($0.key, $0.value) }
-                      + appConfig.ghostty.map { ($0.key, $0.value) })
-            .filter { $0.0 == key }
-            .map(\.1)
+        let values = ghosttyDirectives.filter { $0.key == key }.map(\.value)
         SSHShimInstaller.sync(featureValues: values)
     }
 
@@ -945,10 +937,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// ghostty directives pasted into Zetty's config.
     private func makeTerminalConfiguration() -> TerminalConfiguration? {
         TerminalConfiguration { builder in
-            for directive in Self.defaultGhosttyDirectives {
-                builder.withCustom(directive.key, directive.value)
-            }
-            for directive in appConfig.ghostty {
+            // Zetty's defaults come first in the core's list, so the
+            // user's lines win (ghostty's last-wins for scalar keys).
+            for directive in ghosttyDirectives {
                 builder.withCustom(directive.key, directive.value)
             }
         }
@@ -958,7 +949,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// config + the ghostty file, re-resolves appearance/scheme, and re-applies
     /// the theme + terminal overrides to every live pane — no relaunch needed.
     @objc func reloadConfiguration(_ sender: Any?) {
-        appConfig = configStore.load()
+        guard let core = agentCore else {
+            appConfig = configStore.load()
+            return applyLoadedConfig()
+        }
+        let target = CoreTarget(app: self)
+        core.config(.loadConfig) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(.config(let snapshot)): target.app?.applyConfigSnapshot(snapshot)
+                case .success(let other): ZettyLog.lifecycle.error("config: reload answered \(String(describing: other))")
+                case .failure(let error): ZettyLog.lifecycle.error("config: reload failed: \(error.message)")
+                }
+            }
+        }
+    }
+
+    /// The core's config, applied to every part of the app that reads it.
+    func applyConfigSnapshot(_ snapshot: ConfigSnapshot) {
+        configSnapshot = snapshot
+        appConfig = AppConfig(snapshot.config)
+        applyLoadedConfig()
+    }
+
+    /// `appConfig` as just read, applied everywhere.
+    private func applyLoadedConfig() {
         modInstaller.applyEnvironment(enabled: appConfig.claudeMod,
                                       tools: appConfig.claudeTools)   // new panes only
         syncModIntoClaudeSettings()
@@ -1010,7 +1025,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// and updates the Settings switch if Settings is open.
     func setHibernatingInSidebar(_ show: Bool) {
         appConfig.showHibernatingInSidebar = show
-        saveConfig()
+        persistConfig([("zetty-sidebar-hibernating", show ? "true" : "false")])
         terminalViewController?.showsHibernatingInSidebar = show
         if settingsWindowController?.window?.isVisible == true { settingsWindowController?.refresh() }
     }
@@ -1020,7 +1035,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func setSidebarPosition(_ position: SidebarPosition) {
         appConfig.sidebarPosition = position
         terminalViewController?.sidebarPosition = position
-        saveConfig()
+        persistConfig([("sidebar-position", position.rawValue)])
     }
 
     // MARK: - Font
@@ -1041,7 +1056,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// then (debounced) re-fonts every live pane and rescales the chrome.
     private func setGhosttyFontDirective(key: String, value: String?) {
         appConfig = appConfig.settingGhostty(key: key, value: value)
-        saveConfig()
+        persistGhostty(key: key, value: value)
         fontApplyDebounce?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -1476,7 +1491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// owns its cwd, and a preserved session captured it at creation.
     private func setHomeDirectory(_ path: String) {
         appConfig.homePath = AppConfig.homePathValue(for: path, defaultHome: NSHomeDirectory())
-        saveConfig()
+        persistConfig([("zetty-home-path", appConfig.homePath ?? "default")])   // "default": the home folder
         if let tvc = terminalViewController { applyHomeRoot(to: tvc) }
     }
 
@@ -1702,8 +1717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         env["COLORTERM"] = "truecolor"
         env["TERM_PROGRAM"] = "ghostty"
-        let directives = Self.defaultGhosttyDirectives.map { ($0.key, $0.value) }
-            + appConfig.ghostty.map { ($0.key, $0.value) }
+        let directives = ghosttyDirectives.map { ($0.key, $0.value) }
         func last(_ key: String) -> String? { directives.last { $0.0 == key }?.1 }
         let blink = last("cursor-style-blink").map { $0.trimmingCharacters(in: .whitespaces) }
         let features = ServerPanes.shellFeatures(
@@ -1768,7 +1782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !ghosttyConfigRejectedAlertShown else { return }
         ghosttyConfigRejectedAlertShown = true
         let unsupported = appConfig.unsupportedKeys
-        let configPath = ConfigStore().fileURL.path
+        let configPath = configStore.fileURL.path
         // Deferred: this fires while a pane's surface is being built, and an
         // alert must not start inside that.
         DispatchQueue.main.async { [weak self] in
@@ -1870,7 +1884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .drawer:
             tvc.setTileManagerDrawer(visible: false)
             appConfig.tileManagerView = .window
-            saveConfig()
+            persistConfig([("zetty-tile-manager-view", appConfig.tileManagerView.rawValue)])
             tileManagerWindowController =
                 TileManagerWindowController(manager: tvc.makeTileManagerView(mode: .window))
             tileManagerWindowController?.show()
@@ -1878,7 +1892,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             tileManagerWindowController?.close()
             tileManagerWindowController = nil
             appConfig.tileManagerView = .drawer
-            saveConfig()
+            persistConfig([("zetty-tile-manager-view", appConfig.tileManagerView.rawValue)])
             tvc.setTileManagerDrawer(visible: true)
         }
     }
@@ -1923,7 +1937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .drawer:
             tvc.setSessionsDrawer(visible: false)
             appConfig.sessionsView = .window
-            saveConfig()
+            persistConfig([("zetty-sessions-view", appConfig.sessionsView.rawValue)])
             taskManagerWindowController =
                 TaskManagerWindowController(sessions: tvc.makeSessionsView(mode: .window))
             taskManagerWindowController?.show()
@@ -1931,7 +1945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             taskManagerWindowController?.close()
             taskManagerWindowController = nil
             appConfig.sessionsView = .drawer
-            saveConfig()
+            persistConfig([("zetty-sessions-view", appConfig.sessionsView.rawValue)])
             tvc.setSessionsDrawer(visible: true)
         }
         refreshSessionsChrome()
@@ -1946,7 +1960,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             || taskManagerWindowController?.window?.isVisible == true
         guard !showing else { return toggleSessionsMode() }
         appConfig.sessionsView = mode
-        saveConfig()
+        persistConfig([("zetty-sessions-view", appConfig.sessionsView.rawValue)])
     }
 
     /// After a config save that changed where Sessions or the Tile Manager
@@ -1976,7 +1990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             || tileManagerWindowController?.window?.isVisible == true
         guard !showing else { return toggleTileManagerMode() }
         appConfig.tileManagerView = mode
-        saveConfig()
+        persistConfig([("zetty-tile-manager-view", appConfig.tileManagerView.rawValue)])
     }
 
     // MARK: - Settings
@@ -2026,7 +2040,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controller.onRename = { [weak self] input in self?.renameTailnetDevice(input) ?? input }
         controller.onConfigSaved = { [weak self] in
             self?.reloadConfiguration(nil)
-            self?.configWatcher?.markSaved()   // already applied; skip the poll's repeat
         }
         controller.onSetHomeDirectory = { [weak self] path in self?.setHomeDirectory(path) }
         controller.onSetSessionsView = { [weak self] mode in
@@ -2364,7 +2377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// The agent core over this app's zmx panes, its files where the app and
     /// zettyd keep them. Its status events reach the snapshot on main.
-    private func openAgentCore(for tvc: TerminalViewController) -> AgentCore? {
+    private func openAgentCore(for target: CoreTarget) -> AgentCore? {
         let home = NSHomeDirectory()
         let serverState = ServerServiceRunner.serverDir.map { "\($0)/state" }
             ?? "\(home)/Library/Application Support/Zetty/server"
@@ -2372,13 +2385,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             home: home, handoffsDir: "\(home)/.zetty/handoffs",
             transfersDir: "\(home)/.zetty/transfers",
             appAccounts: appSupportDirectory.appendingPathComponent("agent-accounts.json").path,
-            serverAccounts: "\(serverState)/accounts.json")
-        var host = ZmxPaneHost()
-        host.window = WindowHost(
-            core: { [weak self] in self?.agentCore },
-            window: { [weak tvc] in tvc?.view.window })
+            serverAccounts: "\(serverState)/accounts.json",
+            // This app's own files, never the core's guess from $HOME: the
+            // isolated test copy's home is CFFIXED_USER_HOME, not $HOME.
+            configFile: configStore.fileURL.path,
+            appSupport: appSupportDirectory.path)
+        let host = {
+            var host = ZmxPaneHost()
+            host.window = WindowHost(core: { [weak self] in self?.agentCore }, window: { target.tvc?.view.window })
+            return host
+        }()
         do {
-            let core = try AgentCore(config: config, host: { host.answer($0) }, onEvent: { [weak tvc] event in
+            let core = try AgentCore(config: config, host: { host.answer($0) }, onEvent: { event in
+                let tvc = target.tvc
                 switch event {
                 case .agentStatus(let pane, _, _, _, _, let agent):
                     guard let id = UUID(uuidString: pane) else { return }
@@ -2398,6 +2417,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         tvc?.coreHibernationFinished(project, outcome: outcome, pane: pane, reason: reason)
                     }
                 }
+            }, onConfigEvent: { data in
+                // The config file changed on disk (a hand edit, the CLI).
+                guard case .configChanged(let snapshot)? = try? JSONDecoder().decode(ConfigEvent.self, from: data)
+                else { return }
+                DispatchQueue.main.async { target.app?.applyConfigSnapshot(snapshot) }
             })
             // Handoff briefs nobody read (their session took no turn, or hooks
             // are off) are a day old before they go.
@@ -2408,7 +2432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 _ = try? core.callWaiting(.teardown(panes: sessions.map { AgentCore.TeardownAsk(session: $0) },
                                              exits: false, together: together))
             }
-            DispatchQueue.main.async { [weak tvc] in tvc?.refreshHandoffTargets() }
+            DispatchQueue.main.async { target.tvc?.refreshHandoffTargets() }
             return core
         } catch {
             ZettyLog.lifecycle.error("agent core: \(String(describing: error))")
@@ -2486,8 +2510,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var failure: Error?
             do {
-                try ServerHibernation.setSettings(socket: socket, values: values,
-                                                  timeout: TerminalViewController.serverRequestTimeout)
+                // A zettyd that reads the config file itself needs no copy.
+                if try ServerHibernation.needsSettingsPush(socket: socket,
+                                                           timeout: TerminalViewController.serverRequestTimeout) {
+                    try ServerHibernation.setSettings(socket: socket, values: values,
+                                                      timeout: TerminalViewController.serverRequestTimeout)
+                }
                 try ServerHibernation.ownHibernation(socket: socket,
                                                      timeout: TerminalViewController.serverRequestTimeout)
             } catch { failure = error }

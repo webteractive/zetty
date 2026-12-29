@@ -102,7 +102,7 @@ public enum ServerService {
         if let label = environment["ZETTY_SERVICE_LABEL"], !label.isEmpty {
             var env = environment.filter { keys.contains($0.key) && !$0.value.isEmpty }
             env["ZETTY_SERVICE_LABEL"] = label
-            if home != accountHome { env["ZETTY_APP_HOME"] = home }
+            if home != accountHome { env.merge(movedHome(home)) { _, moved in moved } }
             return ServerServiceIdentity(label: label, environment: env)
         }
         if home == accountHome {
@@ -114,8 +114,18 @@ public enum ServerService {
             // Short: the socket path must fit sun_path.
             "ZETTY_SERVER_DIR": home + "/zs",
             "ZETTY_STATE_DIR": home + "/zs-state",
+        ].merging(movedHome(home)) { _, moved in moved })
+    }
+
+    /// What a zettyd started with the account's HOME needs to read a moved
+    /// home's files: the app files under it, its config file and the app's
+    /// support folder (where the app's own `NSHomeDirectory()` puts them).
+    private static func movedHome(_ home: String) -> [String: String] {
+        [
             "ZETTY_APP_HOME": home,
-        ])
+            "ZETTY_CONFIG_FILE": home + "/.config/zetty/config",
+            "ZETTY_APP_SUPPORT_DIR": ZettyPaths.applicationSupportDirectory(home: home).path,
+        ]
     }
 
     /// 32-bit FNV-1a, as 8 hex digits: stable across launches, unlike

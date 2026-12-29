@@ -81,6 +81,15 @@ public enum ServerHibernation {
 
     /// `SetSettings`: the values zettyd runs its agent features with, as
     /// the config file writes them.
+    /// Whether zettyd needs the app's settings pushed: unless it reads them
+    /// from the config file (`from_file`), which the app makes at launch. A
+    /// zettyd from before it read the file never says so, and one that does
+    /// but finds no file takes a push as "edited" and keeps nothing.
+    public static func needsSettingsPush(socket: String, timeout: TimeInterval) throws -> Bool {
+        let reply = try ask(socket: socket, ["type": "get_settings"], expecting: "settings", timeout: timeout)
+        return reply["from_file"] as? Bool != true
+    }
+
     public static func setSettings(socket: String, values: [String: String], timeout: TimeInterval) throws {
         _ = try ask(socket: socket, ["type": "set_settings", "values": values], expecting: "edited", timeout: timeout)
     }

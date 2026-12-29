@@ -76,6 +76,19 @@ private let bundled = "/Applications/zetty.app/Contents/Helpers"
     #expect(ServerService.identity(home: "/tmp/zti2", accountHome: "/Users/me", environment: [:]).label != id.label)
 }
 
+/// zettyd runs with the account's HOME: a moved home pins the config file
+/// and support folder it reads, or it would read the real user's.
+@Test func aMovedHomePinsItsConfigFile() {
+    let id = ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me", environment: [:])
+    #expect(id.environment["ZETTY_CONFIG_FILE"] == "/tmp/zti/.config/zetty/config")
+    #expect(id.environment["ZETTY_APP_SUPPORT_DIR"] == "/tmp/zti/Library/Application Support/zetty")
+    let labelled = ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me",
+                                          environment: ["ZETTY_SERVICE_LABEL": "x.test"])
+    #expect(labelled.environment["ZETTY_CONFIG_FILE"] == "/tmp/zti/.config/zetty/config")
+    #expect(ServerService.identity(home: "/Users/me", accountHome: "/Users/me", environment: [:])
+        .environment["ZETTY_CONFIG_FILE"] == nil)
+}
+
 @Test func anExplicitLabelWins() {
     let env = ["ZETTY_SERVICE_LABEL": "x.test", "ZETTY_SERVER_DIR": "/tmp/s"]
     let id = ServerService.identity(home: "/tmp/zti", accountHome: "/Users/me", environment: env)

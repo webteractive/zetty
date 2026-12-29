@@ -82,15 +82,20 @@ import Testing
         #expect(error?.code == "not_found", "\(String(describing: error))")
     }
 
-    // zettyd reads the config file itself since core slice 2's Task 9: a
-    // pushed copy changes nothing. Task 14 replaces this with
-    // settingsArePushedOnlyToAServerThatDoesNotReadTheFile.
-    @Test(.disabled("zettyd reads the config file itself; replaced in core slice 2 Task 14"))
-    func settingsSentAreTheServersSettings() throws {
+    /// zettyd reads the config file itself; only a zettyd from before that
+    /// (its `settings` has no `from_file`) still needs the app's copy.
+    @Test func settingsArePushedOnlyToAServerThatDoesNotReadTheFile() throws {
         let s = try ServerFixture(); defer { s.stop() }
-        try ServerHibernation.setSettings(socket: s.serverSocket, values: ["hibernate-after": "2h"], timeout: 5)
-        let reply = try ServerConnection(socket: s.serverSocket, client: "test").request(["type": "get_settings"])
-        #expect((reply["values"] as? [String: String])?["hibernate-after"] == "2h", "\(reply)")
+        // No config file in its home yet: it has nothing to read.
+        #expect(try ServerHibernation.needsSettingsPush(socket: s.serverSocket, timeout: 5) == true)
+        let config = s.dir + "/home/.config/zetty"
+        try FileManager.default.createDirectory(atPath: config, withIntermediateDirectories: true)
+        try "hibernate-after = 2h\n".write(toFile: config + "/config", atomically: true, encoding: .utf8)
+        #expect(try ServerHibernation.needsSettingsPush(socket: s.serverSocket, timeout: 5) == false)
+        let old = try ScriptedServer(replies: [["type": "settings", "values": [String: String](), "app": false]])
+        defer { old.stop() }
+        #expect(try ServerHibernation.needsSettingsPush(socket: old.socket, timeout: 5) == true)
+        #expect(old.request?["type"] as? String == "get_settings")
     }
 
     @Test func useIsReportedOnTheReportersOwnConnection() throws {

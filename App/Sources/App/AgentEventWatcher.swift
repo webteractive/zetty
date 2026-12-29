@@ -4,7 +4,7 @@ import ZettyGhostty
 /// Tails the agent-event sink (`~/.zetty/agent-events.jsonl`) that harness
 /// hooks append to, parsing newly-appended lines into `AgentEvent`s.
 ///
-/// Like `ConfigFileWatcher`, this is a lightweight poll on the main run loop, so
+/// A lightweight poll on the main run loop, so
 /// `onEvents` fires on the main thread. It seeds its read offset to EOF at start
 /// so pre-existing history isn't replayed, and re-reads from the top if the file
 /// is truncated/rotated.

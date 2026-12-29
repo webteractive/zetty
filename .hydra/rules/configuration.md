@@ -46,14 +46,13 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   directives may override terminal colors; the app chrome stays scheme-driven.
 - **Reload:** ⇧⌘, (also App menu + command palette) re-reads config and
   re-applies theme + terminal overrides to every live pane. Runtime scheme /
-  appearance switches persist back to the file (`AppConfig.rendered()`).
+  appearance switches persist back to the file (the core's `set_values`).
 - **Every config key has a control in Settings (⌘,)** — a new key ships with
   one in `SettingsWindowController`, or with the reason it has none written in
   that file's doc comment (today only `free-background-panes-after`, whose
   feature is disabled). Settings writes through `updateConfig`, which calls
   `onConfigSaved` so `AppDelegate` reloads at once: its in-memory `appConfig`
-  is otherwise stale until the 1s file poll, and an `AppDelegate` save in that
-  window would overwrite the Settings write.
+  is otherwise stale until the core's file watch reports the change.
 - **Every config key has a descriptor in `AppSettingKeys`** too (2026-12-23):
   its kind, group, default, and how `zetty config` reads, checks and writes
   it (`SettingDescriptor`). The parser stays lenient for hand edits; the
@@ -61,9 +60,22 @@ in `ZettyCore` (`AppConfig` / `ConfigStore`); `AppDelegate` resolves + applies i
   unknown scheme, an ssh host starting with `-`).
   `everyParsedKeyHasADescriptor` reads `AppConfig.parse`'s `case` labels and
   fails on a key without one.
-- **`zetty config` saves the way Settings does** (`AppDelegate+ConfigCommand`):
-  `ConfigStore.save`, `reloadConfiguration`, `configWatcher.markSaved()`,
-  then `refresh()` on an open Settings window. A change to Ghostty lines is
+- **The app reads, watches and writes the file through the config core**
+  (zetty-config, since slice 2's Task 14; `AppDelegate+CoreConfig`). Launch
+  reads it once on main (`configWaiting(.loadConfig)`), the core watches it
+  and sends `configChanged`, which `applyConfigSnapshot` applies, and the
+  app's own saves (scheme switcher, Sessions view, home path, sidebar) send
+  `set_values` for the keys they changed. The core is opened with this app's
+  `configFile` and `appSupport` paths, never its own `$HOME` guess, so a test
+  copy (`CFFIXED_USER_HOME`) never touches the account's file; panes get the
+  same path as `ZETTY_CONFIG_FILE`. Without a core (it failed to open) the
+  Swift `ConfigStore` reads and writes as before.
+- **`zetty config` plans, checks and commits** (`AppDelegate+ConfigCommand`,
+  `planAndCommit`): the core plans the edit against the file as it is now,
+  the app puts the planned Ghostty lines to libghostty and key lines to the
+  key layer, then commits with the plan's seq, planning once more if the
+  file changed between. Then `applyConfigSnapshot` and `refresh()` on an
+  open Settings window. A change to Ghostty lines is
   first loaded into a throwaway libghostty config (`GhosttyConfigCheck`, the
   C API: a `TerminalController` needs a resource bundle only the app has) and
   refused on any diagnostic, since one bad line drops every custom directive.

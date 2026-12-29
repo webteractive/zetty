@@ -1,9 +1,11 @@
 import AppKit
 import ZettyCore
 import ZettyGhostty
+import ZettyServer
 
-/// `zetty config`: the editors in ZettyCore decide; this saves through the
-/// same paths as the Settings window and the Project Settings sheet. It runs
+/// `zetty config`: app settings through the config core (planned, checked
+/// here, committed); project settings through the editors in ZettyCore and
+/// the Project Settings sheet's save. It runs
 /// inside the socket's main-thread handler, so it never shows a dialog.
 extension AppDelegate {
     func handleConfigCommand(_ command: ConfigCommand) -> ControlResponse {
@@ -20,31 +22,55 @@ extension AppDelegate {
     // MARK: - App settings
 
     private func appConfigCommand(_ command: ConfigCommand) throws(SettingRefusal) -> ConfigReport {
-        let current = configStore.load()
+        guard let core = agentCore else { throw SettingRefusal("the config core did not start: see the log") }
+        // The file as it is now, not as the core last saw it (a hand edit
+        // less than a second old).
+        let fresh: ConfigSnapshot
+        switch try ask(core, .loadConfig) {
+        case .config(let snapshot): fresh = snapshot
+        case let other: throw SettingRefusal("the config core answered \(String(describing: other))")
+        }
         switch command.action {
-        case .list:
-            return try AppConfigEditor.report(current, all: command.all, key: nil)
-        case .get:
-            return try AppConfigEditor.report(current, all: false, key: command.key)
+        case .list, .get:
+            let all = command.action == .list && command.all
+            let key = command.action == .get ? command.key : nil
+            let reply: ConfigReply
+            do { reply = try core.pure(.reportConfig(config: fresh.config, all: all, key: key)) } catch {
+                throw SettingRefusal("the config core did not answer: \(error)")
+            }
+            switch reply {
+            case .report(let report): return try socketReport(report)
+            case .refused(let message), .error(let message): throw SettingRefusal(message)
+            case let other: throw SettingRefusal("the config core answered \(String(describing: other))")
+            }
         case .set, .unset:
             try refuseUnappliedEditor(for: command.key ?? "")
-            let result = try AppConfigEditor.apply(command, to: current, context: settingContext())
-            if result.ghosttyChanged, let issue = GhosttyConfigCheck.issue(for: result.config.ghostty) {
-                throw SettingRefusal("\(command.key ?? "ghostty"): Ghostty refused it: \(issue)")
-            }
-            if result.config != current {
-                do { try configStore.saveChecked(result.config) } catch {
-                    throw SettingRefusal("could not save \(configStore.fileURL.path): \(error.localizedDescription)")
-                }
-                // What Settings' own save does (`onConfigSaved`), then show it
-                // there, minimized or not: its editors keep typed text.
-                reloadConfiguration(nil)
-                configWatcher?.markSaved()
+            let edit: ConfigMirror.ConfigCommand
+            do { edit = try bridged(command) } catch { throw SettingRefusal("could not read the command: \(error)") }
+            let before = AppConfig(fresh.config)
+            let done = try Self.planAndCommit(edit, core: core, context: configContext(), current: fresh.config)
+            if let snapshot = done.snapshot {
+                // What a change on disk does, then show it in Settings,
+                // minimized or not: its editors keep typed text.
+                applyConfigSnapshot(snapshot)
                 settingsWindowController?.refresh()
-                MainActor.assumeIsolated { moveShownViews(from: current) }   // the socket handler runs on main
+                MainActor.assumeIsolated { moveShownViews(from: before) }   // the socket handler runs on main
             }
-            return ConfigReport(scope: "app", settings: [], message: result.message)
+            return ConfigReport(scope: "app", settings: [], message: done.message)
         }
+    }
+
+    /// The core's answer, waited for: this runs in the socket's handler on
+    /// main, which waited for the config file itself before.
+    private func ask(_ core: AgentCore, _ request: ConfigRequest) throws(SettingRefusal) -> ConfigReply {
+        do { return try core.configWaiting(request) } catch {
+            throw SettingRefusal("the config core did not answer: \(error)")
+        }
+    }
+
+    /// The core's report as the socket's (the same JSON).
+    private func socketReport(_ report: ConfigMirror.ConfigReport) throws(SettingRefusal) -> ConfigReport {
+        do { return try bridged(report) } catch { throw SettingRefusal("could not read the core's report: \(error)") }
     }
 
     /// Bindings and Ghostty lines typed into Settings and not applied would be

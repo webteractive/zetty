@@ -367,3 +367,25 @@ public struct ConfigSnapshot: Codable, Sendable, Equatable {
     public var config: ConfigMirror.AppConfig
     public var derived: ConfigMirror.Derived
 }
+
+extension AppConfig {
+    /// The core's config as the app's, while the app's views still read
+    /// `AppConfig` (until the cut-over renames the core's over it).
+    public init(_ core: ConfigMirror.AppConfig) {
+        self.init(
+            appearance: core.appearance, themeDark: core.themeDark, themeLight: core.themeLight,
+            editor: core.editor, preserveSessions: core.preserveSessions,
+            restoreScrollback: core.restoreScrollback, restartRecovery: core.restartRecovery,
+            zmxAutoMigrate: core.zmxAutoMigrate, serverEnabled: core.serverEnabled,
+            serverSSHHosts: core.serverSSHHosts, checkUpdates: core.checkUpdates,
+            serveRemote: core.serveRemote, showRemoteMachines: core.showRemoteMachines,
+            showHibernatingInSidebar: core.showHibernatingInSidebar, hibernateAfter: core.hibernateAfter,
+            hibernateHandoffs: core.hibernateHandoffs, freeBackgroundPanesAfter: core.freeBackgroundPanesAfter,
+            notifySound: core.notifySound, notifyBadge: core.notifyBadge, notifySystem: core.notifySystem,
+            claudeMod: core.claudeMod, claudeTools: core.claudeTools, sidebarPosition: core.sidebarPosition,
+            homePath: core.homePath, sessionsView: core.sessionsView, tileManagerView: core.tileManagerView,
+            viewerHighlightCommand: core.viewerHighlightCommand, viewerMaxBytes: core.viewerMaxBytes,
+            fileTree: core.fileTree, ghostty: core.ghostty, keybindings: core.keybindings,
+            unsupportedKeys: core.unsupportedKeys)
+    }
+}
