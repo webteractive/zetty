@@ -2,7 +2,7 @@
 //! and its uncommitted work into a bundle; the target lands it by Glen's
 //! branch rule (`zetty_model::moves::git_landing`), never throwing work away.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -284,17 +284,20 @@ fn rfc3339_now() -> String {
     )
 }
 
-/// Paths the tree `worktree` tracks that this copy has as ignored files:
-/// the same path, or one a folder of the other. Writing them in would throw
-/// away what is kept here (its `.env`, a build folder).
-fn tracked_over_ignored(root: &Path, worktree: &str) -> Result<Vec<String>, String> {
-    let split = |s: String| -> BTreeSet<String> {
-        s.split('\0')
-            .filter(|p| !p.is_empty())
-            .map(str::to_owned)
-            .collect()
+/// What the tree `worktree` would write over that this copy keeps
+/// untracked: its ignored files and folders (`.env`, a build folder, a
+/// nested repository). Matched by inode, so the disk itself says whether
+/// `.ENV` is `.env` (case, Unicode); a folder holding kept files is kept
+/// too where the tree has a file instead.
+fn would_overwrite_kept(root: &Path, worktree: &str) -> Result<Vec<String>, String> {
+    use std::collections::{HashMap, HashSet};
+    use std::os::unix::fs::MetadataExt;
+    let id = |rel: &str| {
+        std::fs::symlink_metadata(root.join(rel))
+            .ok()
+            .map(|m| (m.dev(), m.ino()))
     };
-    let ignored = split(git(
+    let listed = git(
         root,
         &[
             "ls-files",
@@ -302,36 +305,57 @@ fn tracked_over_ignored(root: &Path, worktree: &str) -> Result<Vec<String>, Stri
             "--others",
             "--ignored",
             "--exclude-standard",
+            "--directory",
         ],
-    )?);
-    if ignored.is_empty() {
+    )?;
+    // true: kept itself; false: a folder that holds something kept.
+    let mut kept: HashMap<(u64, u64), bool> = HashMap::new();
+    for p in listed
+        .split('\0')
+        .map(|p| p.trim_end_matches('/'))
+        .filter(|p| !p.is_empty())
+    {
+        if let Some(i) = id(p) {
+            kept.insert(i, true);
+        }
+        let mut at = p;
+        while let Some(cut) = at.rfind('/') {
+            at = &at[..cut];
+            if let Some(i) = id(at) {
+                kept.entry(i).or_insert(false);
+            }
+        }
+    }
+    if kept.is_empty() {
         return Ok(Vec::new());
     }
-    let tracked = split(git(
-        root,
-        &["ls-tree", "-r", "-z", "--name-only", worktree],
-    )?);
+    let tracked = git(root, &["ls-tree", "-r", "-z", "--name-only", worktree])?;
     let mut over = Vec::new();
-    for t in &tracked {
-        let mut hit = ignored.contains(t);
-        // An ignored file where the tree has a folder.
-        let mut at = 0;
-        while !hit && let Some(i) = t[at..].find('/') {
-            hit = ignored.contains(&t[..at + i]);
-            at += i + 1;
+    let mut seen: HashSet<String> = HashSet::new();
+    for t in tracked.split('\0').filter(|t| !t.is_empty()) {
+        let mut hit = false;
+        for (cut, _) in t.match_indices('/') {
+            let folder = &t[..cut];
+            if seen.insert(folder.to_owned())
+                && id(folder).and_then(|i| kept.get(&i)) == Some(&true)
+            {
+                over.push(folder.to_owned());
+                hit = true;
+                break;
+            }
         }
-        // Ignored files inside a folder where the tree has a file.
-        let below = format!("{t}/");
-        hit = hit
-            || ignored
-                .range(below.clone()..)
-                .next()
-                .is_some_and(|i| i.starts_with(&below));
-        if hit {
-            over.push(t.clone());
+        if !hit && id(t).is_some_and(|i| kept.contains_key(&i)) {
+            over.push(t.to_owned());
         }
     }
     Ok(over)
+}
+
+/// git's empty tree, for a copy with no commit yet.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+fn is_object_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Lands a bundle in the repository at `root`, from the Mac called `mac`.
@@ -359,6 +383,18 @@ fn land_inner(
     bundle: &Path,
     pack: &PackInfo,
 ) -> Result<Landed, String> {
+    for (what, id) in [
+        ("head", &pack.head),
+        ("worktree", &pack.worktree),
+        ("index", &pack.index),
+    ] {
+        if !is_object_id(id) {
+            return Err(format!("the incoming {what} is not a full object id"));
+        }
+    }
+    let branch_ref = format!("refs/heads/{}", pack.branch);
+    git(root, &["check-ref-format", &branch_ref])
+        .map_err(|_| format!("the incoming branch name {:?} is not valid", pack.branch))?;
     let target = target_state(root)?;
     let source = SourceGit {
         branch: pack.branch.clone(),
@@ -385,12 +421,12 @@ fn land_inner(
         ],
     )?;
     let landing = git_landing(&target, &source, |tip| contains(root, tip, &pack.head))?;
-    let over = tracked_over_ignored(root, &pack.worktree)?;
+    let over = would_overwrite_kept(root, &pack.worktree)?;
     if !over.is_empty() {
         let shown: Vec<&str> = over.iter().take(5).map(String::as_str).collect();
         return Err(format!(
-            "the incoming work tracks files this copy ignores and keeps ({}{}): \
-             move or delete them here first",
+            "the incoming work would write over what this copy ignores and keeps ({}{}): \
+             move or delete it here first",
             shown.join(", "),
             if over.len() > 5 { ", …" } else { "" }
         ));
@@ -441,15 +477,12 @@ fn land_inner(
             Some(_) => not_updated.push(rest.to_owned()),
         }
     }
-    git(
-        root,
-        &[
-            "symbolic-ref",
-            "HEAD",
-            &format!("refs/heads/{}", pack.branch),
-        ],
-    )?;
-    git(root, &["read-tree", "-u", "--reset", &pack.worktree])?;
+    // The copy is clean now (its changes saved) but for what it ignores,
+    // which the two-way merge never writes over.
+    let from = git(root, &["rev-parse", "-q", "--verify", "HEAD"])
+        .unwrap_or_else(|_| EMPTY_TREE.to_owned());
+    git(root, &["read-tree", "-m", "-u", &from, &pack.worktree])?;
+    git(root, &["symbolic-ref", "HEAD", &branch_ref])?;
     git(root, &["read-tree", &pack.index])?;
     Ok(Landed {
         landing,
@@ -706,5 +739,71 @@ mod tests {
             "dirty there\n"
         );
         assert_eq!(sh(&dst, &["stash", "list"]), "");
+    }
+
+    // Security review 2026-12-29: on a case-insensitive disk `.ENV` is the
+    // copy's ignored `.env`; it is never written over.
+    #[test]
+    fn a_tracked_path_differing_only_in_case_never_writes_over_an_ignored_one() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        clone_of(&src, &dst);
+        std::fs::write(dst.join(".env"), "MINE=1\n").unwrap();
+        std::fs::write(src.join(".ENV"), "THEIRS=1\n").unwrap();
+        sh(&src, &["add", "-f", ".ENV"]);
+        sh(&src, &["commit", "-q", "-m", "track ENV"]);
+        let _ = move_over(&src, &dst, "m8");
+        assert_eq!(
+            std::fs::read_to_string(dst.join(".env")).unwrap(),
+            "MINE=1\n"
+        );
+    }
+
+    // Security review 2026-12-29: an ignored nested repository (listed by
+    // git as `vendor/`) is not written into.
+    #[test]
+    fn an_ignored_nested_repository_is_never_written_into() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        std::fs::write(src.join(".gitignore"), ".env\nvendor/\n").unwrap();
+        sh(&src, &["commit", "-q", "-am", "ignore vendor"]);
+        clone_of(&src, &dst);
+        let nested = dst.join("vendor");
+        std::fs::create_dir(&nested).unwrap();
+        sh(&nested, &["init", "-q"]);
+        std::fs::write(nested.join("lib.txt"), "mine\n").unwrap();
+        std::fs::write(src.join(".gitignore"), ".env\n").unwrap();
+        std::fs::create_dir(src.join("vendor")).unwrap();
+        std::fs::write(src.join("vendor/lib.txt"), "theirs\n").unwrap();
+        sh(&src, &["add", "-A"]);
+        sh(&src, &["commit", "-q", "-m", "vendor it"]);
+        let err = move_over(&src, &dst, "m9").unwrap_err();
+        assert!(err.contains("vendor"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(nested.join("lib.txt")).unwrap(),
+            "mine\n"
+        );
+    }
+
+    // Security review 2026-12-29: the commits a peer names are full object
+    // ids, never a name git would resolve here.
+    #[test]
+    fn a_revision_that_is_not_a_full_id_refuses() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dst) = (t.path().join("src"), t.path().join("dst"));
+        repo(&src);
+        clone_of(&src, &dst);
+        let scratch = tempfile::tempdir().unwrap();
+        let refs = target_state(&dst).unwrap().refs;
+        let p = pack(&src, "m10", &refs, scratch.path()).unwrap();
+        let mut i = info(&p, source_state(&src).unwrap().roots);
+        i.worktree = "HEAD".into();
+        let err = land(&dst, "m10", "mini", &p.bundle, &i).unwrap_err();
+        assert!(err.contains("object id"), "{err}");
+        let mut i = info(&p, source_state(&src).unwrap().roots);
+        i.branch = "../x".into();
+        assert!(land(&dst, "m10", "mini", &p.bundle, &i).is_err());
     }
 }
