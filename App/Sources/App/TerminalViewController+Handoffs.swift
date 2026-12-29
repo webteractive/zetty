@@ -77,7 +77,7 @@ extension TerminalViewController {
         guard case .manual = handoffs, handoffsEnabled?(project) == true else { return [] }
         func quiet(_ id: UUID, foreground: String?, work: Bool) -> Bool {
             HibernationEligibility.handsOffQuietly(.init(
-                foreground: foreground, agentStatus: agentDetector.state(for: id).status,
+                foreground: foreground, agentStatus: agentState(for: id).status,
                 hasBackgroundWork: work))
         }
         if let reading {
@@ -208,7 +208,7 @@ extension TerminalViewController {
             .init(surface: record.surface, agent: record.agent,
                   session: AgentSession(id: record.sessionID, cwd: record.cwd),
                   configDirectory: harnessConfigDirectory(for: record.surface, kind: record.agent),
-                  midTurn: agentDetector.state(for: record.surface).status == .running,
+                  midTurn: agentState(for: record.surface).status == .running,
                   compactsItself: record.surface == asker)
         }, zmxPath: zmx)
         return records.contains { $0.surface == asker } ? .compact : .none
@@ -771,7 +771,7 @@ extension TerminalViewController {
         surfaces.map { id in
             .init(surface: id,
                   facts: .init(foreground: foreground[id],
-                               agentStatus: agentDetector.state(for: id).status,
+                               agentStatus: agentState(for: id).status,
                                hasBackgroundWork: backgroundWork.contains(id)))
         }
     }
@@ -799,7 +799,7 @@ extension TerminalViewController {
         guard Set(current) == Set(candidate.panes.map(\.surface)) else { return }
         let busy = candidate.panes.contains { pane in
             var facts = pane.facts
-            facts.agentStatus = agentDetector.state(for: pane.surface).status
+            facts.agentStatus = agentState(for: pane.surface).status
             return HibernationEligibility.keepsAwake(facts)
         }
         let transcripts = Dictionary(uniqueKeysWithValues: candidate.panes.compactMap { pane in

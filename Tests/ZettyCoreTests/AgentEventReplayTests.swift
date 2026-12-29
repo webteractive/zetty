@@ -68,11 +68,9 @@ import Foundation
     {"cwd": "/a", "agent": "claude", "event": "needsAttention"}
     {"cwd": "/b", "agent": "claude", "event": "running"}
     """
-    let board = AgentStatusBoard()
-    let pane = UUID()
-    for event in AgentEventReplay.liveEvents(fromJSONL: log) {
-        let result = board.apply(event.report(), to: pane, replay: true, now: 1_800_000_000)
-        #expect(result.raisedAttention == false)
-        #expect(result.state.status == .idle)
-    }
+    // They report time 0, which the core's board ages to idle on replay
+    // (`replay_ages_a_legacy_line_at_once`).
+    let reports = AgentEventReplay.liveEvents(fromJSONL: log).map { $0.report() }
+    #expect(reports.count == 2)
+    #expect(reports.allSatisfy { $0.at == 0 && $0.wire(pane: UUID())["at"] as? Double == 0 })
 }

@@ -16,11 +16,12 @@ import Testing
             "observe_hook", "targets", "sweep_briefs", "hibernate", "cancel_hibernate",
             "hibernation_state", "plan_wake", "plan_pane_wake", "consume_on_event",
             "auto_candidates", "should_hibernate", "note_input", "records", "delete_record",
+            "prune", "note_finished",
         ],
         "core-reply": [
             "done", "applied", "observed", "busy_panes", "started", "asked", "refused", "declined",
             "cancelled", "targets", "hibernating", "hibernation_state", "wake_lines", "pane_wake",
-            "consumed", "candidates", "decision", "noted", "records", "error",
+            "consumed", "candidates", "decision", "noted", "records", "finish_noted", "error",
         ],
         "core-event": ["job_started", "job_finished", "agent_status", "hibernation_finished"],
         "host-request": ["process_table", "session_pid", "screen", "send", "kill"],
@@ -73,14 +74,14 @@ import Testing
             "state": .string("running"), "at": .number(1),
         ])
         let reply = try await Task.detached { try core.call(.applyReport(report: report, replay: false)) }.value
-        guard case .applied(let accepted, _, let state, _, _) = reply else {
+        guard case .applied(let accepted, _, let state, _, _, _) = reply else {
             Issue.record("not applied: \(reply)")
             return
         }
         #expect(accepted)
         #expect(state == .running)
         core.close()
-        #expect(events.all.contains { if case .agentStatus(pane, _, .running, _, _) = $0 { true } else { false } })
+        #expect(events.all.contains { if case .agentStatus(pane, _, .running, _, _, _) = $0 { true } else { false } })
     }
 }
 
@@ -89,4 +90,13 @@ private final class CoreEventLog: @unchecked Sendable {
     private var seen: [CoreEvent] = []
     func add(_ e: CoreEvent) { lock.lock(); seen.append(e); lock.unlock() }
     var all: [CoreEvent] { lock.lock(); defer { lock.unlock() }; return seen }
+}
+
+@Suite struct JSONValueTests {
+    @Test func foundationValuesKeepTheirKinds() {
+        let v = JSONValue(any: ["one": 1, "half": 0.5, "yes": true, "no": false, "s": "x",
+                                "list": [1, "a"], "none": NSNull()] as [String: Any])
+        #expect(v == .object(["one": .number(1), "half": .number(0.5), "yes": .bool(true), "no": .bool(false),
+                              "s": .string("x"), "list": .array([.number(1), .string("a")]), "none": .null]))
+    }
 }

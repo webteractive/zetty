@@ -91,7 +91,7 @@ so it reads as "my change did nothing".
 - **The mod and the hooks both report; the newest report wins** (Glen,
   2026-11-15; spec `2026-11-14-agent-status-signals-design.md`). Each report
   carries its time (the snapshot's `turn.at`, the hook line's `ts`), and
-  `AgentStatusBoard` keeps the newest per pane, a tie going to the mod. With
+  the board (`zetty_model::agents`) keeps the newest per pane, a tie going to the mod. With
   times, the mod and the hook for the same moment agree and a late duplicate
   is older and loses, so the dot can't flicker between them. The hooks stay
   installed as the fallback: **the mod can be skipped silently** — it may

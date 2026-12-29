@@ -2,7 +2,6 @@
 paths:
     - "Sources/ZettyCore/Model/TabTitle.swift"
     - "Sources/ZettyCore/Session/ForegroundProcess.swift"
-    - "Sources/ZettyCore/Agents/*ForegroundProcessProbe.swift"
     - "App/Sources/App/AgentIcons.swift"
     - "App/Resources/AgentLogos/**"
 triggers:

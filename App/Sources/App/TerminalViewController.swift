@@ -118,8 +118,21 @@ final class TerminalViewController: NSViewController {
     /// Copy-mode driver for the focused pane (selection-as-cursor mechanics).
     let copyMode = CopyModeController()
 
-    /// Per-session AI-agent state, driven by harness-hook events.
-    let agentDetector = AgentDetector()
+    /// Every pane's agent as the boards show it: the agent core's for zmx
+    /// panes (hooks, the mod, terminal signals and the probe), zettyd's for
+    /// server panes (`ServerAgentFeed`). What every redraw reads.
+    var agentStates = AgentStateSnapshot()
+    /// The app's agent core, run for its zmx panes; opened by `AppDelegate`
+    /// at launch and closed at terminate.
+    var agentCore: AgentCore?
+    /// Every call into the core goes through here, so replies reach main in
+    /// the order the reports were sent.
+    let agentCoreQueue = DispatchQueue(label: "co.webteractive.zetty.agent-core", qos: .userInitiated)
+    /// zettyd's socket while Server Panes is on: server panes' agent signals
+    /// go there (`reportToServer`). Set by `AppDelegate`.
+    var serverAgentSocket: String?
+    /// Keeps the reports to zettyd in the order they were seen.
+    let serverReportQueue = DispatchQueue(label: "co.webteractive.zetty.server-reports", qos: .userInitiated)
     /// Watches the hook event sink (`~/.zetty/agent-events.jsonl`).
     private var agentEventWatcher: AgentEventWatcher?
     /// What Zetty's Claude Code mod reports per pane (context fill, cost, rate
@@ -684,10 +697,10 @@ final class TerminalViewController: NSViewController {
         }
     }
 
-    /// The detector's current view of a pane — kind, status, and the harness
-    /// session its hooks last reported. Read by the restart-recovery tally.
+    /// A pane's agent as its board shows it — kind, status, and the harness
+    /// session it last reported. Read by the restart-recovery tally.
     func agentState(for surfaceID: UUID) -> AgentState {
-        agentDetector.state(for: surfaceID)
+        agentStates.state(for: surfaceID)
     }
 
     /// Every pane the foreground probe currently sees running an agent, with
@@ -865,6 +878,11 @@ final class TerminalViewController: NSViewController {
         foregroundPollInFlight = true
         let zmx = ZmxRunner.locate()
         let wanted = Set(ids.map(SessionPersistence.sessionName(for:)))
+        // The core's board reads zmx panes only: a server pane's agent is
+        // zettyd's to read (`ServerAgentFeed`).
+        let zmxPanes = ids.filter { workspace.surface(with: $0)?.onServer != true }
+        let core = agentCore
+        let coreQueue = agentCoreQueue
         DispatchQueue.global(qos: .utility).async { [weak self] in
             // Each pane's cwd file, read here rather than on main: a stat and
             // a read per pane every tick.
@@ -923,15 +941,21 @@ final class TerminalViewController: NSViewController {
                 // an idle pane with its logo).
                 commands[id] = ForegroundProcess.command(forSessionPID: pid, psOutput: ps) ?? ""
             }
+            // Every tick, changed or not: two empty readings in a row end an
+            // agent that died without reporting (the core's board). The core
+            // reads this tick's table, not a second ps.
+            ZmxPaneHost.share(ps: ps, at: readAt)
+            let observed = Self.observe(
+                zmxPanes.map { AgentCore.Reading(pane: $0.uuidString,
+                                                 sessionPid: pids[SessionPersistence.sessionName(for: $0)]) },
+                at: readAt, core: core, queue: coreQueue)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.foregroundPollInFlight = false
-                // Every tick, changed or not: two empty readings in a row end
-                // an agent that died without reporting (`AgentStatusBoard`).
                 var ended = false
-                for id in ids {
-                    let result = self.agentDetector.observeForeground(commands[id], session: id, now: readAt)
-                    if result.accepted && result.changedStatus { ended = true }
+                for (change, moved) in observed {
+                    self.agentStates.apply(change)
+                    if moved { ended = true }
                 }
                 if ended {
                     self.setNeedsChromeRefresh(tabBar: true, sidebar: true)
@@ -1034,8 +1058,10 @@ final class TerminalViewController: NSViewController {
         if ids != lastPrunedPaneIDs {
             lastPrunedPaneIDs = ids
             publishAttentionCount()
+            pruneAgentCore(keeping: ids)
         }
-        agentDetector.prune(keeping: ids)
+        agentStates.prune(source: .zmx, keeping: ids)
+        agentStates.prune(source: .server, keeping: ids)
         agentCwdStamps = agentCwdStamps.filter { ids.contains($0.key) }
         cwdFileStamps = cwdFileStamps.filter { ids.contains($0.key) }
         shellFolderStamps = shellFolderStamps.filter { ids.contains($0.key) }
@@ -1060,7 +1086,7 @@ final class TerminalViewController: NSViewController {
             guard !command.isEmpty else { return nil }
             return AgentRegistry.match(command: command)?.kind
         }
-        return agentDetector.state(for: surface.id).kind
+        return agentState(for: surface.id).kind
     }
 
     /// The agent's display name for tab text, lowercased ("claude code").
@@ -2041,7 +2067,7 @@ final class TerminalViewController: NSViewController {
         let now = Date().timeIntervalSince1970
         var dotsChanged = false
         var limitsChanged = false
-        var accepted = false
+        var board: [(report: AgentReport, surface: Surface, project: ProjectRuntime, postFinished: Bool)] = []
         for usage in usages {
             let wasFailed = agentUsage.usage(for: usage.surface)?.turnFailed ?? false
             agentUsage.apply(usage)
@@ -2051,15 +2077,12 @@ final class TerminalViewController: NSViewController {
                let report = usage.report(),
                let project = workspace.project(containing: usage.surface),
                let surface = workspace.surface(with: usage.surface) {
-                let result = agentDetector.apply(report: report, session: usage.surface,
-                                                 replay: isInitial, now: now)
-                accepted = accepted || Self.movesAttention(result)
-                // A turn that just failed posts the failure banner below; a
-                // "finished" one too would be two banners for one moment.
-                let failedNow = usage.turnFailed && !wasFailed
-                if handleAgentResult(result, surface: surface, project: project, message: nil,
-                                     report: report, postFinished: !failedNow) {
-                    dotsChanged = true
+                if surface.onServer {
+                    if !isInitial { reportToServer([(report, surface.id)]) }
+                } else {
+                    // A turn that just failed posts the failure banner below; a
+                    // "finished" one too would be two banners for one moment.
+                    board.append((report, surface, project, !(usage.turnFailed && !wasFailed)))
                 }
             }
             if usage.turnFailed != wasFailed {
@@ -2085,7 +2108,21 @@ final class TerminalViewController: NSViewController {
             }
         }
         if dotsChanged { setNeedsChromeRefresh(tabBar: true, sidebar: true) }
-        if accepted { attentionChanged() }
+        applyAgentReports(board.map { ($0.report, $0.surface.id) }, replay: isInitial) { [weak self] results in
+            guard let self else { return }
+            var moved = false
+            var accepted = false
+            for (item, result) in zip(board, results) {
+                guard let result else { continue }
+                accepted = accepted || Self.movesAttention(result)
+                if self.handleAgentResult(result, surface: item.surface, project: item.project, message: nil,
+                                          report: item.report, postFinished: item.postFinished) {
+                    moved = true
+                }
+            }
+            if moved { self.setNeedsChromeRefresh(tabBar: true, sidebar: true) }
+            if accepted { self.attentionChanged() }
+        }
         if limitsChanged {
             // A deleted account's reading must not resurface under a reused id.
             accountLimits.prune(keeping: Set(accounts.map(\.id) + [AgentAccountSupport.defaultID]))
@@ -2104,9 +2141,9 @@ final class TerminalViewController: NSViewController {
     /// The status a pane's dot shows: the status board's word (mod, hooks
     /// and the probe), with an idle agent whose last turn failed shown as
     /// errored. Every dot reads this, never
-    /// `agentDetector` directly, or one surface would disagree with another.
+    /// `agentStates` directly, or one surface would disagree with another.
     func displayedStatus(for surfaceID: UUID) -> AgentStatus? {
-        AgentStatus.displayed(agentDetector.state(for: surfaceID).status,
+        AgentStatus.displayed(agentState(for: surfaceID).status,
                               usage: agentUsage.usage(for: surfaceID),
                               foreground: foregroundBySurface[surfaceID])
     }
@@ -2751,7 +2788,7 @@ final class TerminalViewController: NSViewController {
 
         // Only a hook session of the PROBED kind: the login a line is built
         // with is that harness's, and a stale kind would get the other one's.
-        let state = agentDetector.state(for: surfaceID)
+        let state = agentState(for: surfaceID)
         if state.kind == kind, let session = state.session,
            AgentEvent.isValidSessionID(session.id) {
             return (kind, session)
@@ -2889,7 +2926,7 @@ final class TerminalViewController: NSViewController {
     func canRefreshAgent(surfaceID: UUID) -> Bool {
         guard let kind = probedResumableKind(for: surfaceID),
               AgentResume.canRestart(kind) else { return false }
-        return AgentResume.command(for: agentDetector.state(for: surfaceID)) != nil
+        return AgentResume.command(for: agentState(for: surfaceID)) != nil
             || modReportedSession(for: surfaceID, kind: kind) != nil
             || lookedUpResumeSessions[surfaceID] != nil
     }
@@ -2940,7 +2977,7 @@ final class TerminalViewController: NSViewController {
                 continue
             }
             guard lookedUpResumeSessions[id] == nil, resumeLookupRetryAt[id].map({ $0 <= now }) ?? true,
-                  AgentResume.command(for: agentDetector.state(for: id)) == nil,
+                  AgentResume.command(for: agentState(for: id)) == nil,
                   let target = sessionLookupTarget(for: id, kind: kind)
             else { continue }
             resumeLookupRetryAt[id] = now + Self.resumeLookupRetry
@@ -3147,7 +3184,7 @@ final class TerminalViewController: NSViewController {
             return .refused(Self.agentRestartNeedsSessions)
         }
 
-        if agentDetector.state(for: surfaceID).status == .running, !allowRunning() { return .declined }
+        if agentState(for: surfaceID).status == .running, !allowRunning() { return .declined }
 
         relaunchAgent(surfaceID: surfaceID, sessionPID: sessionPID, agent: kind,
                       line: resume, findLine: lookup.map { target in { [weak self] in
@@ -3644,22 +3681,23 @@ final class TerminalViewController: NSViewController {
     /// Routes hook events to the pane the event names (`surface`), falling back
     /// to every surface whose working directory matches the event's `cwd`, and
     /// feeds each to the status board. `replay` is the startup read of the
-    /// log: quiet (no sound, banner or badge) and aged (`AgentStatusBoard`).
+    /// log: quiet (no sound, banner or badge) and aged (the core's board).
     private func handleAgentEvents(_ events: [AgentEvent], replay: Bool = false) {
-        let now = Date().timeIntervalSince1970
         let notify = !replay
-        var dotsChanged = false
-        var accepted = false
         var sessionReported = false
+        // To the core's board in one batch, in order; reacted to on main as
+        // the answers come back.
+        var board: [(report: AgentReport, surface: Surface, project: ProjectRuntime)] = []
+
+        var server: [(report: AgentReport, pane: UUID)] = []
 
         func apply(_ event: AgentEvent, to surface: Surface, in project: ProjectRuntime) {
-            let report = event.report()
-            let result = agentDetector.apply(report: report, session: surface.id,
-                                             replay: replay, now: now)
-            accepted = accepted || Self.movesAttention(result)
-            if handleAgentResult(result, surface: surface, project: project, message: nil, report: report) {
-                dotsChanged = true
+            // A server pane's agent is on zettyd's board.
+            if surface.onServer {
+                if !replay { server.append((event.report(), surface.id)) }
+                return
             }
+            board.append((event.report(), surface, project))
         }
 
         for event in events {
@@ -3697,11 +3735,25 @@ final class TerminalViewController: NSViewController {
                 }
             }
         }
-        if dotsChanged { setNeedsChromeRefresh(tabBar: true, sidebar: true) }
-        if accepted { attentionChanged() }
-        if sessionReported { onAgentSessionReported?() }
-        // An agent on an older zmx may have just gone idle.
-        if accepted, !replay { setNeedsZmxMigrationPass() }
+        reportToServer(server)
+        applyAgentReports(board.map { ($0.report, $0.surface.id) }, replay: replay) { [weak self] results in
+            guard let self else { return }
+            var dotsChanged = false
+            var accepted = false
+            for (item, result) in zip(board, results) {
+                guard let result else { continue }
+                accepted = accepted || Self.movesAttention(result)
+                if self.handleAgentResult(result, surface: item.surface, project: item.project, message: nil,
+                                          report: item.report) {
+                    dotsChanged = true
+                }
+            }
+            if dotsChanged { self.setNeedsChromeRefresh(tabBar: true, sidebar: true) }
+            if accepted { self.attentionChanged() }
+            if sessionReported { self.onAgentSessionReported?() }
+            // An agent on an older zmx may have just gone idle.
+            if accepted, !replay { self.setNeedsZmxMigrationPass() }
+        }
     }
 
     /// Called once per live batch of hook events in which some pane reported a
@@ -3765,18 +3817,24 @@ final class TerminalViewController: NSViewController {
         let now = Date().timeIntervalSince1970
 
         func report(_ state: AgentReport.State, agent: AgentKind, message: String? = nil, at: TimeInterval? = nil) {
-            let result = agentDetector.apply(
-                report: AgentReport(source: .terminal, agent: agent, state: state, at: at ?? now, message: message),
-                session: surfaceID, now: now)
-            if handleAgentResult(result, surface: surface, project: project, message: message) {
-                setNeedsChromeRefresh(tabBar: true, sidebar: true)
+            let report = AgentReport(source: .terminal, agent: agent, state: state, at: at ?? now, message: message)
+            // A server pane's board is zettyd's.
+            if surface.onServer { return reportToServer([(report, surfaceID)]) }
+            applyAgentReports([(report, surfaceID)], replay: false) { [weak self] results in
+                guard let self, let result = results.first ?? nil else { return }
+                if self.handleAgentResult(result, surface: surface, project: project, message: message) {
+                    self.setNeedsChromeRefresh(tabBar: true, sidebar: true)
+                }
+                if Self.movesAttention(result) { self.attentionChanged() }
             }
-            if Self.movesAttention(result) { attentionChanged() }
         }
 
         func finished(_ agent: AgentKind, message: String?) {
-            guard agentDetector.noteFinished(session: surfaceID, at: now) else { return }
-            onAgentTurnFinished?(surface, agent, project, message)
+            // zettyd posts a server pane's finish (`applyServerAgentUpdate`).
+            guard !surface.onServer else { return }
+            noteAgentFinished(surfaceID, at: now) { [weak self] in
+                self?.onAgentTurnFinished?(surface, agent, project, message)
+            }
         }
 
         switch signal {
@@ -3800,13 +3858,13 @@ final class TerminalViewController: NSViewController {
         case .progress(let active):
             guard let kind,
                   let state = TerminalProgressPolicy.report(active: active,
-                                                            current: agentDetector.state(for: surfaceID).status)
+                                                            current: agentState(for: surfaceID).status)
             else { return }
             report(state, agent: kind)
         case .commandFinished:
             // The shell is back at its prompt: whatever agent the pane had has
             // exited, without waiting for the probe.
-            guard let agent = agentDetector.state(for: surfaceID).kind else { return }
+            guard let agent = agentState(for: surfaceID).kind else { return }
             // Drained on the tick, it is stamped with the tick before: the
             // earliest it can have happened (`drainedSignalStamp`).
             report(.ended, agent: agent, at: drainedSignalStamp)
@@ -3826,16 +3884,47 @@ final class TerminalViewController: NSViewController {
         guard !isShowingRemoteProject, let surface = statusBarSurface,
               let project = workspace.project(containing: surface.id) else { return }
         let id = surface.id
-        let current = agentDetector.state(for: id)
+        let current = agentState(for: id)
         guard let agent = current.kind,
               let state = PromptAnswerPolicy.report(agent: agent, current: current.status) else { return }
         let now = Date().timeIntervalSince1970
-        let result = agentDetector.apply(
-            report: AgentReport(source: .terminal, agent: agent, state: state, at: now), session: id, now: now)
-        if handleAgentResult(result, surface: surface, project: project, message: nil) {
-            setNeedsChromeRefresh(tabBar: true, sidebar: true)
+        let report = AgentReport(source: .terminal, agent: agent, state: state, at: now)
+        if surface.onServer { return reportToServer([(report, id)]) }
+        applyAgentReports([(report, id)], replay: false) { [weak self] results in
+            guard let self, let result = results.first ?? nil else { return }
+            if self.handleAgentResult(result, surface: surface, project: project, message: nil) {
+                self.setNeedsChromeRefresh(tabBar: true, sidebar: true)
+            }
+            if Self.movesAttention(result) { self.attentionChanged() }
         }
-        if Self.movesAttention(result) { attentionChanged() }
+    }
+
+    /// What zettyd pushed about a server pane's agent (`ServerAgentFeed`):
+    /// its board is zettyd's, so the snapshot takes its word, and a question
+    /// or a finished turn posts as a zmx pane's would.
+    func applyServerAgentUpdate(_ update: ServerAgentFeed.Update) {
+        switch update {
+        case .status(let pane, let agent):
+            guard let id = UUID(serverID: pane) else { return }
+            let before = agentStates.state(for: id)
+            let state = agent.flatMap { AgentState(board: ($0.harness, $0.state, $0.session, $0.cwd)) }
+            agentStates.apply(AgentStateChange(pane: id, source: .server, state: state))
+            guard agentStates.state(for: id) != before else { return }
+            setNeedsChromeRefresh(tabBar: true, sidebar: true)
+            if agentStates.status(id) != before.status { attentionChanged() }
+        case .attention(let pane, let raised, let finished):
+            guard let id = UUID(serverID: pane), let surface = workspace.surface(with: id),
+                  let project = workspace.project(containing: id), let kind = agentStates.kind(id) else { return }
+            if raised {
+                attentionInbox.reopen(id)
+                onAgentNeedsAttention?(surface, kind, project, nil)
+                attentionChanged()
+            }
+            if finished { onAgentTurnFinished?(surface, kind, project, nil) }
+        case .job, .workspace:
+            // Restart and handoff jobs, hibernation: Tasks 23 and 24.
+            break
+        }
     }
 
     /// After reports moved any pane's state: recount the inbox and badge.
@@ -3912,7 +4001,7 @@ final class TerminalViewController: NSViewController {
     /// bell shows every unread pane; the Dock badge only badge-eligible ones.
     func publishAttentionCount() {
         let needsAttention = AttentionInbox.waitingPanes(in: workspace.projects) {
-            agentDetector.state(for: $0).status
+            agentState(for: $0).status
         }
         // Before the replay the board doesn't know who is waiting; syncing
         // then would drop every restored entry (and its read mark).
@@ -3946,7 +4035,7 @@ final class TerminalViewController: NSViewController {
         for (pIdx, project) in workspace.projects.enumerated() {
             for (tIdx, tree) in project.tabList.trees.enumerated() {
                 for surface in tree.layout.surfaces where unread.contains(surface.id) {
-                    let kind = agentDetector.state(for: surface.id).kind
+                    let kind = agentState(for: surface.id).kind
                     let name = kind?.displayName ?? "agent"
                     let item = NSMenuItem(
                         title: "\(name) — \(project.name)",
@@ -9154,7 +9243,7 @@ final class TerminalViewController: NSViewController {
             return
         }
         let busyAgents = Set(surfaceIDs.filter {
-            let status = agentDetector.state(for: $0).status
+            let status = agentState(for: $0).status
             return status == .running || status == .needsAttention
         })
         let plan = HibernationTeardown.plan(surfaceIDs: surfaceIDs,

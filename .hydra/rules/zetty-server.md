@@ -844,8 +844,8 @@ here too). How each is carried out:
 
 ## Agents
 
-- **The board** (`zetty_model::agents`) is the app's `AgentStatusBoard`
-  rules (`agent-detection.md`), ported rule for rule (`AgentBoard::apply`,
+- **The board** (`zetty_model::agents`) is the old Swift `AgentStatusBoard`'s
+  rules (`agent-detection.md`), ported rule for rule and now the only copy (`AgentBoard::apply`,
   `observe_foreground`; the Swift tests have Rust twins): newest report
   wins and a tie goes to the later source (hook < terminal < mod), a report
   never counts as newer than its arrival, a prompt waits until every loop
@@ -867,7 +867,13 @@ here too). How each is carried out:
   still write is seen at the next of those. The app hears all of it
   through `ServerAgentFeed` (ZettyServer: statuses, attention, jobs, and
   each project's `hibernated`, panes and handoffs; it subscribes again
-  every 2 s while the server is away). `OwnHibernation` (local only) tells
+  every 2 s while the server is away, and reads `GetAgents` once after each
+  subscribe, since pushes carry changes only and a relaunched app would
+  otherwise show no dot until the next one; a status already pushed newer
+  is kept). The app has no other source for a server pane's agent: the
+  app's own hook is quiet there and zettyd reads no titles or OSC 9;4, so
+  without `zettyd setup`'s hooks the dot rests on what the app forwards
+  (`agent-detection.md`). `OwnHibernation` (local only) tells
   zettyd the app has handed hibernation over: from then `ReplaceProject`
   keeps zettyd's own `hibernated` flag instead of the app's.
 - **Presence comes from the pty**: zettyd's probe reads what is in front

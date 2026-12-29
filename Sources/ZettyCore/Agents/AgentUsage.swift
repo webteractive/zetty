@@ -3,7 +3,7 @@ import Foundation
 /// One pane's snapshot from the Claude Code mod (`Mods/zetty-bridge`), which
 /// rewrites `~/.zetty/agent-usage/<surface>.json` whole on every change.
 ///
-/// Its turn state is one of the reports `AgentStatusBoard` folds with the
+/// Its turn state is one of the reports the core's board folds with the
 /// hooks' (newest wins, a tie to the mod). It also carries what hooks cannot
 /// see: context fill, cost, rate limits, and why the last turn ended.
 public struct AgentUsage: Equatable, Sendable {
@@ -99,7 +99,7 @@ public struct AgentUsage: Equatable, Sendable {
         self.turnLoop = turnLoop
     }
 
-    /// The turn state as a report for `AgentStatusBoard`.
+    /// The turn state as a report for the core's board.
     public func report() -> AgentReport? {
         let state: AgentReport.State
         switch turnState {

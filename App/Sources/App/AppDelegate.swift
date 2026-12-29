@@ -81,6 +81,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     private lazy var serverPanes = ServerPaneHost(socket: ServerPanes.socketPath(
         serverDir: ServerServiceRunner.serverDir, uid: getuid()))
+    /// The agent core for this app's zmx panes: opened at launch, closed at
+    /// terminate. nil only when the library refused to open it.
+    private(set) var agentCore: AgentCore?
+    /// zettyd's agent statuses for server panes, while Server Panes is on.
+    private var serverAgentFeed: ServerAgentFeed?
     /// Every pane in the workspace at launch, and the zmx migration's
     /// replacements of them: each keeps the path it had (its zmx session or a
     /// plain shell); only panes made since may start on the server
@@ -194,6 +199,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ZTheme.registerBundledFonts()           // JetBrains Mono default ships with the app
 
         let tvc = TerminalViewController()
+        // Before the restore: the replayed hook events go to its board.
+        agentCore = openAgentCore(for: tvc)
+        tvc.agentCore = agentCore
         tvc.sidebarPosition = appConfig.sidebarPosition
         tvc.showsHibernatingInSidebar = appConfig.showHibernatingInSidebar
         tvc.onSetHibernatingInSidebar = { [weak self] show in self?.setHibernatingInSidebar(show) }
@@ -312,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyServerService()
         syncServerPeers()
         serverPanes.serverEnabled = appConfig.serverEnabled
+        applyServerAgentFeed()
         CLILink.serverOn = appConfig.serverEnabled
         CLILink.follow()
         refreshCLIStatus()
@@ -983,6 +992,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         applyServerService()
         syncServerPeers()
         serverPanes.serverEnabled = appConfig.serverEnabled
+        applyServerAgentFeed()
         let serverOn = appConfig.serverEnabled
         MainActor.assumeIsolated {
             CLILink.serverOn = serverOn
@@ -2330,6 +2340,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // A no-op when a quit that ends the sessions already discarded it, or
         // the power-off path stopped it to write the manifest.
         checkpointWriter?.writeFinalRecords()
+        serverAgentFeed?.stop()
+        terminalViewController?.agentCore = nil
+        agentCore?.close()
+    }
+
+    /// The agent core over this app's zmx panes, its files where the app and
+    /// zettyd keep them. Its status events reach the snapshot on main.
+    private func openAgentCore(for tvc: TerminalViewController) -> AgentCore? {
+        let home = NSHomeDirectory()
+        let serverState = ServerServiceRunner.serverDir.map { "\($0)/state" }
+            ?? "\(home)/Library/Application Support/Zetty/server"
+        let config = AgentCore.Config(
+            home: home, handoffsDir: HandoffPaths.directory(home: home),
+            transfersDir: "\(home)/.zetty/transfers",
+            appAccounts: appSupportDirectory.appendingPathComponent("agent-accounts.json").path,
+            serverAccounts: "\(serverState)/accounts.json")
+        let host = ZmxPaneHost()
+        do {
+            return try AgentCore(config: config, host: { host.answer($0) }, onEvent: { [weak tvc] event in
+                guard case .agentStatus(let pane, _, _, _, _, let agent) = event,
+                      let id = UUID(uuidString: pane) else { return }
+                let change = AgentStateChange(pane: id, source: .zmx, state: agent.flatMap(AgentState.init(core:)))
+                DispatchQueue.main.async { tvc?.agentStates.apply(change) }
+            })
+        } catch {
+            ZettyLog.lifecycle.error("agent core: \(String(describing: error))")
+            return nil
+        }
+    }
+
+    /// zettyd's feed of server panes' agents runs while Server Panes is on.
+    private func applyServerAgentFeed() {
+        terminalViewController?.serverAgentSocket = appConfig.serverEnabled ? serverPanes.socket : nil
+        guard appConfig.serverEnabled else {
+            serverAgentFeed?.stop()
+            serverAgentFeed = nil
+            return
+        }
+        guard serverAgentFeed == nil else { return }
+        serverAgentFeed = ServerAgentFeed(socket: serverPanes.socket, client: "zetty-app") { [weak self] update in
+            DispatchQueue.main.async { self?.terminalViewController?.applyServerAgentUpdate(update) }
+        }
     }
 
     /// Ends every scratch pane's zmx session, on EVERY quit path (this is the
@@ -2747,7 +2799,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // `cliRefusal`. The socket queue is serial, so the reading belongs
             // to this request alone until it is cleared.
             if request.takesForegroundReading {
-                let reading = Self.readForegroundForRequest()
+                let panes = DispatchQueue.main.sync { self.terminalViewController?.panesForBusyRead() }
+                let reading = Self.readForegroundForRequest(
+                    panes: panes ?? (zmx: [], server: []), core: self.agentCore,
+                    serverSocket: self.appConfig.serverEnabled ? self.serverPanes.socket : nil)
                 DispatchQueue.main.sync { self.terminalViewController?.cliForegroundReading = reading }
             }
             // Cleared ASYNC: a `quit` has already queued the terminate, and
@@ -3060,16 +3115,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controlSocketServer = server
     }
 
-    /// Fast control verbs — must run on the main thread (UI/workspace state).
-    /// What runs in front of every preserved pane right now: one `zmx list`
-    /// and one `ps`, each bounded, for one request that may end busy panes.
-    /// nil without zmx, where no pane has a session to read.
-    private static func readForegroundForRequest() -> BusyPaneGate.Reading? {
-        guard let zmx = ZmxRunner.locate() else { return nil }
-        let pids = ZmxRunner.sessionPIDs(zmxPath: zmx, timeout: foregroundReadTimeout)
-        guard let ps = ZmxRunner.psSnapshot(timeout: foregroundReadTimeout) else { return .failed }
-        return .taken(ForegroundProcess.commands(forSessionPIDs: pids, psOutput: ps),
-                      detached: ForegroundProcess.detachedWork(forSessionPIDs: pids, psOutput: ps))
+    /// What runs in front of every pane right now, for one request that may
+    /// end busy panes: a zmx pane's from the agent core (one `zmx list` and
+    /// one `ps`, each bounded), a server pane's from zettyd's `Busy`. Keyed
+    /// by session name, "" for a shell. A server that does not answer makes
+    /// the reading `.failed`: busy cannot be known.
+    private static func readForegroundForRequest(panes: (zmx: [UUID], server: [UUID]), core: AgentCore?,
+                                                 serverSocket: String?) -> BusyPaneGate.Reading? {
+        var commands: [String: String] = [:]
+        var detached: Set<String> = []
+        if let zmx = ZmxRunner.locate(), let core {
+            let pids = ZmxRunner.sessionPIDs(zmxPath: zmx, timeout: foregroundReadTimeout)
+            guard let ps = ZmxRunner.psSnapshot(timeout: foregroundReadTimeout) else { return .failed }
+            ZmxPaneHost.share(ps: ps)
+            var asks: [AgentCore.BusyAsk] = []
+            for id in panes.zmx {
+                let name = SessionPersistence.sessionName(for: id)
+                guard let pid = pids[name] else { continue }
+                asks.append(.init(pane: id.uuidString, sessionPid: pid))
+                commands[name] = ""
+            }
+            guard case .busyPanes(let busy)? = try? core.call(.busy(panes: asks, hibernating: false)) else {
+                return .failed
+            }
+            for pane in busy { commands[SessionPersistence.namePrefix + pane.pane] = pane.command }
+            // Until hibernation moves to the core (Task 24), its quiet-pane
+            // rule still reads the detached work from this table.
+            detached = ForegroundProcess.detachedWork(forSessionPIDs: pids, psOutput: ps)
+        }
+        if !panes.server.isEmpty, let socket = serverSocket {
+            guard let busy = serverBusy(panes.server, socket: socket) else { return .failed }
+            for id in panes.server { commands[SessionPersistence.sessionName(for: id)] = "" }
+            for (short, command) in busy { commands[SessionPersistence.namePrefix + short] = command }
+        }
+        return commands.isEmpty && panes.server.isEmpty && ZmxRunner.locate() == nil
+            ? nil : .taken(commands, detached: detached)
+    }
+
+    /// zettyd's busy server panes among `panes`: short id → command; nil
+    /// when it cannot be asked.
+    private static func serverBusy(_ panes: [UUID], socket: String) -> [(String, String)]? {
+        guard let conn = try? ServerConnection(socket: socket, client: "zetty-app", timeout: foregroundReadTimeout * 2),
+              let reply = try? conn.request(["type": "busy", "panes": panes.map(\.serverID),
+                                             "hibernating": false]),
+              reply["type"] as? String == "busy_panes",
+              let busy = reply["busy"] as? [[String: Any]] else { return nil }
+        return busy.compactMap { b in
+            guard let pane = b["pane"] as? String, let command = b["command"] as? String else { return nil }
+            return (String(pane.prefix(8)), command)
+        }
     }
 
     /// Seconds each of `readForegroundForRequest`'s two calls may take.

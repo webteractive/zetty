@@ -256,7 +256,7 @@ extension TerminalViewController {
         let session = SessionPersistence.sessionName(for: id)
         let facts = ZmxMigrationPolicy.Pane(
             sessionVersion: version, bundledVersion: bundled, foreground: nil,
-            agentStatus: agentDetector.state(for: id).status,
+            agentStatus: agentState(for: id).status,
             isFocused: keyboardSurfaceID == id,
             sinceKeyInput: zmxMigration.lastKeyInput[id].map { now.timeIntervalSince($0) },
             remoteViewer: isSessionViewedRemotely?(session) ?? false,

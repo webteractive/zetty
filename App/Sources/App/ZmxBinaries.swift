@@ -47,6 +47,11 @@ enum ZmxBinaries {
     /// The zmx for new sessions, or nil when the bundle's helper is missing or
     /// broken.
     static var forNewSessions: String? {
+        #if DEBUG
+        // The isolated test app's check that a server pane's agent dot comes
+        // from zettyd alone, with no zmx to fall back on.
+        if ProcessInfo.processInfo.environment["ZETTY_TEST_NO_ZMX"] == "1" { return nil }
+        #endif
         lock.lock(); defer { lock.unlock() }
         return bundledCopy
     }

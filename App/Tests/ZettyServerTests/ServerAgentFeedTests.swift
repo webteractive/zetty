@@ -44,6 +44,25 @@ import Testing
         }, "\(updates.all)")
     }
 
+    /// A feed opened after the report (the app relaunched while zettyd
+    /// kept running) still hears what the board holds.
+    @Test func aNewFeedHearsTheStatusesAlreadyOnTheBoard() throws {
+        let s = try ServerFixture(); defer { s.stop() }
+        let conn = try s.connect()
+        let (_, pane) = try onePane(conn)
+        let reply = try conn.request(["type": "agent_report", "report": [
+            "pane": pane, "harness": "claude", "state": "idle",
+            "at": Date().timeIntervalSince1970, "session": "conv-1", "cwd": "/tmp", "config": ""]])
+        #expect(reply["type"] as? String == "reported", "\(reply)")
+
+        let updates = Updates()
+        let feed = ServerAgentFeed(socket: s.serverSocket, client: "test") { updates.add($0) }
+        defer { feed.stop() }
+        #expect(waitFor(updates) {
+            if case .status(pane, let agent?) = $0 { agent.state == "idle" } else { false }
+        }, "\(updates.all)")
+    }
+
     @Test func aHibernatedProjectReachesTheFeed() throws {
         let s = try ServerFixture(); defer { s.stop() }
         let conn = try s.connect()

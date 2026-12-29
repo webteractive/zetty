@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use zetty_model::agents::AgentState;
+use zetty_model::agents::{AgentState, PaneAgent};
 
 use crate::accounts::AccountList;
 use crate::foreground::PaneForeground;
@@ -66,6 +66,9 @@ pub enum Event {
         /// Post the finished-turn banner now.
         #[serde(default)]
         finished: bool,
+        /// The pane's agent as the board now shows it; none once it is gone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<PaneAgent>,
     },
     /// A hibernate the bridge ran is over: `put_away` (its records are
     /// saved; the host tears the panes down), `left_awake` (`pane` could

@@ -4,5 +4,13 @@
   "previous": "running",
   "state": "idle",
   "raised_attention": false,
-  "finished": true
+  "finished": true,
+  "agent": {
+    "harness": "claude",
+    "state": "idle",
+    "session": "conv-1",
+    "cwd": "/w",
+    "config": "",
+    "updated": 1.5
+  }
 }

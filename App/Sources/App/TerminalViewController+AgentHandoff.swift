@@ -169,7 +169,7 @@ extension TerminalViewController {
         }
         // The asking agent is running the command that asked, which is its
         // turn: it is not refused for that, and nothing is typed into it.
-        let midTurn = !asking && agentDetector.state(for: surfaceID).status == .running
+        let midTurn = !asking && agentState(for: surfaceID).status == .running
         if midTurn, !allowRunning() { return .declined }
 
         let briefPath = AgentHandoff.briefPath(for: surfaceID, home: NSHomeDirectory())
@@ -186,7 +186,7 @@ extension TerminalViewController {
         Self.sweepStaleHandoffBriefs()
 
         var job = AgentHandoffJob(target: target, briefPath: briefPath, agent: kind,
-                                  oldSession: agentDetector.state(for: surfaceID).session?.id,
+                                  oldSession: agentState(for: surfaceID).session?.id,
                                   deadline: Date() + AgentHandoff.writeTimeout)
         job.timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkHandoffBrief(surfaceID, zmx: zmx) }
@@ -236,7 +236,7 @@ extension TerminalViewController {
 
         // Claude's hooks say whether its turn is over; its box looks the
         // same either way. Codex's hook cannot say, and its screen can.
-        let status = agentDetector.state(for: surfaceID).status
+        let status = agentState(for: surfaceID).status
         if job.agent == .claude, let status {
             guard status != .running else { return }
             return proceedWithAgentHandoff(surfaceID, zmx: zmx)

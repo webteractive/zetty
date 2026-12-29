@@ -52,7 +52,7 @@ public struct AgentEvent: Equatable, Sendable {
         self.loop = loop
     }
 
-    /// This event as a report for `AgentStatusBoard`. A line with no `ts`
+    /// This event as a report for the agent core's board. A line with no `ts`
     /// reports time 0, the oldest possible, so replay ages it to idle and any
     /// timed report beats it.
     public func report() -> AgentReport {

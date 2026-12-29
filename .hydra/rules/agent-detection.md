@@ -18,8 +18,27 @@ needs-attention, dim = idle**, plus **red = the last turn failed**, which is
 NOT a hook state — it is `AgentStatus.errored`, produced only by
 `AgentStatus.displayed` from the Claude Code mod's snapshot (see
 `claude-mod.md`). Every dot reads `displayedStatus(for:)`, never
-`agentDetector` directly. The engine is pure/tested in `ZettyCore`
-(`AgentRegistry`, `AgentStateMachine`, `AgentDetector`, `AgentEvent`).
+`agentStates` directly.
+
+**Where the board lives** (agent-core Task 22, 2026-12-29): the rules below
+are `zetty_model::agents`, run by the agent core (`zcore_*`, `AgentCore`)
+for zmx panes and by zettyd for server panes; the Swift board
+(`AgentStatusBoard`, `AgentDetector`, `AgentStateMachine`) is gone, its
+tests twinned in Rust. The app keeps `AgentStateSnapshot` (ZettyCore),
+main's mirror of both: a zmx pane's entry is what the core answered
+(`applyReport`, `observeForeground`, its `agent_status` events), a server
+pane's what `ServerAgentFeed` heard (pushes, plus one `get_agents` read at
+each subscribe, so a relaunched app shows what zettyd already holds).
+Reports for zmx panes go to the core in order on `agentCoreQueue`, their
+results reacted to on main. What only the app sees of a server pane (its
+terminal signals, the mod's turn state, a key answering a prompt) is sent
+to zettyd as `agent_report` (`reportToServer`, never a replay); its finish
+banner comes from zettyd's `agent_attention` push. The probe's readings go
+to the core for zmx panes only, sharing its `ps` with the core
+(`ZmxPaneHost.share`). Busy for the CLI: a zmx pane from the core's `busy`,
+a server pane from zettyd's `Busy` (ids as `UUID.serverID`); either one
+unreadable makes the reading `.failed`. `AgentReport`, `AgentEvent`,
+`AgentUsage` and `AgentRegistry` stay in Swift: they build the reports.
 Reports drive the **status dots only** — tab names/logos come from the
 foreground-process probe (see "Tab identity" above). At startup the existing
 event log replays once (`AgentEventReplay`: last event per cwd+agent, `ended`
@@ -28,7 +47,7 @@ drops) so dots recover for agents already running inside preserved sessions.
 **Status model** (spec `docs/superpowers/specs/2026-11-14-agent-status-signals-design.md`):
 every source is a timestamped `AgentReport` (hook line `ts`, the mod's
 `turn.at`, terminal signals stamped on receipt) folded per pane by
-`AgentStatusBoard`: the newest wins (no report counts as newer than its
+the board (`zetty_model::agents`): the newest wins (no report counts as newer than its
 arrival: a future `ts` or `turn.at` pinned the pane until its agent exited;
 native security review of v0.1.62..475736a), a tie goes to the mod, a hook or mod
 "needs you" also beats a terminal signal stamped up to 1 s after it

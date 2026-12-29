@@ -5,7 +5,7 @@ public enum AgentStatus: String, Codable, Sendable {
     case idle
     case needsAttention
     /// The last turn ended in an API error or a refusal. Never produced by the
-    /// hooks or `AgentStateMachine` — only by `displayed(_:usage:foreground:)`,
+    /// hooks or the core's board — only by `displayed(_:usage:foreground:)`,
     /// from what the Claude Code mod reports.
     case errored
 

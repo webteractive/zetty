@@ -6,7 +6,15 @@
       "accepted": true,
       "previous": "idle",
       "raised_attention": false,
-      "finished": false
+      "finished": false,
+      "agent": {
+        "harness": "claude",
+        "state": "idle",
+        "session": "conv-1",
+        "cwd": "/w",
+        "config": "",
+        "updated": 1.5
+      }
     }
   ]
 }

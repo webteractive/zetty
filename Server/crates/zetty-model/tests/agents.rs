@@ -291,6 +291,18 @@ fn session_is_kept_across_reports_without_one() {
 }
 
 #[test]
+fn a_new_session_replaces_the_old_one() {
+    let (mut b, p) = board();
+    let mut first = report(p, Running, 10.0);
+    first.session = Some("s1".into());
+    b.apply(first, false, 10.0);
+    let mut second = report(p, Running, 11.0);
+    second.session = Some("s2".into());
+    b.apply(second, false, 11.0);
+    assert_eq!(b.status(p).unwrap().session.as_deref(), Some("s2"));
+}
+
+#[test]
 fn two_empty_probes_end_the_agent() {
     let (mut b, p) = board();
     b.apply(report(p, Running, 10.0), false, 10.0);

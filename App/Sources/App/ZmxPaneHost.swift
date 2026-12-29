@@ -12,10 +12,30 @@ struct ZmxPaneHost {
     /// The most of a screen the core reads (its `compact::SCREEN_READ`).
     static let screenTail = 64 * 1024
 
+    /// How long a shared table stands for a fresh read.
+    static let sharedFor: TimeInterval = 1.5
+    private static let sharedLock = NSLock()
+    nonisolated(unsafe) private static var sharedTable: (ps: String, at: TimeInterval)?
+
+    /// A process table just read (by the probe or the CLI's busy check),
+    /// for the core's questions about the same moment.
+    static func share(ps: String, at: TimeInterval = Date().timeIntervalSince1970) {
+        sharedLock.lock(); defer { sharedLock.unlock() }
+        sharedTable = (ps, at)
+    }
+
+    private static func shared() -> String? {
+        sharedLock.lock(); defer { sharedLock.unlock() }
+        guard let t = sharedTable, Date().timeIntervalSince1970 - t.at < sharedFor else { return nil }
+        return t.ps
+    }
+
     func answer(_ request: HostRequest) -> HostReply {
         switch request {
         case .processTable:
-            // An empty table reads as "cannot be read", never as a shell.
+            // A table the probe or the CLI just read is used again rather
+            // than a second ps; an empty one reads as "cannot be read".
+            if let shared = Self.shared() { return .ps(output: shared) }
             return .ps(output: ZmxRunner.psSnapshot(timeout: timeout) ?? "")
         case .sessionPid(let session):
             guard let zmxPath else { return .pid(nil) }

@@ -65,6 +65,9 @@ public final class ServerAgentFeed: @unchecked Sendable {
     private var seq: UInt64?
     private var projects: [(id: String, hibernated: Bool, panes: [String])] = []
     private var handoffs: [String: String] = [:]
+    /// Each pane's newest `updated` delivered, so a board read at subscribe
+    /// never replaces a newer push that beat it here.
+    private var delivered: [String: Double] = [:]
 
     public init(socket: String, client: String, deliver: @escaping @Sendable (Update) -> Void) {
         self.socket = socket
@@ -109,6 +112,9 @@ public final class ServerAgentFeed: @unchecked Sendable {
                 }
                 self.stream = stream
                 lock.unlock()
+                // Pushes carry changes only: what the board already holds
+                // (an app relaunched, zettyd running on) is read once here.
+                seed()
                 wake.wait()
                 lock.lock()
                 let ended = self.stream
@@ -118,6 +124,22 @@ public final class ServerAgentFeed: @unchecked Sendable {
             }
             if isStopped { return }
             _ = wake.wait(timeout: .now() + Self.retry)
+        }
+    }
+
+    private func seed() {
+        guard let reply = try? ServerConnection.once(socket: socket, client: client, ["type": "get_agents"],
+                                                     timeout: 5),
+              reply["type"] as? String == "agents",
+              let agents = reply["agents"] as? [String: Any] else { return }
+        for (pane, json) in agents {
+            guard let agent = ServerPaneAgent(json) else { continue }
+            lock.lock()
+            let newer = agent.updated > (delivered[pane] ?? -1)
+            if newer { delivered[pane] = agent.updated }
+            let stopped = self.stopped
+            lock.unlock()
+            if newer, !stopped { deliver(.status(pane: pane, agent: agent)) }
         }
     }
 
@@ -140,7 +162,11 @@ public final class ServerAgentFeed: @unchecked Sendable {
         switch type {
         case "agent_status":
             guard let pane = o["pane"] as? String else { return nil }
-            return .status(pane: pane, agent: ServerPaneAgent(o["agent"]))
+            let agent = ServerPaneAgent(o["agent"])
+            lock.lock()
+            delivered[pane] = max(delivered[pane] ?? -1, agent?.updated ?? 0)
+            lock.unlock()
+            return .status(pane: pane, agent: agent)
         case "agent_attention":
             guard let pane = o["pane"] as? String else { return nil }
             return .attention(pane: pane, raised: o["raised"] as? Bool ?? false,

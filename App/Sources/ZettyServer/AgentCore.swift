@@ -9,6 +9,21 @@ internal import ZettyClientC
 
 /// Any JSON value: an agent report travels as the hook wrote it.
 public enum JSONValue: Codable, Sendable, Equatable {
+    /// A value `JSONSerialization` would write (strings, numbers, bools,
+    /// arrays, dictionaries, `NSNull`); anything else is null.
+    public init(any value: Any?) {
+        switch value {
+        case nil, is NSNull: self = .null
+        // A Swift Bool bridges to CFBoolean, every other number does not.
+        case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): self = .bool(n.boolValue)
+        case let n as NSNumber: self = .number(n.doubleValue)
+        case let s as String: self = .string(s)
+        case let a as [Any]: self = .array(a.map { JSONValue(any: $0) })
+        case let o as [String: Any]: self = .object(o.mapValues { JSONValue(any: $0) })
+        default: self = .null
+        }
+    }
+
     case null
     case bool(Bool)
     case number(Double)
@@ -206,6 +221,22 @@ extension AgentCore {
         }
     }
 
+    /// A pane's agent as the board shows it (zetty-model's `PaneAgent`).
+    public struct PaneAgent: Codable, Sendable, Equatable {
+        public var harness: String
+        public var state: State
+        public var session: String?
+        public var cwd: String?
+        public var config: String?
+        /// When it was last reported or confirmed, seconds since 1970.
+        public var updated: Double
+        public init(harness: String, state: State, session: String? = nil, cwd: String? = nil,
+                    config: String? = nil, updated: Double = 0) {
+            self.harness = harness; self.state = state; self.session = session
+            self.cwd = cwd; self.config = config; self.updated = updated
+        }
+    }
+
     public struct StatusMove: Codable, Sendable, Equatable {
         public var pane: String
         public var accepted: Bool
@@ -213,8 +244,10 @@ extension AgentCore {
         public var state: State?
         public var raisedAttention: Bool
         public var finished: Bool
+        /// The pane's agent after the move; nil once it is gone.
+        public var agent: PaneAgent?
         enum CodingKeys: String, CodingKey {
-            case pane, accepted, previous, state, finished
+            case pane, accepted, previous, state, finished, agent
             case raisedAttention = "raised_attention"
         }
     }
@@ -323,11 +356,15 @@ public enum CoreRequest: Codable, Sendable, Equatable {
     case noteInput(project: AgentCore.ProjectUse)
     case records(project: String?)
     case deleteRecord(pane: String)
+    /// The board forgets every pane but these.
+    case prune(keeping: [String])
+    /// A finish seen outside the reports; answered with `finishNoted`.
+    case noteFinished(pane: String, at: Double)
 
     enum K: String, CodingKey {
         case type, report, replay, readings, at, panes, hibernating, facts, session, force
         case keepingInput = "keeping_input", request, pane, harness, state, project, kind, asker
-        case choice, start, keepPane = "keep_pane", after, projects
+        case choice, start, keepPane = "keep_pane", after, projects, keeping
     }
 
     public init(from decoder: Decoder) throws {
@@ -383,6 +420,9 @@ public enum CoreRequest: Codable, Sendable, Equatable {
         case "note_input": self = .noteInput(project: try c.decode(AgentCore.ProjectUse.self, forKey: .project))
         case "records": self = .records(project: try c.decodeIfPresent(String.self, forKey: .project))
         case "delete_record": self = .deleteRecord(pane: try c.decode(String.self, forKey: .pane))
+        case "prune": self = .prune(keeping: try c.decode([String].self, forKey: .keeping))
+        case "note_finished":
+            self = .noteFinished(pane: try c.decode(String.self, forKey: .pane), at: try c.decode(Double.self, forKey: .at))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "no core request \(type)")
         }
@@ -436,13 +476,18 @@ public enum CoreRequest: Codable, Sendable, Equatable {
             try c.encode("records", forKey: .type); try c.encodeIfPresent(project, forKey: .project)
         case .deleteRecord(let pane):
             try c.encode("delete_record", forKey: .type); try c.encode(pane, forKey: .pane)
+        case .prune(let keeping):
+            try c.encode("prune", forKey: .type); try c.encode(keeping, forKey: .keeping)
+        case .noteFinished(let pane, let at):
+            try c.encode("note_finished", forKey: .type); try c.encode(pane, forKey: .pane); try c.encode(at, forKey: .at)
         }
     }
 }
 
 public enum CoreReply: Codable, Sendable, Equatable {
     case done
-    case applied(accepted: Bool, previous: AgentCore.State?, state: AgentCore.State?, raisedAttention: Bool, finished: Bool)
+    case applied(accepted: Bool, previous: AgentCore.State?, state: AgentCore.State?, raisedAttention: Bool, finished: Bool,
+                 agent: AgentCore.PaneAgent?)
     case observed(changes: [AgentCore.StatusMove])
     case busyPanes(busy: [AgentCore.BusyPane])
     case started
@@ -460,12 +505,15 @@ public enum CoreReply: Codable, Sendable, Equatable {
     case decision(hibernate: Bool)
     case noted(project: AgentCore.ProjectUse, cancelled: Bool)
     case records([AgentCore.HandoffRecord])
+    /// Post the finished banner, or one was posted for this finish already.
+    case finishNoted(post: Bool)
     case error(message: String)
 
     enum K: String, CodingKey {
         case type, accepted, previous, state, raisedAttention = "raised_attention", finished, changes, busy
         case prompt, message, wasRunning = "was_running", targets, compactSelf = "compact_self"
         case running, writing, failure, lines, wake, spent, projects, hibernate, project, cancelled, records
+        case agent, post
     }
 
     public init(from decoder: Decoder) throws {
@@ -478,7 +526,8 @@ public enum CoreReply: Codable, Sendable, Equatable {
                             previous: try c.decodeIfPresent(AgentCore.State.self, forKey: .previous),
                             state: try c.decodeIfPresent(AgentCore.State.self, forKey: .state),
                             raisedAttention: try c.decode(Bool.self, forKey: .raisedAttention),
-                            finished: try c.decode(Bool.self, forKey: .finished))
+                            finished: try c.decode(Bool.self, forKey: .finished),
+                            agent: try c.decodeIfPresent(AgentCore.PaneAgent.self, forKey: .agent))
         case "observed": self = .observed(changes: try c.decode([AgentCore.StatusMove].self, forKey: .changes))
         case "busy_panes": self = .busyPanes(busy: try c.decode([AgentCore.BusyPane].self, forKey: .busy))
         case "started": self = .started
@@ -501,6 +550,7 @@ public enum CoreReply: Codable, Sendable, Equatable {
             self = .noted(project: try c.decode(AgentCore.ProjectUse.self, forKey: .project),
                           cancelled: try c.decode(Bool.self, forKey: .cancelled))
         case "records": self = .records(try c.decode([AgentCore.HandoffRecord].self, forKey: .records))
+        case "finish_noted": self = .finishNoted(post: try c.decode(Bool.self, forKey: .post))
         case "error": self = .error(message: try c.decode(String.self, forKey: .message))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "no core reply \(type)")
@@ -511,10 +561,11 @@ public enum CoreReply: Codable, Sendable, Equatable {
         var c = encoder.container(keyedBy: K.self)
         switch self {
         case .done: try c.encode("done", forKey: .type)
-        case .applied(let accepted, let previous, let state, let raised, let finished):
+        case .applied(let accepted, let previous, let state, let raised, let finished, let agent):
             try c.encode("applied", forKey: .type); try c.encode(accepted, forKey: .accepted)
             try c.encodeIfPresent(previous, forKey: .previous); try c.encodeIfPresent(state, forKey: .state)
             try c.encode(raised, forKey: .raisedAttention); try c.encode(finished, forKey: .finished)
+            try c.encodeIfPresent(agent, forKey: .agent)
         case .observed(let changes): try c.encode("observed", forKey: .type); try c.encode(changes, forKey: .changes)
         case .busyPanes(let busy): try c.encode("busy_panes", forKey: .type); try c.encode(busy, forKey: .busy)
         case .started: try c.encode("started", forKey: .type)
@@ -535,6 +586,7 @@ public enum CoreReply: Codable, Sendable, Equatable {
         case .noted(let project, let cancelled):
             try c.encode("noted", forKey: .type); try c.encode(project, forKey: .project); try c.encode(cancelled, forKey: .cancelled)
         case .records(let r): try c.encode("records", forKey: .type); try c.encode(r, forKey: .records)
+        case .finishNoted(let post): try c.encode("finish_noted", forKey: .type); try c.encode(post, forKey: .post)
         case .error(let message): try c.encode("error", forKey: .type); try c.encode(message, forKey: .message)
         }
     }
@@ -546,13 +598,14 @@ public enum CoreEvent: Codable, Sendable, Equatable {
     /// How it ended (`back`, `did_not_quit`, …); `message` says why when it
     /// did not go well.
     case jobFinished(pane: String, job: String, finish: String, message: String?)
-    case agentStatus(pane: String, previous: AgentCore.State?, state: AgentCore.State?, raisedAttention: Bool, finished: Bool)
+    case agentStatus(pane: String, previous: AgentCore.State?, state: AgentCore.State?, raisedAttention: Bool, finished: Bool,
+                     agent: AgentCore.PaneAgent?)
     /// `put_away`, `left_awake` or `cancelled`.
     case hibernationFinished(project: String, outcome: String, pane: String?, reason: String?)
 
     enum K: String, CodingKey {
         case type, pane, job, finish, message, previous, state, raisedAttention = "raised_attention", finished
-        case project, outcome, reason
+        case project, outcome, reason, agent
     }
 
     public init(from decoder: Decoder) throws {
@@ -569,7 +622,8 @@ public enum CoreEvent: Codable, Sendable, Equatable {
                                 previous: try c.decodeIfPresent(AgentCore.State.self, forKey: .previous),
                                 state: try c.decodeIfPresent(AgentCore.State.self, forKey: .state),
                                 raisedAttention: try c.decodeIfPresent(Bool.self, forKey: .raisedAttention) ?? false,
-                                finished: try c.decodeIfPresent(Bool.self, forKey: .finished) ?? false)
+                                finished: try c.decodeIfPresent(Bool.self, forKey: .finished) ?? false,
+                                agent: try c.decodeIfPresent(AgentCore.PaneAgent.self, forKey: .agent))
         case "hibernation_finished":
             self = .hibernationFinished(project: try c.decode(String.self, forKey: .project),
                                         outcome: try c.decode(String.self, forKey: .outcome),
@@ -588,10 +642,11 @@ public enum CoreEvent: Codable, Sendable, Equatable {
         case .jobFinished(let pane, let job, let finish, let message):
             try c.encode("job_finished", forKey: .type); try c.encode(pane, forKey: .pane); try c.encode(job, forKey: .job)
             try c.encode(finish, forKey: .finish); try c.encodeIfPresent(message, forKey: .message)
-        case .agentStatus(let pane, let previous, let state, let raised, let finished):
+        case .agentStatus(let pane, let previous, let state, let raised, let finished, let agent):
             try c.encode("agent_status", forKey: .type); try c.encode(pane, forKey: .pane)
             try c.encodeIfPresent(previous, forKey: .previous); try c.encodeIfPresent(state, forKey: .state)
             try c.encode(raised, forKey: .raisedAttention); try c.encode(finished, forKey: .finished)
+            try c.encodeIfPresent(agent, forKey: .agent)
         case .hibernationFinished(let project, let outcome, let pane, let reason):
             try c.encode("hibernation_finished", forKey: .type); try c.encode(project, forKey: .project)
             try c.encode(outcome, forKey: .outcome); try c.encodeIfPresent(pane, forKey: .pane)

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use zetty_model::Id;
-use zetty_model::agents::{AgentBoard, AgentReport, AgentState, ApplyResult, Harness};
+use zetty_model::agents::{AgentBoard, AgentReport, AgentState, ApplyResult, Harness, PaneAgent};
 
 use crate::accounts::{AccountList, TargetEntry, targets};
 use crate::auto_hibernate::{AutoPass, PaneRest, ProjectUse, note_input, should_hibernate};
@@ -194,6 +194,17 @@ pub enum CoreRequest {
     DeleteRecord {
         pane: String,
     },
+    /// The board forgets every pane but these (closed panes, hibernated
+    /// projects). Answered with `Done`.
+    Prune {
+        keeping: Vec<String>,
+    },
+    /// A finish seen outside the reports (a terminal notification or a
+    /// bell): answered with `FinishNoted`.
+    NoteFinished {
+        pane: String,
+        at: f64,
+    },
 }
 
 /// A pane's status after a report or a probe.
@@ -207,6 +218,9 @@ pub struct StatusMove {
     pub state: Option<AgentState>,
     pub raised_attention: bool,
     pub finished: bool,
+    /// The pane's agent as the board now shows it; none once it is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<PaneAgent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -235,6 +249,9 @@ pub enum CoreReply {
         state: Option<AgentState>,
         raised_attention: bool,
         finished: bool,
+        /// The pane's agent as the board now shows it; none once it is gone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<PaneAgent>,
     },
     Observed {
         changes: Vec<StatusMove>,
@@ -282,6 +299,11 @@ pub enum CoreReply {
     },
     Decision {
         hibernate: bool,
+    },
+    /// Post the finished banner (`post`), or one was posted for this
+    /// finish already.
+    FinishNoted {
+        post: bool,
     },
     /// The project as typing left it; `cancelled` when a hibernate of it
     /// was called off.
@@ -405,7 +427,7 @@ fn pane_id(pane: &str) -> Option<Id> {
     Id::parse(&pane.replace('-', "").to_ascii_lowercase())
 }
 
-fn status_move(pane: &str, r: &ApplyResult) -> StatusMove {
+fn status_move(pane: &str, r: &ApplyResult, agent: Option<PaneAgent>) -> StatusMove {
     StatusMove {
         pane: pane.to_owned(),
         accepted: r.accepted,
@@ -413,6 +435,7 @@ fn status_move(pane: &str, r: &ApplyResult) -> StatusMove {
         state: r.state,
         raised_attention: r.raised_attention,
         finished: r.finished,
+        agent,
     }
 }
 
@@ -423,6 +446,7 @@ fn status_event(m: &StatusMove) -> Option<Event> {
         state: m.state,
         raised_attention: m.raised_attention,
         finished: m.finished,
+        agent: m.agent.clone(),
     })
 }
 
@@ -674,6 +698,17 @@ impl Core {
                     .filter(|r| project.is_none() || r.project == project)
                     .collect(),
             },
+            CoreRequest::Prune { keeping } => {
+                let keeping: BTreeSet<Id> = keeping.iter().filter_map(|p| pane_id(p)).collect();
+                self.board.lock().unwrap().prune(&keeping);
+                CoreReply::Done
+            }
+            CoreRequest::NoteFinished { pane, at } => match pane_id(&pane) {
+                Some(id) => CoreReply::FinishNoted {
+                    post: self.board.lock().unwrap().note_finished(id, at),
+                },
+                None => error(format!("not a pane id: {pane:?}")),
+            },
             CoreRequest::DeleteRecord { pane } => {
                 self.records.remove(&pane);
                 CoreReply::Done
@@ -694,8 +729,13 @@ impl Core {
             Err(e) => return error(format!("not a report: {e}")),
         };
         let now = self.now();
-        let result = self.board.lock().unwrap().apply(report, replay, now);
-        let moved = status_move(&pane, &result);
+        let (result, agent) = {
+            let mut board = self.board.lock().unwrap();
+            let pane = report.pane;
+            let result = board.apply(report, replay, now);
+            (result, board.status(pane).cloned())
+        };
+        let moved = status_move(&pane, &result, agent);
         if let Some(e) = status_event(&moved) {
             self.ctx.events.emit(e);
         }
@@ -705,6 +745,7 @@ impl Core {
             state: moved.state,
             raised_attention: moved.raised_attention,
             finished: moved.finished,
+            agent: moved.agent,
         }
     }
 
@@ -728,13 +769,14 @@ impl Core {
                 },
                 _ => None,
             };
-            let result = self
-                .board
-                .lock()
-                .unwrap()
-                .observe_foreground(id, command.as_deref(), at);
-            if let Some(result) = result {
-                let moved = status_move(&r.pane, &result);
+            let read = {
+                let mut board = self.board.lock().unwrap();
+                board
+                    .observe_foreground(id, command.as_deref(), at)
+                    .map(|result| (result, board.status(id).cloned()))
+            };
+            if let Some((result, agent)) = read {
+                let moved = status_move(&r.pane, &result, agent);
                 if let Some(e) = status_event(&moved) {
                     self.ctx.events.emit(e);
                 }

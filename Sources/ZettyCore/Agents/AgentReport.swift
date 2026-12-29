@@ -2,7 +2,7 @@ import Foundation
 
 /// One timestamped claim about what a pane's agent is doing, from any source:
 /// the Claude Code mod's snapshot, a harness hook event, or a terminal signal.
-/// `AgentStatusBoard` folds them per pane, newest first.
+/// The agent core's board (zetty-model `agents`) folds them per pane, newest first.
 public struct AgentReport: Sendable, Equatable {
 
     /// Where a report came from. The raw value orders a tie: two reports

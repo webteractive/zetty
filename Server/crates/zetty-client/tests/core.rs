@@ -280,3 +280,62 @@ fn null_is_an_error_not_a_crash() {
     assert!(reply.is_null());
     unsafe { zc_string_free(error) };
 }
+
+#[test]
+fn a_report_answers_with_the_panes_agent() {
+    let host = Host::default();
+    let o = open(&host);
+    let reply = call(
+        o.core,
+        serde_json::json!({
+            "type": "apply_report",
+            "report": {"pane": PANE, "harness": "claude", "state": "running", "at": 1.0,
+                       "session": "conv-1", "cwd": "/w"},
+            "replay": false,
+        }),
+    );
+    assert_eq!(reply["agent"]["harness"], "claude", "{reply}");
+    assert_eq!(reply["agent"]["state"], "running", "{reply}");
+    assert_eq!(reply["agent"]["session"], "conv-1", "{reply}");
+    let events = host.events.lock().unwrap().clone();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("\"agent_status\"") && e.contains("\"conv-1\"")),
+        "the event carries the agent too: {events:?}"
+    );
+    // SAFETY: every call has returned.
+    unsafe { zcore_close(o.core) };
+}
+
+#[test]
+fn a_pruned_pane_is_forgotten_and_a_finish_is_posted_once() {
+    let host = Host::default();
+    let o = open(&host);
+    let report = |state: &str, at: f64| {
+        serde_json::json!({
+            "type": "apply_report",
+            "report": {"pane": PANE, "harness": "claude", "state": state, "at": at},
+            "replay": false,
+        })
+    };
+    call(o.core, report("idle", 1.0));
+    let finish = serde_json::json!({"type": "note_finished", "pane": PANE, "at": 2.0});
+    let first = call(o.core, finish.clone());
+    assert_eq!(first["type"], "finish_noted", "{first}");
+    let second = call(o.core, finish);
+    assert_ne!(
+        first["post"], second["post"],
+        "one banner for one finish: {first} {second}"
+    );
+    let pruned = call(o.core, serde_json::json!({"type": "prune", "keeping": []}));
+    assert_eq!(pruned["type"], "done", "{pruned}");
+    let again = call(o.core, report("idle", 0.5));
+    assert_eq!(
+        again["previous"],
+        serde_json::Value::Null,
+        "forgotten: {again}"
+    );
+    // SAFETY: every call has returned.
+    unsafe { zcore_close(o.core) };
+}
