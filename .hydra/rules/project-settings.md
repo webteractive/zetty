@@ -49,6 +49,11 @@ v2/v3 additions (same design doc):
   `effectiveAppearance` goes silent while pinned), and `osIsDark` reads the
   system default when pinned so a pinned project can't poison the next
   project's resolution.
+  **The pin is assigned only when its name changes**: assigning even the
+  same value invalidates `effectiveAppearance`, whose KVO calls back into
+  `applyThemeForActiveProject`, and on the default `system` mode that
+  looped at ~400k invalidations a minute until macOS quarantined the app's
+  log (found 2026-12-29; it hid the app's own log lines during a check).
 - **Layout templates** — `LayoutTemplate`/`TemplateNode` (pure, mirrors
   `SurfaceNode`; panes carry root-relative cwds + startup commands;
   `capture(from:rootPath:)` / `tabList(rootPath:)`). Storage: the

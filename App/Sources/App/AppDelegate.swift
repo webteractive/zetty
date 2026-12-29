@@ -846,9 +846,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // Pin (or release) the app/window appearance for the EFFECTIVE axis,
         // like the global appearanceOverride does — a project pinned dark
         // under a light system needs dark chrome for menus/sheets too.
+        // Set only on a change: assigning even the same value invalidates
+        // `effectiveAppearance`, whose KVO calls back here, and in system mode
+        // that looped (~400k invalidations a minute, the log quarantined).
         let pin: NSAppearance? = appearance == .system ? nil : ZTheme.current.appearance
-        NSApp.appearance = pin
-        window?.appearance = pin
+        if NSApp.appearance?.name != pin?.name { NSApp.appearance = pin }
+        if let window, window.appearance?.name != pin?.name { window.appearance = pin }
     }
 
     /// Cycles to the next scheme WITHIN the current dark/light axis (⇧⌘T), so it
