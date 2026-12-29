@@ -295,7 +295,7 @@ public enum ControlCLI {
     /// socket.
     @TaskLocal public static var transport: ControlTransport?
 
-    /// The environment `move` reads its asking pane from, for the current
+    /// The environment `move` and `migrate` read their asking pane from, for the current
     /// task; nil means the process's. Task-local, so parallel tests never
     /// share it.
     @TaskLocal static var environment: [String: String]?
@@ -1597,7 +1597,8 @@ public enum ControlCLI {
         var json = false
         // The pane this runs in, never moved: given by the app when zetty-rs
         // forwarded the verb, else this process's own.
-        var asker = ProcessInfo.processInfo.environment["ZETTY_SURFACE"].flatMap { $0.isEmpty ? nil : $0 }
+        var asker = (Self.environment ?? ProcessInfo.processInfo.environment)["ZETTY_SURFACE"]
+            .flatMap { $0.isEmpty ? nil : $0 }
         var index = 0
         func usage(_ message: String) -> Int32 {
             FileHandle.standardError.write(Data("Zetty: \(message)\n".utf8))

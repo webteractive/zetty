@@ -12,7 +12,8 @@ import Testing
         (["migrate", "ab12", "--force", "--json"], .serverMigrate(pane: "ab12", project: nil, force: true, dryRun: false)),
     ]
     for (arguments, expected) in cases {
-        let (_, recorder) = runIsolated(arguments)
+        // No asking pane, whatever pane the suite itself runs in.
+        let (_, recorder) = ControlCLI.$environment.withValue([:]) { runIsolated(arguments) }
         #expect(recorder.requests == [expected], "\(arguments)")
     }
 }
@@ -20,9 +21,9 @@ import Testing
 /// The pane it runs in is named, so the app never moves it.
 @Test func migrateNamesTheAskingPane() {
     let id = "C82E9D78-C121-4F71-9C9F-35468E8E08D7"
-    setenv("ZETTY_SURFACE", id, 1)
-    defer { unsetenv("ZETTY_SURFACE") }
-    let (_, recorder) = runIsolated(["migrate", "--dry-run"])
+    let (_, recorder) = ControlCLI.$environment.withValue(["ZETTY_SURFACE": id]) {
+        runIsolated(["migrate", "--dry-run"])
+    }
     #expect(recorder.requests == [.serverMigrate(pane: nil, project: nil, dryRun: true, asker: id)])
 }
 
