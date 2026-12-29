@@ -191,10 +191,23 @@ public final class WorkspaceModel {
     /// Adds a project-less scratch terminal (rooted at home). It lands in the
     /// Scratch section and is ephemeral. `makeActive` (default
     /// true) switches to it; pass false to add it in the background.
+    /// `onServer` is the project and pane zettyd made for it (`Scratch`):
+    /// the project keeps zettyd's ids and its one pane is a server pane, so
+    /// the app attaches to the session zettyd started.
     @discardableResult
-    public func addScratchProject(makeActive: Bool = true) -> ProjectRuntime {
+    public func addScratchProject(makeActive: Bool = true,
+                                  onServer: (project: UUID, pane: UUID)? = nil) -> ProjectRuntime {
         let home = NSHomeDirectory()
-        let p = ProjectRuntime(name: nextScratchName(), rootPath: home, isScratch: true)
+        let p: ProjectRuntime
+        if let onServer {
+            var surface = Surface(id: onServer.pane, workingDir: home)
+            surface.onServer = true
+            let tree = PaneTree(layout: Layout(root: .leaf(surface)), focusedSurfaceID: surface.id)
+            p = ProjectRuntime(id: onServer.project, name: nextScratchName(), rootPath: home, isScratch: true,
+                               tabList: TabList(restoring: [tree], defaultWorkingDir: home))
+        } else {
+            p = ProjectRuntime(name: nextScratchName(), rootPath: home, isScratch: true)
+        }
         projects.append(p)
         if makeActive { activeIndex = projects.count - 1 }
         regroup()   // keeps it in Scratch, after the Spaces

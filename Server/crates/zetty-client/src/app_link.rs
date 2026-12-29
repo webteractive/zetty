@@ -37,31 +37,65 @@ pub unsafe extern "C" fn zc_app_link_open(
     client: *const c_char,
     error: *mut *mut c_char,
 ) -> *mut ZcAppLink {
+    // SAFETY: the caller's contract, passed on; no token.
+    unsafe { zc_app_link_open_owner(socket, client, std::ptr::null(), error) }
+}
+
+/// `zc_app_link_open`, first claiming `token` (`Claim`) on the link: what
+/// the server keeps for that client (the app's scratch panes) lives while
+/// the link is open and ends a grace period after it closes. A NULL
+/// `token` claims nothing.
+///
+/// # Safety
+/// `socket`, `client` and `token` are NULL or NUL-terminated; `error` is
+/// NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn zc_app_link_open_owner(
+    socket: *const c_char,
+    client: *const c_char,
+    token: *const c_char,
+    error: *mut *mut c_char,
+) -> *mut ZcAppLink {
     // SAFETY (here and below): the arguments are as this function's contract says.
     let error = unsafe { ErrorSlot::new(error) };
-    let made = unsafe { arg(socket, "socket path") }
-        .and_then(|s| Ok((s, unsafe { arg(client, "client name") }?)))
-        .and_then(|(s, c)| open(s, c))
-        .and_then(|mut conn| {
-            conn.set_timeout(Some(std::time::Duration::from_secs(10)))
-                .map_err(|e| e.to_string())?;
-            match conn.request(Msg::AttachApp) {
-                Ok(Msg::AppAttached) => {}
+    let token = if token.is_null() {
+        Ok(None)
+    } else {
+        unsafe { arg(token, "owner token") }.map(Some)
+    };
+    let made = token.and_then(|token| {
+        let (s, c) = unsafe { arg(socket, "socket path") }
+            .and_then(|s| Ok((s, unsafe { arg(client, "client name") }?)))?;
+        let mut conn = open(s, c)?;
+        conn.set_timeout(Some(std::time::Duration::from_secs(10)))
+            .map_err(|e| e.to_string())?;
+        if let Some(token) = token {
+            match conn.request(Msg::Claim {
+                token: token.to_owned(),
+            }) {
+                Ok(Msg::Claimed) => {}
                 Ok(Msg::Error { message, .. }) => return Err(message),
                 Ok(other) => return Err(format!("unexpected reply: {other:?}")),
                 Err(e) => return Err(format!("no reply: {e}")),
             }
-            // Calls come whenever someone asks: wait for them for good.
-            // Replies do not (`Bounded`).
-            conn.set_timeout(None).map_err(|e| e.to_string())?;
-            let writer = conn.stream().try_clone().map_err(|e| e.to_string())?;
-            let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
-            Ok(ZcAppLink {
-                reader: Mutex::new(conn),
-                writer: Mutex::new(writer),
-                socket,
-            })
-        });
+        }
+        match conn.request(Msg::AttachApp) {
+            Ok(Msg::AppAttached) => {}
+            Ok(Msg::Error { message, .. }) => return Err(message),
+            Ok(other) => return Err(format!("unexpected reply: {other:?}")),
+            Err(e) => return Err(format!("no reply: {e}")),
+        }
+        // Calls come whenever someone asks: wait for them for good.
+        // Replies do not (`Bounded`).
+        conn.set_timeout(None).map_err(|e| e.to_string())?;
+        let writer = conn.stream().try_clone().map_err(|e| e.to_string())?;
+        let socket = conn.stream().try_clone().map_err(|e| e.to_string())?;
+        Ok(ZcAppLink {
+            reader: Mutex::new(conn),
+            writer: Mutex::new(writer),
+            socket,
+        })
+    });
     match made {
         Ok(link) => Box::into_raw(Box::new(link)),
         Err(why) => error.fail(&why),

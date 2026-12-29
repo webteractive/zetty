@@ -38,14 +38,18 @@ private func short(_ id: UUID) -> String { SessionPersistence.shortID(for: id) }
     #expect(result.serverPanesOn.isEmpty)
 }
 
-@Test func homeGetsServerPanesNotAServerProject() throws {
+/// Home is a Server Project like any other once the server is on (spec
+/// 2026-12-29, "Who drives what"), so zettyd drives it whole; a scratch
+/// project is still never switched.
+@Test func planSwitchesHomeWholeButNeverScratch() throws {
     let home = project("Home", home: true, panes: [pane()])
-    let result = try plan([home]).get()
-    #expect(result.serverPanesOn == [home.id])
-    #expect(result.switchOn.isEmpty)
+    let s = project("s", scratch: true, panes: [pane()])
+    let result = try plan([home, s]).get()
+    #expect(result.switchOn == [home.id])
+    #expect(result.serverPanesOn.isEmpty)
     #expect(result.panes == [home.panes[0].id: home.id])
-    let already = project("Home", home: true, newPanes: true, panes: [pane()])
-    #expect(try plan([already]).get().serverPanesOn.isEmpty)
+    let already = project("Home", home: true, owned: true, newPanes: true, panes: [pane()])
+    #expect(try plan([already]).get().switchOn.isEmpty)
 }
 
 @Test func alreadySwitchedProjectsAndServerPanesAreSkipped() throws {

@@ -196,3 +196,46 @@ fn a_reply_to_a_server_that_stopped_reading_gives_up() {
     unsafe { zc_app_link_close(link) };
     drop(held);
 }
+
+fn projects(c: *mut ZcConn) -> Vec<String> {
+    let ws = request(c, r#"{"type":"get_workspace"}"#).unwrap();
+    ws["workspace"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+// The app's link is the app's presence (spec 2026-12-29, scratch lifetime):
+// a scratch pane made for its token lives while the link is open and ends
+// once the link is gone.
+#[test]
+fn a_link_opened_with_a_token_keeps_that_tokens_scratch_alive() {
+    let s = Server::start_env(&[("ZETTY_OWNER_GRACE_SECS", "1")]);
+    let mut error = null_mut();
+    let link = unsafe {
+        zc_app_link_open_owner(
+            cstr(&s.socket().display().to_string()).as_ptr(),
+            cstr("test-app").as_ptr(),
+            cstr("app-token").as_ptr(),
+            &mut error,
+        )
+    };
+    assert!(!link.is_null(), "{}", take(error));
+    let c = connect(&s.socket()).unwrap();
+    let made = request(c, r#"{"type":"scratch","owner":"app-token"}"#).unwrap();
+    let project = made["project"].as_str().unwrap().to_owned();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        projects(c).contains(&project),
+        "ended while the link was open"
+    );
+    unsafe { zc_app_link_close(link) };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while projects(c).contains(&project) {
+        assert!(Instant::now() < deadline, "the scratch outlived the link");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    unsafe { zc_close(c) };
+}

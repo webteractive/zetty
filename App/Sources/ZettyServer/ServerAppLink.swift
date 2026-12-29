@@ -37,10 +37,12 @@ public final class ServerAppLink: @unchecked Sendable {
     private let link: OpaquePointer
 
     /// Attaches; a server that is not there, or has another app attached,
-    /// throws its reason.
-    public init(socket: String, client: String = "zetty-app") throws {
+    /// throws its reason. `owner`, the app's client token, is claimed on the
+    /// link first: the scratch panes zettyd made for it end once the link
+    /// has been gone a while (the app quit or crashed).
+    public init(socket: String, client: String = "zetty-app", owner: String? = nil) throws {
         var error: UnsafeMutablePointer<CChar>?
-        guard let link = zc_app_link_open(socket, client, &error) else {
+        guard let link = zc_app_link_open_owner(socket, client, owner, &error) else {
             throw failure(error, "cannot attach to \(socket)")
         }
         self.link = link

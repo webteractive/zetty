@@ -38,12 +38,14 @@ enum ZmxRunner {
         return SessionPersistence.sessionNames(fromList: output).filter { !unreachable.contains($0) }
     }
 
-    /// `zmx list` → session name to root shell pid (empty on any failure).
-    /// Blocking — call off-main, or with a `timeout` where that cannot be
-    /// helped: a hung zmx otherwise holds the caller for good.
-    static func sessionPIDs(zmxPath: String, timeout: TimeInterval? = nil) -> [String: Int32] {
+    /// `zmx list` → session name to root shell pid (empty on any failure),
+    /// with the server panes' (`servers`). No zmx (`zmxPath` nil): the
+    /// server panes' alone. Blocking — call off-main, or with a `timeout`
+    /// where that cannot be helped: a hung zmx otherwise holds the caller
+    /// for good.
+    static func sessionPIDs(zmxPath: String?, timeout: TimeInterval? = nil) -> [String: Int32] {
         let onServer = servers.sessionPIDs()
-        guard let output = run(zmxPath, ["list"], timeout: timeout) else { return onServer }
+        guard let zmxPath, let output = run(zmxPath, ["list"], timeout: timeout) else { return onServer }
         var pids = SessionPersistence.sessionPIDs(fromList: output)
         // A session of another zmx version lists as unreachable, without a
         // pid; its shell is its daemon's child in the process table.

@@ -173,6 +173,11 @@ void zc_stream_close(ZcStream *stream);
  * when the server is not there or another app is attached. */
 typedef struct ZcAppLink ZcAppLink;
 ZcAppLink *zc_app_link_open(const char *socket, const char *client, char **error);
+/* zc_app_link_open, first claiming `token` on the link: what the server
+ * keeps for that client (the app's scratch panes) ends a grace period after
+ * the link closes. A NULL token claims nothing. */
+ZcAppLink *zc_app_link_open_owner(const char *socket, const char *client, const char *token,
+                                  char **error);
 
 /* Blocks for the next call: {"type":"app_call","id","verb","args","origin"},
  * or the next Other Macs caller: {"type":"app_incoming","id","address",

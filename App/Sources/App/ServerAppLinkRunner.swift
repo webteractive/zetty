@@ -27,6 +27,11 @@ final class ServerAppLinkRunner: @unchecked Sendable {
     /// that may run for most of a minute.
     private let callers = DispatchQueue(label: "co.webteractive.zetty.app-callers", qos: .userInitiated,
                                         attributes: .concurrent)
+    /// This run's client token, claimed on every link it opens: the scratch
+    /// panes zettyd makes for it (`ServerScratch.make`) end once the app has
+    /// been gone `owners::GRACE` (it quit or crashed). A relaunch is a new
+    /// client.
+    let owner = UUID().uuidString.lowercased()
     /// How long to wait before attaching again (no server, another app).
     private static let retry: TimeInterval = 5
     /// Under the server's own wait for the app (60 s).
@@ -54,6 +59,12 @@ final class ServerAppLinkRunner: @unchecked Sendable {
         thread.start()
     }
 
+    /// Attached now, so `owner` is claimed: zettyd keeps what it owns.
+    var isAttached: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return link != nil
+    }
+
     private func isCurrent(_ generation: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return generation == self.generation
@@ -61,7 +72,7 @@ final class ServerAppLinkRunner: @unchecked Sendable {
 
     private func attachLoop(_ socket: String, _ generation: Int) {
         while isCurrent(generation) {
-            guard let link = try? ServerAppLink(socket: socket) else {
+            guard let link = try? ServerAppLink(socket: socket, owner: owner) else {
                 Thread.sleep(forTimeInterval: Self.retry)
                 continue
             }

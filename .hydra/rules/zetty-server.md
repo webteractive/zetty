@@ -181,8 +181,8 @@ bundled as the fallback whenever it is off.
   without building. The self-updater
   requires `ZettyServer.framework` and both helpers in a staged bundle.
 - **Switched projects (7j).** Project Settings → **Server Project**
-  (`Project.serverOwned`, saved in the workspace like Server Panes; not for
-  Home or scratch) sends `ImportProject` with each pane's place
+  (`Project.serverOwned`, saved in the workspace like Server Panes; Home
+  too, never scratch) sends `ImportProject` with each pane's place
   (`ServerPanes.elsewhere`: a pane not on the server is in zmx when there
   since launch, opened off the server since (`startedOffServer`, so the save
   after the switch, which turns Server Panes on, keeps it zmx), or new while
@@ -239,8 +239,8 @@ bundled as the fallback whenever it is off.
   `zetty-server` on through `zetty config`'s path if needed and, on or not,
   waits up to `serverStartWait` (20 s) for the server to answer (else
   nothing is switched: a pane moved onto a dead server loses its session),
-  turns Server Panes on for Home and for any Server Project that had it
-  unticked (`serverPanesOn`), switches each other project with
+  turns Server Panes on for any Server Project that had it unticked
+  (`serverPanesOn`), switches every other project, Home included, with
   `setServerOwned(…, reportFailure: .toCaller)` one after another (a
   refused one keeps every pane in zmx; a hibernated one only switches, and
   `forgetZmxPanes` drops its panes from `ExistingPanes` so they wake on the
@@ -1135,6 +1135,29 @@ here too). How each is carried out:
   not the app's, so the app's hook is quiet in them, as in every pane
   zettyd starts; their agents reach zettyd's board only through
   `zettyd setup`'s hooks (`ZETTY_BIN`) or what the app forwards.
+- **Home is a Server Project like any other** once switched (Project
+  Settings, or `zetty migrate`): its copy carries `isHome` (`AppProject.is_home`),
+  so zettyd never hibernates it, and zettyd's "the only project never goes"
+  then always has Home beside any other Server Project.
+- **The app's scratch panes run on the server** while `zetty-server` is on:
+  the app asks zettyd for `Scratch { owner: <this run's token> }`
+  (`ServerScratch.make`, off main: the CLI's `scratch` on the control
+  socket's queue, ⌃⌘N on a background queue) and adds the scratch project
+  with zettyd's project and pane ids, its pane a server pane
+  (`WorkspaceModel.addScratchProject(onServer:)`), so the pane attaches to
+  the session zettyd started. The token (`ServerAppLinkRunner.owner`, new
+  each launch) is claimed on the app link (`zc_app_link_open_owner` sends
+  `Claim` before `AttachApp`), so the pane ends `owners::GRACE` (30 s) after
+  the app quits or crashes. Only while the link is attached: zettyd expires
+  an owner no connection claims, which would end the pane under the app.
+  Otherwise, a refusal, or an account sign-in pane (it needs the account's
+  environment): the app's own scratch, as with the server off. zettyd
+  starts it with its own environment, not the app's.
+- **Server panes need no zmx.** The foreground poll, the hibernation and
+  CLI busy reads, the handoff consume backstop and the Sessions view's
+  interrupt read server panes' pids from their holders
+  (`ZmxRunner.sessionPIDs(zmxPath: nil)` gives the server's alone), so
+  `ZETTY_TEST_NO_ZMX=1` or a missing zmx only loses the zmx part.
 - **Scratch panes** (`scratch.rs`; the core's `scratch::next_name` and
   `IDLE_DETACHED`). `Scratch { owner }` → `ScratchMade { project, pane }`
   adds a project with `scratch: true` (`Edit::NewScratch`), named as the

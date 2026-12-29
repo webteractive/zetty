@@ -52,3 +52,18 @@ private func makeTempDir() throws -> URL {
     #expect(index.map { ws.projects[$0].isScratch } == false)
     #expect(index.map { ws.projects[$0].isHome } == true)
 }
+
+/// A scratch terminal zettyd made for the app (`Scratch{owner}`) carries
+/// zettyd's project and pane ids, its one pane on the server, so the app
+/// attaches to the session zettyd started rather than starting another.
+@Test func aServerScratchCarriesZettydsIds() throws {
+    let ws = WorkspaceModel()
+    let project = UUID(), pane = UUID()
+    let scratch = ws.addScratchProject(makeActive: false, onServer: (project: project, pane: pane))
+    #expect(scratch.id == project)
+    #expect(scratch.isScratch)
+    let surfaces = scratch.tabList.trees.flatMap { $0.layout.surfaces }
+    #expect(surfaces.map(\.id) == [pane])
+    #expect(surfaces.first?.onServer == true)
+    #expect(surfaces.first?.workingDir == NSHomeDirectory())
+}

@@ -153,8 +153,9 @@ copy-bind = n copy-cursor-down
   kept there too, its panes move to the server as they next start or wake,
   and unticking it hands the project back with every pane still running.
   `zetty migrate` does all of that at once: it turns the server on, switches
-  every project but scratch ones (Home gets Server Panes) and moves each idle
-  pane there in place, agents resumed on their conversations.
+  every project but scratch ones (Home too) and moves each idle pane there
+  in place, agents resumed on their conversations. With the server on, a new
+  scratch terminal runs on the server as well and ends when Zetty quits.
 - **Hibernate** — right-click → **Hibernate Project**, or the moon in the
   gutter of any of its panes, frees a project's processes and keeps its
   layout; it leaves the sidebar until you wake it (⌘K → **Wake Project**, or

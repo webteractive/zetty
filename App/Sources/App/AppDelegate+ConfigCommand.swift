@@ -71,7 +71,7 @@ extension AppDelegate {
             settings: projectSettings.settings(for: project.settingsKey) ?? ProjectSettings(),
             layout: layoutStatus(for: project),
             serverPanes: appConfig.serverEnabled && !project.isScratch ? project.newPanesOnServer : nil,
-            serverProject: appConfig.serverEnabled && !project.isScratch && !project.isHome
+            serverProject: appConfig.serverEnabled && !project.isScratch
                 ? project.serverOwned : nil,
             global: appConfig)
         state.serverSwitching = serverSwitchesRunning.contains(project.id)

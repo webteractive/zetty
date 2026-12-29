@@ -131,6 +131,11 @@ final class TerminalViewController: NSViewController {
     /// zettyd's socket while Server Panes is on: server panes' agent signals
     /// go there (`reportToServer`). Set by `AppDelegate`.
     var serverAgentSocket: String?
+    /// With `zetty-server` on (set by `AppDelegate`): makes a scratch pane
+    /// on zettyd for this app (`ServerScratch.make`), its project and pane
+    /// ids; nil when zettyd cannot, and the scratch is the app's own.
+    /// Blocking: call it off main.
+    var makeServerScratch: (@Sendable () -> (project: UUID, pane: UUID)?)?
     /// Keeps the reports to zettyd in the order they were seen.
     let serverReportQueue = DispatchQueue(label: "co.webteractive.zetty.server-reports", qos: .userInitiated)
     /// Watches the hook event sink (`~/.zetty/agent-events.jsonl`).
@@ -898,12 +903,14 @@ final class TerminalViewController: NSViewController {
             var cwdFiles: [UUID: StampedPath] = [:]
             for id in ids { cwdFiles[id] = PaneCwdStore.readStamped(id) }
             DispatchQueue.main.async { self?.ingestCwdFiles(cwdFiles, for: ids) }
-            // Bounded: a hung zmx must not freeze identity for good.
-            guard let zmx else {
+            // Bounded: a hung zmx must not freeze identity for good. With no
+            // zmx, the server panes' holders still name their programs.
+            let onServer = ZmxRunner.servers.sessionPIDs()
+            guard zmx != nil || !onServer.isEmpty else {
                 DispatchQueue.main.async { self?.foregroundPollInFlight = false }
                 return
             }
-            let listed = ZmxRunner.sessionPIDsIfListed(zmxPath: zmx, timeout: 2)
+            let listed = zmx.map { ZmxRunner.sessionPIDsIfListed(zmxPath: $0, timeout: 2) } ?? onServer
             // The reading's own time: an agent ends when ps saw the shell, not
             // when main got round to it (a SessionStart in between counts).
             let readAt = Date().timeIntervalSince1970
@@ -3300,7 +3307,7 @@ final class TerminalViewController: NSViewController {
         guard !commands.isEmpty else { return }
         let zmx = ZmxRunner.locate()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let pids = zmx.map { ZmxRunner.sessionPIDs(zmxPath: $0) } ?? [:]
+            let pids = ZmxRunner.sessionPIDs(zmxPath: zmx)
             let ps = pids.isEmpty ? nil : ZmxRunner.psSnapshot()
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -7747,7 +7754,8 @@ final class TerminalViewController: NSViewController {
     /// guessing: refusing to act is always correct, signalling the wrong group
     /// is not.
     private func signalForegroundGroup(ofSession session: String, signal: Int32) {
-        guard let zmx = ZmxRunner.locate() else { return }
+        // A server pane's pid comes from its holder: no zmx needed.
+        let zmx = ZmxRunner.locate()
         DispatchQueue.global(qos: .userInitiated).async {
             let pids = ZmxRunner.sessionPIDs(zmxPath: zmx)
             guard let rootPID = pids[session],
@@ -8265,8 +8273,16 @@ final class TerminalViewController: NSViewController {
     /// Interactive entry (⌃⌘N / palette / menu): always switches to the new
     /// scratch terminal. Scratch projects live only in the Scratch sidebar
     /// section and are never persisted.
+    /// With the server on, zettyd makes the pane, asked off main.
     @objc func newScratchTerminal(_ sender: Any? = nil) {
-        _ = newScratchTerminal(focus: true)
+        guard let make = makeServerScratch else {
+            _ = newScratchTerminal(focus: true)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = make()
+            DispatchQueue.main.async { [weak self] in _ = self?.newScratchTerminal(focus: true, onServer: made) }
+        }
     }
 
     /// Creates a project-less, ephemeral scratch terminal rooted at home. When
@@ -8280,15 +8296,19 @@ final class TerminalViewController: NSViewController {
     /// Scratch is the right host — never persisted, and its zmx session is
     /// killed on close AND on quit, so no session captures the login
     /// environment and outlives the pane.
+    ///
+    /// `onServer` is a pane zettyd made for this app (`makeServerScratch`):
+    /// the pane attaches to it, and it ends when closed, or once the app has
+    /// been gone a while.
     @discardableResult
-    func newScratchTerminal(focus: Bool, accountID: String? = nil,
-                            startupCommand: String? = nil) -> String {
+    func newScratchTerminal(focus: Bool, accountID: String? = nil, startupCommand: String? = nil,
+                            onServer: (project: UUID, pane: UUID)? = nil) -> String {
         // With the grid up, focusing it means giving it the focused tile —
         // tile mode never changes the active project, and a scratch made
         // active behind the grid was only ever an invisible view: its pane
         // had no terminal, and every `send` to it failed.
         let intoTile = focus && tileMode
-        let project = workspace.addScratchProject(makeActive: focus && !intoTile)
+        let project = workspace.addScratchProject(makeActive: focus && !intoTile, onServer: onServer)
         // Before the rebuild below — the surface environment is read once, when
         // the pane spawns. A scratch pane has no project default to inherit
         // (`projectAccountProvider` refuses scratch), so this is @default unless

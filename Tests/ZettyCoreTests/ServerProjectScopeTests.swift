@@ -53,3 +53,11 @@ import Testing
     #expect(unset.json["autoHibernate"] == nil)
     #expect(off.data != unset.data, "a changed override is sent again")
 }
+
+/// Home switched over is Home on the server too (`AppProject.is_home`), so
+/// zettyd refuses to hibernate it.
+@Test func homesCopySaysItIsHome() throws {
+    let home = Project(name: "Home", rootPath: "/Users/me", isHome: true)
+    let copy = try #require(ServerProjectScope.payload(home, autoHibernate: nil))
+    #expect(copy.json["isHome"] as? Bool == true)
+}

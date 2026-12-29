@@ -57,7 +57,7 @@ extension TerminalViewController {
     /// background, which is when projects go idle and when a script calls
     /// `zetty hibernate`. A pane was still reported as running Codex long
     /// after Codex had quit.
-    nonisolated static func probeForeground(_ surfaceIDs: [UUID], zmxPath: String) -> [UUID: String]? {
+    nonisolated static func probeForeground(_ surfaceIDs: [UUID], zmxPath: String?) -> [UUID: String]? {
         probePanes(surfaceIDs, zmxPath: zmxPath)?.foreground
     }
 
@@ -75,8 +75,10 @@ extension TerminalViewController {
     }
 
     /// `probeForeground`, plus the panes whose foreground program has a
-    /// command of its own still running, from the same `ps` sweep.
-    nonisolated static func probePanes(_ surfaceIDs: [UUID], zmxPath: String) -> PaneProbe? {
+    /// command of its own still running, from the same `ps` sweep. Server
+    /// panes are read from their holders, so a `zmxPath` of nil (no zmx)
+    /// still reads them.
+    nonisolated static func probePanes(_ surfaceIDs: [UUID], zmxPath: String?) -> PaneProbe? {
         let timeout = ZmxRunner.teardownCallTimeout
         let pids = ZmxRunner.sessionPIDs(zmxPath: zmxPath, timeout: timeout)
         guard !pids.isEmpty, let ps = ZmxRunner.psSnapshot(timeout: timeout) else { return nil }
@@ -116,8 +118,7 @@ extension TerminalViewController {
             })
         }
         let resting = surfaceIDs.filter { quiet($0, foreground: foregroundBySurface[$0], work: false) }
-        guard !resting.isEmpty, let zmx = ZmxRunner.locate(),
-              let probed = Self.probePanes(resting, zmxPath: zmx) else { return [] }
+        guard !resting.isEmpty, let probed = Self.probePanes(resting, zmxPath: ZmxRunner.locate()) else { return [] }
         return Set(resting.filter {
             quiet($0, foreground: probed.foreground[$0], work: probed.backgroundWork.contains($0))
         })
@@ -130,8 +131,8 @@ extension TerminalViewController {
     /// hibernate does not miss an agent.
     func foregroundForHibernation(_ surfaceIDs: [UUID], request: HandoffRequest) -> [UUID: String]? {
         if case .automatic(_, let read) = request { return read }
-        guard !NSApp.isActive, let zmx = ZmxRunner.locate() else { return nil }
-        return Self.probeForeground(surfaceIDs, zmxPath: zmx)
+        guard !NSApp.isActive else { return nil }
+        return Self.probeForeground(surfaceIDs, zmxPath: ZmxRunner.locate())
     }
 }
 
@@ -648,7 +649,8 @@ extension TerminalViewController {
     /// while no Zetty window is on screen, and a record left unconsumed has
     /// its wake line typed into the pane again at the next launch.
     func scheduleHandoffConsume(_ surfaceID: UUID) {
-        guard handoffWakeSurfaces.contains(surfaceID), let zmx = ZmxRunner.locate() else { return }
+        guard handoffWakeSurfaces.contains(surfaceID) else { return }
+        let zmx = ZmxRunner.locate()
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.handoffConsumeDelay) {
             let running = Self.probeForeground([surfaceID], zmxPath: zmx)?[surfaceID]
             guard let running, AgentKind(rawValue: running).map(Self.handsOff) == true else { return }

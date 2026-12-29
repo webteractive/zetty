@@ -1426,7 +1426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 project.newPanesOnServer = on
                 self?.scheduleSave()
             },
-            serverOwned: appConfig.serverEnabled && !project.isScratch && !project.isHome
+            serverOwned: appConfig.serverEnabled && !project.isScratch
                 ? project.serverOwned : nil,
             onSaveServerOwned: { [weak self] on, panes in self?.setServerOwned(on, project, panesChoice: panes) }
         ) { [weak self] edited in
@@ -2413,6 +2413,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// zettyd's feed of server panes' agents runs while Server Panes is on.
     private func applyServerAgentFeed() {
         terminalViewController?.serverAgentSocket = appConfig.serverEnabled ? serverPanes.socket : nil
+        terminalViewController?.makeServerScratch = appConfig.serverEnabled
+            ? Self.serverScratchMaker(socket: serverPanes.socket, link: serverAppLink) : nil
         guard appConfig.serverEnabled else {
             serverAgentFeed?.stop()
             serverAgentFeed = nil
@@ -2436,6 +2438,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard serverAgentFeed == nil else { return }
         serverAgentFeed = ServerAgentFeed(socket: serverPanes.socket, client: "zetty-app") { [weak self] update in
             DispatchQueue.main.async { self?.terminalViewController?.applyServerAgentUpdate(update) }
+        }
+    }
+
+    /// Makes the app's scratch panes on zettyd, owned by this run's token
+    /// (spec 2026-12-29: one the app made ends when the app quits). Only
+    /// while the app link is attached: an owner with no claim is expired
+    /// after the grace, so the pane would end under the app. Otherwise, or
+    /// when zettyd refuses, nil: the app's own scratch, as with the server off.
+    private static func serverScratchMaker(socket: String, link: ServerAppLinkRunner)
+        -> @Sendable () -> (project: UUID, pane: UUID)? {
+        { [weak link] in
+            guard let link, link.isAttached else { return nil }
+            do {
+                let made = try ServerScratch.make(socket: socket, owner: link.owner,
+                                                  timeout: TerminalViewController.serverRequestTimeout)
+                guard let project = UUID(serverID: made.project), let pane = UUID(serverID: made.pane) else {
+                    return nil
+                }
+                return (project, pane)
+            } catch {
+                ZettyLog.lifecycle.error("server: scratch made in the app instead: \(String(describing: error))")
+                return nil
+            }
         }
     }
 
@@ -3206,6 +3231,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     case .refused(let message), .failed(let message): return .error(message)
                     }
                 }
+            case .scratch(let focus):
+                // zettyd makes it when the server is on, asked here, off main.
+                let make = DispatchQueue.main.sync { self.terminalViewController?.makeServerScratch }
+                let made = make?()
+                return DispatchQueue.main.sync {
+                    guard let tvc = self.terminalViewController else { return .error("Zetty is still starting up") }
+                    return .pane(tvc.newScratchTerminal(focus: focus, onServer: made))
+                }
             default:
                 return DispatchQueue.main.sync {
                     // Nothing on this path may raise a modal: it would hold
@@ -3273,15 +3306,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                                  serverSocket: String?) -> BusyPaneGate.Reading? {
         var zmxPart = BusyPaneGate.ReadingPart.nothing
         var detached: Set<String> = []
-        if let zmx = ZmxRunner.locate() {
-            let pids = ZmxRunner.sessionPIDs(zmxPath: zmx, timeout: foregroundReadTimeout)
+        // Server panes' pids come from their holders, so the table is read
+        // for them with no zmx too; only the zmx part needs zmx.
+        let zmx = ZmxRunner.locate()
+        let pids = ZmxRunner.sessionPIDs(zmxPath: zmx, timeout: foregroundReadTimeout)
+        if zmx != nil || !pids.isEmpty {
             if let ps = ZmxRunner.psSnapshot(timeout: foregroundReadTimeout) {
                 ZmxPaneHost.share(ps: ps)
-                zmxPart = zmxCommands(panes.zmx, pids: pids, ps: ps, core: core)
-                // Until hibernation moves to the core (Task 24), its quiet-pane
-                // rule still reads the detached work from this table.
+                if zmx != nil { zmxPart = zmxCommands(panes.zmx, pids: pids, ps: ps, core: core) }
+                // The quiet-pane rule (`BusyPaneGate.handsOffQuietly`) reads
+                // each pane's detached work from this table.
                 detached = ForegroundProcess.detachedWork(forSessionPIDs: pids, psOutput: ps)
-            } else {
+            } else if zmx != nil {
                 zmxPart = .unreadable
             }
         }

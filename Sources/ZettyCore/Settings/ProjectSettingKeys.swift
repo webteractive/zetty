@@ -10,7 +10,7 @@ public struct ProjectConfigState: Equatable, Sendable {
     public var layout: String
     /// Server Panes; nil while `zetty-server` is off, or for a scratch project.
     public var serverPanes: Bool?
-    /// Server Project; nil while `zetty-server` is off, or for Home or a scratch project.
+    /// Server Project; nil while `zetty-server` is off, or for a scratch project.
     public var serverProject: Bool?
     /// The app's settings, which an override that follows falls back to.
     public var global: AppConfig

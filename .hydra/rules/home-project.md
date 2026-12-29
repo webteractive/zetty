@@ -15,14 +15,20 @@ A permanent **Home** project (`ProjectRuntime.isHome`) is seeded by default
 row pinned to the very top of the sidebar — **no section header**, **no pin
 button**, a default **`house.fill`** glyph (overridable by a custom icon), and
 **no expandable tab children** (tabs still work, they're just not listed in the
-sidebar). It stays put and dims when hibernated (never moves to Hibernating).
-It can be
-hibernated/woken like any project but **never removed**: `removeProject(at:)`
+sidebar). It is **never hibernated** (no menu item or gutter moon,
+`zetty hibernate Home` refuses "Home can't be hibernated", hibernate-after
+skips it, and so does zettyd when Home is a Server Project) and **never
+removed**: `removeProject(at:)`
 rejects `isHome`, the sidebar row omits its Remove item, and CLI
 `remove-project Home` returns an error. Because Home is the guaranteed floor,
 the old "can't remove the last project" rule is gone — every other project
 (incl. the last non-home one) is freely removable, and `hibernateProject` may
 now hibernate the last awake project (the dormant placeholder renders).
+
+**With `zetty-server` on, Home can be a Server Project** like any other
+(Project Settings → Server Project, or `zetty migrate`, which switches it
+whole). Its copy on the server says it is Home (`isHome`), and zettyd drives
+it: its panes run there and survive the app (`zetty-server.md`).
 Restore injects a Home when a saved workspace has none
 (`WorkspaceModel.restored(from:activeIndex:homeRoot:)`), so existing users' old
 home-rooted project stays as an ordinary, now-removable project. Home's

@@ -65,9 +65,9 @@ public enum ServerMigration {
         /// Projects to make Server Projects, hibernated ones included (they
         /// wake on the server).
         public var switchOn: [UUID] = []
-        /// Projects whose Server Panes is turned on: Home (never a Server
-        /// Project), and a Server Project whose Server Panes was unticked,
-        /// else its moved panes would start in zmx again.
+        /// Projects whose Server Panes is turned on: a Server Project whose
+        /// Server Panes was unticked, else its moved panes would start in
+        /// zmx again.
         public var serverPanesOn: [UUID] = []
         /// Each pane to move, with its project.
         public var panes: [UUID: UUID] = [:]
@@ -113,8 +113,9 @@ public enum ServerMigration {
         }
         var plan = Plan()
         for project in targets {
-            if !project.isHome, !project.serverOwned {
-                // The switch turns Server Panes on itself.
+            if !project.serverOwned {
+                // Home too: a Server Project like any other. The switch
+                // turns Server Panes on itself.
                 plan.switchOn.append(project.id)
             } else if !project.newPanesOnServer {
                 plan.serverPanesOn.append(project.id)
