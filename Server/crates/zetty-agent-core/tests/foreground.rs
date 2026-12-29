@@ -244,5 +244,8 @@ fn a_command_the_agent_left_running_is_background_work_on_linux() {
 #[test]
 fn a_session_with_no_terminal_reads_as_unknown_on_linux() {
     let table = "4000 1 4000 Ss ? 00:00:00 496 -bash";
-    assert_eq!(ProcessTable::parse(table).foreground(4000), PaneForeground::Unknown);
+    assert_eq!(
+        ProcessTable::parse(table).foreground(4000),
+        PaneForeground::Unknown
+    );
 }
