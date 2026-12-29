@@ -152,6 +152,9 @@ fn the_old_settings_file_is_left_alone() {
     let dir = server_dir();
     let state = dir.path().join("state");
     std::fs::create_dir_all(&state).unwrap();
+    // zettyd refuses a state folder others can write to: a umask of 002
+    // (Ubuntu's) would leave this one group-writable.
+    std::fs::set_permissions(&state, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let old = state.join("settings.json");
     std::fs::write(&old, r#"{"hibernate-after":"5"}"#).unwrap();
     let file = dir.path().join("cfg/zetty/config");

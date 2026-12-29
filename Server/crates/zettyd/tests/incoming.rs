@@ -70,9 +70,14 @@ fn other_macs_frame(s: &mut UnixStream) -> Value {
     serde_json::from_slice(&body).expect("JSON")
 }
 
+/// Whether the far end has closed. Linux reports a close that left some of
+/// what this end wrote unread as a reset, where macOS reads to the end.
 fn closed(s: &mut UnixStream) -> bool {
     let mut rest = Vec::new();
-    s.read_to_end(&mut rest).is_ok()
+    match s.read_to_end(&mut rest) {
+        Ok(_) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+    }
 }
 
 fn app(s: &Server) -> Conn {

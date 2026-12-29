@@ -109,8 +109,14 @@ impl World {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let text = self.screen(session);
-            if let Some(line) = text.lines().find(|l| l.starts_with("got=")) {
-                return line.trim_end().to_owned();
+            // The answer can share a line with the prompt (`$ got=bar.`),
+            // when the shell draws it after the typed line was echoed.
+            let answer = text
+                .lines()
+                .filter(|l| !l.contains("$ZT_FOO"))
+                .find_map(|l| l.find("got=").map(|at| l[at..].trim_end().to_owned()));
+            if let Some(answer) = answer {
+                return answer;
             }
             assert!(Instant::now() < deadline, "never printed: {text}");
             std::thread::sleep(Duration::from_millis(100));
