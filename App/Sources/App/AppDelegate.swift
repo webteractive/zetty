@@ -957,8 +957,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// The core's config, applied to every part of the app that reads it.
+    /// The core's config, applied to every part of the app that reads it;
+    /// one older than the snapshot held is ignored (they reach main from
+    /// different threads).
     func applyConfigSnapshot(_ snapshot: ConfigSnapshot) {
+        if ConfigSnapshotOrder.decide(seq: snapshot.seq, config: snapshot.config,
+                                      heldSeq: configSnapshot?.seq, held: appConfig) == .ignore { return }
         configSnapshot = snapshot
         appConfig = snapshot.config
         applyLoadedConfig()

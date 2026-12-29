@@ -369,3 +369,19 @@ fn a_session_on_another_machine_starts_in_its_home_with_its_shell() {
     assert_eq!(v["cwd"], home.to_string_lossy().as_ref(), "{out}");
     assert_eq!(v["command"][0], "/bin/sh", "{out}");
 }
+
+/// `config` aimed at another machine never edits this machine's config
+/// file: it goes to that server's app, which is not there to take it.
+#[test]
+fn config_for_another_server_never_edits_this_machines_file() {
+    let s = Server::start();
+    let ssh = fake_ssh();
+    let out = with_ssh(&s, ssh.path(), "ssh:box")
+        .env("HOME", s.home())
+        .args(["config", "set", "hibernate-after", "1h"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let file = std::fs::read_to_string(s.config_file()).unwrap_or_default();
+    assert!(!file.contains("hibernate-after = 3600"), "{file}");
+}

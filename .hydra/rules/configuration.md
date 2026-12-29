@@ -83,7 +83,13 @@ seeded with a documented default on first launch. The config core
   reads it once on main (`configWaiting(.loadConfig)`), the core watches it
   and sends `configChanged`, which `applyConfigSnapshot` applies, and the
   app's own saves (scheme switcher, Sessions view, home path, sidebar) send
-  `set_values` for the keys they changed. The core is opened with this app's
+  `set_values` for the keys they changed. Any outside change the core
+  finds is sent as `configChanged`, whether the watch, a `loadConfig` or a
+  commit found it (a commit planned over it is stale). Snapshots reach
+  main from several threads, so one older than the snapshot held is
+  ignored, and a save's snapshot that differs from the app's config (an
+  outside edit it was planned again over) is applied, not just kept
+  (`ConfigSnapshotOrder`). The core is opened with this app's
   `configFile` and `appSupport` paths, never its own `$HOME` guess, so a test
   copy (`CFFIXED_USER_HOME`) never touches the account's file; panes get the
   same path as `ZETTY_CONFIG_FILE`. Without a core (it failed to open) the

@@ -259,3 +259,55 @@ fn a_new_config_file_is_not_writable_by_everyone() {
         0
     );
 }
+
+/// A watched service that polls too seldom to see an edit itself.
+fn slow_watched(
+    dir: &Path,
+) -> (
+    std::sync::Arc<ConfigService>,
+    mpsc::Receiver<(u64, AppConfig)>,
+) {
+    let service = ConfigService::open(config_in(dir), true);
+    let (tx, rx) = mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    service.watch(
+        Duration::from_secs(3600),
+        Box::new(move |seq, config| {
+            let _ = tx.lock().unwrap().send((seq, config));
+        }),
+    );
+    (service, rx)
+}
+
+/// An outside edit a reload finds before the watch does is still reported,
+/// so the app applies it rather than only the caller seeing it.
+#[test]
+fn an_outside_edit_a_reload_finds_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, rx) = slow_watched(dir.path());
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(config_in(dir.path()).path, "hibernate-after = 15m\n").unwrap();
+    let (seq, config) = service.reload(false);
+    assert_eq!(config.hibernate_after, 900.0);
+    assert_eq!(next(&rx, 1), Some((seq, config)));
+    // A reload that finds nothing new reports nothing.
+    service.reload(false);
+    assert!(next(&rx, 1).is_none());
+    service.stop();
+}
+
+/// The same for an edit a commit finds: the commit is stale, and the edit
+/// is reported.
+#[test]
+fn an_outside_edit_a_commit_finds_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, rx) = slow_watched(dir.path());
+    let (seq, planned) = service.current();
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(config_in(dir.path()).path, "hibernate-after = 2h\n").unwrap();
+    assert!(matches!(service.commit(&planned, seq), Err(Commit::Stale)));
+    let (seen, config) = next(&rx, 1).expect("the edit was not reported");
+    assert_eq!(config.hibernate_after, 7200.0);
+    assert_eq!(service.current(), (seen, config));
+    service.stop();
+}

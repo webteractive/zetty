@@ -223,6 +223,9 @@ struct Watch {
     thread: JoinHandle<()>,
 }
 
+/// Told the seq and settings of an outside change.
+type Changed = Arc<dyn Fn(u64, AppConfig) + Send + Sync>;
+
 /// The config file and what it holds now, with a seq that moves on every
 /// load, save and outside change: a change planned against an older seq is
 /// stale (C6). An outside change is found by polling the file's time
@@ -231,6 +234,9 @@ pub struct ConfigService {
     file: ConfigFile,
     current: Mutex<Current>,
     watch: Mutex<Option<Watch>>,
+    /// The watch's callback: any outside change is reported through it,
+    /// whoever found it (the watch, a reload or a commit).
+    changed: Mutex<Option<Changed>>,
 }
 
 impl ConfigService {
@@ -250,6 +256,7 @@ impl ConfigService {
                 modified,
             }),
             watch: Mutex::new(None),
+            changed: Mutex::new(None),
         })
     }
 
@@ -279,15 +286,34 @@ impl ConfigService {
         Some((current.seq, current.config.clone()))
     }
 
+    /// Reports an outside change found (`seen`), off the lock.
+    fn report(&self, seen: Option<(u64, AppConfig)>) {
+        let Some((seq, config)) = seen else {
+            return;
+        };
+        let changed = self
+            .changed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(changed) = changed {
+            changed(seq, config);
+        }
+    }
+
     /// The file read again now: written with the starter text first when
-    /// `seed` and there is none. The seq moves only when the file did.
+    /// `seed` and there is none. The seq moves only when the file did, and
+    /// a change found is reported as the watch would.
     pub fn reload(&self, seed: bool) -> (u64, AppConfig) {
         let mut current = self.lock();
         if seed && fs::symlink_metadata(&self.file.path).is_err() {
             let _ = write_atomic(&self.file.path, DEFAULT_FILE.as_bytes(), Access::Keep);
         }
-        self.refresh(&mut current);
-        (current.seq, current.config.clone())
+        let seen = self.refresh(&mut current);
+        let now = (current.seq, current.config.clone());
+        drop(current);
+        self.report(seen);
+        now
     }
 
     #[doc(hidden)]
@@ -299,8 +325,14 @@ impl ConfigService {
     /// Saves `config` if nothing changed since `seq` was read; the new seq.
     pub fn commit(&self, config: &AppConfig, seq: u64) -> Result<u64, Commit> {
         let mut current = self.lock();
-        // An edit the watch has not reported yet makes the plan stale too.
-        self.refresh(&mut current);
+        // An edit the watch has not reported yet makes the plan stale too,
+        // and is reported here.
+        let seen = self.refresh(&mut current);
+        if seen.is_some() {
+            drop(current);
+            self.report(seen);
+            return Err(Commit::Stale);
+        }
         if seq != current.seq {
             return Err(Commit::Stale);
         }
@@ -322,6 +354,7 @@ impl ConfigService {
         changed: Box<dyn Fn(u64, AppConfig) + Send + Sync>,
     ) {
         self.stop();
+        *self.changed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::from(changed));
         let (stop, stopped) = mpsc::channel();
         let service: Weak<ConfigService> = Arc::downgrade(self);
         let thread = std::thread::Builder::new()
@@ -332,9 +365,7 @@ impl ConfigService {
                         return;
                     };
                     let seen = service.refresh(&mut service.lock());
-                    if let Some((seq, config)) = seen {
-                        changed(seq, config);
-                    }
+                    service.report(seen);
                 }
             });
         if let Ok(thread) = thread {
@@ -344,6 +375,8 @@ impl ConfigService {
 
     /// Ends the watch and waits for its thread.
     pub fn stop(&self) {
+        // Nothing is reported once stopped, by the watch or anyone else.
+        *self.changed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let watch = self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(watch) = watch {
             let _ = watch.stop.send(());

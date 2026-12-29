@@ -436,6 +436,8 @@ bundled as the fallback whenever it is off.
   (`layout`, `server-panes`, `server-project`) need the app. While the app
   runs unattached it is refused ("the Zetty app is running; its `zetty
   config` changes this"): the app's next save would overwrite the file.
+  Aimed at another machine (`--server`, `ZETTY_SERVER`, `remote run`) it
+  always goes to that machine's app and never edits this Mac's file.
 - **`attach MACHINE:PANE` is `--server MACHINE attach PANE`** and `remote run
   MACHINE VERB …` is `--server MACHINE VERB …`, both rewritten in `main`
   before the target is set (with `--server` as well, refused); `attach`

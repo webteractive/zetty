@@ -80,13 +80,19 @@ extension AppDelegate {
         }
     }
 
-    /// A snapshot newer than the one held is kept; a refusal is logged.
+    /// A save's snapshot newer than the one held is kept, and applied when
+    /// it differs from the app's config (an outside edit it was planned
+    /// again over); a refusal is logged.
     fileprivate func keep(_ result: Result<ConfigReply, ServerError>, doing what: String) {
         switch result {
         case .success(.config(let snapshot)):
-            if snapshot.seq >= (configSnapshot?.seq ?? 0) {
+            switch ConfigSnapshotOrder.decide(seq: snapshot.seq, config: snapshot.config,
+                                              heldSeq: configSnapshot?.seq, held: appConfig) {
+            case .ignore: break
+            case .keep:
                 configSnapshot = snapshot
                 refreshShownSettings()   // it reads the snapshot
+            case .apply: applyConfigSnapshot(snapshot)
             }
         case .success(.refused(let message)), .success(.error(let message)):
             ZettyLog.lifecycle.error("config: \(what) refused: \(message)")

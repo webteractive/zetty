@@ -967,8 +967,10 @@ fn scratch(focus: bool) -> Result<String, CliError> {
 /// `config`: the app's while one is attached to the server, else the
 /// config file edited here (and refused while the app runs unattached,
 /// whose own `zetty config` would be overwritten by its next save).
+/// Aimed at another machine it is always that machine's app's: this
+/// machine's file is never the one meant.
 fn config(args: &[String]) -> Result<(), CliError> {
-    if asks_help("config", args) {
+    if asks_help("config", args) || !client::is_local() {
         return app_verb("config", args);
     }
     let view = handoff::local_view();
