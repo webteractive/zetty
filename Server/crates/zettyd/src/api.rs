@@ -1530,7 +1530,7 @@ async fn handle(m: Msg, state: &Arc<State>) -> Msg {
             {
                 Ok((seq, applied)) => Msg::Edited {
                     seq,
-                    applied: serde_json::to_value(applied).unwrap_or_default(),
+                    applied: crate::workspace::applied_for_clients(applied),
                 },
                 Err(e) => e,
             },

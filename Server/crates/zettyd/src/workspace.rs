@@ -57,6 +57,15 @@ fn error(code: ErrorCode, message: impl Into<String>) -> Msg {
     }
 }
 
+/// An edit's reply as clients get it: a project it took out (`released`)
+/// comes without its environment, as `change` and `export` send none.
+pub fn applied_for_clients(mut applied: Applied) -> serde_json::Value {
+    if let Some(p) = applied.released.as_mut() {
+        p.env.clear();
+    }
+    serde_json::to_value(applied).unwrap_or_default()
+}
+
 /// What clients see (`GetWorkspace`, `WorkspaceChanged`), a tailnet peer
 /// included: the workspace without each project's environment, whose
 /// values (often keys) stay in the server, which gives them to its panes.

@@ -577,4 +577,11 @@ fn a_pane_zettyd_starts_carries_the_project_environment() {
     );
     assert!(exported.contains("Exported"), "{exported}");
     assert!(!exported.contains("yes-it-came"), "{exported}");
+    // Nor does a raw release's reply, which carries the project it took out.
+    let released = edit(
+        &mut c,
+        json!({"type": "release_project", "project": project}),
+    );
+    assert!(released["released"]["id"] == json!(project), "{released}");
+    assert!(!released.to_string().contains("yes-it-came"), "{released}");
 }

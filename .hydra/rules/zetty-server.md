@@ -1171,9 +1171,11 @@ here too). How each is carried out:
   (`setup::pane_env`). The values sit in zettyd's `workspace.json` (0600,
   in a 0700 folder), as private as the app's store, and never leave it: the
   view clients get (`GetWorkspace`, `WorkspaceChanged`, built in
-  `workspace::change`) drops each project's `env`, and `ExportProject`
-  (`app_format::export`) sends none back (commit security review,
-  2026-12-29). A change to it is sent again (the payload's `data` differs). The app
+  `workspace::change`) drops each project's `env`, an edit's reply
+  (`workspace::applied_for_clients`, a raw `release_project`'s `released`
+  included) clears it, and `ExportProject` (`app_format::export`) sends
+  none back (commit security reviews, 2026-12-29). A new reply carrying a
+  `Project` goes through one of these. A change to it is sent again (the payload's `data` differs). The app
   mirrors the feed: a run it asked for is followed by its panes' handoff
   words (`ServerHibernationRun`: nothing writing is read again 3 s later,
   since the words turn `ready` just before the hibernated flag lands), a
