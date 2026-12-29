@@ -295,6 +295,21 @@ it that way:
   `remote run`. With `zetty-server` on, `zetty-rs`
   forwards it to the app (`app_verb("migrate")`, `ServerAppCalls.verbs`).
   The rules of the move are in `zetty-server.md`, "Server panes".
+- **`zetty move <project> --to <mac> [--dry-run] [--force] [--brief <file>]
+  [--json]`** sends `move` (`ControlRequest.moveProject`); **`zetty move
+  --resume <project> [--json]`** sends `move-resume`; the other Mac's app is
+  sent `move-in` (`moveIn(id, check, path)`) through `remote run`'s channel.
+  All three are answered by `ControlSocketServer.moveRunner` on the socket's
+  concurrent remote queue, never the serial one (a move may take an hour),
+  reply first: a move parks its project after the CLI has its answer. The
+  answer is `.move(MoveOutcome)`; the exit code follows `outcome`
+  (`MoveOutcome.exitCode`: 0 moved, planned or resumed; 1 refused or failed;
+  3 uncertain; 2 usage), with the reason on stderr when not 0. The CLI's
+  socket waits `ProjectMove.callLimit` + 30 s. `--brief` is read by the CLI
+  (≤ 1 MiB, UTF-8). The asker is `$ZETTY_PANE`, else `$ZETTY_SURFACE`, read
+  through the task-local `ControlCLI.environment`; `remote run … move` sends
+  none, and an explicit `--asker` is refused remotely. `zetty-rs` forwards
+  it to the app (`app_verb("move")`). The flow is `project-move.md`'s.
 - **A bare `-h` or `--help` token is never data.** `zetty send ls -h --enter`
   prints send's help rather than typing `ls -h`; quote it with other text
   (`zetty send 'ls -h' --enter`) to send it.

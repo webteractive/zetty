@@ -99,6 +99,15 @@ wake.
    mid-relaunch, and anything carrying its session id. A brief nobody read
    is swept when the core opens and at the next handoff, after a day.
 
+**Brief-only** (`zetty move`, `project-move.md`): the same steps 1 and 2,
+then the agent quits and nothing starts; the brief stays for the move to
+carry. The core's `HandoffMode.briefOnly`, zettyd's `Handoff { brief_only }`
+(`zetty-rs handoff --brief-only`, `ServerMoves.briefOnlyRequest`). The app
+asks with `writeBriefOnly(surfaceID:force:done:)`: its waiter
+(`briefOnlyWaiters`) is paid from `agentJobFinished`, `written(path)` on a
+`back` finish, with no sheet, and a `declined` (a turn in progress without
+`force`) or a refusal answers at once.
+
 ## Gotchas
 
 - **A core call never runs on main** (`AgentCore.call` throws there; it

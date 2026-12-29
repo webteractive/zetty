@@ -24,6 +24,8 @@ Ghostty terminal, with a Swift AppKit app around it.
 - **Other Macs** — over Tailscale, built in, see the projects and agents on
   your other Macs in the same sidebar, type in their panes, and open, split
   and close their tabs and panes from this window.
+- **Move work between Macs** — `zetty move api --to mini` hands a whole
+  project, its files and its agents' work, to another Mac, and back later.
 - **Scriptable** — a `zetty` CLI to inspect, drive and reshape the workspace,
   usable by the agents running inside it.
 
@@ -418,6 +420,35 @@ drawn for the other screen. A pane on Zetty's own server, shown on both Macs at 
 of the two sizes instead; a pane in a background tab, or in a window that is minimized, covered or on
 another Space, doesn't count, so the other Mac gets its own size back.
 
+### Moving a project to another Mac
+
+Closing the laptop? Right-click a project and choose **Move to ▸ mini**, or
+run `zetty move api --to mini`. Each agent writes a handoff brief and quits,
+the project's files go to the same place under your home folder on that Mac,
+and it opens there with the same tabs and splits, each agent starting fresh
+on its brief. Here the project is hibernated and marked **Moved to mini**.
+Move it back the same way from the other Mac.
+
+- Both Macs need **Let other Macs connect** and **Zetty's server** on
+  (`zetty-serve`, `zetty-server`). `--dry-run` says what would move and why
+  not, changing nothing.
+- A git project's first move copies every file; later ones send its commits
+  and uncommitted work. If that Mac's copy has changes of its own they are
+  committed on their branch or stashed, never thrown away, and a branch with
+  commits this Mac lacks is refused. Ignored files there (`.env`,
+  dependencies) are left as they are. A project without git is copied, and
+  is refused if that Mac's copy changed since it was last moved away.
+- An agent busy on a turn is refused unless you pass `--force` (the menu asks).
+  An agent moving its own project writes its brief first and passes
+  `--brief <file>`; the refusal says exactly how.
+- If the move fails after the briefs, the agents restart here from them. If
+  the link drops and it may have moved, the project is parked here: check the
+  other Mac, then `zetty move --resume api` (or **Resume Here**) if it
+  didn't arrive.
+- `--json` answers one object (`outcome`, `path`, per-pane results, what
+  didn't move, `next`); exit 0 moved, 1 refused or failed, 3 uncertain.
+  Running programs (a dev server) don't move: their panes open as shells.
+
 ### Updates and links
 
 Zetty checks GitHub for new releases; click the **↑ Update** pill to download,
@@ -542,6 +573,8 @@ zetty run personal                       # run that account's agent here
 zetty zmx list                           # Zetty's own zmx: list its sessions
 zetty zmx migrate --all                  # move panes still on an older zmx now (--force: busy ones too)
 zetty migrate --dry-run                  # move this Mac's zmx panes onto Zetty's server (--project, a pane, --force)
+zetty move api --to mini                 # hand a project to another Mac (--dry-run, --force, --brief FILE, --json)
+zetty move --resume api                  # a failed or uncertain move: restart its agents here
 zetty attach mini:1a2b3c4d               # another Mac's pane in this terminal
 zetty remote list                        # your other Macs, their state and projects (and why, if Tailscale is down)
 zetty remote open mini api               # show another Mac's project here (remote close: back)

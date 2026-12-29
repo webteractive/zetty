@@ -470,6 +470,13 @@ the Settings status line.
 `zetty remote run <machine> <verb> [args…]` runs any `zetty` verb on another
 Mac's Zetty (spec: `docs/superpowers/specs/2026-11-27-remote-run-design.md`).
 
+- **`zetty move` rides this channel** for its `move-in` (the other Mac's app
+  opening what landed; its files go zettyd to zettyd). It needs the outcome,
+  not the CLI's words: `remoteCommandOutcome` tells "may have run"
+  (uncertain) from "certainly not run", and a hello offering `project-move`
+  (`RemoteMachine.takesMoves`) is what the sidebar's "Move to ▸" checks. See
+  `project-move.md`.
+
 - **Which Mac** (`RemoteRunPolicy.target`): its stable id, else its name
   ignoring case, and only while online. A name more than one Mac carries is
   refused with their ids: two of one person's MacBook Pros share the default

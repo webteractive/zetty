@@ -443,6 +443,7 @@ here too). How each is carried out:
 | `attach`, `remote …`, `servers`, `hook`, `hooks` | holder join, `Peers`, `TailnetLogin`, `AgentReport` | `machine:pane` and `remote run` are `--server` |
 | `handoff` | `Handoff` | the server's own (no app needed); prints the app's words: `handing off`, `cancelled`, or for `--self` the prompt; `--brief-only` quits the agent and starts nothing |
 | `scratch [--focus]`, `scratch-clear [--force]` | `Scratch`, `ScratchClear` | the server's own (no app needed); `scratch` prints the pane's short id, `scratch-clear` prints `cleared` and refuses busy panes without `--force`; `--focus` asks an attached app, ignored without one |
+| `move` | `AppRequest` | the app's: it plans and sends through this server (`MovePlan`, `MoveSend`) and asks the other Mac's app to open what landed; the call waits `MOVE_CALL_TIMEOUT` (1 h, `app_call_timeout`), and a refused, failed or uncertain move keeps its output and exit status (`AppDone { failure, status }`); see `project-move.md` |
 | `view`, `focus`, `tiles`, `edit`, `reload`, `config`, `quit`, Space verbs | `AppRequest` | the app's alone: forwarded to the attached app, refused without one (`config` then sets the server's three keys: `GetSettings` / `SetSettings`) |
 
 - **The window verbs go to the app** because they act on its window or
@@ -1227,6 +1228,25 @@ here too). How each is carried out:
   zetty-client's `ssh.rs`): written by the test process, a child forked
   meanwhile holds it open until its exec, and Linux then refuses to run
   it with ETXTBSY (2026-12-20).
+
+## Moves (`zetty move`)
+
+The flow, Glen's git rule and the app's side are in `project-move.md`; the
+server's messages:
+
+| Message | From | Answer |
+| --- | --- | --- |
+| `MovePlan { root, peer }` | this machine's own clients | `MovePlanned { plan }`: `mode` (`full`, `git`, `sync`), the target `path`, `files`, `bytes`, `skipped`, `free`, or `refusal` for every failure (dial failures included), changing nothing |
+| `MoveSend { id, root, peer, manifest }` | this machine's own clients | takes the connection: `MoveProgress { sent, total, files }`…, then `MoveSent { path, summary }` or `Error` ("no answer from <peer> after the files were sent" is the uncertain case) |
+| `MoveIn { id, rel_or_abs, mode, source }` | a tailnet peer's zettyd (port 47392, as `Dial`) | takes the connection for `moves/receive.rs`: `MoveProbe`, `MoveEntries`/`MoveNeed` (chunks of 5000 paths), `MoveFile` + its bytes as `Input` frames (≤ 1 MiB) or `MoveBundle`, `MoveLand`, answered `MoveLanded { path, summary }` or `Error` |
+| `GetMove { id }` | this machine's own clients | `MoveInfo { path, manifest }`, each agent with the `brief_path` written here, or `NotFound` |
+
+- **`zc_next`** (C ABI) and `ServerConnection.next()` read the messages
+  after a request answered in several (`MoveSend`'s progress); `zc_set_timeout`
+  bounds each wait, and the app counts 60 s of silence as a dropped move.
+- `MovePlan`, `MoveSend` and `GetMove` from a relay or a peer are refused;
+  `MoveIn` only from a tailnet peer. A move id is a file name (letters,
+  digits, `-`, `_`, ≤ 64).
 
 ## Clones
 

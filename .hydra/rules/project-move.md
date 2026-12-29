@@ -1,0 +1,141 @@
+---
+paths:
+    - "Sources/ZettyCore/Move/**"
+    - "App/Sources/App/AppDelegate+ProjectMove.swift"
+    - "App/Sources/ZettyServer/ServerMoves.swift"
+    - "Server/crates/zettyd/src/moves/**"
+    - "Server/crates/zetty-model/src/moves.rs"
+commands:
+    - "zetty move"
+triggers:
+    - "moving a project to another Mac, or changing zetty move"
+    - "a moved project lands wrong, overwrites work, or does not resume"
+---
+
+# Moving a project to another Mac (`zetty move`)
+
+> This file is authoritative: edit it here, then run `hydra sync`. The spec is
+> `docs/superpowers/specs/2026-12-28-move-work-between-macs-design.md`; the
+> plan, `docs/superpowers/plans/2026-12-29-move-work-between-macs.md`.
+
+Glen, 2026-12-28: "I'm working on project-a on my laptop and have to close it:
+move the work to my other Mac, continue there, and move it back later." The
+unit is the whole project (every tab and pane). The CLI is the primary surface
+(agents drive it); the sidebar's "Move to ▸" runs the same request.
+
+## The flow (`MoveFlow`, a pure step machine)
+
+`Sources/ZettyCore/Move/MoveFlow.swift` decides; `AppDelegate+ProjectMove.swift`
+carries each step out and reports how it went:
+
+1. **check** (all of it before anything changes; `--dry-run` stops here):
+   the project's refusals (`ProjectMove.refusal`: Home, scratch, clones, no
+   folder), the asking agent's brief, busy agents without `--force`, zettyd's
+   `MovePlan`, then the other Mac's app (`move-in --check`, with the plan's
+   landing `path`: refused while its project there is awake with anything but
+   a shell in front).
+2. **wake**, if hibernated: its agents resume their compacted conversations,
+   and the move waits (`ProjectMove.wakeWait`, 120 s) until each is back.
+3. **briefs**: every agent pane but the asker's gets the core's brief-only
+   handoff (`writeBriefOnly`, `~/.zetty/transfers/<pane>.md`; the agent quits
+   to its shell, nothing starts). All at once, `ProjectMove.briefWait` (600 s).
+4. **send**: `ServerMoves.send` → zettyd `MoveSend`, with the manifest
+   (layout, briefs as text, name, color, icon, Space).
+5. **move-in** on the target app, through `remote run`'s channel: it reads the
+   landing (`GetMove`), opens or reuses the project at that folder
+   (`openMoved`: tabs replaced, each agent typed its launch line as its shell
+   starts, never through the startup-command prompt), and answers per pane.
+6. **answer** the CLI, then **park**: hibernate without handoffs, marked
+   `moved`. The answer comes first because the asking agent's pane is one of
+   those parking ends.
+
+Outcomes and exit codes: `moved` / `planned` / `resumed` 0; `refused` /
+`failed` 1 (the source still holds the work); usage 2; `uncertain` 3 ("may
+have moved; check <Mac>").
+
+- **A failure after the briefs restarts the agents here** from their briefs
+  (`launchLine` typed into the shell the brief left), the project stays awake
+  and unmarked; only a restart that itself fails marks it `failed`.
+- **Uncertain is never restarted here**: two live copies of the work is the
+  one thing to avoid. A send that went quiet (`MoveDropped`), zettyd's "no
+  answer from … after the files were sent" or "the move landed on … but this
+  Mac's record was not kept" (`MoveFlow.sendFailure`), or no answer from the
+  target app (`RemoteCommandOutcome.mayHaveRun`) parks the project marked
+  `uncertain` with its briefs kept (`ProjectMoveMark.briefs`).
+- **`zetty move --resume <project>`** (and "Resume Here") restarts a failed
+  or uncertain move's agents from the kept briefs and clears the mark; a
+  `moved` mark is refused ("move it back from there").
+- **An agent moving its own project** is mid-turn running the command, so
+  nothing can be typed into it: its pane is the asker (`ZETTY_PANE`, else
+  `ZETTY_SURFACE`) and it must pass `--brief <file>`. Without one the move is
+  refused with the core's exact write prompt and the command to re-run. Its
+  brief is kept as `move-<id>-asker.md` (0700 folder, 0600 file:
+  `ProjectMove.keepBrief`) for a resume.
+- **One move per project at a time** (the app's `movesUnderWay`, zettyd's
+  `MoveLock`).
+
+## Files: zettyd to zettyd
+
+Files never ride the Other Macs link (it ends in the app): the source zettyd
+dials the target's server (port 47392, as `Dial`), so **the target needs
+`zetty-server` on as well as `zetty-serve`**. `MovePlan` answers
+`MovePlanned { plan }` for every failure, dial failures included, so a dry
+run's refusal is its answer.
+
+- **Where it lands**: the same path relative to the home folder; outside
+  home, the same absolute path. A folder already there must be the same
+  project (git: a shared root commit; files: a folder a move put there, per
+  its record), else refused and untouched.
+- **Modes**: `full` (no copy there: every file), `git` (a copy there: the
+  source packs commits and uncommitted work into a bundle), `sync` (no git: a
+  copy there that still matches what this Mac left; files it lacks deleted).
+  All land through staging and a rename, all or nothing.
+- **Glen's git rule** (2026-12-28), applied to the target's copy: other
+  branch and clean → check out the source's branch; other branch and dirty →
+  commit its changes on its own branch first; same branch and dirty → `git
+  stash` (untracked included); diverged → refuse, naming the commits. Ignored
+  files on the copy are never touched; a tracked file over an ignored one
+  refuses, naming the paths. Zetty's own commits use the identity
+  `Zetty <zetty@localhost>` via the environment, never config.
+- **Records** (`<state>/moves/records/`, 0700, one file per key): what a Mac
+  handed away (files: every path, size and fingerprint; git: HEAD, branch,
+  worktree fingerprint). A `sync` move refuses when the copy changed since.
+- **Briefs on the target**: `~/.zetty/transfers/move-<id>-<tab>-<leaf>.md`;
+  the stored manifest gives each agent its `brief_path` (`GetMove`).
+- **A cut and a landing exclude each other** (`moves/link.rs`'s `Gate`): a
+  move zettyd stops before landing lands nothing; once landing began it
+  finishes.
+
+## The app's side
+
+- **Moves are answered off the control socket's serial queue**
+  (`ControlSocketServer.moveRunner`, on its concurrent remote queue): an
+  hour-long move there would stall every other CLI call. The runner replies
+  first and may go on (parking).
+- **Every wait on a move is an hour** (`ProjectMove.callLimit` =
+  `MOVE_CALL_TIMEOUT`): the CLI's socket +30 s, zettyd's app call, zetty-rs,
+  and `remote run`'s exchange (`ProjectMove.answerLimit`). A failed move's
+  JSON reaches `zetty-rs` through `AppDone { failure, status }`.
+- **`remote run <mac> move …` sends no asker**: a pane on this Mac means
+  nothing there.
+- **The sidebar**: "Move to ▸" lists the online Macs
+  (`ProjectMove.moveMenu`); one not serving, or on a build without the
+  `project-move` hello feature, shows disabled with what to do there. A busy
+  agent's refusal offers "Interrupt and Move" (`--force`). The row tags
+  "Moving to <Mac>…", "Moved to <Mac>", "May be on <Mac>" or "Move failed"
+  (`ProjectMove.rowTag`; attention in yellow). Waking a moved project from
+  the sidebar first shows `ProjectMove.wakeWarning`; the mark stays.
+- `zetty status` shows a parked project `(moved to <Mac>)`; `--json` has
+  `movedTo` and `movedAt`. The mark is the app's (`Project.moved`, saved
+  with the workspace): zettyd's `GetStatus`, and so `zetty-rs status` with
+  no app attached, does not carry it.
+
+## Not done yet (deferred, 2026-12-29)
+
+- Progress lines on the CLI's stderr and a status-bar meter: the socket
+  answers once, so send progress reaches only the app log.
+- A shell pane's last screen replayed on the target (`MoveScreen` is carried
+  but not captured).
+- Busy detection reads the status board; an agent that never fired a hook
+  reads idle, and its brief-only may be declined mid-move (the move then
+  fails and restarts the briefed agents here).
