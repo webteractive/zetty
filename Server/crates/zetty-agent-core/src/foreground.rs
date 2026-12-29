@@ -23,6 +23,11 @@ pub enum PaneForeground {
 /// one sweep feeds this and the app's task manager.
 pub const PS_FORMAT: &str = "pid=,ppid=,pgid=,stat=,tty=,time=,rss=,command=";
 
+/// `ps`'s tty column for a process with none: "??" on macOS, "?" on Linux.
+fn no_terminal(tty: &str) -> bool {
+    matches!(tty, "" | "?" | "??")
+}
+
 const SHELL_NAMES: &[&str] = &[
     "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login", "-zsh", "-bash", "-fish",
 ];
@@ -126,7 +131,7 @@ impl ProcessTable {
         self.rows
             .iter()
             .find(|r| r.pid == session_pid)
-            .filter(|r| !r.tty.is_empty() && r.tty != "??")
+            .filter(|r| !no_terminal(&r.tty))
     }
 
     /// The leader of the session terminal's foreground group.
@@ -197,7 +202,7 @@ impl ProcessTable {
         };
         self.rows
             .iter()
-            .any(|r| r.ppid == leader.pid && r.tty == "??")
+            .any(|r| r.ppid == leader.pid && no_terminal(&r.tty))
     }
 
     /// Whether the shell, at its prompt, has jobs on its terminal outside

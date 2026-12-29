@@ -14,6 +14,9 @@ my $mode = $ENV{FAKE_MODE} // 'compacts';
 if (open(my $starts, '>>', "$ENV{HOME}/claude-starts.log")) { print $starts "@ARGV\n"; close $starts; }
 my $t = "$ENV{HOME}/.claude/projects/-tmp/$ENV{FAKE_SESSION}.jsonl";
 system('stty raw -echo');
+# Ended (a relaunch's quit), it gives the terminal back as Claude does: a
+# shell that does not reset modes itself (dash) would read no Enter.
+$SIG{TERM} = sub { system('stty sane'); exit 0 };
 my $rule = "─" x 24;
 my $busy = 0;
 sub draw {

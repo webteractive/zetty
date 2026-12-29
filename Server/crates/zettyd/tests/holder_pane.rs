@@ -40,7 +40,7 @@ fn a_holder_pane_reads_a_nested_shell_as_the_shell() {
     let holders = tmp.path().join("h");
     let (pid, info) = spawn_holder(
         &holder_exe(),
-        &holder_args(&holders, "s", "exec /bin/zsh -f -i"),
+        &holder_args(&holders, "s", "exec /bin/bash --norc --noprofile -i"),
         &[],
     )
     .unwrap();
@@ -75,7 +75,7 @@ fn a_holder_pane_sees_work_left_running() {
     let holders = tmp.path().join("h");
     let (pid, info) = spawn_holder(
         &holder_exe(),
-        &holder_args(&holders, "s", "exec /bin/zsh -f -i"),
+        &holder_args(&holders, "s", "exec /bin/bash --norc --noprofile -i"),
         &[],
     )
     .unwrap();

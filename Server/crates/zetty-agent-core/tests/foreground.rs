@@ -221,3 +221,28 @@ fn codex_js_is_named_codex_js() {
     assert!(is_shell_name("BASH"));
     assert!(!is_shell_name("claude"));
 }
+
+// Linux's ps writes "?" for no terminal where macOS writes "??" (seen in
+// the Lima VM, 2026-12-29: a dev server an agent left running went unseen,
+// so a hibernate would have ended it without asking).
+#[test]
+fn a_command_the_agent_left_running_is_background_work_on_linux() {
+    let table = "\
+3000 2999 3000 Ss pts/3 00:00:00 496 -bash
+3010 3000 3010 S+ pts/3 00:01:00 300912 claude --name app
+3020 3010 3020 Ss ? 00:00:00 1232 /bin/bash -c eval 'npm run dev'
+3021 3020 3020 S ? 00:00:00 448 node server.js";
+    let t = ProcessTable::parse(table);
+    assert!(t.detached_work(3000));
+    let helpers_only = "\
+3000 2999 3000 Ss pts/3 00:00:00 496 -bash
+3010 3000 3010 S+ pts/3 00:01:00 300912 claude --name app";
+    assert!(!ProcessTable::parse(helpers_only).detached_work(3000));
+}
+
+// A process with no terminal is no pane's session, on Linux as on macOS.
+#[test]
+fn a_session_with_no_terminal_reads_as_unknown_on_linux() {
+    let table = "4000 1 4000 Ss ? 00:00:00 496 -bash";
+    assert_eq!(ProcessTable::parse(table).foreground(4000), PaneForeground::Unknown);
+}
