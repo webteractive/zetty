@@ -21,6 +21,7 @@ pub mod holder_pane;
 pub mod incoming;
 #[cfg(debug_assertions)]
 pub mod loopback;
+pub mod moves;
 #[cfg(feature = "tailnet")]
 pub mod node_state;
 pub mod owners;
