@@ -16,6 +16,7 @@ pub mod app_format;
 pub mod clone;
 pub mod handoff;
 pub mod keys;
+pub mod moves;
 pub mod paths;
 pub mod peers;
 pub mod prompt_box;
