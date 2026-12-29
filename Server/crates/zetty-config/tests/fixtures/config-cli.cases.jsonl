@@ -1,0 +1,29 @@
+{"args": ["list"]}
+{"args": ["list", "--all", "--json"]}
+{"args": ["list", "--json", "--all", "--project", "web"]}
+{"args": ["get", "editor"]}
+{"args": ["get", "--json", "editor"]}
+{"args": ["get"]}
+{"args": ["get", "a", "b"]}
+{"args": ["set", "editor"]}
+{"args": ["set", "editor", "Zed"]}
+{"args": ["set", "--add", "bind", "s", "split-vertical"]}
+{"args": ["set", "agent.claude", "claude", "--flag", "two words"]}
+{"args": ["set", "agent.claude", "it's", "$(x)", "a;b"]}
+{"args": ["set", "k", "--json"]}
+{"args": ["unset", "--project", "my web", "name"]}
+{"args": ["unset", "--json", "k"]}
+{"args": ["set", "--all", "k", "v"]}
+{"args": ["list", "--add"]}
+{"args": ["list", "key"]}
+{"args": ["--json", "list"]}
+{"args": []}
+{"args": ["frobnicate"]}
+{"args": ["get", "--project"]}
+{"args": ["set", "--project", "web", "color", "sky"]}
+{"args": ["list", "--bogus"]}
+{"args": ["set", "k", "one"]}
+{"args": ["set", "k", ""]}
+{"args": ["set", "k", "a", "", "b"]}
+{"args": ["set", "k", "plain_@%+=:,./-word"]}
+{"args": ["get", "--all", "k"]}

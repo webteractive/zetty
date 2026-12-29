@@ -1,0 +1,10 @@
+{"startupCommand": "npm run dev -- --port=3000 && echo \"ok\" / done", "envNames": ["API_KEY", "DB_URL"],
+ "env": {"API_KEY": "leaked-value-dropped"},
+ "layoutTemplate": {"tabs": [{"root": {"type": "split", "direction": "vertical", "ratio": 0.5,
+   "first": {"type": "pane", "workingDir": ".", "command": "nvim"},
+   "second": {"type": "split", "direction": "horizontal", "ratio": 0.3333333333333333,
+     "first": {"type": "pane", "workingDir": "server/api"},
+     "second": {"type": "pane", "workingDir": "/tmp/out", "command": "tail -f log.txt"}}}},
+   {"root": {"type": "pane"}}, {"root": {"type": "split", "direction": "horizontal", "ratio": 1,
+     "first": {"type": "pane", "workingDir": "a"}, "second": {"type": "pane", "workingDir": "b"}}}]},
+ "schemaVersion": 2}

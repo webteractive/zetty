@@ -1,0 +1,124 @@
+# Zetty configuration
+# Plain text, one `key = value` per line. A line starting with # is a comment.
+
+# Appearance mode: system | dark | light
+#   system -> follow the macOS appearance (uses theme-dark or theme-light)
+#   dark   -> always use theme-dark
+#   light  -> always use theme-light
+appearance = system
+
+# Color scheme for each appearance.
+# Built-in schemes — dark: Midnight, Nocturne, Frost, Twilight, Ember, Velvet,
+#   Eclipse, Rosewood, Neon, Ukiyo · light: Daylight, Paper, Glacier, Dawn,
+#   Latte, Porcelain, Harvest, Citrus, Daybreak, Sakura
+theme-dark  = Twilight
+theme-light = Daylight
+
+# Keep terminal sessions alive across app quit/relaunch (zmx ships inside Zetty).
+preserve-sessions = true
+
+# Replay preserved panes' scrollback history when relaunch reattaches
+# them (only meaningful with preserve-sessions = true).
+restore-scrollback = true
+
+# After a macOS restart, shutdown or logout, replay each preserved pane's
+# last screen and resume the Claude/Codex session it was running.
+zetty-restart-recovery = true
+
+# Move panes still running an older zmx onto the one bundled with Zetty
+# once they are at rest (an idle shell keeps its screen, an idle Claude
+# its conversation). Off: only a pane whose session ended comes back on it.
+zetty-zmx-auto-migrate = true
+
+# Run Zetty's own session server in the background (a preview: panes
+# still use zmx unless a project turns on Server Panes in its settings).
+zetty-server = false
+
+# Zetty servers to list over SSH while the server is on, comma-separated
+# (a name or user@name from your ssh config; it must log in without a prompt).
+zetty-server-ssh-hosts = 
+
+# Check GitHub for newer Zetty releases and show an update pill.
+check-updates = true
+
+# Let other Macs on your Tailscale connect to this one and see its
+# workspace (only Macs signed in to Tailscale as you).
+zetty-serve = false
+
+# Show other Macs on your Tailscale in the sidebar.
+zetty-remote-machines = false
+
+# Auto-hibernate a project after it's idle and quiet (0/off = disabled,
+# e.g. 60m or 2h). Frees its sessions/processes; waking spawns fresh shells.
+hibernate-after = off
+
+# Show the Hibernating section (hibernated projects) in the sidebar.
+zetty-sidebar-hibernating = false
+
+# Hibernating a project has each Claude or Codex pane compact its own
+# conversation into a handoff first (/compact, in its chat), and waking
+# resumes it instead of opening a bare shell (only with
+# preserve-sessions = true).
+zetty-hibernate-handoffs = true
+
+# Release a background project's GPU surfaces after it's been out of view
+# this long, while its shells keep running in their preserved sessions
+# (0/off = disabled, e.g. 5m). Reclaims ~37MB per pane; the pane
+# re-attaches with its scrollback when you switch back. Only affects
+# panes that have a preserved session — plain shells are never freed.
+free-background-panes-after = off
+
+# Agent needs-attention alerts: sound, Dock badge (attention-pane count),
+# and macOS Notification Center (fires only while Zetty is in background).
+notify-sound  = true
+notify-badge  = true
+notify-system = true
+
+# Claude Code integration: loads Zetty's mod into new Claude panes, which
+# reports each pane's usage and rate limits back to Zetty.
+zetty-claude-mod = true
+# Whether that mod may also give the MODEL tools: show a file in the
+# viewer, list this project's panes, open a pane, read one it opened.
+zetty-claude-tools = true
+
+# Which side of the window the project sidebar sits on: left | right
+sidebar-position = left
+
+# Directory the permanent Home project is rooted at (new tabs and panes
+# open here). Defaults to your home directory; `off` or `~` restores it.
+# zetty-home-path = ~/Projects
+
+# Where the Sessions view appears: docked to the bottom of the window,
+# or in its own window. The detach and dock buttons rewrite this.
+zetty-sessions-view = drawer
+
+# Where the tile manager (saved tile views) appears — the same choice.
+zetty-tile-manager-view = drawer
+
+# Syntax highlighting for the read-only file viewer: the file is piped
+# through this command and its ANSI colors are rendered. `off` disables
+# it. A missing or failing command falls back to plain text.
+viewer-highlight-command = bat --style=plain --color=always --paging=never
+
+# Largest file the viewer will render, in bytes.
+viewer-max-bytes = 2097152
+
+# Per-pane file tree (toggle from the pane gutter, or Ctrl+B e).
+# Defaults show the raw filesystem; filtering is opt-in.
+zetty-file-tree-show-hidden = true
+zetty-file-tree-respect-gitignore = false
+zetty-file-tree-ignore = 
+zetty-file-tree-width = 220
+# While tmux or screen runs in a pane, its prefix goes to it (Ctrl+B d
+# detaches) instead of arming Zetty's prefix layer. ⌘ shortcuts still work.
+zetty-tmux-passthrough = true
+# Paste any ghostty config lines below — they're forwarded to the terminal
+# as-is (e.g. font-family, font-size, cursor-style, window-padding-x, keybind).
+keybind = ctrl+a=new_tab
+palette = 0=#000000
+Keybind = ctrl+b=close_surface
+palette = 1=#ff0000
+font-size = 13
+keybind = ctrl+c=copy_to_clipboard
+font-size = 15
+window-padding-x = 8

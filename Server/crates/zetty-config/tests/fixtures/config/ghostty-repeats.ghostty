@@ -1,0 +1,10 @@
+shell-integration = zsh
+shell-integration-features = ssh-env,ssh-terminfo
+keybind = ctrl+a=new_tab
+palette = 0=#000000
+Keybind = ctrl+b=close_surface
+palette = 1=#ff0000
+font-size = 13
+keybind = ctrl+c=copy_to_clipboard
+font-size = 15
+window-padding-x = 8

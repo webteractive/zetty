@@ -1,0 +1,41 @@
+{
+  "schemaVersion" : 1,
+  "settings" : {
+    "\/Users\/me\/Projects\/web" : {
+      "accountID" : "a1",
+      "agents" : [
+        {
+          "command" : "codex --full-auto",
+          "id" : "codex"
+        },
+        {
+          "command" : "claude",
+          "id" : "claude"
+        }
+      ],
+      "appearanceOverride" : "dark",
+      "autoHibernate" : true,
+      "broadcastScope" : "agents",
+      "color" : "sky",
+      "env" : {
+        "B" : "1",
+        "Z_KEY" : "a\/b \"quoted\" \\ back",
+        "a" : "日本",
+        "b" : "2",
+        "á" : "3"
+      },
+      "icon" : "star.fill",
+      "name" : "Wéb \/ App",
+      "notificationsOverride" : true,
+      "preserveSessionsOverride" : false,
+      "promptAgentOnNewPane" : false,
+      "themeDarkOverride" : "Midnight"
+    },
+    "\/Users\/me\/Ünïcode\/proj" : {
+      "name" : "Ü"
+    },
+    "@home" : {
+      "color" : "rose"
+    }
+  }
+}

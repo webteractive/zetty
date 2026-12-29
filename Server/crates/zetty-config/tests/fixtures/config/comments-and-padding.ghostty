@@ -1,0 +1,6 @@
+shell-integration = zsh
+shell-integration-features = ssh-env,ssh-terminfo
+background = #1e1e2e
+foreground = #cdd6f4 # not a comment
+ = orphan value
+font-family = JetBrains Mono

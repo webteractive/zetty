@@ -1,0 +1,5 @@
+shell-integration = zsh
+shell-integration-features = ssh-env,ssh-terminfo
+font-family = Noto Sans 日本語
+ghostty-ünïcode = ✓
+title = Ärger über ÆØÅ

@@ -1,0 +1,4 @@
+# divergent P1: a CRLF file reads line by line
+appearance = dark
+font-size = 14
+zetty-server = true

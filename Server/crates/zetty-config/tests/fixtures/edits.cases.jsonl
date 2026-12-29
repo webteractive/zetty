@@ -1,0 +1,74 @@
+{"command": {"action": "set", "key": "zetty-server", "value": "true"}, "file": "", "name": "set-writes"}
+{"command": {"action": "set", "key": "zetty-server", "value": "false"}, "file": "", "name": "set-same"}
+{"command": {"action": "set", "key": "font-size", "value": "14"}, "file": "", "name": "bare-ghostty-key"}
+{"command": {"action": "set", "key": "ghostty.keybind", "value": "x=y"}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "ghostty-set-replaces"}
+{"command": {"action": "set", "add": true, "key": "ghostty.keybind", "value": "x=y"}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "ghostty-add-appends"}
+{"command": {"action": "unset", "key": "ghostty.keybind"}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "ghostty-unset"}
+{"command": {"action": "unset", "key": "ghostty.palette"}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "ghostty-unset-absent"}
+{"command": {"action": "set", "key": "ghostty.font-size", "value": "13"}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "ghostty-set-same"}
+{"command": {"action": "set", "key": "ghostty.zetty-server", "value": "true"}, "file": "", "name": "ghostty-zetty-key"}
+{"command": {"action": "set", "key": "ghostty.font size", "value": "1"}, "file": "", "name": "ghostty-bad-name"}
+{"command": {"action": "set", "key": "ghostty.", "value": "1"}, "file": "", "name": "ghostty-empty-name"}
+{"command": {"action": "set", "key": "Ghostty.Font-Size", "value": "14"}, "file": "", "name": "ghostty-case-kept"}
+{"command": {"action": "set", "key": "bind", "value": "nonsense"}, "file": "", "name": "bind-nonsense"}
+{"command": {"action": "set", "key": "bind", "value": "x close-pane"}, "file": "", "name": "bind-set"}
+{"command": {"action": "set", "add": true, "key": "bind", "value": "y split-vertical"}, "file": "bind = x close-pane\n", "name": "bind-add"}
+{"command": {"action": "set", "key": "bind", "value": "z zoom-pane"}, "file": "bind = x close-pane\nbind = y split-vertical\ncopy-bind = n copy-cursor-down\n", "name": "bind-replaces"}
+{"command": {"action": "unset", "key": "bind"}, "file": "prefix = ctrl+a\nbind = x close-pane\ncopy-bind = n copy-cursor-down\n", "name": "bind-unset"}
+{"command": {"action": "set", "key": "prefix", "value": "ctrl+a"}, "file": "bind = x close-pane\n", "name": "prefix-set"}
+{"command": {"action": "set", "key": "prefix", "value": "not a chord"}, "file": "", "name": "prefix-bad"}
+{"command": {"action": "unset", "key": "prefix"}, "file": "prefix = ctrl+a\nbind = x close-pane\n", "name": "prefix-unset"}
+{"command": {"action": "set", "add": true, "key": "zetty-server", "value": "true"}, "file": "", "name": "add-single-value"}
+{"command": {"action": "set", "key": "zetty-not-a-key", "value": "1"}, "file": "", "name": "reserved-set"}
+{"command": {"action": "set", "key": "color", "value": "sky"}, "file": "", "name": "project-key"}
+{"command": {"action": "set", "key": "env.FOO", "value": "1"}, "file": "", "name": "project-family"}
+{"command": {"action": "set", "key": "nope", "value": "1"}, "file": "", "name": "unknown-key"}
+{"command": {"action": "unset", "key": "zetty-server"}, "file": "zetty-server = true\n", "name": "unset-default"}
+{"command": {"action": "unset", "key": "zetty-server"}, "file": "", "name": "unset-already"}
+{"command": {"action": "set"}, "file": "", "name": "no-key"}
+{"command": {"action": "set", "key": "  ", "value": "1"}, "file": "", "name": "blank-key"}
+{"command": {"action": "set", "key": "editor"}, "file": "", "name": "no-value"}
+{"command": {"action": "set", "key": "editor", "value": "   "}, "file": "", "name": "blank-value"}
+{"command": {"action": "list"}, "file": "", "name": "list-changes-nothing"}
+{"command": {"action": "set", "key": "zetty-file-tree-ignore", "value": "node_modules\nfont-size = banana"}, "file": "", "name": "linebreak-list"}
+{"command": {"action": "set", "key": "editor", "value": "code\r\n--wait"}, "file": "", "name": "linebreak-editor"}
+{"command": {"action": "set", "key": "ghostty.font-family", "value": "Menlo\r\nfont-size = banana"}, "file": "", "name": "linebreak-ghostty"}
+{"command": {"action": "set", "key": "bind", "value": "x close-pane y split-vertical"}, "file": "", "name": "linebreak-bind"}
+{"command": {"action": "set", "key": "hibernate-after", "value": "2h"}, "file": "", "name": "duration-2h"}
+{"command": {"action": "set", "key": "hibernate-after", "value": "60m"}, "file": "", "name": "duration-60m"}
+{"command": {"action": "set", "key": "hibernate-after", "value": "off"}, "file": "hibernate-after = 60m\n", "name": "duration-off"}
+{"command": {"action": "set", "key": "hibernate-after", "value": "soon"}, "file": "", "name": "duration-soon"}
+{"command": {"action": "set", "key": "hibernate-after", "value": "0.5"}, "file": "", "name": "duration-half"}
+{"command": {"action": "set", "key": "hibernate-after", "value": "inf"}, "file": "", "name": "duration-inf"}
+{"command": {"action": "set", "key": "zetty-file-tree-width", "value": "0.4"}, "file": "", "name": "width-small"}
+{"command": {"action": "set", "key": "zetty-file-tree-width", "value": "300"}, "file": "", "name": "width-ok"}
+{"command": {"action": "set", "key": "zetty-file-tree-width", "value": "0"}, "file": "", "name": "width-zero"}
+{"command": {"action": "set", "key": "viewer-max-bytes", "value": "4096"}, "file": "", "name": "max-bytes-ok"}
+{"command": {"action": "set", "key": "viewer-max-bytes", "value": "1.5"}, "file": "", "name": "max-bytes-fraction"}
+{"command": {"action": "unset", "key": "zetty-retired-thing"}, "file": "zetty-retired-thing = 1\n", "name": "retired-unset"}
+{"command": {"action": "unset", "key": "zetty-retired-thing"}, "file": "", "name": "retired-unset-absent"}
+{"command": {"action": "set", "key": "zetty-server", "value": "ture"}, "file": "", "name": "bool-typo"}
+{"command": {"action": "set", "key": "zetty-server", "value": "on"}, "file": "", "name": "bool-on"}
+{"command": {"action": "set", "key": "check-updates", "value": "NO"}, "file": "", "name": "bool-NO"}
+{"command": {"action": "set", "key": "appearance", "value": "blue"}, "file": "", "name": "choice-bad"}
+{"command": {"action": "set", "key": "sidebar-position", "value": "RIGHT"}, "file": "", "name": "choice-case"}
+{"command": {"action": "set", "key": "theme-dark", "value": "Nope"}, "file": "", "name": "scheme-bad"}
+{"command": {"action": "set", "key": "theme-dark", "value": "zetty dark"}, "file": "", "name": "scheme-case"}
+{"command": {"action": "set", "key": "theme-light", "value": "Zetty Dark"}, "file": "", "name": "scheme-wrong-axis"}
+{"command": {"action": "set", "key": "zetty-server-ssh-hosts", "value": "a, -oProxyCommand=x"}, "file": "", "name": "ssh-bad"}
+{"command": {"action": "set", "key": "zetty-server-ssh-hosts", "value": "a, me@b, a"}, "file": "", "name": "ssh-ok"}
+{"command": {"action": "set", "key": "zetty-home-path", "value": "default"}, "file": "zetty-home-path = ~/work\n", "name": "home-default"}
+{"command": {"action": "set", "key": "zetty-home-path", "value": "~/work"}, "file": "", "name": "home-set"}
+{"command": {"action": "set", "key": "viewer-highlight-command", "value": "off"}, "file": "", "name": "highlight-off"}
+{"command": {"action": "set", "key": "zetty-file-tree-ignore", "value": "a, ,b ,c"}, "file": "", "name": "ignore-list"}
+{"command": {"action": "unset", "key": "editor"}, "file": "editor = Zed\n", "name": "editor-unset"}
+{"command": {"action": "set", "key": "ZETTY-SERVER", "value": "true"}, "file": "", "name": "key-case"}
+{"command": {"action": "list"}, "file": "", "name": "report-default"}
+{"command": {"action": "list"}, "file": "zetty-server = true\n", "name": "report-changed"}
+{"command": {"action": "list", "all": true}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "report-all"}
+{"command": {"action": "get", "key": "nope"}, "file": "", "name": "report-get-unknown"}
+{"command": {"action": "get", "key": "ghostty.keybind"}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "report-get-ghostty"}
+{"command": {"action": "get", "key": "ghostty.palette"}, "file": "keybind = a=b\nfont-size = 13\nkeybind = c=d\n", "name": "report-get-ghostty-absent"}
+{"command": {"action": "get", "key": "hibernate-after"}, "file": "hibernate-after = 15m\n", "name": "report-get-key"}
+{"command": {"action": "get", "key": "color"}, "file": "", "name": "report-get-project-key"}
+{"command": {"action": "list"}, "file": "appearance = dark\ntheme-dark = Midnight\ntheme-light = Paper\neditor = Zed\npreserve-sessions = false\nrestore-scrollback = false\ncheck-updates = no\nhibernate-after = 2h\nfree-background-panes-after = 5m\nnotify-sound = off\nnotify-badge = 0\nnotify-system = false\nzetty-claude-mod = false\nzetty-claude-tools = false\nsidebar-position = right\nviewer-highlight-command = pygmentize -f terminal\nviewer-max-bytes = 4096\nzetty-home-path = ~/Projects\nzetty-sessions-view = window\nzetty-tile-manager-view = window\nzetty-restart-recovery = false\nzetty-zmx-auto-migrate = false\nzetty-server = true\nzetty-server-ssh-hosts = box, me@beam\nzetty-serve = yes\nzetty-remote-machines = on\nzetty-sidebar-hibernating = 1\nzetty-hibernate-handoffs = false\nzetty-file-tree-show-hidden = false\nzetty-file-tree-respect-gitignore = true\nzetty-file-tree-ignore = node_modules, .build ,, dist\nzetty-file-tree-width = 300.7\nzetty-tmux-passthrough = false\nprefix = ctrl+a\nbind = s split-vertical\ncopy-bind = n copy-cursor-down\nfont-size = 14\n", "name": "report-every-key"}

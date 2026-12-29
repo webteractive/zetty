@@ -1,0 +1,3 @@
+shell-integration = zsh
+shell-integration-features = ssh-env,ssh-terminfo
+font-size = 12

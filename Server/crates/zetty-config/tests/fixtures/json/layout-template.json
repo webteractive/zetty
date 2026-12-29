@@ -1,0 +1,27 @@
+{
+  "schemaVersion" : 1,
+  "tabs" : [
+    {
+      "root" : {
+        "command" : "ls ~\/x",
+        "type" : "pane",
+        "workingDir" : "."
+      }
+    },
+    {
+      "root" : {
+        "direction" : "vertical",
+        "first" : {
+          "type" : "pane",
+          "workingDir" : "docs\/日本"
+        },
+        "ratio" : 0.25,
+        "second" : {
+          "type" : "pane",
+          "workingDir" : "."
+        },
+        "type" : "split"
+      }
+    }
+  ]
+}

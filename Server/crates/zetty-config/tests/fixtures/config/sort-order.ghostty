@@ -1,0 +1,7 @@
+shell-integration = zsh
+shell-integration-features = ssh-env,ssh-terminfo
+b-key = 1
+B-key = 2
+a-key = 3
+á-key = 4
+Z-key = 5

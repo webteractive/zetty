@@ -1,0 +1,3 @@
+{"schemaVersion": 1, "tabs": [{"root": {"type": "pane", "workingDir": ".", "command": "ls ~/x"}},
+ {"root": {"type": "split", "direction": "vertical", "ratio": 0.25,
+   "first": {"type": "pane", "workingDir": "docs/日本"}, "second": {"type": "pane", "workingDir": "."}}}]}

@@ -1,0 +1,60 @@
+{
+  "envNames" : [
+    "API_KEY",
+    "DB_URL"
+  ],
+  "layoutTemplate" : {
+    "schemaVersion" : 1,
+    "tabs" : [
+      {
+        "root" : {
+          "direction" : "vertical",
+          "first" : {
+            "command" : "nvim",
+            "type" : "pane",
+            "workingDir" : "."
+          },
+          "ratio" : 0.5,
+          "second" : {
+            "direction" : "horizontal",
+            "first" : {
+              "type" : "pane",
+              "workingDir" : "server\/api"
+            },
+            "ratio" : 0.3333333333333333,
+            "second" : {
+              "command" : "tail -f log.txt",
+              "type" : "pane",
+              "workingDir" : "\/tmp\/out"
+            },
+            "type" : "split"
+          },
+          "type" : "split"
+        }
+      },
+      {
+        "root" : {
+          "type" : "pane",
+          "workingDir" : "."
+        }
+      },
+      {
+        "root" : {
+          "direction" : "horizontal",
+          "first" : {
+            "type" : "pane",
+            "workingDir" : "a"
+          },
+          "ratio" : 1,
+          "second" : {
+            "type" : "pane",
+            "workingDir" : "b"
+          },
+          "type" : "split"
+        }
+      }
+    ]
+  },
+  "schemaVersion" : 2,
+  "startupCommand" : "npm run dev -- --port=3000 && echo \"ok\" \/ done"
+}
