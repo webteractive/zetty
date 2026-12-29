@@ -3,6 +3,11 @@
 
 use zetty_config::descriptors::{Account, Context};
 
+/// `SpawnableAgent.catalog`'s ids, in its order.
+pub const AGENTS: &[&str] = &[
+    "claude", "codex", "hermes", "gemini", "opencode", "pi", "cursor",
+];
+
 pub fn test_context() -> Context {
     Context {
         app: true,
@@ -13,7 +18,7 @@ pub fn test_context() -> Context {
             id: "a1".into(),
             name: "work".into(),
         }]),
-        agent_ids: None,
+        agent_ids: Some(AGENTS.iter().map(|a| (*a).to_owned()).collect()),
         icon_exists: None,
     }
 }
@@ -23,4 +28,12 @@ pub fn fixture(name: &str) -> String {
         .join("tests/fixtures")
         .join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The test context with the app's answer for `icon`: only "star" exists.
+pub fn context_for(value: Option<&str>) -> Context {
+    Context {
+        icon_exists: value.map(|v| v.trim() == "star"),
+        ..test_context()
+    }
 }

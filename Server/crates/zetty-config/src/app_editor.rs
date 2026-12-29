@@ -33,21 +33,6 @@ pub struct Planned {
     pub checks: Checks,
 }
 
-fn entry<M>(d: &Descriptor<M>, model: &M) -> Entry {
-    let value = (d.read)(model);
-    Entry {
-        key: d.key.into(),
-        effective: value.clone(),
-        default: d.default.clone(),
-        is_default: value == d.default,
-        kind: d.kind.name().into(),
-        choices: d.kind.choices().map(<[String]>::to_vec),
-        group: d.group.into(),
-        applies: d.applies,
-        value,
-    }
-}
-
 /// `list` (all, or only what is off its default) or `get <key>`.
 pub fn report(
     config: &AppConfig,
@@ -60,14 +45,14 @@ pub fn report(
             if key.to_lowercase().starts_with(GHOSTTY_PREFIX) {
                 vec![ghostty_entry(config, &key[GHOSTTY_PREFIX.len()..])]
             } else {
-                vec![entry(descriptor(&key.to_lowercase())?, config)]
+                vec![descriptor(&key.to_lowercase())?.entry(config, None)]
             }
         }
         None => {
             let names = ghostty_keys(config);
             let entries = app_descriptors()
                 .iter()
-                .map(|d| entry(d, config))
+                .map(|d| d.entry(config, None))
                 .chain(names.iter().map(|k| ghostty_entry(config, k)));
             entries.filter(|e| all || !e.is_default).collect()
         }

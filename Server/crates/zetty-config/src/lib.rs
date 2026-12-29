@@ -7,6 +7,8 @@ pub mod app_config;
 pub mod app_editor;
 pub mod descriptors;
 pub mod json;
+pub mod project;
+pub mod project_editor;
 pub mod report;
 pub mod sha256;
 pub mod text;

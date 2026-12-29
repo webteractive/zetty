@@ -3,6 +3,7 @@
 //! `AppSettingKeys`). The file parser is lenient, a command is not: `set`
 //! refuses what the Settings window could not have written.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::app_config::{
     AppConfig, AppearanceMode, KeyLine, SessionsViewMode, SidebarPosition, ssh_hosts_usable,
 };
+use crate::report::Entry;
 use crate::text::{has_line_break, swift_int, swift_number, swift_trim};
 use crate::value::{
     SettingApplies, SettingKind, SettingRefusal, SettingValue, parse_bool, parse_duration,
@@ -44,7 +46,8 @@ pub type Reset<M> = Box<dyn Fn(&mut M) + Send + Sync>;
 
 /// One setting.
 pub struct Descriptor<M> {
-    pub key: &'static str,
+    /// Built at run time for the `env.` and `agent.` families.
+    pub key: Cow<'static, str>,
     pub kind: SettingKind,
     pub group: &'static str,
     pub applies: SettingApplies,
@@ -68,9 +71,26 @@ pub struct DescriptorInfo {
 }
 
 impl<M> Descriptor<M> {
+    /// The report line for `model`: what is stored, and what is in force
+    /// (by default the same).
+    pub fn entry(&self, model: &M, effective: Option<SettingValue>) -> Entry {
+        let value = (self.read)(model);
+        Entry {
+            key: self.key.to_string(),
+            effective: effective.unwrap_or_else(|| value.clone()),
+            default: self.default.clone(),
+            is_default: value == self.default,
+            kind: self.kind.name().into(),
+            choices: self.kind.choices().map(<[String]>::to_vec),
+            group: self.group.into(),
+            applies: self.applies,
+            value,
+        }
+    }
+
     pub fn info(&self) -> DescriptorInfo {
         DescriptorInfo {
-            key: self.key.into(),
+            key: self.key.to_string(),
             kind: self.kind.name().into(),
             choices: self.kind.choices().map(<[String]>::to_vec),
             group: self.group.into(),
@@ -279,7 +299,7 @@ fn bool_key(
     set: fn(&mut AppConfig, bool),
 ) -> D {
     D {
-        key,
+        key: key.into(),
         kind: SettingKind::Bool,
         group,
         applies,
@@ -313,7 +333,7 @@ fn choice_key(
     let choices: Vec<String> = choices.iter().map(|c| (*c).to_owned()).collect();
     let listed = choices.clone();
     D {
-        key,
+        key: key.into(),
         kind: SettingKind::Choice(choices),
         group,
         applies: SettingApplies::Now,
@@ -334,7 +354,7 @@ fn scheme_key(
     set: fn(&mut AppConfig, String),
 ) -> D {
     D {
-        key,
+        key: key.into(),
         kind: SettingKind::Scheme,
         group: "General",
         applies: SettingApplies::Now,
@@ -360,7 +380,7 @@ fn scheme_key(
 
 fn duration_key(key: &'static str, get: fn(&AppConfig) -> f64, set: fn(&mut AppConfig, f64)) -> D {
     D {
-        key,
+        key: key.into(),
         kind: SettingKind::Duration,
         group: "Sessions",
         applies: SettingApplies::Now,
@@ -392,7 +412,7 @@ fn highlight_value(command: &str) -> SettingValue {
 
 fn bindings_key(key: &'static str) -> D {
     D {
-        key,
+        key: key.into(),
         kind: SettingKind::Repeatable,
         group: "Keys",
         applies: SettingApplies::Now,
@@ -423,7 +443,7 @@ fn build() -> Vec<D> {
         scheme_key("theme-dark", |c| &c.theme_dark, |c, v| c.theme_dark = v),
         scheme_key("theme-light", |c| &c.theme_light, |c, v| c.theme_light = v),
         D {
-            key: "editor",
+            key: "editor".into(),
             kind: SettingKind::Text,
             group: "General",
             applies: Now,
@@ -450,7 +470,7 @@ fn build() -> Vec<D> {
             |c, v| c.sidebar_position = SidebarPosition::from_word(v).unwrap_or_default(),
         ),
         D {
-            key: "zetty-home-path",
+            key: "zetty-home-path".into(),
             kind: SettingKind::Path,
             group: "General",
             applies: Now,
@@ -546,7 +566,7 @@ fn build() -> Vec<D> {
             |c, v| c.server_enabled = v,
         ),
         D {
-            key: "zetty-server-ssh-hosts",
+            key: "zetty-server-ssh-hosts".into(),
             kind: SettingKind::List,
             group: "Sessions",
             applies: Now,
@@ -601,7 +621,7 @@ fn build() -> Vec<D> {
         ),
         // Files
         D {
-            key: "viewer-highlight-command",
+            key: "viewer-highlight-command".into(),
             kind: SettingKind::Text,
             group: "Files",
             applies: Now,
@@ -617,7 +637,7 @@ fn build() -> Vec<D> {
             needs_app: false,
         },
         D {
-            key: "viewer-max-bytes",
+            key: "viewer-max-bytes".into(),
             kind: SettingKind::PositiveNumber,
             group: "Files",
             applies: Now,
@@ -643,7 +663,7 @@ fn build() -> Vec<D> {
             |c, v| c.file_tree.respect_gitignore = v,
         ),
         D {
-            key: "zetty-file-tree-ignore",
+            key: "zetty-file-tree-ignore".into(),
             kind: SettingKind::List,
             group: "Files",
             applies: Now,
@@ -657,7 +677,7 @@ fn build() -> Vec<D> {
             needs_app: false,
         },
         D {
-            key: "zetty-file-tree-width",
+            key: "zetty-file-tree-width".into(),
             kind: SettingKind::PositiveNumber,
             group: "Files",
             applies: Now,
@@ -678,7 +698,7 @@ fn build() -> Vec<D> {
             |c, v| c.tmux_passthrough = v,
         ),
         D {
-            key: "prefix",
+            key: "prefix".into(),
             kind: SettingKind::Text,
             group: "Keys",
             applies: Now,
