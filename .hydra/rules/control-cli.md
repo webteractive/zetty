@@ -380,7 +380,11 @@ Two halves fix it, both regression-tested:
   hibernated project's panes only, optional like `account`) says whether
   waking will start from a handoff. `Project.hibernated` + `Pane.live` (from
   `SurfaceRegistry.isLive`, which is the very predicate `sendText` guards on —
-  `liveView` — so the flag can't disagree with whether a send lands). Both
+  `liveView` — so the flag can't disagree with whether a send lands; except
+  that an awake Server Project's pane is live before it is shown, its
+  session running on zettyd, `ServerProjectScope.isLive`, and `send` still
+  builds its terminal through `ensurePaneIsLive`, which reads the registry,
+  not this flag). Both
   decode via hand-written `init(from:)` defaulting to `false`, so an older
   standalone `zetty` build doesn't throw on a newer app's payload. Plain-text
   rendering lives in the pure `ControlCLI.statusLines` (`☾ name (hibernated)`,

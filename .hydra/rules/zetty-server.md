@@ -296,10 +296,16 @@ bundled as the fallback whenever it is off.
   be typed into the program (2026-12-20 bug sweep).
   Close, hibernate, `quit --kill-sessions` and `--simulate-power-loss` end
   the session, also for a pane not shown since launch (`ServerPaneHost`
-  knows every `onServer` pane, not only built ones; the kill never waits
+  knows every `onServer` pane, not only built ones: registered at launch
+  and again when zettyd wakes its project, since the hibernate let them
+  go, `wakeProject`; the kill never waits
   behind an input stuck on a program that is not reading); a plain quit
   keeps it, and the relaunch reattaches with the screen. `capture` reads
-  it from the server; copy mode and path hover read the pane's own
+  it from the server, built or not (`ServerProjectScope.readsFromServer`;
+  a pane woken in the background was read from zmx and failed "no
+  preserved session", so a resumed agent looked like an empty shell,
+  2026-12-30), and `status` calls an awake Server Project's pane `live`
+  before it is shown (`ServerProjectScope.isLive`); copy mode and path hover read the pane's own
   terminal (`readViewportText`), never a server call on main. The recovery
   checkpoint records it `unpreserved` (no zmx session to miss or
   snapshot), and recovery queues no agent resume for a server pane whose
@@ -882,7 +888,15 @@ here too). How each is carried out:
   pane (`GetAgents` leaves it out; the push says `ended`). zettyd adds one
   rule of its own, having no replay: a running or waiting status no report
   has confirmed for 15 minutes ages to idle on the first miss
-  (`age_stale_on_miss`). It lives in memory; statuses are pushed
+  (`age_stale_on_miss`). It is kept for the next start
+  (`<state>/agents.json`, each pane's deciding report, written when what
+  shows changes, `Agents::kept_in`) and replayed when zettyd starts, as
+  the app replays its event log: in memory only, a restart (an update, a
+  `zetty migrate`) forgot every agent until it ran a hook again, so `zetty
+  hibernate` called each quiet Claude busy (2026-12-30,
+  `a_restarted_server_still_knows_an_idle_claude`). Not after a reboot:
+  those panes are new sessions being resumed
+  (`a_server_started_after_a_reboot_replays_nothing`). Statuses are pushed
   (`AgentStatus`) only when what shows changes, and `GetAgents` answers
   them all. A question or a finished turn the board reports
   (`ApplyResult.raised_attention` / `finished`) is pushed as
@@ -1206,7 +1220,13 @@ here too). How each is carried out:
   handoff records for panes it holds (`~/.zetty/handoffs/<UUID>.json` →
   its store under its ids, `hibernate::import_app_records`; never over one
   it has), so a project the app hibernated before the handover wakes
-  from them.
+  from them. A record whose conversation its pane's agent is already
+  running, in an awake project, is spent (a wake left the file behind)
+  and dropped instead, from the app's folder and from zettyd's own store;
+  brought in, it showed `handoff: ready` on an awake project and could
+  have woken it from that old brief (library, 2026-12-30,
+  `a_handoff_the_pane_already_resumed_is_dropped_at_the_handover`). A
+  waiting record for another conversation stays (the chooser offers it).
   From then a Server Project's hibernate, cancel, wake, one-pane wake,
   handoff list and delete are zettyd's (`Hibernate`, `CancelHibernate`,
   `Wake`, `WakePane`, `GetHandoffs`, `DeleteHandoff`, `TakeHandoff`); the app's own

@@ -111,3 +111,38 @@ import Testing
     #expect(split.zmx == [homeServer.id, zmx.id])
     #expect(split.server == [served.id])
 }
+
+/// A pane on the server is read from the server, shown in this run or not:
+/// the session keeps running there whatever the app has built. Before,
+/// `zetty capture` of a Server Project's pane the app had not shown since
+/// launch (one zettyd woke in the background) went to zmx and failed with
+/// "no preserved session", so a resumed agent looked like an empty shell.
+@Test func aServerPaneIsCapturedFromTheServerShownOrNot() {
+    var server = Surface(workingDir: "/Users/me")
+    server.onServer = true
+    let zmx = Surface(workingDir: "/Users/me")
+
+    #expect(ServerProjectScope.readsFromServer(server, built: false))
+    #expect(ServerProjectScope.readsFromServer(server, built: true))
+    #expect(!ServerProjectScope.readsFromServer(zmx, built: false))
+}
+
+/// `live` says whether the pane's shell runs now. zettyd keeps an awake
+/// Server Project's sessions running, so those are live before the app
+/// builds a terminal for them; a hibernated one, or any other pane without
+/// a terminal, is not.
+@Test func anAwakeServerProjectsPaneIsLiveBeforeItIsShown() {
+    let switched = ProjectRuntime(name: "served", rootPath: "/Users/me/code/served")
+    switched.serverOwned = true
+    let home = ProjectRuntime(name: "Home", rootPath: "/Users/me", isHome: true)
+    var server = Surface(workingDir: "/Users/me")
+    server.onServer = true
+    let zmx = Surface(workingDir: "/Users/me")
+
+    #expect(ServerProjectScope.isLive(server, in: switched, terminal: false))
+    #expect(!ServerProjectScope.isLive(server, in: home, terminal: false))
+    #expect(!ServerProjectScope.isLive(zmx, in: switched, terminal: false))
+    #expect(ServerProjectScope.isLive(zmx, in: home, terminal: true))
+    switched.isHibernated = true
+    #expect(!ServerProjectScope.isLive(server, in: switched, terminal: false))
+}

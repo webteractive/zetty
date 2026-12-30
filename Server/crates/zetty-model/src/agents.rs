@@ -465,6 +465,19 @@ impl AgentBoard {
         self.panes.get(&pane)?.agent.as_ref()
     }
 
+    /// The report each pane with an agent was last decided by, oldest
+    /// first: what a restarted server replays (`apply` with `replay`).
+    pub fn latest(&self) -> Vec<AgentReport> {
+        let mut kept: Vec<AgentReport> = self
+            .panes
+            .values()
+            .filter(|e| e.agent.is_some())
+            .filter_map(|e| e.latest.clone())
+            .collect();
+        kept.sort_by(|a, b| a.at.total_cmp(&b.at));
+        kept
+    }
+
     /// Every pane with an agent.
     pub fn all(&self) -> Vec<(Id, PaneAgent)> {
         self.panes

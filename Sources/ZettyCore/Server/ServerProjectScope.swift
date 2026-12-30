@@ -22,6 +22,20 @@ public enum ServerProjectScope {
 
     /// Panes split for a busy read, in order: the app core's (`zmx`: zmx
     /// panes and the server panes zettyd does not hold) and zettyd's.
+    /// Whether the pane's screen and session are read from the server:
+    /// every pane on it, whether or not this run has `built` a terminal
+    /// for it (the session runs there either way).
+    public static func readsFromServer(_ surface: Surface, built: Bool) -> Bool {
+        built || surface.onServer
+    }
+
+    /// Whether status calls the pane live: a `terminal` in this app, or a
+    /// pane zettyd holds in an awake project, whose session zettyd keeps
+    /// running before the app shows it.
+    public static func isLive(_ surface: Surface, in project: ProjectRuntime?, terminal: Bool) -> Bool {
+        terminal || (zettydHolds(surface, in: project) && project?.isHibernated == false)
+    }
+
     public static func busySplit(_ panes: [(Surface, ProjectRuntime?)]) -> (zmx: [UUID], server: [UUID]) {
         var zmx: [UUID] = []
         var server: [UUID] = []

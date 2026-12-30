@@ -234,3 +234,70 @@ fn busy_panes_come_back_in_the_order_asked() {
     ];
     wait_busy(&mut c, &[&b, &a], false, &want);
 }
+
+/// Starts zettyd again on `s`'s folder, its panes' holders left running
+/// (dropping the old `Server` would end them).
+fn restart(mut s: Server, env: &[(&str, &str)]) -> Server {
+    s.kill();
+    let again = Server::start_env(&s.dir.clone(), env);
+    std::mem::forget(s);
+    again
+}
+
+// The board is kept and replayed when zettyd starts again, as the app
+// replays its event log. Without it, every Claude that had gone quiet
+// before an update or a `zetty migrate` was unknown to the restarted
+// server, so `zetty hibernate` called each one busy until it ran a hook
+// again (2026-12-30).
+#[test]
+fn a_restarted_server_still_knows_an_idle_claude() {
+    let dir = server_dir();
+    let shell = fake_harness(dir.path(), false);
+    let env = [("SHELL", shell.as_str())];
+    let s = Server::start_env(dir.path(), &env);
+    let mut c = s.conn();
+    let (id, session) = pane(&mut c);
+    type_into(&s, &session, "claude\r");
+    let claude = vec![(id[..8].to_owned(), "claude".to_owned())];
+    wait_busy(&mut c, &[&id], false, &claude);
+    report(&mut c, &id, "idle");
+    wait_busy(&mut c, &[&id], true, &[]);
+    drop(c);
+    let s = restart(s, &env);
+    let mut c = s.conn();
+    wait_busy(&mut c, &[&id], true, &[]);
+    report(&mut c, &id, "running");
+    let s = restart(s, &env);
+    let mut c = s.conn();
+    assert_eq!(
+        busy_for(&mut c, &[&id], true),
+        claude,
+        "a Claude kept as working is still busy"
+    );
+}
+
+// After a reboot the panes are new sessions whose agents are being resumed:
+// nothing kept from before is replayed onto them.
+#[test]
+fn a_server_started_after_a_reboot_replays_nothing() {
+    let dir = server_dir();
+    let shell = fake_harness(dir.path(), false);
+    let s = Server::start_env(
+        dir.path(),
+        &[("SHELL", shell.as_str()), ("ZETTY_BOOT_ID", "boot-a")],
+    );
+    let mut c = s.conn();
+    let (id, session) = pane(&mut c);
+    type_into(&s, &session, "claude\r");
+    let claude = vec![(id[..8].to_owned(), "claude".to_owned())];
+    wait_busy(&mut c, &[&id], false, &claude);
+    report(&mut c, &id, "idle");
+    wait_busy(&mut c, &[&id], true, &[]);
+    drop(c);
+    let s = restart(s, &[("SHELL", shell.as_str()), ("ZETTY_BOOT_ID", "boot-b")]);
+    let mut c = s.conn();
+    match c.request(Msg::GetAgents).unwrap() {
+        Msg::Agents { agents } => assert_eq!(agents, json!({}), "{agents}"),
+        other => panic!("{other:?}"),
+    }
+}

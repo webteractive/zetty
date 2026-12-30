@@ -4,6 +4,7 @@
 //! resuming needs) is saved with the workspace, only when it changes.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -38,6 +39,8 @@ pub struct Agents {
     /// The core's restarts and handoffs, one job per pane at a time.
     pub restarts: Restarts,
     pub handoffs: Handoffs,
+    /// Where the board is kept for the next start (`kept_in`), if it is.
+    kept: Option<PathBuf>,
 }
 
 impl Default for Agents {
@@ -48,6 +51,7 @@ impl Default for Agents {
             ending: Mutex::new(HashMap::new()),
             restarts: Restarts::default(),
             handoffs: Handoffs::default(),
+            kept: None,
         }
     }
 }
@@ -61,8 +65,54 @@ impl Agents {
     pub fn forget(&self, pane: Id) {
         locked(&self.board).clear(pane);
         locked(&self.ending).remove(&pane);
+        self.keep();
+    }
+
+    /// A board kept in `file` (`KEPT`) and read back from it, as the app
+    /// replays its event log: without it a restarted server (an update, a
+    /// `zetty migrate`) knew no agent until each ran a hook again, so every
+    /// Claude that had gone quiet read as busy to a hibernate. Each report
+    /// is replayed (quiet; a stale running one waits for the probe) for a
+    /// pane `awake` still names. Not after a reboot (`replay` false): those
+    /// panes are new sessions whose agents are being resumed.
+    pub fn kept_in(file: PathBuf, replay: bool, awake: impl Fn(Id) -> bool) -> Agents {
+        let agents = Agents {
+            kept: Some(file.clone()),
+            ..Agents::default()
+        };
+        if replay {
+            let reports: Vec<AgentReport> = std::fs::read(&file)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            let t = now();
+            let mut board = agents.board();
+            for r in reports.into_iter().filter(|r| awake(r.pane)) {
+                board.apply(r, true, t);
+            }
+        }
+        agents.keep();
+        agents
+    }
+
+    /// Writes the board for the next start. Not durable on purpose: a
+    /// reboot never replays it, and a lost write costs only a hook's wait.
+    fn keep(&self) {
+        let Some(file) = &self.kept else {
+            return;
+        };
+        let Ok(bytes) = serde_json::to_vec(&self.board().latest()) else {
+            return;
+        };
+        let tmp = file.with_extension("json.tmp");
+        if let Err(e) = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, file)) {
+            eprintln!("zettyd: could not keep the agents' status: {e}");
+        }
     }
 }
+
+/// The file in the state folder the board is kept in.
+pub const KEPT: &str = "agents.json";
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -265,6 +315,9 @@ pub async fn report(state: &Arc<State>, report: serde_json::Value) -> Msg {
 async fn settle(state: &Arc<State>, pane: Id, change: Option<StatusChange>, end: End) {
     if let Some(c) = &change {
         let _ = state.agents.changes.send(status_msg(c));
+    }
+    if change.is_some() || end != End::None {
+        state.agents.keep();
     }
     let status = state.agents.board().status(pane).cloned();
     match (status, end) {

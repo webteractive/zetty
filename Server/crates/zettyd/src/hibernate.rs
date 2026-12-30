@@ -164,12 +164,32 @@ pub fn records_dir(state_root: &Path) -> PathBuf {
 /// with the project's folder): a Server Project the app hibernated before
 /// handing hibernation over wakes from them. One zettyd already has is
 /// left where it is. How many came in.
+///
+/// A record whose conversation its pane's agent is already running is
+/// spent, not waiting: a wake that resumed it left the file behind (an app
+/// before the handover did). It is dropped, here and in zettyd's own store,
+/// never brought in: kept, an awake project showed "handoff: ready", and a
+/// later wake could resume from that old brief.
 pub fn import_app_records(store: &RecordStore, app: &RecordStore, ws: &Workspace) -> usize {
+    let spent = |id: Id, r: &HandoffRecord| {
+        ws.find_pane(id).is_some_and(|(project, _, pane)| {
+            !project.hibernated
+                && pane
+                    .agent
+                    .as_ref()
+                    .is_some_and(|a| a.session == r.session_id)
+        })
+    };
+    store.sweep(&|r| Id::parse(&r.surface).is_none_or(|id| !spent(id, r)));
     let mut moved = 0;
     for r in app.all() {
         let Some(id) = Id::parse(&r.surface.to_lowercase().replace('-', "")) else {
             continue;
         };
+        if spent(id, &r) {
+            app.remove(&r.surface);
+            continue;
+        }
         let Some(project) = ws.projects.iter().find(|p| {
             p.tabs
                 .iter()

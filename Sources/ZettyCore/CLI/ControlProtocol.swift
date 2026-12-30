@@ -1076,7 +1076,9 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         public let isFocused: Bool
         /// Whether the pane has a live terminal behind it right now. False for a
         /// background pane whose shell hasn't spawned yet and for every pane of a
-        /// hibernated project. `send` materializes a non-live pane on demand, so
+        /// hibernated project. An awake Server Project's pane is live before the
+        /// app shows it: zettyd keeps its session running (and `capture` reads
+        /// it from there). `send` materializes a non-live pane on demand, so
         /// this is a description of the pane's current state, not of whether it
         /// can be driven — see `Project.hibernated` for the reason it is false.
         public let live: Bool

@@ -425,12 +425,23 @@ fn run(holder: Option<PathBuf>) -> io::Result<()> {
     });
     // Handoff briefs no job of this run waits on, past their day.
     std::thread::spawn(zettyd::pane_handoff::sweep_at_start);
+    let agents = {
+        let ws = workspace.workspace();
+        Agents::kept_in(
+            state_dirs.root.join(zettyd::agents::KEPT),
+            !recovered.rebooted,
+            |pane| {
+                ws.find_pane(pane)
+                    .is_some_and(|(project, _, _)| !project.hibernated)
+            },
+        )
+    };
     let state = Arc::new(State {
         registry,
         holder_exe: Arc::new(holder_exe),
         workspace,
         owners: Owners::new(owners::grace()),
-        agents: Agents::default(),
+        agents,
         hibernations: Default::default(),
         wakes: Default::default(),
         settings: zettyd::settings::Settings::open(&paths),

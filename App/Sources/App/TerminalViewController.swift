@@ -4973,7 +4973,8 @@ final class TerminalViewController: NSViewController {
                         agentStatus: displayedStatus(for: surface.id)?.rawValue,
                         isFocused: tileFocus.map { $0 == surface.id }
                             ?? (isActiveTab && surface.id == tree.focusedSurfaceID),
-                        live: registry.isLive(surface.id),
+                        live: ServerProjectScope.isLive(surface, in: project,
+                                                        terminal: registry.isLive(surface.id)),
                         // Named, not id'd — and only when it isn't the default
                         // login, so the field stays absent for anyone who
                         // doesn't use accounts.
@@ -5779,7 +5780,8 @@ final class TerminalViewController: NSViewController {
                     "project \"\(project.name)\" is hibernated — its sessions were freed, "
                     + "so there is no captured output; `zetty wake \"\(project.name)\"` starts fresh shells"))
             }
-            if let host = serverPanes, host.contains(surface.id) {
+            if let host = serverPanes,
+               ServerProjectScope.readsFromServer(surface, built: host.contains(surface.id)) {
                 let socket = host.socket, name = ServerPanes.sessionName(for: surface.id)
                 return .success(CaptureSource(
                     session: name, zmxPath: "", paneID: pane.id,
@@ -9354,9 +9356,18 @@ final class TerminalViewController: NSViewController {
         }
         // A Server Project is woken by zettyd first; this runs again once
         // it has (`serverWoken`).
-        if let socket = hibernationServer(for: project), serverWoken.remove(project.id) == nil {
-            requestServerWake(project, socket: socket, movesView: movesView, keeps: keeps, then: then)
-            return
+        if let socket = hibernationServer(for: project) {
+            guard serverWoken.remove(project.id) != nil else {
+                requestServerWake(project, socket: socket, movesView: movesView, keeps: keeps, then: then)
+                return
+            }
+            // Back from zettyd, its sessions running there again: the host
+            // knows them shown or not, as at launch (the hibernate let them
+            // go). Without it a pane woken in the background was captured
+            // from zmx ("no preserved session") until it was shown.
+            serverPanes?.register(project.tabList.trees.flatMap {
+                $0.layout.surfaces.filter(\.onServer).map(\.id)
+            })
         }
         if tileMode || !movesView {
             // Tile mode never changes the active project: wake IN PLACE, and

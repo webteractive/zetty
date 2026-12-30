@@ -1248,3 +1248,48 @@ fn a_waiting_handoff_of_an_awake_project_is_taken_for_a_new_pane() {
         Msg::Error { .. }
     ));
 }
+
+// A handoff whose conversation the pane's agent is already running was
+// spent by a wake that left its file behind (an app before the handover
+// did): brought in as waiting, it showed "handoff: ready" on an awake
+// project, and a later hibernate that failed would have woken it from
+// that old brief (library, 2026-12-30). Dropped at the handover, from
+// the app's folder and from zettyd's own; a waiting one for another
+// conversation stays.
+#[test]
+fn a_handoff_the_pane_already_resumed_is_dropped_at_the_handover() {
+    let mut w = world(&["compacts", "compacts"]);
+    let (spent_pane, other_pane) = (w.panes[0].0.clone(), w.panes[1].0.clone());
+    let spent = app_record(&w.home, &spent_pane);
+    let store = w.s.dir.join("state/handoffs");
+    std::fs::create_dir_all(&store).unwrap();
+    // One already brought in by an earlier handover, and one waiting for
+    // a conversation the pane is not running.
+    std::fs::write(
+        store.join(format!("{other_pane}.json")),
+        format!(
+            r#"{{"surface":"{other_pane}","agent":"claude","sessionID":"conv-1-{}","cwd":"/tmp","requestedAt":1000,"project":"{}","title":"T"}}"#,
+            &other_pane[..8],
+            w.project
+        ),
+    )
+    .unwrap();
+    let waiting = store.join("0123456789abcdef0123456789abcdef.json");
+    std::fs::write(
+        &waiting,
+        format!(
+            r#"{{"surface":"0123456789abcdef0123456789abcdef","agent":"claude","sessionID":"conv-elsewhere","cwd":"/tmp","requestedAt":1000,"project":"{}","title":"T"}}"#,
+            w.project
+        ),
+    )
+    .unwrap();
+    assert!(matches!(
+        w.c.request(Msg::OwnHibernation).unwrap(),
+        Msg::Edited { .. }
+    ));
+    assert!(!spent.exists(), "the app's spent handoff was left");
+    assert_eq!(
+        w.records(),
+        vec!["0123456789abcdef0123456789abcdef.json".to_owned()]
+    );
+}
