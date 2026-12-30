@@ -10,6 +10,27 @@ public enum ServerProjectScope {
         projects.filter { !$0.serverOwned }
     }
 
+    /// Whether zettyd's workspace holds the pane: a server pane of a Server
+    /// Project. Only such a pane's agent jobs (⟳, handoff), agent reports
+    /// and busy read go to zettyd. A pane Server Panes started in a project
+    /// that is not switched is a session zettyd runs but does not hold (it
+    /// answers "no pane"): the app's own core and board serve it, reaching
+    /// the session through `ZmxRunner`'s server route.
+    public static func zettydHolds(_ surface: Surface, in project: ProjectRuntime?) -> Bool {
+        surface.onServer && project?.serverOwned == true
+    }
+
+    /// Panes split for a busy read, in order: the app core's (`zmx`: zmx
+    /// panes and the server panes zettyd does not hold) and zettyd's.
+    public static func busySplit(_ panes: [(Surface, ProjectRuntime?)]) -> (zmx: [UUID], server: [UUID]) {
+        var zmx: [UUID] = []
+        var server: [UUID] = []
+        for (surface, project) in panes {
+            if zettydHolds(surface, in: project) { server.append(surface.id) } else { zmx.append(surface.id) }
+        }
+        return (zmx, server)
+    }
+
     /// A switched project as zettyd reads it: the app's `workspace.json`
     /// shape, plus what its settings file keeps: the `auto-hibernate`
     /// override, which zettyd's hibernate-after honors, and its environment,

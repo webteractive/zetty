@@ -22,9 +22,11 @@ markdown, exit to the shell, start a new session on the same or another
 account, and have it read the file.
 
 **The flow is the agent core's** (`zetty-agent-core`, `pane_handoff.rs`): run
-in the app's copy of the core for a zmx pane, and in zettyd for a server
-pane, so a server pane's handoff finishes with the app quit (`zetty-rs
-handoff`). The app only asks and shows (`+AgentJobs`, `+AgentHandoff`):
+in the app's copy of the core for a zmx pane, and in zettyd for a Server
+Project's server pane, so that pane's handoff finishes with the app quit
+(`zetty-rs handoff`). A server pane of a project not switched is the app
+core's, as a zmx pane is (`ServerProjectScope.zettydHolds`: zettyd's
+workspace does not hold it). The app only asks and shows (`+AgentJobs`, `+AgentHandoff`):
 `agentJobRoute` picks the core (`CoreRequest.handoff`, the pane's facts as
 the app knows them) or zettyd (`handoff` on its socket), always off main,
 and the job's `jobStarted` / `jobFinished` (the core's events, or zettyd's

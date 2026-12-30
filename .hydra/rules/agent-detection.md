@@ -22,7 +22,9 @@ NOT a hook state — it is `AgentStatus.errored`, produced only by
 
 **Where the board lives** (agent-core Task 22, 2026-12-29): the rules below
 are `zetty_model::agents`, run by the agent core (`zcore_*`, `AgentCore`)
-for zmx panes and by zettyd for server panes; the Swift board
+for zmx panes and by zettyd for a Server Project's server panes (a
+server pane of a project not switched is the core's, as zettyd's workspace
+does not hold it: `ServerProjectScope.zettydHolds`); the Swift board
 (`AgentStatusBoard`, `AgentDetector`, `AgentStateMachine`) is gone, its
 tests twinned in Rust. The app keeps `AgentStateSnapshot` (ZettyCore),
 main's mirror of both: a zmx pane's entry is what the core answered

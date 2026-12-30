@@ -22,8 +22,14 @@ request; only the button asks before interrupting a turn.
 
 - **The restart is the agent core's** (`zetty-agent-core`, `restart.rs` and
   `relaunch.rs`; 2026-12-29): run in the app's copy of the core for a zmx
-  pane (`CoreRequest.restart`) and in zettyd for a server pane
-  (`restart_agent`), so `zetty-rs restart-agent` works with the app quit.
+  pane (`CoreRequest.restart`) and in zettyd for a Server Project's server
+  pane (`restart_agent`), so `zetty-rs restart-agent` works with the app
+  quit. A
+  server pane zettyd's workspace does not hold (Server Panes on in a
+  project not switched to a Server Project, such as Home) is the app
+  core's, like a zmx pane: zettyd answers "no pane" for it
+  (`ServerProjectScope.zettydHolds`; 2026-12-30, ⟳ on such a Home pane
+  failed with "no pane …" from 0.1.76 to 0.1.84).
   The app asks off main (`+AgentJobs`: `agentJobRoute`, `requestRestart`)
   and shows: the job's `jobStarted` covers the pane and spins ⟳, its
   `jobFinished` uncovers it, flashes ⟳ green on `back` or red otherwise,

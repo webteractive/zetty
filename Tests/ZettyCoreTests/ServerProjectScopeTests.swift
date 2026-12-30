@@ -74,3 +74,40 @@ import Testing
     let copy = try #require(ServerProjectScope.payload(home, autoHibernate: nil))
     #expect(copy.json["isHome"] as? Bool == true)
 }
+
+/// Only a Server Project's server panes are in zettyd's workspace. A pane
+/// Server Panes started in a project that is not switched (Home with Server
+/// Panes on) is a session zettyd runs but does not hold: asked about it,
+/// zettyd answers "no pane", so its agent jobs, reports and busy read are
+/// the app's (2026-12-30: ⟳ on such a Home pane said "no pane …").
+@Test func onlyAServerProjectsServerPaneIsZettyds() {
+    let home = ProjectRuntime(name: "Home", rootPath: "/Users/me", isHome: true)
+    let switched = ProjectRuntime(name: "served", rootPath: "/Users/me/code/served")
+    switched.serverOwned = true
+    var server = Surface(workingDir: "/Users/me")
+    server.onServer = true
+    let zmx = Surface(workingDir: "/Users/me")
+
+    #expect(ServerProjectScope.zettydHolds(server, in: switched))
+    #expect(!ServerProjectScope.zettydHolds(server, in: home))
+    #expect(!ServerProjectScope.zettydHolds(zmx, in: switched))
+    #expect(!ServerProjectScope.zettydHolds(server, in: nil))
+}
+
+/// The busy read asks zettyd only about panes it holds; it skips any other
+/// id, which would read a working agent as idle. The rest are the app's.
+@Test func theBusyReadAsksZettydOnlyAboutPanesItHolds() {
+    let home = ProjectRuntime(name: "Home", rootPath: "/Users/me", isHome: true)
+    let switched = ProjectRuntime(name: "served", rootPath: "/Users/me/code/served")
+    switched.serverOwned = true
+    var homeServer = Surface(workingDir: "/Users/me")
+    homeServer.onServer = true
+    var served = Surface(workingDir: "/Users/me/code/served")
+    served.onServer = true
+    let zmx = Surface(workingDir: "/Users/me")
+
+    let split = ServerProjectScope.busySplit([(homeServer, home), (served, switched), (zmx, home)])
+
+    #expect(split.zmx == [homeServer.id, zmx.id])
+    #expect(split.server == [served.id])
+}

@@ -3325,9 +3325,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// What runs in front of every pane right now, for one request that may
-    /// end busy panes: a zmx pane's from the agent core (one `zmx list` and
-    /// one `ps`, each bounded; the table itself if the core is not open), a
-    /// server pane's from zettyd's `Busy`. Keyed by session name, "" for a
+    /// end busy panes: a zmx pane's, and a server pane's zettyd does not
+    /// hold, from the agent core (one `zmx list` and one `ps`, each bounded;
+    /// the table itself if the core is not open), a Server Project's server
+    /// pane's from zettyd's `Busy`. Keyed by session name, "" for a
     /// shell. Either half unreadable — no `ps`, no core answer, server panes
     /// and no server to ask — makes the reading `.failed`: busy cannot be
     /// known (`BusyPaneGate.reading`).
@@ -3336,17 +3337,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var zmxPart = BusyPaneGate.ReadingPart.nothing
         var detached: Set<String> = []
         // Server panes' pids come from their holders, so the table is read
-        // for them with no zmx too; only the zmx part needs zmx.
+        // for them with no zmx too. The core's part holds the server panes
+        // zettyd does not (`ServerProjectScope.busySplit`), so it is read
+        // whenever it has panes, zmx or not.
         let zmx = ZmxRunner.locate()
         let pids = ZmxRunner.sessionPIDs(zmxPath: zmx, timeout: foregroundReadTimeout)
+        let coreHalf = zmx != nil || !panes.zmx.isEmpty
         if zmx != nil || !pids.isEmpty {
             if let ps = ZmxRunner.psSnapshot(timeout: foregroundReadTimeout) {
                 ZmxPaneHost.share(ps: ps)
-                if zmx != nil { zmxPart = zmxCommands(panes.zmx, pids: pids, ps: ps, core: core) }
+                if coreHalf { zmxPart = zmxCommands(panes.zmx, pids: pids, ps: ps, core: core) }
                 // The quiet-pane rule (`BusyPaneGate.handsOffQuietly`) reads
                 // each pane's detached work from this table.
                 detached = ForegroundProcess.detachedWork(forSessionPIDs: pids, psOutput: ps)
-            } else if zmx != nil {
+            } else if coreHalf {
                 zmxPart = .unreadable
             }
         }

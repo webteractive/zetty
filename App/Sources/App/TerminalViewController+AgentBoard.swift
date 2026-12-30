@@ -95,14 +95,11 @@ extension AgentStatus {
 
 extension TerminalViewController {
     /// Every awake pane for the CLI's busy read, split by whose board reads
-    /// it: the core's (zmx panes) or zettyd's (server panes).
+    /// it: the core's or zettyd's (`ServerProjectScope.busySplit`).
     func panesForBusyRead() -> (zmx: [UUID], server: [UUID]) {
-        var zmx: [UUID] = []
-        var server: [UUID] = []
-        for id in allSurfaceIDs {
-            if workspace.surface(with: id)?.onServer == true { server.append(id) } else { zmx.append(id) }
-        }
-        return (zmx, server)
+        ServerProjectScope.busySplit(allSurfaceIDs.compactMap { id in
+            workspace.surface(with: id).map { ($0, workspace.project(containing: id)) }
+        })
     }
 }
 

@@ -58,7 +58,9 @@ extension TerminalViewController {
     /// agent; why not, when it cannot.
     func agentJobRoute(for surfaceID: UUID) -> Result<AgentJobRoute, AgentJobRefusal> {
         guard let surface = workspace.surface(with: surfaceID) else { return .failure(AgentJobRefusal(message: "The pane is gone.")) }
-        if surface.onServer {
+        // zettyd runs jobs only for the panes its workspace holds; a server
+        // pane of a project not switched is the app core's, like a zmx one.
+        if ServerProjectScope.zettydHolds(surface, in: workspace.project(containing: surfaceID)) {
             guard let socket = serverAgentSocket else {
                 return .failure(AgentJobRefusal(
                     message: "Zetty's server is not running, so this pane's agent cannot be reached."))

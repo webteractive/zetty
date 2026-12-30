@@ -201,8 +201,7 @@ extension AppDelegate {
     /// the poll that fills the cached one stops while no window is on screen.
     private func moveFacts(_ project: ProjectRuntime, asker: String?) -> MoveFlow.Facts {
         let panes = onMain { () -> (zmx: [UUID], server: [UUID]) in
-            let surfaces = project.tabList.trees.flatMap { $0.layout.surfaces }
-            return (surfaces.filter { !$0.onServer }.map(\.id), surfaces.filter(\.onServer).map(\.id))
+            ServerProjectScope.busySplit(project.tabList.trees.flatMap { $0.layout.surfaces }.map { ($0, project) })
         }
         let reading = Self.readForegroundForRequest(
             panes: panes, core: agentCore, serverSocket: appConfig.serverEnabled ? serverSocket : nil)
@@ -493,8 +492,7 @@ extension AppDelegate {
             ($0.rootPath as NSString).standardizingPath == root
         } }), !project.isHibernated else { return .ok }
         let panes = onMain { () -> (zmx: [UUID], server: [UUID]) in
-            let surfaces = project.tabList.trees.flatMap { $0.layout.surfaces }
-            return (surfaces.filter { !$0.onServer }.map(\.id), surfaces.filter(\.onServer).map(\.id))
+            ServerProjectScope.busySplit(project.tabList.trees.flatMap { $0.layout.surfaces }.map { ($0, project) })
         }
         let reading = Self.readForegroundForRequest(panes: panes, core: agentCore, serverSocket: serverSocket)
         if reading == .failed { return .error("its panes could not be read; try again") }

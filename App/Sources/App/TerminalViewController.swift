@@ -2101,7 +2101,7 @@ final class TerminalViewController: NSViewController {
                let report = usage.report(),
                let project = workspace.project(containing: usage.surface),
                let surface = workspace.surface(with: usage.surface) {
-                if surface.onServer {
+                if ServerProjectScope.zettydHolds(surface, in: project) {
                     if !isInitial { reportToServer([(report, surface.id)]) }
                 } else {
                     // A turn that just failed posts the failure banner below; a
@@ -3639,8 +3639,8 @@ final class TerminalViewController: NSViewController {
         var server: [(report: AgentReport, pane: UUID)] = []
 
         func apply(_ event: AgentEvent, to surface: Surface, in project: ProjectRuntime) {
-            // A server pane's agent is on zettyd's board.
-            if surface.onServer {
+            // A server pane zettyd holds has its agent on zettyd's board.
+            if ServerProjectScope.zettydHolds(surface, in: project) {
                 if !replay { server.append((event.report(), surface.id)) }
                 return
             }
@@ -3667,7 +3667,9 @@ final class TerminalViewController: NSViewController {
                 if notify { consumeHandoff(surfaceID) }
                 // A session a handoff started may have read its brief; a
                 // server pane's hook reaches zettyd's watcher with its report.
-                if notify, !surface.onServer { observeHandoffHook(event.report(), pane: surfaceID) }
+                if notify, !ServerProjectScope.zettydHolds(surface, in: project) {
+                    observeHandoffHook(event.report(), pane: surfaceID)
+                }
                 continue
             }
             // Fallback: an older helper, or a pane Zetty no longer has — every
@@ -3769,8 +3771,8 @@ final class TerminalViewController: NSViewController {
 
         func report(_ state: AgentReport.State, agent: AgentKind, message: String? = nil, at: TimeInterval? = nil) {
             let report = AgentReport(source: .terminal, agent: agent, state: state, at: at ?? now, message: message)
-            // A server pane's board is zettyd's.
-            if surface.onServer { return reportToServer([(report, surfaceID)]) }
+            // The board of a server pane zettyd holds is zettyd's.
+            if ServerProjectScope.zettydHolds(surface, in: project) { return reportToServer([(report, surfaceID)]) }
             applyAgentReports([(report, surfaceID)], replay: false) { [weak self] results in
                 guard let self, let result = results.first ?? nil else { return }
                 if self.handleAgentResult(result, surface: surface, project: project, message: message) {
@@ -3843,7 +3845,7 @@ final class TerminalViewController: NSViewController {
               let state = PromptAnswerPolicy.report(agent: agent, current: current.status) else { return }
         let now = Date().timeIntervalSince1970
         let report = AgentReport(source: .terminal, agent: agent, state: state, at: now)
-        if surface.onServer { return reportToServer([(report, id)]) }
+        if ServerProjectScope.zettydHolds(surface, in: project) { return reportToServer([(report, id)]) }
         applyAgentReports([(report, id)], replay: false) { [weak self] results in
             guard let self, let result = results.first ?? nil else { return }
             if self.handleAgentResult(result, surface: surface, project: project, message: nil) {

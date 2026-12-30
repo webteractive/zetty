@@ -899,7 +899,9 @@ here too). How each is carried out:
   every 2 s while the server is away, and reads `GetAgents` once after each
   subscribe, since pushes carry changes only and a relaunched app would
   otherwise show no dot until the next one; a status already pushed newer
-  is kept). The app has no other source for a server pane's agent: the
+  is kept). The app has no other source for a Server Project's server
+  pane's agent (a server pane of a project not switched is on the app's
+  own board, `ServerProjectScope.zettydHolds`): the
   app's own hook is quiet there and zettyd reads no titles or OSC 9;4, so
   without `zettyd setup`'s hooks the dot rests on what the app forwards
   (`agent-detection.md`). `OwnHibernation` (local only) tells
@@ -1050,7 +1052,15 @@ here too). How each is carried out:
   reports reach the waiting job through `pane_handoff::observe`. A job
   waiting when zettyd stops is not resumed: its agent keeps running and a
   new handoff can start; briefs over a day old go at zettyd's start.
-- **The app asks zettyd for a server pane's restart and handoff** and
+- **The app asks zettyd for a Server Project's server pane's restart and
+  handoff**, its agent reports and its busy read
+  (`ServerProjectScope.zettydHolds` / `busySplit`): zettyd's workspace
+  holds only those. A pane Server Panes started in a project not switched
+  is a bare session there (zettyd answers "no pane" and skips it in
+  `Busy`, which would read a working agent as idle), so the app's own core
+  runs its jobs, board and busy read, reaching it through `ZmxRunner`'s
+  server route; the busy read's core part is read with no zmx installed
+  too (2026-12-30: ⟳ on Home with Server Panes on said "no pane …"). It
   shows its `AgentJob` pushes (`ServerAgentFeed.Update.job` →
   `agentJobStarted` / `agentJobFinished`): the same cover, flash and sheet
   as a zmx pane's, whose jobs run in the app's own copy of the core
