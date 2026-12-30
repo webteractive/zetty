@@ -280,12 +280,30 @@ impl Client {
     }
 }
 
+/// An SGR mouse report's `Cb;Cx;Cy` that is the pointer moving (bit 32,
+/// a button held or not: a drag began with a press, which counted) or the
+/// wheel (64 to 67), never a click. Programs that track any motion (Claude
+/// does) hear the pointer cross a pane, or a pane rebuilt under it.
+fn pointer_only(params: &[u8]) -> bool {
+    let first = params.split(|&b| b == b';').next().unwrap_or_default();
+    let Some(cb) = std::str::from_utf8(first)
+        .ok()
+        .and_then(|t| t.parse::<u32>().ok())
+    else {
+        return false;
+    };
+    // Shift, meta and control (4, 8, 16) ride along with any of them.
+    let button = cb & !(4 | 8 | 16);
+    button & 32 != 0 || (64..=67).contains(&button)
+}
+
 /// Whether `bytes` is nothing but the terminal answering a program, never
 /// a person: focus reports (`ESC [ I` / `ESC [ O`), and the replies to its
 /// queries (device attributes `CSI ? … c` / `CSI > … c`, a size or window
 /// report `CSI … t`, the cursor's place `CSI … R`, a status `CSI … n`, a
-/// mode `CSI ? … $ y`, keyboard flags `CSI ? … u`, any OSC or DCS answer).
-/// A key, an arrow (`CSI A`) included, is a person's.
+/// mode `CSI ? … $ y`, keyboard flags `CSI ? … u`, any OSC or DCS answer),
+/// and the pointer passing over or a wheel turning (`pointer_only`). A key,
+/// an arrow (`CSI A`) included, is a person's, and so is a click.
 fn only_terminal_replies(bytes: &[u8]) -> bool {
     const ESC: u8 = 0x1b;
     let mut i = 0;
@@ -316,6 +334,7 @@ fn only_terminal_replies(bytes: &[u8]) -> bool {
                     b't' | b'R' | b'n' => !params.is_empty(),
                     b'y' => intermediates == b"$",
                     b'u' => params.first() == Some(&b'?'),
+                    b'M' | b'm' if params.first() == Some(&b'<') => pointer_only(&params[1..]),
                     _ => false,
                 };
                 if !reply {

@@ -1380,3 +1380,34 @@ fn a_terminal_reply_alone_does_not_stamp_last_input() {
         "an arrow key is a person"
     );
 }
+
+// Claude turns on any-motion mouse tracking (`?1003h`, SGR `?1006h`), so
+// the pointer crossing a pane, or a pane rebuilt under it (the hibernate
+// banner resizes the view), sends `ESC [ < 35;x;y M` with nobody typing.
+// Stamped, every hibernate started from the window was called off about a
+// second in, after `/compact` was already typed (2026-12-30). The wheel is
+// reading, not typing. A click, or a drag's press, is a person's.
+#[test]
+fn pointer_motion_and_the_wheel_do_not_stamp_last_input() {
+    let (h, _tmp) = start("exec cat");
+    let mut view = Client::connect(&h);
+    view.attach();
+    for report in [
+        &b"\x1b[<35;40;12M"[..],
+        b"\x1b[<35;41;12M\x1b[<35;42;13M",
+        b"\x1b[<64;40;12M",
+        b"\x1b[<65;40;12M",
+        b"\x1b[<43;40;12M",
+        b"\x1b[O\x1b[<35;40;12M\x1b[I",
+    ] {
+        view.input(report);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(view.info().last_input_unix_ms, None);
+    view.input(b"\x1b[<0;40;12M");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(
+        view.info().last_input_unix_ms.is_some(),
+        "a click is a person"
+    );
+}

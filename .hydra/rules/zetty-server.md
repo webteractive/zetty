@@ -926,9 +926,17 @@ here too). How each is carried out:
   last input from an **attached** view (Unix ms), never from a one-shot
   connection (`zc_send`, zettyd's own sends), so an agent typing into a
   pane does not count as use. An older holder leaves it out (`None`).
-  Nor does a write that is only focus reports (`ESC [ I` / `ESC [ O`):
-  the terminal sends those to Claude on a redraw or a focus move, and
-  stamped they called off a hibernate the app had just asked for.
+  Nor does a write that is only the terminal's own (`only_terminal_replies`):
+  focus reports (`ESC [ I` / `ESC [ O`), answers to a program's queries,
+  and SGR mouse reports of the pointer moving or the wheel
+  (`pointer_only`: Claude tracks any motion, `?1003h`, so the pointer
+  crossing a pane, or the hibernate banner rebuilding the view under it,
+  sends `ESC [ < 35;…M`). Stamped, each called off a hibernate started
+  from the window about a second in, after `/compact` was typed (focus and
+  replies 2026-12-29, pointer 2026-12-30: "hibernate stops after the
+  compacting"). A key or a click still counts. A holder keeps the filter
+  it started with: a pane started before the fix gets it once its
+  session is restarted (a hibernate and wake, or a new pane).
   `HolderPane::detached_work` reads `ps` on the holder's machine once
   (`ProcessTable::read`): a child of the program in front with no terminal
   (`??` on macOS, `?` on Linux). A holder or `ps` it cannot read counts as
